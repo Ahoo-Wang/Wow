@@ -29,27 +29,33 @@ class SubscriptionResolverTest {
 
     @Test
     fun `a processor named with Wow's reserved prefix should fail the compilation`() {
-        val reserved = SourceFile.kotlin(
-            "Reserved.kt",
-            """
-            package sample.reserved
+        // `wow` alone is a name by the rule of a name (D484 ⑧) and still the framework's: its subscriptions would be
+        // `wow.<handler>`.
+        listOf("wow.snapshot", "wow").forEach { name ->
+            val reserved = SourceFile.kotlin(
+                "Reserved.kt",
+                """
+                package sample.reserved
 
-            import me.ahoo.wow.api.annotation.Name
-            import me.ahoo.wow.api.annotation.OnEvent
-            import me.ahoo.wow.api.annotation.Projection
-            import me.ahoo.wow.api.subscribe.StateEvent
+                import me.ahoo.wow.api.annotation.Name
+                import me.ahoo.wow.api.annotation.OnEvent
+                import me.ahoo.wow.api.annotation.Projection
+                import me.ahoo.wow.api.subscribe.StateEvent
 
-            @Projection
-            @Name("wow.snapshot")
-            class ReservedProjection {
-                @OnEvent
-                fun onEvent(event: StateEvent<*>) = Unit
-            }
-            """.trimIndent(),
-        )
-        val (_, result) = compileModel("generate", options, reserved)
-        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-        result.messages.assert().contains("processor ReservedProjection is named 'wow.snapshot'")
+                @Projection
+                @Name("$name")
+                class ReservedProjection {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<*>) = Unit
+                }
+                """.trimIndent(),
+            )
+            val (_, result) = compileModel("generate", options, reserved)
+            result.exitCode.assert().describedAs(name).isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+            result.messages.assert().contains(
+                "processor ReservedProjection is named '$name': its subscriptions would be named wow.…",
+            )
+        }
     }
 
     @Test
