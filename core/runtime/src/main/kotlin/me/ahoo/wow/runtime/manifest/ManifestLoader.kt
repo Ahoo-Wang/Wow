@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.ManifestAssembly
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.spi.SystemCommandGroups
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
 
@@ -66,7 +67,13 @@ class ManifestLoader(
         if (drifted.isNotEmpty()) {
             throw ContractException(drifted)
         }
-        return ManifestAssembly.assemble(fragments, service, contracts.map { it.manifest }, locate)
+        return ManifestAssembly.assemble(
+            fragments,
+            service,
+            contracts.map { it.manifest },
+            SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
+            locate,
+        )
     }
 
     /** The Manifest of the service named [service]; see [load]. */

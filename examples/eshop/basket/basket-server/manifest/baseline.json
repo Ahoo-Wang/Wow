@@ -204,7 +204,7 @@
         "name" : "onBasketCheckedOut"
       },
       "derives" : [ ],
-      "calls" : [ "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder" ],
+      "calls" : [ "eshop-ordering.order.SubmitOrder" ],
       "start" : "end"
     } ],
     "published" : [ {
@@ -582,38 +582,6 @@
       },
       "required" : [ "checkouts", "items" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
-    },
-    "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder" : {
-      "type" : "object",
-      "properties" : {
-        "items" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "productId" : {
-                "type" : "string"
-              },
-              "quantity" : {
-                "type" : "integer",
-                "format" : "int32",
-                "exclusiveMinimum" : 0
-              },
-              "unitPrice" : {
-                "type" : "number",
-                "format" : "decimal",
-                "minimum" : 0
-              }
-            },
-            "required" : [ "productId", "quantity", "unitPrice" ],
-            "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
-          },
-          "minItems" : 1
-        }
-      },
-      "required" : [ "items" ],
-      "description" : "Submit an order",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
