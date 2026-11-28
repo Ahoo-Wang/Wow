@@ -73,7 +73,9 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   ([SchemaDirection.OUTPUT]): their readers (the query models' clients, the published stream's subscribers) read
  *   what the service writes now, so a field made optional or nullable, a type widened or an enum value added breaks
  *   an aggregate that has readers, whatever the revision, which only rebuilds or upgrades the service's own records. The state schema is the snapshot query's fields,
- *   so the same rules hold for it, and a field renamed with its old path in `x-wow-alias` is additive.
+ *   so the same rules hold for it. A field renamed with its old path in `x-wow-alias` (`@QueryAlias`) breaks as one
+ *   removed does: the stored and published JSON carries the new name, and the alias keeps only the queries that name
+ *   the old path.
  * - A revision covers only the service's own storage, never a contract others read. A state schema
  *   that breaks breaks the snapshot query's clients (its `state.*` fields) and the subscribers of the aggregate's
  *   published stream when it carries the state, whatever the state revision: raising it (`@AggregateRoot
