@@ -114,7 +114,8 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
 /**
  * A query of a dataset that is served but cannot be queried now ([me.ahoo.wow.query.dataset.QueryDataset.unavailable],
  * 7.2b-2): [QueryErrors.DATASET_UNAVAILABLE] (HTTP 409). The message names the dataset and the
- * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it.
+ * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots
+ * are refused so too while their table is removed under its record ([snapshotsRemoved]), the reason naming the store.
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(

@@ -93,7 +93,7 @@ class ElasticsearchSnapshotQueriesTest {
             val queries =
                 ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, store = "es")
             // The claim makes the index, then records its table.
-            store.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
             val backend = queries.binding(type).backend
             val schema = schema(queries)
             val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema)
