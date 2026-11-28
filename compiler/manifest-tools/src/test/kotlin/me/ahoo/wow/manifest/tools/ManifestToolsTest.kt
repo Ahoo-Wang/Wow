@@ -408,14 +408,13 @@ class ManifestToolsTest {
             ),
         )
         val peers = classpath + listOf(contractJar("inventory-api", inventory), File(directory, "inventory-classes"))
-        ManifestTools.merge(
-            peers,
-            emptyMap(),
-            "store",
-            "fallback",
-            null,
-            File(directory, "manifest.json")
-        ).assert().isEqualTo(1)
+        val output = File(directory, "manifest.json")
+        ManifestTools.merge(peers, emptyMap(), "store", "fallback", null, output).assert().isEqualTo(1)
+        // The merged Manifest names each by its wire name, and leaves the peer's schema to the peer (D484 ⑦).
+        val merged = ManifestJson.read(output)
+        merged.contexts.single().subscriptions.single().derives.assert()
+            .containsExactly("inventory.stock.Reserve", "shop.aggregate.Local", "wow.lifecycle.TransferOwner")
+        merged.defs.keys.assert().doesNotContain(CreateCart::class.java.name, TransferOwner::class.java.name)
     }
 
     /** The service a merge of the shop's fragment and the [contracts] describes, unnamed, with "fallback" by default. */

@@ -47,6 +47,10 @@ import me.ahoo.wow.api.schedule.Misfire
  *   declares none. A wait chain may follow the saga's hop into their contexts too, but they need no command topic:
  *   the node calls their gateways, at the addresses its host configures.
  *
+ * A command of [derives], [calls], [rejected] or [committed] is referred to by its name on the wire, its full type
+ * name or a system command's system name; by its class (`#/$defs/<binary name>`) in a module's fragment, until the
+ * service's Manifest is assembled, and after that only when several commands share the class ([CommandReferences]).
+ *
  * Fields may be added: pass the constructor's arguments by name.
  */
 class SubscriptionManifest @InternalWowApi constructor(

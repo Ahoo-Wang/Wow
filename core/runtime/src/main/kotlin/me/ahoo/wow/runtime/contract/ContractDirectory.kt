@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
+import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -212,9 +213,16 @@ class ContractDirectory @InternalWowApi constructor(
         }
     }
 
-    /** The context of the command [reference] names, resolved as [commandTypeOf] does; null when it cannot be. */
+    /**
+     * The context of the command [reference] names, resolved as [commandTypeOf] does; null when it cannot be: a
+     * schema reference no Manifest decides, or a system command's name, which is no context's.
+     */
     private fun commandContextOf(reference: String): String? =
-        (commandTypeOf(reference) ?: reference.takeUnless { Manifest.isSchemaRef(it) })?.substringBefore('.')
+        (commandTypeOf(reference) ?: reference.takeUnless { isPlacedByNoName(it) })?.substringBefore('.')
+
+    /** Whether [reference] says no context by itself: a schema reference, or a system command's name (`wow.*`). */
+    private fun isPlacedByNoName(reference: String): Boolean =
+        Manifest.isSchemaRef(reference) || reference in SYSTEM_COMMANDS
 
     /**
      * The contexts the saga subscriptions of [local] call synchronously ([SubscriptionManifest.calls]),
@@ -240,14 +248,15 @@ class ContractDirectory @InternalWowApi constructor(
      * [SubscriptionManifest.committed]) or schedules
      * ([SubscriptionManifest.schedules]) that [hosted] does not hold. Such a command goes through a command topic.
      * A command referred to by a schema no Manifest decides is another context's too, named
-     * [UNKNOWN_CONTEXT]; a lifecycle command is no context's and is left out.
+     * [UNKNOWN_CONTEXT], and so is a system command a saga sends, by its name or its class; a lifecycle command is no
+     * context's and is left out.
      */
     fun commandsOutside(hosted: Set<String>): Map<String, Set<String>> = local.contexts.flatMap { context ->
         context.subscriptions.mapNotNull { subscription ->
             val references = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
                 subscription.committed.orEmpty() + subscription.schedules.orEmpty()
             val outside = references.filterNot { it in LIFECYCLE_COMMANDS }.mapNotNullTo(sortedSetOf()) { reference ->
-                val type = if (Manifest.isSchemaRef(reference)) commandTypeOf(reference) else reference
+                val type = if (isPlacedByNoName(reference)) commandTypeOf(reference) else reference
                 val target = type?.substringBefore('.') ?: UNKNOWN_CONTEXT
                 target.takeUnless { it in hosted }
             }
@@ -349,6 +358,12 @@ class ContractDirectory @InternalWowApi constructor(
         private val LIFECYCLE_COMMANDS: Set<String> = Lifecycle.COMMANDS.flatMapTo(HashSet()) { (name, type) ->
             listOf(name, Manifest.schemaRef(type.name))
         }
+
+        /**
+         * The system commands a saga sends, by their names: an assembled Manifest refers to one by its name
+         * ([me.ahoo.wow.manifest.CommandReferences]), which names no context.
+         */
+        private val SYSTEM_COMMANDS: Set<String> = SystemCommandGroups.SENT_BY_A_SAGA.names
 
         /**
          * The directory of [local] and the peer contracts on [classLoader] ([ClassPathContracts], the one reader of
