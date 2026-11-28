@@ -181,10 +181,6 @@ private fun Changes.readerBreaks(
     list += breaks.map { it.copy(description = "${it.description}: ${readers.joinToString(" and ")} read it") }
 }
 
-/** A context's own command, a schedule job's: compared as an aggregate's, with no id source to change. */
-internal fun Changes.compareContextCommand(path: String, baseline: CommandManifest, current: CommandManifest) =
-    compareCommand(path, baseline, current, owned = null)
-
 /**
  * A command; [owned] is the side whose aggregate's id is its owner's when the id source changed: its routes by no
  * id that the other side lacks are that change's, already reported.

@@ -428,6 +428,42 @@ class SchemaCompatibilityTest {
     }
 
     @Test
+    fun `a state field renamed with its old query path as an alias should be additive`() {
+        val old = obj("name" to STRING, required = listOf("name"))
+        val renamed = obj("title" to STRING + ("x-wow-alias" to listOf("state.name")))
+        changes(old, renamed, queryRoot = true).assert().containsExactlyInAnyOrder(
+            "ADDITIVE s.name: field renamed to title, which keeps state.name as a query alias",
+            "ADDITIVE s.title: field made optional",
+            "ADDITIVE s.title: query alias state.name added",
+        )
+    }
+
+    @Test
+    fun `a nested state field should be aliased by its full query path`() {
+        val old = obj("address" to obj("city" to STRING))
+        val renamed = obj(
+            "address" to obj(
+                "town" to STRING + ("x-wow-alias" to listOf("state.address.city")),
+                required = listOf("town"),
+            ),
+        )
+        changes(old, renamed, queryRoot = true).assert().containsExactlyInAnyOrder(
+            "ADDITIVE s.address.city: field renamed to town, which keeps state.address.city as a query alias",
+            "BREAKING s.address.town: field made required",
+            "ADDITIVE s.address.town: query alias state.address.city added",
+        )
+    }
+
+    @Test
+    fun `an alias outside a state should not keep a removed field`() {
+        val renamed = obj("title" to STRING + ("x-wow-alias" to listOf("state.name")))
+        changes(obj("name" to STRING), renamed).assert().containsExactlyInAnyOrder(
+            "BREAKING s.name: field removed",
+            "ADDITIVE s.title: optional field added",
+        )
+    }
+
+    @Test
     fun `a numeric format narrowed should break what is read, widened what is written`() {
         val long = mapOf("type" to "integer", "format" to "int64")
         val int = mapOf("type" to "integer", "format" to "int32")
