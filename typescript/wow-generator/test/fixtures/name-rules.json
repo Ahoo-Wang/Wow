@@ -113,5 +113,24 @@
       " wow.snapshot",
       "wow.snapshot\n"
     ]
+  },
+  "aggregatesOfOneName": {
+    "source": "the pairs of aggregates of one context that give one generated name: manifest-tools' ContractNameCollisionsTest (the Kotlin contract's object) and wow-generator's test/manifest/nameRules.test.ts (checkGeneratedNames) both refuse the pairs of collide and generate the pairs of apart",
+    "collide": [
+      ["order-item", "order_item"],
+      ["order", "Order"],
+      ["order-item", "OrderItem"],
+      ["h_t_t_p", "HTTP"],
+      ["errors", "errors-aggregate"],
+      ["Wait-Aggregate", "wait"],
+      ["NAME", "NAME_aggregate"]
+    ],
+    "apart": [
+      ["order", "orders"],
+      ["order-item", "orderitem"],
+      ["errors", "wait"],
+      ["errors", "error"],
+      ["name", "NAME"]
+    ]
   }
 }

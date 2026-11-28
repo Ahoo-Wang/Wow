@@ -24,6 +24,7 @@ import {
   isName,
   NAME_PATTERN,
 } from '../../src/manifest/nameRules';
+import { checkGeneratedNames } from '../../src/manifest/names';
 
 interface Cases {
   readonly accepted: readonly string[];
@@ -40,6 +41,10 @@ const TABLE = JSON.parse(
   readonly name: Cases & { readonly pattern: string };
   readonly code: Cases & { readonly segmentPattern: string };
   readonly frameworkName: Cases & { readonly pattern: string };
+  readonly aggregatesOfOneName: {
+    readonly collide: readonly (readonly [string, string])[];
+    readonly apart: readonly (readonly [string, string])[];
+  };
 };
 
 describe('the naming rules, as the Kotlin NameRules holds them', () => {
@@ -160,5 +165,40 @@ describe('a Manifest holding a name the compiler refuses', () => {
     ).not.toThrow();
     // A context that lists none of them has nothing to refuse.
     expect(() => checkNames(shop({}))).not.toThrow();
+  });
+});
+
+describe('two aggregates of one generated name, as the Kotlin contract refuses them', () => {
+  /** A Manifest of the context `shop` holding the two aggregates named. */
+  const pair = (names: readonly [string, string]) =>
+    shop({ aggregates: names.map(name => ({ name, state: STATE })) });
+
+  it.each(TABLE.aggregatesOfOneName.collide)(
+    'refuses %j beside %j, naming the context and both',
+    (first, second) => {
+      expect(() => checkNames(pair([first, second]))).not.toThrow();
+      expect(() => checkGeneratedNames(pair([first, second]))).toThrow(
+        new RegExp(
+          `^In shop, the aggregate ${first} and the aggregate ${second} both generate \\S+: name one of them otherwise \\(@Name\\)\\.$`,
+        ),
+      );
+    },
+  );
+
+  it.each(TABLE.aggregatesOfOneName.apart)(
+    'takes %j beside %j',
+    (first, second) => {
+      expect(() => checkGeneratedNames(pair([first, second]))).not.toThrow();
+    },
+  );
+
+  it("names the contract's member two aggregates share when no declaration of theirs is one (errors, errors-aggregate)", () => {
+    // Before, both were written as the member `ErrorsAggregate` of the
+    // contract, one object literal holding the key twice.
+    expect(() =>
+      checkGeneratedNames(pair(['errors', 'errors-aggregate'])),
+    ).toThrow(
+      'In shop, the aggregate errors and the aggregate errors-aggregate both generate ShopContract.ErrorsAggregate: name one of them otherwise (@Name).',
+    );
   });
 });
