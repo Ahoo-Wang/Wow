@@ -109,7 +109,11 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * - Disabling snapshots, changing the ownership, a published stream's topic, or dropping its state breaks; so does a
  *   subscription changing its kind, function or source stream, no longer deriving a command, or an `@OnRejected` /
  *   `@OnCommitted` handler no longer taking a command's receipts; a removed `@OnCommitted` handler is a removed
- *   subscription, and an added one additive.
+ *   subscription, and an added one additive. The commands a subscription refers to (`derives`, `calls`, `rejected`,
+ *   `committed`) are compared by their names on the wire, not by their classes ([ReferencedCommands]): a class moved
+ *   under the same name is no change, a name changed is one removed and one added, and a recorded name a command of
+ *   the service keeps as an alias is that command. A peer's aliases are not the gate's to read: its rename reads as a
+ *   name removed and one added, which the description says.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
  * - Descriptions, the state fingerprint (derived from the schema), query indexes, schedules, retry budgets and start
@@ -117,13 +121,13 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  */
 object ManifestCompatibility {
     fun compare(baseline: Manifest, current: Manifest): CompatibilityReport {
-        val changes = Changes(SchemaCompatibility(baseline.defs, current.defs))
+        val changes = Changes(SchemaCompatibility(baseline.defs, current.defs), ReferencedCommands(baseline, current))
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
     }
 }
 
-internal class Changes(val schemas: SchemaCompatibility) {
+internal class Changes(val schemas: SchemaCompatibility, val commands: ReferencedCommands) {
     val list = mutableListOf<ManifestChange>()
 
     fun breaking(path: String, description: String) {
