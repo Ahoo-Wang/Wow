@@ -64,8 +64,9 @@ class ContractNameCollisionsTest {
     @Test
     fun `an aggregate named as a member of the contract and one named as its object should be refused`() {
         // `errors` is the object `ErrorsAggregate`, apart from the context's `Errors` (#6945).
-        refusal(aggregate("errors"), aggregate("errors-aggregate")).assert()
-            .startsWith("The aggregates errors and errors-aggregate of the context shop are both ShopContract.ErrorsAggregate:")
+        refusal(aggregate("errors"), aggregate("errors-aggregate")).assert().startsWith(
+            "The aggregates errors and errors-aggregate of the context shop are both ShopContract.ErrorsAggregate:",
+        )
     }
 
     @Test
@@ -77,8 +78,10 @@ class ContractNameCollisionsTest {
         }
         pairs("apart").assert().isNotEmpty()
         pairs("apart").forEach { (first, second) ->
-            generate(aggregate(first), aggregate(second)).assert().describedAs("$first, $second")
-                .contains("public const val NAME: kotlin.String = \"$first\"", "public const val NAME: kotlin.String = \"$second\"")
+            generate(aggregate(first), aggregate(second)).assert().describedAs("$first, $second").contains(
+                "public const val NAME: kotlin.String = \"$first\"",
+                "public const val NAME: kotlin.String = \"$second\"",
+            )
         }
     }
 
@@ -89,8 +92,10 @@ class ContractNameCollisionsTest {
                 "ShopContract.OrderItem.Commands.PLACE_ORDER: name one of them otherwise (@Name), so that each " +
                 "constant is one command's.",
         )
-        refusal(aggregate("order"), aggregate("log", command("HTTPLog"), command("HttpLog"))).assert()
-            .startsWith("The commands HTTPLog and HttpLog of the aggregate log of the context shop are both ShopContract.Log.Commands.HTTP_LOG:")
+        refusal(aggregate("order"), aggregate("log", command("HTTPLog"), command("HttpLog"))).assert().startsWith(
+            "The commands HTTPLog and HttpLog of the aggregate log of the context shop are both " +
+                "ShopContract.Log.Commands.HTTP_LOG:",
+        )
     }
 
     @Test
