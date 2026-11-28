@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
+import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 
@@ -22,10 +24,20 @@ import me.ahoo.wow.api.annotation.Summary
  * KDoc, else its `@Summary`; null when it says nothing or only blanks. A `@Description` or `@Summary` with no value is
  * one of the problems ([argumentsOf]).
  *
+ * Swagger's `@Schema` on the declaration (`io.swagger.v3.oas.annotations.media.Schema`, told by its name: the compiler
+ * depends on no swagger artifact) is a second source of the same two words, for code that carried them before Wow 10.
+ * Its `description` stands where the `@Description` would, right behind it, and its `title` where the `@Summary`
+ * would, right behind it, each when Wow's own annotation is absent or blank: a description is ahead of the KDoc
+ * whoever declares it, and a summary behind it. Nothing else of it is read. An argument of the two it writes with no
+ * value KSP evaluated is one of the problems, as Wow's own is.
+ *
  * KDoc is source text: the compiler reads it only for a type compiled in the module it processes. A type it reads
  * from a dependency (a command of an `-api` module) is described by its annotations alone.
  */
 internal object Descriptions {
+    /** Swagger's schema annotation, by name. */
+    private const val SWAGGER_SCHEMA = "io.swagger.v3.oas.annotations.media.Schema"
+
     private val BLANK_LINE = Regex("\\n\\s*\\n")
     private val WHITESPACE = Regex("\\s+")
 
@@ -38,9 +50,28 @@ internal object Descriptions {
     fun of(declaration: KSDeclaration, problems: MutableList<String>): String? {
         val described = declaration.argumentsOf(Description::class, problems)
         val summarized = declaration.argumentsOf(Summary::class, problems)
+        val schema = declaration.annotations.firstOrNull { it.isOf(SWAGGER_SCHEMA) }
         return described?.string(AnnotationArguments.VALUE)?.trim()?.ifEmpty { null }
+            ?: schema?.word("description", declaration, problems)
             ?: summary(declaration.docString)
             ?: summarized?.string(AnnotationArguments.VALUE)?.trim()?.ifEmpty { null }
+            ?: schema?.word("title", declaration, problems)
+    }
+
+    /**
+     * What this swagger `@Schema` of [declaration] says by its argument [name], trimmed; null when it does not write
+     * the argument or writes a blank. One written with no value KSP evaluated is null too, and one of [problems].
+     */
+    private fun KSAnnotation.word(name: String, declaration: KSDeclaration, problems: MutableList<String>): String? {
+        val argument = arguments.firstOrNull { it.name?.asString() == name } ?: return null
+        val value = argument.value
+        // KSP lists an argument the annotation leaves at its default too, as a synthetic one: nobody wrote that.
+        if (value == null && argument.origin != Origin.SYNTHETIC) {
+            problems += "@Schema of ${declaration.qualifiedName?.asString() ?: declaration.simpleName.asString()}: " +
+                "KSP evaluated no value for its argument $name, so the model takes nothing from it; an argument must " +
+                "be a constant KSP can read, a literal or a const val"
+        }
+        return (value as? String)?.trim()?.ifEmpty { null }
     }
 
     /**
