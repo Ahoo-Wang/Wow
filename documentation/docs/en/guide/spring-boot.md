@@ -123,7 +123,7 @@ The host takes these from the application when it defines them, and falls back t
 
 | Bean | Does |
 | --- | --- |
-| Domain services | The parameters of command functions and processors, by type, or by name with `@Name` |
+| Domain services | The parameters of command functions and processors, by type, or by name with `@DependencyName` |
 | `CallerResolver` | Turns the authenticated principal into the caller. Without one, the host reads the development headers in a development profile, and does not start anywhere else, whatever address it binds |
 | `CommandAuthorizer` | Says whether it objects to the caller sending a command to an aggregate |
 | `ReadAuthorizer` | Says whether it objects to the caller reading a model at all: a query, a state read, a trace or the model's descriptor, before anything is read ([Authorize reads](../operate/security#authorize-reads)) |
