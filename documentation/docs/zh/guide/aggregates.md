@@ -100,6 +100,10 @@ data class ChangeBasketItemQuantity(
 
 这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性）、标在它的字段上（`@field:Summary`），也可以标在 Java 字段上，record 的组件即是。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
 
+用 swagger 为类写过文档的服务，这些文字可以保留。类或属性上没有 `@Summary` 时，它上面的 `io.swagger.v3.oas.annotations.media.Schema` 的 `title` 被读作它的摘要；没有 `@Description` 时，`@Schema` 的 `description` 被读作它的描述。属性和类型的 schema 如此，命令、事件和聚合在 Manifest 中的描述也如此：它紧跟在 `@Description` 之后，先于 KDoc。同一个类或属性上，Wow 自己的注解优先；空白的值等于没有值。
+
+`@Schema` 的其他内容一概不读：它的 `name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、各种界限、`defaultValue`、示例和 `deprecated` 不改变任何 schema，schema 的名字、是否必填和形状仍是 Jackson 写出的、Kotlin 类型说明的；其他 swagger 注解也都不读。在 Kotlin 属性上，能看到的写法有 `@get:Schema`、`@field:Schema`、构造函数属性上不带目标的 `@Schema`（Kotlin 把它放在构造函数的参数上，等同 `@param:Schema`）、类体属性上不带目标的 `@Schema`（在它的字段上）；计算属性用 `@get:Schema`。`@set:Schema` 和 `@setparam:Schema` 看不到，属性所覆盖的成员上的 `@Schema` 也看不到。在 Java 中，字段、getter 和 record 的组件上的都能看到。Wow 为此不需要任何 swagger 制品：没有它的构建不受影响。
+
 ### 在命令体中指明聚合 {#name-the-aggregate-in-the-body}
 
 有些命令的业务数据里本来就有它的聚合 ID：一次补货指明要给哪个商品的库存补货。在这个属性上标注 `@AggregateId`，命令体就指明了聚合，发送方不必再另给 ID：

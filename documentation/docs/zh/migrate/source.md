@@ -380,7 +380,7 @@ V10 新增、9.x 没有对应的：
 有些 9.x 构造没有 V10 的形式。Skill 会报告服务用到的每一个，以及所做的决定；它从不模拟其中任何一个：
 
 - 自定义路由、方法以及路径或请求头变量：客户端和网关规则要随之改变；
-- `bindingErrors`、`@VoidCommand`、`@Order`、swagger 注解；
+- `bindingErrors`、`@VoidCommand`、`@Order`，以及 swagger 注解，只有一个例外：`@Schema` 的 `title` 与 `description` 会被读作它所在的类或属性的摘要与描述（[为字段写文档](../guide/aggregates#document-its-fields)），这些文字无需改写；`@Schema` 的其他内容以及其他所有 swagger 注解都没有 V10 的形式；
 - 9.x 的 Redis 事件存储：数据工具只读取 MongoDB；
 - 基于 `AggregateVerifier` 的 Java 测试，以及对 `suspend` API（`DecideScope.reserve`、`SagaContext.call`）的 Java 调用：只支持 Kotlin；
 - 在类路径上发现的 Jackson 模块，以及没有公共 getter 的字段：`WowJson` 两者都不应用；

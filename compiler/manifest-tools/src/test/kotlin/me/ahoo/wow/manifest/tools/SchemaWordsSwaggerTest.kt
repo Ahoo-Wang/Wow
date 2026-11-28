@@ -26,14 +26,25 @@ import org.junit.jupiter.api.Test
  * Wow's own annotation is absent or blank, and nothing else of it.
  */
 class SchemaWordsSwaggerTest {
+    interface Coded {
+        @get:Schema(title = "Code", description = "On the member it overrides.")
+        val code: String
+    }
+
     @Schema(title = "Order", description = "An order, by swagger.")
     class Swagger(
+        override val code: String,
+        @setparam:Schema(title = "Setter's parameter", description = "On the setter's parameter.")
+        var onSetparam: String,
         @get:Schema(title = "Getter", description = "On the getter.") val onGetter: String,
         @field:Schema(title = "Field", description = "On the field.") val onField: String,
         @Schema(title = "Bare", description = "On the constructor's parameter.") val bare: String,
         @param:Schema(title = "Param", description = "On the parameter.") val onParam: String,
         @set:Schema(title = "Setter", description = "On the setter.") var onSetter: String,
-        @Summary("Wow") @Description("Wow's.") @get:Schema(title = "Swagger", description = "Swagger's.") val both: String,
+        @Summary("Wow")
+        @Description("Wow's.")
+        @get:Schema(title = "Swagger", description = "Swagger's.")
+        val both: String,
         @Summary(" ") @Description(" ") @get:Schema(title = "Swagger", description = "Swagger's.") val blankWow: String,
         @Summary("Wow") @get:Schema(title = "Swagger", description = "Swagger's.") val summarized: String,
         @Description("Wow's.") @get:Schema(title = "Swagger", description = "Swagger's.") val described: String,
@@ -41,7 +52,7 @@ class SchemaWordsSwaggerTest {
         @get:Schema(title = "  Trimmed  ", description = "  Trimmed.  ") val untrimmed: String,
         val java: JavaSwaggerWords,
         val component: JavaSwaggerWords.Component,
-    ) {
+    ) : Coded {
         @Schema(title = "Body", description = "In the body.")
         var body: String? = null
 
@@ -72,6 +83,9 @@ class SchemaWordsSwaggerTest {
         words(property("computed")).assert().isEqualTo("Computed" to "Without a field.")
         // A setter's is not read: it documents what is written into the property, not the property.
         words(property("onSetter")).assert().isEqualTo(null to null)
+        words(property("onSetparam")).assert().isEqualTo(null to null)
+        // Nor is the one of a member the property overrides: the words are read on the property itself.
+        words(property("code")).assert().isEqualTo(null to null)
     }
 
     @Test

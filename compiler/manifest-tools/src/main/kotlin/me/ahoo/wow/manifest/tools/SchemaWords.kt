@@ -120,8 +120,9 @@ internal object SchemaWords {
      * says something. The annotation is told by its name and read by reflection, so nothing here needs its class.
      */
     private fun swagger(annotations: List<Annotation>, attribute: String): String? =
-        annotations.filter { it.annotationClass.java.name == SWAGGER_SCHEMA }
-            .firstNotNullOfOrNull { schema -> words(schema.annotationClass.java.getMethod(attribute).invoke(schema) as? String) }
+        annotations.filter { it.annotationClass.java.name == SWAGGER_SCHEMA }.firstNotNullOfOrNull { schema ->
+            words(schema.annotationClass.java.getMethod(attribute).invoke(schema) as? String)
+        }
 
     /**
      * The annotations of [member]'s property, wherever a language puts one: the Kotlin property's, its field's, its
@@ -135,7 +136,8 @@ internal object SchemaWords {
         val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
         val getter = if (member is FieldScope) member.findGetter()?.rawMember else (member as MethodScope).rawMember
         val parameter = runCatching {
-            member.declaringType.erasedType.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == property?.name }
+            val constructor = member.declaringType.erasedType.kotlin.primaryConstructor
+            constructor?.parameters?.firstOrNull { it.name == property?.name }
         }.getOrNull()
         return own + field + getter?.annotations.orEmpty() + parameter?.annotations.orEmpty()
     }
