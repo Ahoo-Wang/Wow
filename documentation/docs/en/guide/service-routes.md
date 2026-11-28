@@ -184,8 +184,7 @@ The compatibility check compares a route with its baseline by name ([The Manifes
 | The change | Is |
 | --- | --- |
 | A route added, an optional query parameter added, a code added or no longer listed, a response made required | Additive |
-| A path variable renamed: it is matched by its position in the path, and its name never reaches the wire | No change |
-| A route removed, its method or path changed (a path variable's name aside), a parameter made required or its schema changed, a required parameter added, a query parameter renamed, path variables that trade places | Breaking |
+| A route removed, its method or path changed, a parameter made required or its schema changed, a required parameter added | Breaking |
 | A body or an answer added or removed; a body that accepts less, an answer that may write more | Breaking |
 | A response made optional: a reader that expects a body may get `204` | Breaking |
 

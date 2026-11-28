@@ -48,8 +48,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  *
  * | Change | Kind |
  * | --- | --- |
- * | a property removed | breaking |
- * | a state property renamed, its query path kept by `x-wow-alias` (its JSON name is the new one) | breaking |
+ * | a property removed (no `x-wow-alias` of a state property keeps its query path) | breaking |
  * | a required property added, or an optional one made required | breaking |
  * | an optional property added, or a required one made optional | additive |
  * | a `readOnly` property added (a computed property: written, never read back) | additive |
@@ -114,8 +113,7 @@ internal class SchemaCompatibility(
 ) {
     /**
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
-     * the schema is an aggregate state: its properties are query fields at `state.<name>`, and a property whose
-     * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON.
+     * the schema is an aggregate state: its properties are query fields at `state.<name>`, which `x-wow-alias` keeps.
      */
     fun compare(
         path: String,
@@ -259,12 +257,7 @@ internal class SchemaCompatibility(
                 }
                 if (target != name) {
                     renamedTo += target
-                    // The alias is a query's: the stored and published JSON carries the new name alone.
-                    breaking(
-                        "$path.$name",
-                        "field renamed to $target (its query alias keeps queries by $fieldQueryPath, not the name the " +
-                            "JSON carries)",
-                    )
+                    additive("$path.$name", "field renamed to $target, which keeps $fieldQueryPath as a query alias")
                 }
                 val targetPath = "$path.$target"
                 if (target in newRequired && name !in oldRequired) narrowed(targetPath, "field made required")
