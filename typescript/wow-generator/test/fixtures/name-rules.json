@@ -127,10 +127,38 @@
     ],
     "apart": [
       ["order", "orders"],
-      ["order-item", "orderitem"],
       ["errors", "wait"],
       ["errors", "error"],
-      ["name", "NAME"]
+      ["order", "order2"],
+      ["order-item", "order-items"]
+    ]
+  },
+  "apartOnlyByCase": {
+    "source": "the pairs of aggregates of one context whose generated names are apart only by case, by where the two are files a file system that folds case makes one: the Kotlin contract's objects (class files; manifest-tools' ContractCodesAndCaseTest) and the TypeScript client's directories, the names themselves (wow-generator's test/manifest/nameRules.test.ts). Each side refuses its own pairs and both's, and generates the other's",
+    "both": [
+      ["orderItem", "orderitem"],
+      ["HTTPLog", "HttpLog"]
+    ],
+    "kotlinOnly": [
+      ["order-item", "orderitem"],
+      ["order_item", "Orderitem"]
+    ],
+    "typeScriptOnly": [["name", "NAME"]]
+  },
+  "codesOfOneConstant": {
+    "source": "the pairs of error codes of the context shop, which holds the aggregate order, that give one constant of an Errors: manifest-tools' ContractCodesAndCaseTest and wow-generator's test/manifest/nameRules.test.ts both refuse the pairs of collide, naming both codes, and generate the pairs of apart",
+    "collide": [
+      ["shop.order.invalid-item", "shop.order.invalid_item"],
+      ["shop.order.wrongAmount", "shop.order.wrong-amount"],
+      ["shop.out-of-stock", "shop.outOfStock"],
+      ["shop.a.b", "shop.a__b"],
+      ["other.closed", "shop.other.closed"]
+    ],
+    "apart": [
+      ["shop.order.invalid-item", "shop.invalid-item"],
+      ["shop.order.closed", "shop.cart.closed"],
+      ["shop.a.b", "shop.a-b"],
+      ["shop.order.invalid-item", "shop.order.invalid-items"]
     ]
   }
 }
