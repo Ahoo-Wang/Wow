@@ -341,7 +341,11 @@ describe('a value this generator does not know', () => {
       .map(file => readFileSync(join(result.output, file), 'utf8'))
       .join('\n');
     // The advice it knows, written or left out for none, keeps its constant.
-    for (const code of ['probe.thing.full', 'probe.thing.busy', 'probe.closed']) {
+    for (const code of [
+      'probe.thing.full',
+      'probe.thing.busy',
+      'probe.closed',
+    ]) {
       expect(generated).toContain(`'${code}'`);
     }
     expect(generated).not.toContain('probe.thing.moved');
