@@ -123,4 +123,18 @@ class QueryDatasetUnavailableException(
 ) : QueryExecutionException("Dataset [$dataset] cannot be queried now: $reason.") {
     override val errorCode: String
         get() = QueryErrors.DATASET_UNAVAILABLE
+
+    @InternalWowApi
+    companion object {
+        /**
+         * The refusal of a query of [type]'s snapshots while their table in the store named [store] is removed under
+         * its record: it holds nothing the log committed before, so nothing is answered from it.
+         */
+        fun snapshotsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException =
+            QueryDatasetUnavailableException(
+                type,
+                "its snapshots were removed from the store $store, and are not served until they are filled again " +
+                    "from the log",
+            )
+    }
 }

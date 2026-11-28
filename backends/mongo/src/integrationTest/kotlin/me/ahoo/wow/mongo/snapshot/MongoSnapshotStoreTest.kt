@@ -58,7 +58,8 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             store.save(snapshot("b", 1, aggregate = type)).assert().isTrue()
             store.table(type)!!.removed.assert().isTrue()
             store.save(snapshot("b", 2, aggregate = type)).assert().isFalse()
-            store.saveAll(listOf(snapshot("c", 1, aggregate = type))).assert().containsExactly(SnapshotSaveOutcome.Refused)
+            store.saveAll(listOf(snapshot("c", 1, aggregate = type))).assert()
+                .containsExactly(SnapshotSaveOutcome.Refused)
             store.load(type.ref("tenant", "b")).assert().isNull()
             // Read at a start, the index tells it although the collection is there again.
             store(context).table(type)!!.removed.assert().isTrue()

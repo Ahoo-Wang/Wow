@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.node
 
-import java.time.Clock
 import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
@@ -73,6 +72,7 @@ import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
+import java.time.Clock
 
 /**
  * The composition root of a [ServiceNode]: it builds every part of the node, in this order, from what the host gives
@@ -358,15 +358,15 @@ internal class NodeAssembly(
 
     /**
      * Whether the snapshots of an aggregate type are being rebuilt or backfilled on its primary target, or its table was
-     * removed: its context's [SnapshotMaintenance.rebuilding] and [SnapshotMaintenance.removed]; false for a type whose
-     * snapshots are not kept here.
+     * removed: its context's [SnapshotMaintenance.rebuilding] and [SnapshotMaintenance.removedFrom]; neither for a type
+     * whose snapshots are not kept here.
      */
     val snapshotStatus: SnapshotStatus = object : SnapshotStatus {
         override fun rebuilding(type: AggregateType): Boolean =
             contexts[type.context]?.snapshotMaintenance?.rebuilding(type) ?: false
 
-        override fun removed(type: AggregateType): Boolean =
-            contexts[type.context]?.snapshotMaintenance?.removed(type) ?: false
+        override fun removedFrom(type: AggregateType): String? =
+            contexts[type.context]?.snapshotMaintenance?.removedFrom(type)
     }
 
     /** Admits the commands of every context. */

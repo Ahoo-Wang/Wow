@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.elasticsearch.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging

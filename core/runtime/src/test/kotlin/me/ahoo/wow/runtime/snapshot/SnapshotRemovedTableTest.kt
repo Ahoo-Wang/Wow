@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.runtime.snapshot
 
 import kotlinx.coroutines.runBlocking
@@ -70,7 +69,8 @@ class SnapshotRemovedTableTest {
 
         override val rebuilds: SnapshotRebuildStore get() = this
 
-        private fun SnapshotTable.read() = if (gone) SnapshotTable.of(revision, rebuilding, backfilled, fill, true) else this
+        private fun SnapshotTable.read() =
+            if (gone) SnapshotTable.of(revision, rebuilding, backfilled, fill, removed = true) else this
 
         override suspend fun table(type: AggregateType): SnapshotTable? = memory.table(type)?.read()
 
@@ -114,14 +114,14 @@ class SnapshotRemovedTableTest {
         // A raised revision would rebuild the table; removed, it is left as its record says, never marked rebuilt.
         val raised = maintenance(2, store)
         raised.prepare().assert().isEmpty()
-        raised.removed(type).assert().isTrue()
+        raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
         raised.maintain()
         raised.maintain()
         val table = checkNotNull(store.table(type))
         table.rebuilding.assert().isTrue()
         table.backfilled.assert().isFalse()
         store.load(ref).assert().isNull()
-        raised.removed(AggregateType(CONTEXT, "other")).assert().isFalse()
+        raised.removedFrom(AggregateType(CONTEXT, "other")).assert().isNull()
     }
 
     @Test
@@ -129,9 +129,9 @@ class SnapshotRemovedTableTest {
         val store = RemovedTables()
         commit("a")
         val maintenance = maintenance(1, store)
-        maintenance.removed(type).assert().isFalse()
+        maintenance.removedFrom(type).assert().isNull()
         maintenance.prepare()
-        maintenance.removed(type).assert().isFalse()
+        maintenance.removedFrom(type).assert().isNull()
     }
 
     private companion object {

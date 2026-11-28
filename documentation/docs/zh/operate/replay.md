@@ -48,13 +48,13 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 
 存储会先建出聚合类型的快照表（Elasticsearch 索引、PostgreSQL 表、MongoDB 集合），再把这张表记录到 `wow_snapshot_table`，此后不再建它。记录还在而表不在，就是表在记录之下被删除了：它不含日志之前提交的任何内容，所以绝不会以空表对外服务。
 
-- **它的查询被拒绝**，回答 `wow.query.dataset-unavailable`（409），并说明原因。不会从它回答任何内容。
+- **它的查询被拒绝**，回答 `wow.query.dataset-unavailable`（409），其中写明类型、存储和原因。不会从它回答任何内容。
 - **它的加载读日志**，所以这个类型的命令和状态读取照常进行，每次都重放聚合的历史。
 - **不向它写入任何内容。**存储的快照订阅越过这个类型的条目，不停放任何条目：它们属于日志。[重建请求](#snapshots-rebuild-some-on-request)或提高的状态修订号同样不向它写入，也从不把它标记为已重建。
 - **节点记录一条错误**，在启动时和发现这张表被删除时，指名类型、存储以及恢复它的办法。此后这张表的记录对每个节点都标明 `removed`。
 - **把表放回去也不会让它重新对外服务**，无论是从备份还是手工：一旦记录，它就保持删除状态，直到从日志开头重新填充。
 
-存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 在写入错过索引时发现，MongoDB 在下一轮维护时发现（`wow.snapshot.maintenance-interval`）。在那一轮之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。PostgreSQL 在下次启动时发现，在那之前它的写入失败。`ddl: none` 下的存储无从判断；原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）也不算不在。
+存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 和 PostgreSQL 在第一条错过索引或表的语句处发现，无论先到的是哪一种：写入（此时什么也不写，也不算失败）、加载（此时改读日志）或查询（此时被拒绝）。不会有聚合因此被搁置。MongoDB 在下一轮维护时发现（`wow.snapshot.maintenance-interval`）。在那一轮之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。`ddl: none` 下的存储无从判断；原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）也不算不在。
 
 ## 访问属性 {#access-attributes}
 

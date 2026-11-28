@@ -26,6 +26,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
@@ -122,6 +123,31 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         read.snapshot?.version.assert().isEqualTo(2)
         read.tail.streams.map { it.version }.assert().containsExactly(2, 3)
         read.tail.earlier.map { it.version }.assert().containsExactly(1)
+    }
+
+    @Test
+    fun `a type whose snapshot table was removed under its record is read as one with no snapshot, from the log alone`():
+        Unit = runBlocking {
+        val context = PostgresFixture.newContext()
+        val type = AggregateType(context, "order")
+        val log = PostgresFixture.log(1, context)
+        for (version in 1..3) {
+            log.append(stream("a", version, aggregate = type))
+        }
+        val ref = type.ref("tenant", "a")
+        val snapshots = PostgresSnapshotStore(PostgresFixture.dataSource, context)
+        snapshots.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+        snapshots.save(snapshot(ref, 2)).assert().isTrue()
+        PostgresFixture.dataSource.connection.use { connection ->
+            val table = PostgresSnapshotTables(context, type.name).snapshot
+            connection.createStatement().use { it.execute("DROP TABLE $table") }
+        }
+        // As a node that starts again finds it: the statement that joins the table is not sent.
+        val restarted = PostgresSnapshotStore(PostgresFixture.dataSource, context)
+        val read = log.snapshotTailsWith(restarted).readWithSnapshot(ref, 1)
+        read.snapshot.assert().isNull()
+        read.tail.streams.map { it.version }.assert().containsExactly(1, 2, 3)
+        read.tail.earlier.assert().isEmpty()
     }
 
     @Test

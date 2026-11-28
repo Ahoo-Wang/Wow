@@ -150,22 +150,22 @@ class QueryEngineTest {
     @Test
     fun `the snapshot queries of a type whose table was removed should be refused by name, its state reads kept`():
         Unit = runBlocking {
-            var removed = false
-            val engine = builder().snapshotsRemoved { it == order && removed }.build()
-            val gateway = engine.snapshots(order)!!
-            gateway.count(CountQuery(MatchAllFilter), alice).count.assert().isZero()
-            removed = true
-            val counted = assertThrows<QueryDatasetUnavailableException> {
-                runBlocking { gateway.count(CountQuery(MatchAllFilter), alice) }
-            }
-            counted.errorCode.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-            counted.message.assert().contains("removed from their store")
-            assertThrows<QueryDatasetUnavailableException> {
-                runBlocking { gateway.list(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
-            }
-            // A state read is the log's: its visibility is still decided.
-            engine.reads.admitted(alice, state(order, "east"))!!["items"].asInt().assert().isEqualTo(2)
+        var removed = false
+        val engine = builder().snapshotsRemoved { type -> "es".takeIf { type == order && removed } }.build()
+        val gateway = engine.snapshots(order)!!
+        gateway.count(CountQuery(MatchAllFilter), alice).count.assert().isZero()
+        removed = true
+        val counted = assertThrows<QueryDatasetUnavailableException> {
+            runBlocking { gateway.count(CountQuery(MatchAllFilter), alice) }
         }
+        counted.errorCode.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+        counted.message.assert().contains("[$order]").contains("removed from the store es")
+        assertThrows<QueryDatasetUnavailableException> {
+            runBlocking { gateway.list(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
+        }
+        // A state read is the log's: its visibility is still decided.
+        engine.reads.admitted(alice, state(order, "east"))!!["items"].asInt().assert().isEqualTo(2)
+    }
 
     @Test
     fun `the snapshot and events queries of one store should share its bulkhead, whichever model asks`(): Unit =

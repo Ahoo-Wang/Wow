@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.spring.boot
 
 import co.elastic.clients.transport.rest5_client.low_level.Request
@@ -23,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
@@ -63,14 +63,18 @@ class ElasticsearchSnapshotCopyRemovedTest {
     }
 
     @Test
-    fun `a snapshot copy removed under a running node should be refused once the write that misses it finds it`() {
+    fun `a snapshot copy removed under a running node should be refused by the query that misses it, then recorded`() {
         startHost(*properties(), sources = sources()).use { host ->
             val id = host.open()
             host.eventually { host.query().status == OK && host.listed() == listOf(id) }
             host.removeIndex()
-            // The copy's subscription misses the index with the next commit's snapshot, and the round after reads it.
+            // The query that misses the index finds its table's record: refused at once, before any write misses it.
+            host.refused()
+            // The copy's subscription misses the index with the next commit's snapshot and records the table removed;
+            // the round after reads the record, and the node answers for it from then on.
             host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
-            host.eventually { host.query().status == CONFLICT }
+            val status = host.context.getBean(ServiceNode::class.java).snapshotStatus
+            host.eventually { status.removedFrom(AggregateType(BANK, "account")) == "es" }
             host.refused()
             host.indexExists().assert().isFalse()
         }
@@ -112,7 +116,7 @@ class ElasticsearchSnapshotCopyRemovedTest {
         val answer = query()
         answer.status.assert().describedAs(answer.body.toString()).isEqualTo(CONFLICT)
         answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        answer.body!!["detail"].asString().assert().contains("removed from their store")
+        answer.body!!["detail"].asString().assert().contains("[bank.account]").contains("removed from the store es")
     }
 
     private fun Host.eventually(condition: () -> Boolean) {

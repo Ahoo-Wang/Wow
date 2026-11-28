@@ -59,6 +59,7 @@ import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCapability
@@ -212,6 +213,34 @@ class PostgresSnapshotQueryStorageTest {
         // Without a timeout the same statement runs to the end.
         backend.count(QueryAdmission.Trusted.count(CountQuery(slow, limit = 10), schema)).assert().isEqualTo(11L)
     }
+
+    @Test
+    fun `a query of a table dropped under a running node should be refused by name, never answered as empty`(): Unit =
+        runBlocking {
+            val type = newType()
+            val store = PostgresStore(StoreConfig("orders", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
+            val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
+            val backend = checkNotNull(queries.binding(type)).backend
+            val snapshots = store.snapshots(type.context) as PostgresSnapshotStore
+            snapshots.claim(type, 1, SnapshotFill.SUBSCRIPTION, false)
+            val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(type))
+            backend.count(counted).assert().isZero()
+            val table = PostgresSnapshotTables(type.context, type.name)
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.createStatement().use { it.execute("DROP TABLE ${table.snapshot}") }
+            }
+            val refused = runCatching { backend.count(counted) }.exceptionOrNull()
+            refused.assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+            refused!!.message.assert().contains("[$type]").contains("removed from the store orders")
+            runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))).toList() }
+                .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+            // The query that missed it recorded it: the store serves it no more.
+            snapshots.table(type)!!.removed.assert().isTrue()
+            // One with no record does not exist yet: empty, as before.
+            val unclaimed = AggregateType(type.context, "unclaimed")
+            checkNotNull(queries.binding(unclaimed)).backend
+                .count(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(unclaimed))).assert().isZero()
+        }
 
     @Test
     fun `a table dropped under its record should be neither created again nor indexed`(): Unit = runBlocking {

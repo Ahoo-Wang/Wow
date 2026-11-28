@@ -203,10 +203,10 @@ class DefaultQueryGateway(
     /** Who may read the model at all ([ReadAuthorizer]): asked once per query, before anything is read. */
     authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
     /**
-     * Why the model cannot be queried now, fixed words, or null while it can: asked of each query once it is admitted,
-     * which is then answered `wow.query.dataset-unavailable` with that reason ([QueryDatasetUnavailableException]).
+     * The refusal of a query while the model cannot be queried now, or null while it can: asked of each query once it
+     * is admitted, which is then answered `wow.query.dataset-unavailable` ([QueryDatasetUnavailableException]).
      */
-    private val unavailable: () -> String? = { null },
+    private val unavailable: () -> QueryDatasetUnavailableException? = { null },
 ) : QueryGateway {
     private val admission = QueryAdmission(aggregateType, filters, policies, entryPolicy, authorizer, model)
 
@@ -385,7 +385,7 @@ class DefaultQueryGateway(
 
     /** Refuses a query admitted while the model is [unavailable], naming why. */
     private fun refuseUnavailable() {
-        unavailable()?.let { throw QueryDatasetUnavailableException(aggregateType, it) }
+        unavailable()?.let { throw it }
     }
 
     private fun trail(queryType: QueryType, query: Any, caller: QueryCaller): QueryAuditTrail? =

@@ -91,15 +91,18 @@ class SnapshotOptions @InternalWowApi constructor(
 
 /**
  * Whether the snapshots of an aggregate type are being rebuilt or backfilled: its primary target is
- * not caught up, so a query of them answers with `rebuilding`; and whether that target's table was [removed] under
- * its record, so a query of them is refused.
+ * not caught up, so a query of them answers with `rebuilding`; and the store that target's table was removed from under
+ * its record ([removedFrom]), so a query of them is refused.
  */
 @InternalWowApi
 fun interface SnapshotStatus {
     fun rebuilding(type: AggregateType): Boolean
 
-    /** Whether the table [type]'s snapshot queries read was removed under its record; none is by default. */
-    fun removed(type: AggregateType): Boolean = false
+    /**
+     * The store, by name, the table [type]'s snapshot queries read was removed from under its record, or null while it
+     * is there; none is removed by default.
+     */
+    fun removedFrom(type: AggregateType): String? = null
 
     @InternalWowApi
     companion object {

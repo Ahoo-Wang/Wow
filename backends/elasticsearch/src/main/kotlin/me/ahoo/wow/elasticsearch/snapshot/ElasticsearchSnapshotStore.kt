@@ -31,7 +31,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
@@ -49,9 +48,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
-import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-log-and-snapshot.md §3).
@@ -95,7 +92,8 @@ class ElasticsearchSnapshotStore internal constructor(
     override val writesInFlight: Int
         get() = if (refresh == Refresh.WaitFor) WAIT_FOR_WRITES_IN_FLIGHT else SnapshotStore.DEFAULT_WRITES_IN_FLIGHT
 
-    private val indexes = ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, ::removedUnder)
+    private val indexes =
+        ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, ::removedUnder)
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -422,7 +420,8 @@ class ElasticsearchSnapshotStore internal constructor(
                     val claimed = ElasticsearchSnapshotTables.tableOf(stored.source)
                     val changes = if (lower) claimed.revision != revision else claimed.revision < revision
                     if (changes) {
-                        Decision.Write(ElasticsearchSnapshotTables.document(claimed.copyWith(revision = revision, rebuilding = true)), true)
+                        val raised = claimed.copyWith(revision = revision, rebuilding = true)
+                        Decision.Write(ElasticsearchSnapshotTables.document(raised), true)
                     } else {
                         Decision.Keep(true)
                     }
@@ -453,7 +452,11 @@ class ElasticsearchSnapshotStore internal constructor(
                     backfilled = backfilled ?: claimed.backfilled,
                 )
                 marked = changed
-                if (changed == claimed) Decision.Keep(true) else Decision.Write(ElasticsearchSnapshotTables.document(changed), true)
+                if (changed == claimed) {
+                    Decision.Keep(true)
+                } else {
+                    Decision.Write(ElasticsearchSnapshotTables.document(changed), true)
+                }
             }
         }
         return marked

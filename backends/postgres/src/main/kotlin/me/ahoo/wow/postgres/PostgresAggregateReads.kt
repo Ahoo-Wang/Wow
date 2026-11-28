@@ -23,8 +23,10 @@ import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.VersionPages
+import java.sql.Connection
 import javax.sql.DataSource
 
 /** The reads of one aggregate's streams in a [PostgresEventLog]: by version, its tail, its entries, by key. */
@@ -61,34 +63,40 @@ internal class PostgresAggregateReads(
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
         return dispatcher.jdbc {
             dataSource.autoCommitted { connection ->
-                catalog.withTable(connection, ref.type) { table ->
-                    connection.prepareStatement(table.tail).use { query ->
-                        query.setString(1, ref.id)
-                        query.setString(2, ref.tenantId)
-                        query.setInt(3, fromVersion)
-                        query.setString(4, ref.id)
-                        query.setString(5, ref.tenantId)
-                        query.setInt(6, fromVersion)
-                        query.setInt(7, earlier)
-                        query.executeQuery().use { rows ->
-                            val streams = ArrayList<EventStreamRecord>()
-                            val keys = ArrayList<CommittedRequest>()
-                            while (rows.next()) {
-                                if (rows.getInt("part") == 0) {
-                                    streams += logRows.streamOf(table.aggregate, rows)
-                                } else {
-                                    keys += CommittedRequest(
-                                        rows.getInt("version"),
-                                        rows.getString("request_id"),
-                                        rows.getString("command_type"),
-                                    )
-                                }
-                            }
-                            AggregateTail(streams, keys.asReversed())
-                        }
-                    }
+                catalog.withTable(connection, ref.type) { table -> tail(connection, table, ref, fromVersion, earlier) }
+            }
+        }
+    }
+
+    private fun tail(
+        connection: Connection,
+        table: AggregateLogTable,
+        ref: AggregateRef,
+        fromVersion: Int,
+        earlier: Int,
+    ): AggregateTail = connection.prepareStatement(table.tail).use { query ->
+        query.setString(1, ref.id)
+        query.setString(2, ref.tenantId)
+        query.setInt(3, fromVersion)
+        query.setString(4, ref.id)
+        query.setString(5, ref.tenantId)
+        query.setInt(6, fromVersion)
+        query.setInt(7, earlier)
+        query.executeQuery().use { rows ->
+            val streams = ArrayList<EventStreamRecord>()
+            val keys = ArrayList<CommittedRequest>()
+            while (rows.next()) {
+                if (rows.getInt("part") == 0) {
+                    streams += logRows.streamOf(table.aggregate, rows)
+                } else {
+                    keys += CommittedRequest(
+                        rows.getInt("version"),
+                        rows.getString("request_id"),
+                        rows.getString("command_type"),
+                    )
                 }
             }
+            AggregateTail(streams, keys.asReversed())
         }
     }
 
@@ -96,6 +104,8 @@ internal class PostgresAggregateReads(
      * The read of [store]'s snapshots with this log's tails in one statement, [store] keeping this context's snapshots
      * in this log's database: the snapshot, the tail from its version and the request keys before it, as one snapshot
      * of the database sees them; a failure of the statement is thrown, for the kernel to read apart, warn and count it.
+     * A type whose snapshot table was removed under its record ([PostgresSnapshotStore.removed]) is read as one with no
+     * snapshot, every stream of the aggregate and no earlier keys: its table is not read.
      */
     fun snapshotTailsWith(store: PostgresSnapshotStore): SnapshotTailReader {
         val shared = { type: String ->
@@ -110,8 +120,12 @@ internal class PostgresAggregateReads(
                 dataSource.autoCommitted { connection ->
                     val snapshot = shared(ref.type.name)
                     catalog.withTable(connection, ref.type) { table ->
-                        connection.readSnapshotTail(table.tailWithSnapshot(snapshot), store, ref, earlier) {
-                            logRows.streamOf(table.aggregate, it)
+                        if (store.removed(ref.type.name)) {
+                            SnapshotTail(null, tail(connection, table, ref, fromVersion = 1, earlier = 0))
+                        } else {
+                            connection.readSnapshotTail(table.tailWithSnapshot(snapshot), store, ref, earlier) {
+                                logRows.streamOf(table.aggregate, it)
+                            }
                         }
                     }
                 }

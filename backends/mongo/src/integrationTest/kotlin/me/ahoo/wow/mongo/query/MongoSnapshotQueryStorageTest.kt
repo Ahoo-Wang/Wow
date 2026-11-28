@@ -268,7 +268,11 @@ class MongoSnapshotQueryStorageTest {
     fun `a collection dropped under its table's record should be neither created again nor indexed`(): Unit =
         runBlocking {
             val type = newType()
-            val indexes = MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX)))
+            val indexes = MongoQueryIndexes.plan(
+                type.context,
+                type.name,
+                QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX))
+            )
             store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
             database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name)).drop()
             storage(type).manageIndexes(indexes).assert().isEqualTo(MongoQueryIndexReport())

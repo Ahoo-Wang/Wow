@@ -19,6 +19,7 @@ import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
@@ -113,7 +114,23 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
     private val storages = ConcurrentHashMap<String, PostgresSnapshotQueryStorage>()
 
     private fun storage(context: String) = storages.computeIfAbsent(context) {
-        PostgresSnapshotQueryStorage(store.queryDataSource, it, queryOptions, ddlDataSource = store.dataSource)
+        PostgresSnapshotQueryStorage(
+            store.queryDataSource,
+            it,
+            queryOptions,
+            ddlDataSource = store.dataSource,
+            missed = ::refuseRemoved,
+        )
+    }
+
+    /**
+     * Refuses a query that found [type]'s table missing when it was removed under its record, dropped under a running
+     * node: nothing is answered from it. One that does not exist yet is answered as empty.
+     */
+    private fun refuseRemoved(type: AggregateType) {
+        if ((store.snapshots(type.context) as? PostgresSnapshotStore)?.missed(type.name) == true) {
+            throw QueryDatasetUnavailableException.snapshotsRemoved(type, store.name)
+        }
     }
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)

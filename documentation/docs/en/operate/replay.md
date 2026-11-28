@@ -48,13 +48,13 @@ A store a type's snapshots are first written to is filled from the beginning of 
 
 A store creates an aggregate type's snapshot table (an Elasticsearch index, a PostgreSQL table, a MongoDB collection) before it records the table in `wow_snapshot_table`, and never creates it again after that. A table missing while its record is kept was removed under it: it holds nothing the log committed before, so it is never served empty.
 
-- **Its queries are refused** with `wow.query.dataset-unavailable` (409), which says why. Nothing is answered from it.
+- **Its queries are refused** with `wow.query.dataset-unavailable` (409), which names the type and the store and says why. Nothing is answered from it.
 - **Its loads read the log**, so the type's commands and state reads go on, each replaying the aggregate's history.
 - **Nothing is written to it.** The store's snapshot subscription passes the type's entries over and parks none: they are the log's. A [rebuild request](#snapshots-rebuild-some-on-request) or a raised state revision writes nothing to it either, and never marks it rebuilt.
 - **The node logs an error** at its start and when it finds the table removed, naming the type, the store and what restores it. The table's record says `removed` from then on, for every node.
 - **Putting the table back does not serve it**, from a backup or by hand: once recorded, it stays removed until it is filled again from the log's beginning.
 
-A store finds it at its first use of the table after a start. On a running node, Elasticsearch finds it at the write that misses the index, and MongoDB at its next maintenance round (`wow.snapshot.maintenance-interval`). Until that round a write recreates the collection, as MongoDB does for any write, and the type's queries answer from what was written since. PostgreSQL finds it at the next start, and until then its writes fail. A store under `ddl: none` cannot tell, and a table emptied in place (a delete by query, a `TRUNCATE`, a `deleteMany`) is not missing.
+A store finds it at its first use of the table after a start. On a running node, Elasticsearch and PostgreSQL find it at the first statement that misses the index or the table, whichever comes first: a write, which then writes nothing and fails nothing, a load, which then reads the log, or a query, which is then refused. No aggregate is parked for it. MongoDB finds it at its next maintenance round (`wow.snapshot.maintenance-interval`). Until that round a write recreates the collection, as MongoDB does for any write, and the type's queries answer from what was written since. A store under `ddl: none` cannot tell, and a table emptied in place (a delete by query, a `TRUNCATE`, a `deleteMany`) is not missing.
 
 ## Access attributes
 

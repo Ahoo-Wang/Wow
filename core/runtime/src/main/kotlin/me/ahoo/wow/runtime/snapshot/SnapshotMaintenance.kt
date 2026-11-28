@@ -97,7 +97,7 @@ class LogProgress(val group: String, val log: EventLog, val checkpoints: Checkpo
  *   a node of the claimed revision, else marked stale (or written at its own revision when missing) for the rebuild.
  *
  * It answers [rebuilding] for a type while the table of the store its queries read (its copy when it has one, else
- * its own store) is rebuilding or not backfilled, and [removed] once that table's record says it was removed.
+ * its own store) is rebuilding or not backfilled, and [removedFrom] once that table's record says it was removed.
  *
  * - **A removed table**: a table whose record says its structure was removed under it ([SnapshotTable.removed]) holds
  *   nothing the log committed before, and its store serves it no more. The maintenance neither rebuilds it nor checks
@@ -173,8 +173,11 @@ class SnapshotMaintenance(
         return tables[queried to type]?.catchingUp ?: (queried in placed)
     }
 
-    override fun removed(type: AggregateType): Boolean =
-        type in models && tables[targets.placementOf(type).query to type]?.removed == true
+    override fun removedFrom(type: AggregateType): String? {
+        if (type !in models) return null
+        val queried = targets.placementOf(type).query
+        return queried.takeIf { tables[it to type]?.removed == true }
+    }
 
     /**
      * Claims every target's table at this node's revisions, and gives the subscriptions that backfill the targets
