@@ -61,7 +61,8 @@ import me.ahoo.wow.manifest.QueryFieldNames
  *   The TypeScript generator's `<Context>Contract.Wait` builds the same hops.
  *
  * A name or a code the compiler would refuse fails the generation, naming the entry, and so do two aggregates of one
- * object or two commands of one constant, naming both ([ContractNames]).
+ * object, two commands or two codes of one constant, and two aggregates or views whose files are apart only by case,
+ * naming both ([ContractNames]).
  *
  * Constants are `const val` or `@JvmField` and `ref` is `@JvmStatic`, so Java reads them as static members
  * (`EshopOrderingContract.Order.TYPE`). The views of the states are classes of their own beside it
@@ -88,10 +89,12 @@ internal object ContractSources {
         onClassPath: (String) -> Boolean,
     ): List<Source> {
         val views = StateViewSources(contract.defs, contractPackages, onClassPath)
-        return contract.contexts.flatMap { context ->
+        val sources = contract.contexts.flatMap { context ->
             val source = of(context, contract.defs, contractPackages, queryFields, onClassPath)
             listOf(source) + views.of(context)
         }
+        ContractNames.filesApart(sources.map { it.path })
+        return sources
     }
 
     /**
@@ -126,18 +129,11 @@ internal object ContractSources {
             appendLine("public object $name {")
             appendLine("    /** The context's name. */")
             appendLine("    public const val NAME: kotlin.String = ${literal(context.name)}")
-            val byAggregate = context.aggregates.associateWith { aggregate ->
-                context.errors.filter { aggregateCodeOf(context.name, aggregate.name, it.code) != null }
-            }
-            val shared = context.errors - byAggregate.values.flatten().toSet()
+            val shared = sharedErrors(context)
             if (shared.isNotEmpty()) {
                 appendLine()
                 append(
-                    errors(
-                        "    ",
-                        "The rejection codes the context shares.",
-                        shared
-                    ) { it.removePrefix("${context.name}.") }
+                    errors("    ", "The rejection codes the context shares.", shared) { sharedCodeName(context, it) }
                 )
             }
             appendLine()
@@ -151,7 +147,7 @@ internal object ContractSources {
                         defs,
                         queryFields,
                         context,
-                        byAggregate.getValue(aggregate),
+                        aggregateErrors(context, aggregate),
                         views,
                     ),
                 )
@@ -378,6 +374,17 @@ internal object ContractSources {
     private fun aggregateCodeOf(context: String, aggregate: String, code: String): String? =
         code.removePrefix("$context.$aggregate.").takeIf { it != code && '.' !in it }
 
+    /** The codes of [aggregate] among [context]'s (`context.aggregate.code`), whose constants its object holds. */
+    fun aggregateErrors(context: ContextManifest, aggregate: AggregateManifest): List<ErrorManifest> =
+        context.errors.filter { aggregateCodeOf(context.name, aggregate.name, it.code) != null }
+
+    /** The codes [context] shares, whose constants its object holds: those of none of its aggregates. */
+    fun sharedErrors(context: ContextManifest): List<ErrorManifest> =
+        context.errors - context.aggregates.flatMap { aggregateErrors(context, it) }.toSet()
+
+    /** What the constant of [code], one [context] shares, is named after: what follows the context's name. */
+    fun sharedCodeName(context: ContextManifest, code: String): String = code.removePrefix("${context.name}.")
+
     /**
      * The object `Errors` at [indent], documented by [doc], with a `const val` per code of [errors], named after
      * [nameOf] its code ([errorName]).
@@ -387,7 +394,8 @@ internal object ContractSources {
             appendLine("$indent/** $doc */")
             appendLine("$indent$GENERATED")
             appendLine("${indent}public object Errors {")
-            errors.distinctBy { errorName(nameOf(it.code)) }.forEachIndexed { index, error ->
+            // One code listed twice is one constant; two codes of one constant are refused before ([ContractNames]).
+            errors.distinctBy { it.code }.forEachIndexed { index, error ->
                 if (index > 0) {
                     appendLine()
                 }
@@ -428,8 +436,11 @@ internal object ContractSources {
     fun aggregateObject(name: String): String =
         pascal(name).let { if (it in CONTRACT_MEMBERS) "${it}Aggregate" else it }
 
-    /** The members of a context's object besides its aggregates: its name, its shared codes and its hops. */
-    private val CONTRACT_MEMBERS = setOf("NAME", "Errors", "Wait")
+    /** The objects a context's object declares besides its aggregates', each a class file: its shared codes, its hops. */
+    val CONTRACT_OBJECTS = setOf("Errors", "Wait")
+
+    /** The members of a context's object besides its aggregates: its name and [CONTRACT_OBJECTS]. */
+    private val CONTRACT_MEMBERS = CONTRACT_OBJECTS + "NAME"
 
     /** [value] as a Kotlin string literal. */
     private fun literal(value: String): String =

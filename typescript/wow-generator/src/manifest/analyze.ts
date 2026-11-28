@@ -32,6 +32,7 @@ import type { ContextModel, ManifestModel, TypeModel } from './model';
 import { checkNames } from './nameRules';
 import {
   checkGeneratedNames,
+  contextDirectory,
   contextTypeName,
   generatedNames,
   memberName,
@@ -261,7 +262,7 @@ function contextModel(
     ...(context.description ? { description: context.description } : {}),
     typeName: contextTypeName(context),
     constantName: upperSnakeCase(context.name),
-    directory: context.name,
+    directory: contextDirectory(context),
     errors: (context.errors ?? []).map(error => ({
       code: error.code,
       status: error.status,

@@ -228,20 +228,31 @@ describe("the constants of a Manifest's error codes, as the Kotlin contract name
     expect(error).not.toContain('wow-generator bug');
   });
 
-  it('keeps the first of two codes whose constants coincide, as distinctBy does, and both codes in the error code type', async () => {
-    const { read } = await generateCompiling(
+  it('refuses two codes whose constants coincide naming both, where the first kept the constant and the second had none', async () => {
+    // D484 ⑧ amends #4642: the second code was left out of `Errors` in
+    // silence, as the Kotlin contract's `distinctBy` left it out.
+    const error = await generateFailing(
       withErrors(
         { code: 'probe.thing.wrong-amount', status: 409 },
         { code: 'probe.thing.wrong_amount', status: 422 },
       ),
-      `import { ThingAggregate, type ProbeErrorCode } from './out/index.js';
-       const code: 'probe.thing.wrong-amount' = ThingAggregate.Errors.WRONG_AMOUNT;
-       const other: ProbeErrorCode = 'probe.thing.wrong_amount';
-       void [code, other];`,
     );
-    expect(read('probe/thing/aggregate.ts')).not.toContain(
-      "'probe.thing.wrong_amount',",
+    expect(error).toContain(
+      'In probe, the error code probe.thing.wrong-amount and the error code probe.thing.wrong_amount both generate ProbeContract.Thing.Errors.WRONG_AMOUNT: give one of them another code.',
     );
+    expect(error).not.toContain('wow-generator bug');
+  });
+
+  it('keeps one constant of a code a Manifest lists twice', async () => {
+    const { read } = await generateCompiling(
+      withErrors(
+        { code: 'probe.thing.closed', status: 409 },
+        { code: 'probe.thing.closed', status: 409 },
+      ),
+    );
+    expect(
+      read('probe/thing/aggregate.ts').split("CLOSED: 'probe.thing.closed',"),
+    ).toHaveLength(2);
   });
 
   it("keeps an aggregate named errors apart from the context contract's Errors", async () => {

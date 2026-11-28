@@ -15,7 +15,12 @@ import { join } from 'node:path';
 import { relativeModuleSpecifier } from '../../emit/imports';
 import type { ModuleSet } from '../../emit/moduleBuilder';
 import type { AggregateModel, ContextModel } from '../../manifest/model';
-import { contractMemberName, errorConstantName } from '../../manifest/names';
+import {
+  aggregateCodeOf,
+  contractMemberName,
+  errorConstantName,
+  sharedCodeName,
+} from '../../manifest/names';
 import { quoteStringLiteral } from '../../naming/naming';
 import { addStatement, doc, union, WOW_CLIENT } from './generatedModule';
 
@@ -23,57 +28,34 @@ import { addStatement, doc, union, WOW_CLIENT } from './generatedModule';
 type ErrorEntry = ContextModel['errors'][number];
 
 /**
- * The local name of `code` when it is a code of `aggregate` of `context`
- * (`context.aggregate.name`, with no further dot), as the Kotlin contract's
- * `aggregateCodeOf` reads it; `undefined` otherwise.
- */
-function aggregateCodeOf(
-  context: ContextModel,
-  aggregate: AggregateModel,
-  code: string,
-): string | undefined {
-  const prefix = `${context.name}.${aggregate.name}.`;
-  if (!code.startsWith(prefix)) return undefined;
-  const local = code.slice(prefix.length);
-  return local.includes('.') ? undefined : local;
-}
-
-/**
  * The errors of `aggregate`, its codes (`context.aggregate.name`), or,
  * without one, those the context shares: each by its constant, the name of
- * what follows its aggregate or its context ({@link errorConstantName}). Of
- * codes whose constants coincide (`wrong-amount` and `wrong_amount`), the
- * first keeps it and the others have none, as the Kotlin contract keeps them
- * (`distinctBy`); each is still among the context's error codes.
+ * what follows its aggregate or its context ({@link errorConstantName}). No
+ * two share a constant: `checkGeneratedNames` refuses a Manifest where two
+ * would (`wrong-amount` and `wrong_amount`), as the Kotlin contract does.
  */
 export function errorsOf(
   context: ContextModel,
   aggregate?: AggregateModel,
 ): { readonly member: string; readonly error: ErrorEntry }[] {
-  const contextPrefix = `${context.name}.`;
-  const named = context.errors.flatMap(error => {
+  const codes = new Set<string>();
+  return context.errors.flatMap(error => {
+    // One code listed twice is one constant.
+    if (codes.has(error.code)) return [];
+    codes.add(error.code);
     if (aggregate !== undefined) {
-      const local = aggregateCodeOf(context, aggregate, error.code);
-      return local === undefined ? [] : [{ local, error }];
+      const local = aggregateCodeOf(context.name, aggregate.name, error.code);
+      return local === undefined
+        ? []
+        : [{ member: errorConstantName(local), error }];
     }
-    if (
-      context.aggregates.some(
-        each => aggregateCodeOf(context, each, error.code) !== undefined,
-      )
-    ) {
-      return [];
-    }
-    const local = error.code.startsWith(contextPrefix)
-      ? error.code.slice(contextPrefix.length)
-      : error.code;
-    return [{ local, error }];
-  });
-  const members = new Set<string>();
-  return named.flatMap(({ local, error }) => {
-    const member = errorConstantName(local);
-    if (members.has(member)) return [];
-    members.add(member);
-    return [{ member, error }];
+    const ofAnAggregate = context.aggregates.some(
+      each =>
+        aggregateCodeOf(context.name, each.name, error.code) !== undefined,
+    );
+    if (ofAnAggregate) return [];
+    const local = sharedCodeName(context.name, error.code);
+    return [{ member: errorConstantName(local), error }];
   });
 }
 
