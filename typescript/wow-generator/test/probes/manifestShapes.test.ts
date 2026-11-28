@@ -306,4 +306,45 @@ describe('a value this generator does not know', () => {
     expect(routes).toContain('byQuery(');
     expect(routes).not.toContain('byHeader(');
   });
+  it('leaves out an error entry of a `retry` it does not know, as Kotlin reads it', async () => {
+    // "Never retry" would be a guess with a meaning: the code gets no constant (#7260).
+    const document = manifest({ commands: [command('Start')] }, EMPTY, {
+      errors: [
+        { code: 'probe.thing.full', status: 409 },
+        {
+          code: 'probe.thing.moved',
+          status: 503,
+          retry: 'elsewhere',
+          retryAfter: 1,
+        },
+        {
+          code: 'probe.thing.busy',
+          status: 503,
+          retry: 'same-request',
+          retryAfter: 1,
+        },
+        { code: 'probe.closed', status: 409, retry: 'none' },
+        { code: 'probe.away', status: 503, retry: 'later' },
+      ],
+    });
+    const result = await generateCold(document, directories);
+    expect(result.exitCode).toBe(EXIT_CODES.success);
+    const tail =
+      'is left out: a value of it is unknown to this generator; generate with a newer @ahoo-wang/wow-generator.';
+    expect(result.logger.warnings).toEqual([
+      `The error code probe.thing.moved ${tail}`,
+      `The error code probe.away ${tail}`,
+    ]);
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const generated = ['probe/contract.ts', 'probe/thing/aggregate.ts']
+      .map(file => readFileSync(join(result.output, file), 'utf8'))
+      .join('\n');
+    // The advice it knows, written or left out for none, keeps its constant.
+    for (const code of ['probe.thing.full', 'probe.thing.busy', 'probe.closed']) {
+      expect(generated).toContain(`'${code}'`);
+    }
+    expect(generated).not.toContain('probe.thing.moved');
+    expect(generated).not.toContain('probe.away');
+  });
 });
