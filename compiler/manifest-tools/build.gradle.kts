@@ -61,6 +61,10 @@ tasks.named<Test>("test") {
     // WireScalarsTest compares the JSON values reference with the scalars the Manifest describes.
     inputs.files(fileTree(root) { include("documentation/docs/*/reference/json-values.md") })
         .withPropertyName("jsonValuesReference").withPathSensitivity(PathSensitivity.RELATIVE)
+    // ContractNameCollisionsTest holds the aggregates the contract refuses as one object to the table of cases the
+    // TypeScript generator's refusal reads too.
+    inputs.file(root.resolve("typescript/wow-generator/test/fixtures/name-rules.json"))
+        .withPropertyName("typeScriptNameRules").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("wow-test.repository.root", root.path)
 }
 

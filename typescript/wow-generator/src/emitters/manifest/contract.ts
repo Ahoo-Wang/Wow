@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { relativeModuleSpecifier } from '../../emit/imports';
 import type { ModuleSet } from '../../emit/moduleBuilder';
 import type { AggregateModel, ContextModel } from '../../manifest/model';
-import { errorConstantName } from '../../manifest/names';
+import { contractMemberName, errorConstantName } from '../../manifest/names';
 import { quoteStringLiteral } from '../../naming/naming';
 import { addStatement, doc, union, WOW_CLIENT } from './generatedModule';
 
@@ -70,7 +70,7 @@ export function errorsOf(
   });
   const members = new Set<string>();
   return named.flatMap(({ local, error }) => {
-    const member = errorConstantName(local) || 'ERROR';
+    const member = errorConstantName(local);
     if (members.has(member)) return [];
     members.add(member);
     return [{ member, error }];
@@ -88,29 +88,6 @@ export function errorsMember(
       `${doc([`${error.status}: ${error.description ?? error.code}`], `${indent}  `)}${indent}  ${member}: ${quoteStringLiteral(error.code)},`,
   );
   return `${indent}Errors: {\n${members.join('\n')}\n${indent}},\n`;
-}
-
-/**
- * The members a context's contract declares besides its aggregates, as the
- * Kotlin contract's object declares them: its name, its shared codes and its
- * hops (`Wait`).
- */
-const CONTRACT_MEMBERS: ReadonlySet<string> = new Set([
-  'NAME',
-  'Errors',
-  'Wait',
-]);
-
-/**
- * The member of `aggregate` in its context's contract: its type name, as the
- * Kotlin contract's object is named, or, for a name the contract's own
- * members take (an aggregate `errors` or `wait`), its constant's,
- * `ErrorsAggregate` or `WaitAggregate`, as the Kotlin contract names it (#6945).
- */
-function contractMember(aggregate: AggregateModel): string {
-  return CONTRACT_MEMBERS.has(aggregate.typeName)
-    ? `${aggregate.typeName}Aggregate`
-    : aggregate.typeName;
 }
 
 export function emitContract(
@@ -132,7 +109,7 @@ export function emitContract(
   }
   const aggregates = context.aggregates.map(
     aggregate =>
-      `  ${contractMember(aggregate)}: ${aggregate.typeName}Aggregate,\n`,
+      `  ${contractMemberName(aggregate.typeName)}: ${aggregate.typeName}Aggregate,\n`,
   );
   const hasSubscriptions = context.subscriptions.length > 0;
   const name = `${contract}.NAME`;

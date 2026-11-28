@@ -36,6 +36,7 @@ import me.ahoo.wow.api.subscribe.SubscriptionContext
 import me.ahoo.wow.compiler.model.aggregate.Dependency
 import me.ahoo.wow.compiler.model.subscription.ReceiptHandlerResolver.receiptHandlers
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
+import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
@@ -143,8 +144,9 @@ internal object SubscriptionResolver {
     ): SubscriptionBinding {
         val className = processor.simpleName.asString()
         val problems = AnnotationSet.problems(processor, "processor $className", processor = true).toMutableList()
-        val name = processor.declaredName(problems) ?: className
-        problems += nameProblems(className, name)
+        val declaredName = processor.declaredName(problems)
+        val name = declaredName ?: className
+        problems += nameProblems(className, declaredName)
         val processorRetry = RetryResolver.inherited(processor, "processor $className", problems)
         val kinds = Kind.entries.filter { kind -> processor.hasAnnotation(kind.annotation) }
         val kind = kinds.singleOrNull()
@@ -246,16 +248,20 @@ internal object SubscriptionResolver {
                 "@Sends goes on a saga's @OnEvent, @OnRejected, @OnCommitted or @OnSchedule handler"
         }.toList()
 
-    /** A processor of none of the kinds, or of more than one. */
-    private fun nameProblems(className: String, name: String): List<String> =
-        if (name == RESERVED_PREFIX.dropLast(1) || name.startsWith(RESERVED_PREFIX)) {
-            listOf(
-                "processor $className is named '$name': its subscriptions would be named $RESERVED_PREFIX…, " +
-                    "the prefix of Wow's built-in subscriptions; give it a @Name of its own",
-            )
+    /**
+     * The problems of the name of the processor [className], its `@Name` [declared] or else its class's: one that
+     * takes the prefix of Wow's built-in subscriptions, and one that is no name ([ModelNameCheck]).
+     */
+    private fun nameProblems(className: String, declared: String?): List<String> {
+        val name = declared ?: className
+        val reserved = if (name == RESERVED_PREFIX.dropLast(1) || name.startsWith(RESERVED_PREFIX)) {
+            "processor $className is named '$name': its subscriptions would be named $RESERVED_PREFIX…, " +
+                "the prefix of Wow's built-in subscriptions; give it a @Name of its own"
         } else {
-            emptyList()
+            null
         }
+        return listOfNotNull(reserved, ModelNameCheck.problem("processor $className", declared, className))
+    }
 
     private fun kindProblems(className: String, kinds: List<Kind>): List<String> = when {
         kinds.isEmpty() -> listOf(
