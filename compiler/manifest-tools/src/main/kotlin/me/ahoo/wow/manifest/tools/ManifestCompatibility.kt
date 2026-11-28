@@ -60,9 +60,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
 /**
  * Compares two Manifests and classifies every difference of the wire contract as [ChangeKind.ADDITIVE] or
  * [ChangeKind.BREAKING]. Entries are matched by name: a removed context, aggregate, command, event,
- * route, lifecycle command, query model, subscription, published stream or error code is breaking, an added one
- * additive. A command or an event renamed with its former name in its `aliases` keeps matching: the rename is additive,
- * though the routes the old name gave are reported removed.
+ * route, lifecycle command, job command, query model, subscription, published stream or error code is breaking, an
+ * added one additive. A context's own commands ([ContextManifest.commands], those of its schedule jobs) are compared
+ * as an aggregate's are. A command or an event renamed with its former name in its `aliases` keeps matching: the
+ * rename is additive, though the routes the old name gave are reported removed.
  *
  * - An event removed and listed in the aggregate's `retired` events (`@AggregateRoot(retiredEvents)`) is
  *   retired, which is additive, when each of its stored names (its name and aliases) is retired; one removed without
@@ -266,6 +267,16 @@ internal class Changes(val schemas: SchemaCompatibility) {
             this::comparePublished,
         )
         compareErrors("$path.errors", baseline.errors, current.errors)
+        // Its own commands, those of its schedule jobs, are sent by clients as an aggregate's are; a system
+        // command has no alias.
+        compareNamed(
+            "$path.commands",
+            baseline.commands,
+            current.commands,
+            { it.name },
+            "command",
+            this::compareContextCommand,
+        )
         compareNamed(
             "$path.routes",
             baseline.routes,
