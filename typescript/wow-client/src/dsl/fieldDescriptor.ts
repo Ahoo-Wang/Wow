@@ -206,6 +206,11 @@ export interface FieldDescriptor {
   semantic?: QuerySemanticType;
   /** Its declared values; never listed for a protected field. */
   enum?: EnumValueDescriptor[];
+  /**
+   * Its name for a reader, when the model gives one: the summary of the
+   * state's property, else of the property's type.
+   */
+  title?: string;
   /** Its description, when the model gives one. */
   description?: string;
   /** How it is protected; absent when it is not sensitive. */

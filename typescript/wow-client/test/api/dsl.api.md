@@ -641,6 +641,7 @@ export interface FieldDescriptor {
     semantic?: QuerySemanticType;
     sensitivity?: SensitivityDescriptor;
     sort: FieldSortDescriptor;
+    title?: string;
     types: QueryValueType[];
 }
 
