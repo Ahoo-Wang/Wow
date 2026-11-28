@@ -46,6 +46,13 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val manifest: RegularFileProperty
 
+    /**
+     * The class path the Manifest was merged from ([MergeManifest.classpath]): its peer contracts name the commands
+     * the service's sagas send, so a peer's command renamed with its old name kept as an alias is no change.
+     */
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
+
     /** The tools that write the baseline: the `wowTools` configuration. */
     @get:Classpath
     abstract val tools: ConfigurableFileCollection
@@ -78,6 +85,7 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
             parameters.allowBreaking.set(allowBreaking)
             parameters.report.set(report)
             parameters.owner.set(owner)
+            parameters.classpath.from(classpath)
         }
     }
 }

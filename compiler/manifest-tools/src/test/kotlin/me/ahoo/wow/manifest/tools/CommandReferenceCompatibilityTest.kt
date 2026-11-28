@@ -14,7 +14,11 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.ADD_ITEM
@@ -36,8 +40,8 @@ import org.junit.jupiter.api.Test
 class CommandReferenceCompatibilityTest {
     private val projector = "$CONTEXT.subscriptions[CartProjector.onItemAdded]"
     private val saga = "$CONTEXT.subscriptions[CheckoutSaga.onCommitted]"
-    private val peerHint =
-        " (a peer may have renamed it keeping the old name as an alias: then record the baseline anew)"
+    private val peerHint = " (no contract of its context is on the class path: if that context renamed it keeping " +
+        "this name as an alias, it is the same command, and its api module on the class path says so)"
     private val classHint = " (the recorded Manifest refers to it by its class: if a name added is that command, " +
         "record the baseline anew)"
 
@@ -139,5 +143,74 @@ class CommandReferenceCompatibilityTest {
                 "BREAKING $saga.committed: command with handled commits shop.cart.AddItem",
                 "ADDITIVE $saga.committed: command with handled commits shop.cart.PutItem added",
             )
+    }
+
+    /** The contract of a peer `inventory` whose `stock` decides [name], of the class `inventory.api.Reserve`. */
+    private fun inventory(name: String, vararg aliases: String) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "inventory",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "stock",
+                        state = StateManifest(ref("inventory.api.StockState")),
+                        commands = listOf(
+                            CommandManifest(name, aliases = aliases.toList(), schema = ref("inventory.api.Reserve")),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun changes(baseline: Manifest, current: Manifest, vararg peers: Manifest) =
+        ManifestCompatibility.compare(baseline, current, peers.toList()).changes.map { it.toString() }
+
+    @Test
+    fun `a peer's command renamed with an alias should stay the command, read from its contract on the class path`() {
+        val recorded = BASELINE.deriving("inventory.stock.ReserveStock")
+        val built = BASELINE.deriving("inventory.stock.Reserve")
+        listOf("ReserveStock", "inventory.stock.ReserveStock").forEach { alias ->
+            changes(recorded, built, inventory("Reserve", alias)).assert().isEmpty()
+        }
+        // The contract is there and keeps no such alias: the command is gone, and no rename is guessed.
+        changes(recorded, built, inventory("Reserve")).assert().containsExactly(
+            "BREAKING $projector.derives: derived command inventory.stock.ReserveStock removed",
+            "ADDITIVE $projector.derives: derived command inventory.stock.Reserve added",
+        )
+        // No contract of that context on the class path: the gate cannot tell, and says so.
+        changes(recorded, built).assert().containsExactly(
+            "BREAKING $projector.derives: derived command inventory.stock.ReserveStock removed$peerHint",
+            "ADDITIVE $projector.derives: derived command inventory.stock.Reserve added",
+        )
+    }
+
+    @Test
+    fun `a recorded class reference should be compared under the name the contracts on the class path give it`() {
+        // A baseline recorded before the Manifest named the command: the class, where the build writes the name.
+        val recorded = BASELINE.deriving(ref("inventory.api.Reserve"))
+        val built = BASELINE.deriving("inventory.stock.Reserve")
+        changes(recorded, built, inventory("Reserve")).assert().isEmpty()
+        // The contract names the class otherwise than the build refers to: one removed, one added.
+        changes(recorded, BASELINE.deriving("inventory.stock.Release"), inventory("Reserve")).assert().containsExactly(
+            "BREAKING $projector.derives: derived command inventory.stock.Reserve removed",
+            "ADDITIVE $projector.derives: derived command inventory.stock.Release added",
+        )
+        changes(recorded, built).assert().containsExactly(
+            "BREAKING $projector.derives: derived command ${ref("inventory.api.Reserve")} removed$classHint",
+            "ADDITIVE $projector.derives: derived command inventory.stock.Reserve added",
+        )
+    }
+
+    @Test
+    fun `each side's own Manifest should name a class before a contract on the class path does`() {
+        // The service's own contract is on its class path too, and names the class as the build does now: PutItem,
+        // which keeps no alias. The baseline's class is the baseline's AddItem, a command that is gone.
+        val recorded = BASELINE.deriving(ref("shop.AddItem"))
+        val built = BASELINE.addItem { it.copyWith(name = "PutItem") }.deriving("shop.cart.PutItem")
+        changes(recorded, built, built).filter { "subscriptions" in it }.assert().containsExactly(
+            "BREAKING $projector.derives: derived command shop.cart.AddItem removed",
+            "ADDITIVE $projector.derives: derived command shop.cart.PutItem added",
+        )
     }
 }

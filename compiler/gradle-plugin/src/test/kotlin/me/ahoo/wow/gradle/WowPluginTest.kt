@@ -116,6 +116,8 @@ class WowPluginTest {
         check.owner.get().assert().isEqualTo("project ':'")
         val update = project.tasks.getByName(WowPlugin.UPDATE_BASELINE_TASK) as UpdateManifestBaseline
         update.tools.from.assert().contains(project.configurations.getByName(WowPlugin.TOOLS_CONFIGURATION))
+        // The gate reads the merge's class path, which this project has no repository to resolve: none here.
+        (project.tasks.getByName(WowPlugin.MERGE_TASK) as MergeManifest).classpath.setFrom()
         val queue = inProcessQueue(project)
 
         assertThrows<IllegalStateException> { check.submit(queue) }.message.assert()

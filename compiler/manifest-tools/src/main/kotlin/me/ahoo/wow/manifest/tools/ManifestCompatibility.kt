@@ -112,16 +112,23 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   subscription, and an added one additive. The commands a subscription refers to (`derives`, `calls`, `rejected`,
  *   `committed`) are compared by their names on the wire, not by their classes ([ReferencedCommands]): a class moved
  *   under the same name is no change, a name changed is one removed and one added, and a recorded name a command of
- *   the service keeps as an alias is that command. A peer's aliases are not the gate's to read: its rename reads as a
- *   name removed and one added, which the description says.
+ *   the service, or of a peer whose contract is on the build's class path, keeps as an alias is that command; a
+ *   recorded class reference is compared under the name those contracts give it. Of a context whose contract is not
+ *   there the gate cannot tell a rename from a removal, which the description says.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
  * - Descriptions, the state fingerprint (derived from the schema), query indexes, schedules, retry budgets and start
  *   positions are not contract and are not compared.
  */
 object ManifestCompatibility {
-    fun compare(baseline: Manifest, current: Manifest): CompatibilityReport {
-        val changes = Changes(SchemaCompatibility(baseline.defs, current.defs), ReferencedCommands(baseline, current))
+    /**
+     * The changes from [baseline] to [current]. [peers] are the peer contracts on the build's class path, read for
+     * the commands a subscription refers to alone ([ReferencedCommands]): what a peer's contract itself changed is
+     * its own gate's to compare.
+     */
+    fun compare(baseline: Manifest, current: Manifest, peers: List<Manifest> = emptyList()): CompatibilityReport {
+        val changes =
+            Changes(SchemaCompatibility(baseline.defs, current.defs), ReferencedCommands(baseline, current, peers))
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
     }
