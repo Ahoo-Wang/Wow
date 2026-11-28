@@ -45,12 +45,14 @@ internal object SchemaWords {
      */
     fun applyTo(builder: SchemaGeneratorConfigBuilder) {
         builder.forTypesInGeneral()
-            .withTitleResolver { scope -> words(scope.type.erasedType.getAnnotation(Summary::class.java)?.value) }
-            .withDescriptionResolver { scope ->
-                words(scope.type.erasedType.getAnnotation(Description::class.java)?.value)
-            }
-        builder.forFields().withTitleResolver(::summary).withDescriptionResolver(::description)
-        builder.forMethods().withTitleResolver(::summary).withDescriptionResolver(::description)
+            .withTitleResolver { scope -> summary(scope.type.erasedType.annotations.asList()) }
+            .withDescriptionResolver { scope -> description(scope.type.erasedType.annotations.asList()) }
+        builder.forFields()
+            .withTitleResolver { summary(annotationsOf(it)) }
+            .withDescriptionResolver { description(annotationsOf(it)) }
+        builder.forMethods()
+            .withTitleResolver { summary(annotationsOf(it)) }
+            .withDescriptionResolver { description(annotationsOf(it)) }
     }
 
     /**
@@ -89,19 +91,25 @@ internal object SchemaWords {
     private fun sameButWords(type: Map<*, *>, own: Map<*, *>): Boolean =
         own.all { (keyword, value) -> keyword !in type || keyword == TITLE || keyword == DESCRIPTION || type[keyword] == value }
 
-    private fun summary(member: MemberScope<*, *>): String? = words(annotation<Summary>(member)?.value)
+    /**
+     * The summary the [annotations] of one element declare, a class's or a property's: the first that says something.
+     * Every source of a summary is read here, so a type and a property take theirs by one rule.
+     */
+    private fun summary(annotations: List<Annotation>): String? =
+        annotations.firstNotNullOfOrNull { words((it as? Summary)?.value) }
 
-    private fun description(member: MemberScope<*, *>): String? = words(annotation<Description>(member)?.value)
+    /** The description the [annotations] of one element declare, as [summary] reads the summary. */
+    private fun description(annotations: List<Annotation>): String? =
+        annotations.firstNotNullOfOrNull { words((it as? Description)?.value) }
 
     /**
-     * The annotation of [member]'s property: the Kotlin property's, else its field's. None for the items of a
+     * The annotations of [member]'s property: the Kotlin property's, then its field's. None for the items of a
      * container, which the generator asks of the container's member: the words are the property's, not each item's.
      */
-    private inline fun <reified A : Annotation> annotation(member: MemberScope<*, *>): A? {
-        if (member.isFakeContainerItemScope) return null
+    private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> {
+        if (member.isFakeContainerItemScope) return emptyList()
         val property = runCatching { KotlinMembers.propertyOf(member)?.annotations }.getOrNull().orEmpty()
-        return property.filterIsInstance<A>().firstOrNull()
-            ?: (member as? FieldScope)?.rawMember?.getAnnotation(A::class.java)
+        return property + (member as? FieldScope)?.rawMember?.annotations.orEmpty()
     }
 
     private fun words(value: String?): String? = value?.trim()?.ifEmpty { null }
