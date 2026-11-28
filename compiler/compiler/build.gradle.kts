@@ -10,6 +10,9 @@ dependencies {
     // The tests compile the generated models; the 9.x types they reject are stubs (NineXStubs), never 9.x wow-api.
     testImplementation(project(":kernel"))
     testImplementation(project(":reactor"))
+    // Only for the test sources that carry swagger's @Schema, which the compiler reads by name: the main code has
+    // none of it. swagger-core 3's annotations, at the version the springdoc BOM of the build platform manages.
+    testImplementation("io.swagger.core.v3:swagger-annotations")
 }
 
 // The compile-testing harness (kctfork) brings the KSP it was built against (its symbol-processing-aa-embeddable and
