@@ -83,9 +83,9 @@ internal object ContractNames {
     fun files(sources: List<ContractSources.Source>): List<ContractSources.Source> {
         val files = linkedMapOf<String, ContractSources.Source>()
         sources.forEach { source ->
-            val other = files.putIfAbsent(source.path, source)
-            check(other == null || other.text == source.text) {
-                "The generated file ${source.path} is written twice, with different contents: for ${other?.from} " +
+            val other = files.putIfAbsent(source.path, source) ?: return@forEach
+            check(other.text == source.text) {
+                "The generated file ${source.path} is written twice, with different contents: for ${other.from} " +
                     "and for ${source.from}. The second would replace the first: rename one of the classes it is " +
                     "named after, or give the two contexts contract packages of their own."
             }
