@@ -220,6 +220,7 @@ internal object ManifestToolsWork {
             val manifest: RegularFileProperty
             val report: RegularFileProperty
             val owner: Property<String>
+            val classpath: ConfigurableFileCollection
         }
 
         override fun execute() {
@@ -230,6 +231,7 @@ internal object ManifestToolsWork {
                 parameters.manifest.get().asFile,
                 parameters.report.get().asFile,
                 parameters.owner.get(),
+                parameters.classpath.files.toList<File>(),
             )
         }
     }
@@ -242,6 +244,7 @@ internal object ManifestToolsWork {
             val allowBreaking: Property<Boolean>
             val report: RegularFileProperty
             val owner: Property<String>
+            val classpath: ConfigurableFileCollection
         }
 
         override fun execute() {
@@ -253,6 +256,7 @@ internal object ManifestToolsWork {
                 parameters.allowBreaking.get(),
                 parameters.report.get().asFile,
                 parameters.owner.get(),
+                parameters.classpath.files.toList<File>(),
             )
         }
     }
