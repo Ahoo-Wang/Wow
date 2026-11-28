@@ -2374,6 +2374,13 @@
             "type" : "string",
             "description" : "The bounded context's name: lower case words joined by hyphens."
           },
+          "requires" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "description" : "The markers a reader must understand to read the context."
+          },
           "description" : {
             "type" : "string"
           },
@@ -2493,6 +2500,13 @@
           "name" : {
             "type" : "string"
           },
+          "requires" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "description" : "The markers a reader must understand to read the aggregate."
+          },
           "description" : {
             "type" : "string"
           },
@@ -2575,7 +2589,7 @@
       },
       "wow.Manifest.State" : {
         "type" : "object",
-        "description" : "An aggregate's state: its schema, the fingerprint of its shape and, in a contract, its view.",
+        "description" : "An aggregate's state: its schema and the fingerprint of its shape.",
         "required" : [ "schema" ],
         "properties" : {
           "schema" : {
@@ -2584,9 +2598,6 @@
             "description" : "#/$defs/<key>"
           },
           "fingerprint" : {
-            "type" : "string"
-          },
-          "view" : {
             "type" : "string"
           }
         }

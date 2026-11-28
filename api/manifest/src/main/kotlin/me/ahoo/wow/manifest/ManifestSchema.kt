@@ -66,6 +66,7 @@ object ManifestSchema {
                 "A bounded context: its aggregates, subscriptions, published streams, error codes and job commands.",
                 listOf("name", "aggregates", "subscriptions", "published", "errors"),
                 "name" to string("The bounded context's name: lower case words joined by hyphens."),
+                "requires" to strings("The markers a reader must understand to read the context."),
                 "description" to string(),
                 "aggregates" to array(ref(AGGREGATE)),
                 "subscriptions" to array(ref(SUBSCRIPTION)),
@@ -99,6 +100,7 @@ object ManifestSchema {
                 "An aggregate type: its state, snapshots, commands, events and query models.",
                 listOf("name", "state", "snapshot", "commands", "events", "queries"),
                 "name" to string(),
+                "requires" to strings("The markers a reader must understand to read the aggregate."),
                 "description" to string(),
                 "state" to ref(STATE),
                 "snapshot" to ref(SNAPSHOT),
@@ -123,8 +125,8 @@ object ManifestSchema {
                 "multiple" to boolean("Whether it holds several values; one when absent."),
             ),
             STATE to objectOf(
-                "An aggregate's state: its schema, the fingerprint of its shape and, in a contract, its view.",
-                listOf("schema"), "schema" to schemaRef(), "fingerprint" to string(), "view" to string()
+                "An aggregate's state: its schema and the fingerprint of its shape.",
+                listOf("schema"), "schema" to schemaRef(), "fingerprint" to string()
             ),
             SNAPSHOT to objectOf(
                 "Whether an aggregate keeps snapshots, and the revision of their state.",
