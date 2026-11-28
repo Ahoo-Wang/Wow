@@ -117,6 +117,24 @@ describe('two error codes of one constant, as the Kotlin contract refuses them',
     },
   );
 
+  it('refuses two codes of one constant of a context that lists no aggregate', () => {
+    const document = {
+      format: 1,
+      contexts: [
+        {
+          name: 'shop',
+          errors: [
+            { code: 'shop.sold-out', status: 409 },
+            { code: 'shop.soldOut', status: 409 },
+          ],
+        },
+      ],
+    } as unknown as ManifestDocument;
+    expect(refusal(document)).toContain(
+      'both generate ShopContract.Errors.SOLD_OUT: give one of them another code.',
+    );
+  });
+
   it('takes one code listed twice', () => {
     expect(() =>
       checkGeneratedNames(
