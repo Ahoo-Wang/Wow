@@ -191,7 +191,7 @@
         "name" : "onCancelRejected"
       },
       "derives" : [ ],
-      "rejected" : [ "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" ]
+      "rejected" : [ "eshop-ordering.order.CancelOrder" ]
     }, {
       "name" : "OrderPaymentSaga.onOrderStockConfirmed",
       "kind" : "saga",
@@ -222,7 +222,7 @@
         "name" : "onPayRejected"
       },
       "derives" : [ "eshop-payment.payment.RefundPayment" ],
-      "rejected" : [ "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" ]
+      "rejected" : [ "eshop-ordering.order.PayOrder" ]
     }, {
       "name" : "OrderPaymentSaga.onPaymentFailed",
       "kind" : "saga",
@@ -237,7 +237,7 @@
         "processor" : "OrderPaymentSaga",
         "name" : "onPaymentFailed"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" ],
+      "derives" : [ "eshop-ordering.order.CancelOrder" ],
       "start" : "end"
     }, {
       "name" : "OrderPaymentSaga.onPaymentSucceeded",
@@ -253,7 +253,7 @@
         "processor" : "OrderPaymentSaga",
         "name" : "onPaymentSucceeded"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" ],
+      "derives" : [ "eshop-ordering.order.PayOrder" ],
       "start" : "end"
     }, {
       "name" : "PaymentGatewaySaga.onPaymentRequested",
@@ -487,32 +487,6 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "reason" ],
-      "title" : "Cancel the order",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
-    },
-    "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" : {
-      "type" : "object",
-      "properties" : {
-        "amount" : {
-          "type" : "number",
-          "format" : "decimal"
-        },
-        "paymentId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "amount", "paymentId" ],
-      "title" : "Pay the order",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
-    },
     "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment" : {
       "type" : "object",
       "properties" : {

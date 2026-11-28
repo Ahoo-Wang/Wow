@@ -115,7 +115,7 @@ object PeerContracts {
     )
 
     /** The [defs] the schema references [refs] point to, and those their schemas point to, by key. */
-    private fun referenced(refs: List<String>, defs: Map<String, Any?>): Map<String, Any?> {
+    internal fun referenced(refs: List<String>, defs: Map<String, Any?>): Map<String, Any?> {
         val reached = sortedMapOf<String, Any?>()
         fun visit(node: Any?) {
             when (node) {

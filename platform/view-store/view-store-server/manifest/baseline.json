@@ -332,7 +332,7 @@
         "processor" : "ViewAudienceSaga",
         "name" : "onAudienceChanged"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.api.lifecycle.TransferOwner" ],
+      "derives" : [ "wow.lifecycle.TransferOwner" ],
       "start" : "end"
     } ],
     "published" : [ {

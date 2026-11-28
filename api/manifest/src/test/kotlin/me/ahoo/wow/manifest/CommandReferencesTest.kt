@@ -1,0 +1,214 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package me.ahoo.wow.manifest
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.schedule.Schedules
+import org.junit.jupiter.api.Test
+
+/**
+ * A command a saga refers to by its class is named by its wire name once a Manifest says which command that is: the
+ * references of a service's Manifest name no class a peer may move.
+ */
+class CommandReferencesTest {
+    private fun command(name: String, type: String, mounted: Boolean = false) =
+        CommandManifest(name = name, schema = Manifest.schemaRef(type), mounted = mounted)
+
+    private fun aggregate(name: String, vararg commands: CommandManifest) = AggregateManifest(
+        name,
+        state = StateManifest(Manifest.schemaRef("sample.${name}State")),
+        commands = commands.toList(),
+    )
+
+    private val inventory = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "inventory",
+                aggregates = listOf(
+                    aggregate(
+                        "stock",
+                        command("Reserve", "inventory.api.ReserveStock"),
+                        command("Release", "inventory.api.ReleaseStock"),
+                        command("Audit", "inventory.api.Shared"),
+                        command("Import", "inventory.api.ImportStock", mounted = true),
+                    ),
+                    aggregate("warehouse", command("Audit", "inventory.api.Shared")),
+                ),
+            ),
+        ),
+    )
+
+    private fun saga(
+        derives: List<String>? = emptyList(),
+        calls: List<String>? = null,
+        rejected: List<String>? = null,
+        committed: List<String>? = null,
+    ) = SubscriptionManifest(
+        name = "OrderSaga.on",
+        kind = SubscriptionKind.SAGA,
+        source = SubscriptionSource(),
+        function = FunctionManifest(FunctionKind.SAGA, "ordering", "OrderSaga", "on"),
+        derives = derives,
+        calls = calls,
+        rejected = rejected,
+        committed = committed,
+    )
+
+    private fun ref(type: String) = Manifest.schemaRef(type)
+
+    private fun ordering(subscription: SubscriptionManifest, vararg defs: String) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "ordering",
+                aggregates = listOf(aggregate("order", command("Cancel", "ordering.api.CancelOrder"))),
+                subscriptions = listOf(subscription),
+            ),
+        ),
+        defs = (listOf("sample.orderState", "ordering.api.CancelOrder") + defs).associateWith {
+            mapOf("type" to "object", "x-wow-class" to it)
+        },
+    )
+
+    private fun Manifest.subscription() = contexts.single().subscriptions.single()
+
+    /** The system commands a saga sends, as `SystemCommandGroups.SENT_BY_A_SAGA` of `wow-spi` gives them. */
+    private val sent = Lifecycle.COMMANDS + Schedules.COMMANDS + Ledger.COMMANDS
+    private val sentByClass = sent.entries.associate { (name, type) -> type.name to name }
+
+    private fun resolve(manifest: Manifest, contracts: List<Manifest>): Manifest =
+        CommandReferences(listOf(manifest) + contracts, sentByClass).resolve(manifest)
+
+    @Test
+    fun `a peer's command should be named by its full type name, in each of the four lists`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val release = ref("inventory.api.ReleaseStock")
+        val service = ordering(
+            saga(
+                derives = listOf(reserve, "ordering.order.Cancel"),
+                calls = listOf(release),
+                rejected = listOf(reserve),
+                committed = listOf("ordering.order.Cancel", "inventory.stock.Audit"),
+            ),
+            "inventory.api.ReserveStock",
+            "inventory.api.ReleaseStock",
+        )
+        val resolved = resolve(service, listOf(inventory)).subscription()
+        // Sorted again: a name stands where its schema reference stood.
+        resolved.derives.assert().containsExactly("inventory.stock.Reserve", "ordering.order.Cancel")
+        resolved.calls.assert().containsExactly("inventory.stock.Release")
+        resolved.rejected.assert().containsExactly("inventory.stock.Reserve")
+        // A list none of whose references is named anew stays as it was written.
+        resolved.committed.assert().containsExactly("ordering.order.Cancel", "inventory.stock.Audit")
+    }
+
+    @Test
+    fun `a command a context of the service decides should be named through the service's own Manifest`() {
+        // Another module of the service wrote the saga: it refers to the command by its class.
+        val service = ordering(saga(derives = listOf(ref("ordering.api.CancelOrder"))))
+        resolve(service, emptyList()).subscription().derives.assert()
+            .containsExactly("ordering.order.Cancel")
+        // The contract of the service's own context on the class path names the same command: still one.
+        resolve(service, listOf(service)).subscription().derives.assert()
+            .containsExactly("ordering.order.Cancel")
+    }
+
+    @Test
+    fun `a system command's class should be named by its system name`() {
+        val classes = sent.values.map { it.name }
+        val service = ordering(saga(derives = classes.map(::ref)), *classes.toTypedArray())
+        val resolved = resolve(service, listOf(inventory))
+        resolved.subscription().derives.assert().containsExactlyElementsOf(sent.keys.sorted())
+        resolved.defs.keys.assert().containsExactlyInAnyOrder("sample.orderState", "ordering.api.CancelOrder")
+    }
+
+    @Test
+    fun `a class several commands share, a mounted command's or one no Manifest decides should stay a reference`() {
+        val kept = listOf("inventory.api.ImportStock", "inventory.api.Shared", "elsewhere.api.Unknown").map(::ref)
+        val service = ordering(saga(derives = kept), "inventory.api.Shared")
+        val resolved = resolve(service, listOf(inventory))
+        resolved.assert().isSameAs(service)
+        resolved.subscription().derives.assert().containsExactlyElementsOf(kept)
+        kept.forEach { CommandReferences(listOf(service, inventory), sentByClass).wireNameOf(it).assert().isNull() }
+    }
+
+    @Test
+    fun `a schema only a rewritten reference held should leave, and one something else holds should stay`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val service = ordering(saga(derives = listOf(reserve)), "inventory.api.ReserveStock", "inventory.api.Line")
+        // The command's schema holds another; a declared one nothing refers to was there before and stays.
+        val nested = service.copyWith(
+            defs = service.defs + mapOf(
+                "inventory.api.ReserveStock" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("line" to mapOf("\$ref" to ref("inventory.api.Line"))),
+                ),
+                "ordering.api.Unreferenced" to mapOf("type" to "object"),
+            ),
+        )
+        resolve(nested, listOf(inventory)).defs.keys.assert()
+            .containsExactlyInAnyOrder("sample.orderState", "ordering.api.CancelOrder", "ordering.api.Unreferenced")
+        // The state holds the line too: it stays, and only the command's schema leaves.
+        val shared = nested.copyWith(
+            defs = nested.defs + (
+                "sample.orderState" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("line" to mapOf("\$ref" to ref("inventory.api.Line"))),
+                )
+                ),
+        )
+        resolve(shared, listOf(inventory)).defs.keys.assert().containsExactlyInAnyOrder(
+            "sample.orderState",
+            "ordering.api.CancelOrder",
+            "ordering.api.Unreferenced",
+            "inventory.api.Line",
+        )
+        // A reference that stays keeps its schema.
+        val ambiguous = ordering(saga(derives = listOf(reserve, ref("inventory.api.Shared"))), "inventory.api.Shared")
+        resolve(ambiguous, listOf(inventory)).defs.keys.assert()
+            .containsExactlyInAnyOrder("sample.orderState", "ordering.api.CancelOrder", "inventory.api.Shared")
+    }
+
+    @Test
+    fun `a name should be itself, and a reference one Manifest decides its command`() {
+        CommandReferences(emptyList(), sentByClass).wireNameOf("inventory.stock.Reserve").assert()
+            .isEqualTo("inventory.stock.Reserve")
+        CommandReferences(listOf(inventory), sentByClass).wireNameOf(ref("inventory.api.ReserveStock")).assert()
+            .isEqualTo("inventory.stock.Reserve")
+        CommandReferences(emptyList(), sentByClass).wireNameOf(ref("inventory.api.ReserveStock")).assert().isNull()
+        CommandReferences(emptyList(), sentByClass).wireNameOf(ref(Lifecycle.COMMANDS.values.first().name)).assert()
+            .isEqualTo(Lifecycle.COMMANDS.keys.first())
+    }
+
+    @Test
+    fun `a system command should be named only by the set its caller gives`() {
+        val (name, type) = Lifecycle.COMMANDS.entries.first()
+        CommandReferences(emptyList(), emptyMap()).wireNameOf(ref(type.name)).assert().isNull()
+        CommandReferences(emptyList(), mapOf(type.name to name)).wireNameOf(ref(type.name)).assert().isEqualTo(name)
+    }
+
+    @Test
+    fun `the one assembly should name the commands, the build's and the node's alike`() {
+        val service = ordering(saga(derives = listOf(ref("inventory.api.ReserveStock"))), "inventory.api.ReserveStock")
+        val assembled = ManifestAssembly.assemble(
+            listOf(ManifestFragment("ordering-domain", service)),
+            ServiceInfo("ordering-service", "10.0.0"),
+            listOf(inventory),
+            sentByClass,
+        ) { null }
+        assembled.subscription().derives.assert().containsExactly("inventory.stock.Reserve")
+        assembled.defs.keys.assert().doesNotContain("inventory.api.ReserveStock")
+    }
+}

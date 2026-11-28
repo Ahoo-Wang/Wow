@@ -215,7 +215,7 @@
         "processor" : "OrderProcessSaga",
         "name" : "onOrderAwaitingValidation"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" ],
+      "derives" : [ "eshop-inventory.stock.ReserveStock" ],
       "start" : "end"
     }, {
       "name" : "OrderProcessSaga.onOrderCancelled",
@@ -231,7 +231,7 @@
         "processor" : "OrderProcessSaga",
         "name" : "onOrderCancelled"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation" ],
+      "derives" : [ "eshop-inventory.stock.ReleaseReservation" ],
       "start" : "end"
     }, {
       "name" : "OrderProcessSaga.onOrderShipped",
@@ -247,7 +247,7 @@
         "processor" : "OrderProcessSaga",
         "name" : "onOrderShipped"
       },
-      "derives" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation" ],
+      "derives" : [ "eshop-inventory.stock.CommitReservation" ],
       "start" : "end"
     }, {
       "name" : "OrderProcessSaga.onOrderSubmitted",
@@ -279,7 +279,7 @@
         "name" : "onReleaseRejected"
       },
       "derives" : [ ],
-      "rejected" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation" ]
+      "rejected" : [ "eshop-inventory.stock.ReleaseReservation" ]
     }, {
       "name" : "OrderProcessSaga.onReserveCommitted",
       "kind" : "saga",
@@ -294,7 +294,7 @@
         "name" : "onReserveCommitted"
       },
       "derives" : [ "eshop-ordering.order.ConfirmOrderStock" ],
-      "committed" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" ]
+      "committed" : [ "eshop-inventory.stock.ReserveStock" ]
     }, {
       "name" : "OrderProcessSaga.onReserveRejected",
       "kind" : "saga",
@@ -309,7 +309,7 @@
         "name" : "onReserveRejected"
       },
       "derives" : [ "eshop-ordering.order.CancelOrder" ],
-      "rejected" : [ "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" ]
+      "rejected" : [ "eshop-inventory.stock.ReserveStock" ]
     }, {
       "name" : "OrderSummaryProjection.onEvent",
       "kind" : "projection",
@@ -567,44 +567,6 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation" : {
-      "type" : "object",
-      "properties" : {
-        "orderId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "orderId" ],
-      "title" : "Commit an order's reservation",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation"
-    },
-    "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation" : {
-      "type" : "object",
-      "properties" : {
-        "orderId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "orderId" ],
-      "title" : "Release an order's reservation",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
-    },
-    "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" : {
-      "type" : "object",
-      "properties" : {
-        "orderId" : {
-          "type" : "string"
-        },
-        "quantity" : {
-          "type" : "integer",
-          "format" : "int32",
-          "exclusiveMinimum" : 0
-        }
-      },
-      "required" : [ "orderId", "quantity" ],
-      "title" : "Reserve stock for an order",
-      "x-wow-class" : "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
-    },
     "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation" : {
       "type" : "object",
       "title" : "Await the stock validation",

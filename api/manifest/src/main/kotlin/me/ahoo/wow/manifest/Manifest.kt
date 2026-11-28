@@ -32,10 +32,13 @@ import me.ahoo.wow.api.problem.RetryAdvice
  * fragment leaves it empty and [ManifestMerger] writes the table.
  *
  * A command another part of the Manifest refers to ([SubscriptionManifest.derives], [SubscriptionManifest.rejected],
- * [SubscriptionManifest.committed], [SubscriptionManifest.calls]) is named by its full type name (`shop.cart.RemoveCartItem`) when the module that
- * wrote it decides the command; else
- * by the schema reference of its class (`#/$defs/<binary name>`, [schemaRef]): [defs] holds its schema like any other,
- * and the Manifest of the context that decides it (a peer Manifest) names it by the same schema.
+ * [SubscriptionManifest.committed], [SubscriptionManifest.calls]) is named by its name on the wire: its full type name
+ * (`shop.cart.RemoveCartItem`), or a system command's system name (`wow.lifecycle.TransferOwner`). A module's fragment
+ * names a command its module does not decide by the schema reference of its class (`#/$defs/<binary name>`,
+ * [schemaRef]) and holds its schema in [defs]; the assembly of the service's Manifest ([ManifestAssembly]) names it by
+ * the one command a context of the service or a peer contract decides of that class ([CommandReferences]), and leaves
+ * its schema to the context that decides it. Only a class several commands share, which has no one name, stays a
+ * schema reference in a service's Manifest, with its schema.
  *
  * [requires] lists the markers a reader must understand to read this Manifest as it means ([ManifestFeatures]): a
  * reader that does not know one refuses the Manifest rather than misread it. A marker may also stand on a context
