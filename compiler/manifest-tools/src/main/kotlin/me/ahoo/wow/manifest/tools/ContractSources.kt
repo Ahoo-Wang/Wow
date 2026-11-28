@@ -74,8 +74,11 @@ import me.ahoo.wow.manifest.QueryFieldNames
  * hides only a simple name. A declaration named as a root package (`kotlin`, `me`, `java`) still hides it.
  */
 internal object ContractSources {
-    /** One generated file: its [path] under the source root and its [text]. */
-    data class Source(val path: String, val text: String)
+    /**
+     * One generated file: its [path] under the source root, its [text], and what it is generated [from], as a message
+     * names it (`the view of the state shop.CartState of shop.cart`).
+     */
+    data class Source(val path: String, val text: String, val from: String)
 
     /**
      * The sources of [contract]: per context its `<Context>Contract`, in its package among [contractPackages] (by
@@ -93,8 +96,7 @@ internal object ContractSources {
             val source = of(context, contract.defs, contractPackages, queryFields, onClassPath)
             listOf(source) + views.of(context)
         }
-        ContractNames.filesApart(sources.map { it.path })
-        return sources
+        return ContractNames.files(sources)
     }
 
     /**
@@ -154,7 +156,7 @@ internal object ContractSources {
             }
             appendLine("}")
         }
-        return Source("${pkg.replace('.', '/')}/$name.kt", text)
+        return Source("${pkg.replace('.', '/')}/$name.kt", text, "the contract of the context ${context.name}")
     }
 
     /** The object of [aggregate] within the context object [owner]. */

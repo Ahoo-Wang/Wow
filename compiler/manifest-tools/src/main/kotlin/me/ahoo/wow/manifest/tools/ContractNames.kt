@@ -32,7 +32,7 @@ import me.ahoo.wow.manifest.ContextManifest
  * was once left out of the contract in silence.
  *
  * Names that give two identifiers apart only by case are refused where the two are files: an aggregate's object is a
- * class file of its own (`ShopContract$OrderItem.class`), and so is a state's view, a source file too. A file system
+ * class file of its own (`ShopContract$OrderItem.class`), and so is a state's view, a source file too ([files]). A file system
  * that folds case, macOS's and Windows's by default, keeps one of the two, and the build that passed loads the wrong
  * class. Constants are fields of one class file and are not held apart by case.
  */
@@ -74,15 +74,28 @@ internal object ContractNames {
     }
 
     /**
-     * Fails for the first two of the generated files at [paths], under one source root, that are apart only by case:
-     * a state's view is a file named after the state's class, and two of one package named `CartStateView` and
-     * `CartstateView` are one file where the file system folds case.
+     * The [sources] as the files they are written to under one source root, none written over another. Two of one
+     * path are one file when their text is the same; when it differs, the second would replace the first in silence
+     * (two contexts of one contract package whose states are both an `OrderState`: one `OrderStateView.kt`), and the
+     * generation fails naming the path and what each is generated from. It fails too for two paths apart only by
+     * case: `CartStateView.kt` and `CartstateView.kt` are one file where the file system folds case.
      */
-    fun filesApart(paths: List<String>) {
-        apart(paths.distinct(), String::lowercase) { first, second, _ ->
-            "The generated files $first and $second are apart only by case, and are one file on a file system that " +
+    fun files(sources: List<ContractSources.Source>): List<ContractSources.Source> {
+        val files = linkedMapOf<String, ContractSources.Source>()
+        sources.forEach { source ->
+            val other = files.putIfAbsent(source.path, source)
+            check(other == null || other.text == source.text) {
+                "The generated file ${source.path} is written twice, with different contents: for ${other?.from} " +
+                    "and for ${source.from}. The second would replace the first: rename one of the classes it is " +
+                    "named after, or give the two contexts contract packages of their own."
+            }
+        }
+        apart(files.keys.toList(), String::lowercase) { first, second, _ ->
+            "The generated files $first, for ${files.getValue(first).from}, and $second, for " +
+                "${files.getValue(second).from}, are apart only by case, and are one file on a file system that " +
                 "folds case: rename one of the classes they are named after."
         }
+        return files.values.toList()
     }
 
     /**

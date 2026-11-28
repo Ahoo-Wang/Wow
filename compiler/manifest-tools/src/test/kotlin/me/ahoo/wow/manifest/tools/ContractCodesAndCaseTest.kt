@@ -127,9 +127,20 @@ class ContractCodesAndCaseTest {
         }
     }
 
+    private val state = mapOf("type" to "object", "properties" to mapOf("total" to mapOf("type" to "string")))
+
+    /** The contract of the [contexts], each holding one aggregate `cart` of the state named, of fields. */
+    private fun contract(vararg contexts: Pair<String, String>) = Manifest(
+        contexts = contexts.map { (context, state) ->
+            ContextManifest(context, aggregates = listOf(aggregate("cart", state)))
+        },
+    ).copyWith(defs = contexts.associate { it.second to state } + ("shop.Open" to mapOf("type" to "object")))
+
+    private fun sources(contract: Manifest, packages: Map<String, String> = mapOf("shop" to "shop.api")) =
+        ContractSources.of(contract, packages, queryFields = false) { false }
+
     @Test
     fun `two state views whose files are apart only by case should be refused naming both files`() {
-        val state = mapOf("type" to "object", "properties" to mapOf("total" to mapOf("type" to "string")))
         fun contract(second: String) = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -138,15 +149,41 @@ class ContractCodesAndCaseTest {
                 ),
             ),
         ).copyWith(defs = mapOf("shop.CartState" to state, second to state, "shop.Open" to mapOf("type" to "object")))
-
-        fun sources(second: String) =
-            ContractSources.of(contract(second), mapOf("shop" to "shop.api"), queryFields = false) { false }
-        refusal { sources("shop.Cartstate") }.assert().isEqualTo(
-            "The generated files shop/CartStateView.kt and shop/CartstateView.kt are apart only by case, and are " +
-                "one file on a file system that folds case: rename one of the classes they are named after.",
+        refusal { sources(contract("shop.Cartstate")) }.assert().isEqualTo(
+            "The generated files shop/CartStateView.kt, for the view of the state shop.CartState of shop.cart, and " +
+                "shop/CartstateView.kt, for the view of the state shop.Cartstate of shop.basket, are apart only by " +
+                "case, and are one file on a file system that folds case: rename one of the classes they are named " +
+                "after.",
         )
-        sources("shop.BasketState").map { it.path }.assert()
+        sources(contract("shop.BasketState")).map { it.path }.assert()
             .contains("shop/CartStateView.kt", "shop/BasketStateView.kt")
+    }
+
+    @Test
+    fun `two sources of one path and different text should be refused naming the path and what each is from`() {
+        // Before, the second view was written over the first: one CartStateView.kt, of billing's state.
+        val packages = mapOf("shop" to "shop.api", "billing" to "billing.api")
+        refusal { sources(contract("shop" to "a.CartState", "billing" to "b.CartState"), packages) }.assert().isEqualTo(
+            "The generated file shop/CartStateView.kt is written twice, with different contents: for the view of " +
+                "the state a.CartState of shop.cart and for the view of the state b.CartState of billing.cart. The " +
+                "second would replace the first: rename one of the classes it is named after, or give the two " +
+                "contexts contract packages of their own.",
+        )
+        // Two contexts of one object in one package: one contract file, of two contexts.
+        val onePackage = mapOf("shop-x" to "p", "shop_x" to "p")
+        refusal { sources(contract("shop-x" to "a.CartState", "shop_x" to "b.OtherState"), onePackage) }.assert()
+            .startsWith(
+                "The generated file p/ShopXContract.kt is written twice, with different contents: for the contract " +
+                    "of the context shop-x and for the contract of the context shop_x.",
+            )
+    }
+
+    @Test
+    fun `two sources of one path and one text should be one file`() {
+        val view = ContractSources.Source("shop/CartStateView.kt", "class CartStateView", "the view of shop.cart")
+        val contract = ContractSources.Source("shop/api/ShopContract.kt", "object ShopContract", "the contract")
+        ContractNames.files(listOf(view, contract, view.copy(from = "the same view, listed again"))).assert()
+            .containsExactly(view, contract)
     }
 
     private companion object {
