@@ -85,6 +85,7 @@ object ManifestTools {
             fragments,
             ServiceInfo(service, serviceVersion),
             contracts.map { it.manifest },
+            SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
             locate,
         )
         val unresolved = manifest.unresolvedSchemaRefs
