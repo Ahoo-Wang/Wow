@@ -215,6 +215,12 @@ class SchemaWordsTest {
             "allOf" to listOf(mapOf("type" to "integer", "minimum" to 1, "title" to "A"), mapOf("minimum" to 1, "title" to "B")),
         )
         SchemaWords.inPlace(words).assert().isEqualTo(mapOf("type" to "integer", "minimum" to 1, "title" to "B"))
+        // A property's other keywords, which its type's schema does not have, come with its words.
+        val computed = mapOf(
+            "allOf" to listOf(mapOf("type" to "object", "description" to "T"), mapOf("description" to "P", "readOnly" to true)),
+        )
+        SchemaWords.inPlace(computed).assert()
+            .isEqualTo(mapOf("type" to "object", "description" to "P", "readOnly" to true))
         // More parts than a type and a property's keywords, or keywords beside the conjunction: not the generator's.
         val three = mapOf("allOf" to listOf(mapOf("title" to "A"), mapOf("title" to "B"), mapOf("title" to "C")))
         SchemaWords.inPlace(three).assert().isEqualTo(three)
