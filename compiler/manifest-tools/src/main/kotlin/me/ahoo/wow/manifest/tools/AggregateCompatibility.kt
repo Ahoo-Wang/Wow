@@ -66,7 +66,7 @@ internal fun Changes.compareAggregate(path: String, baseline: AggregateManifest,
         "event",
         { entry, old, new -> compareEvent(entry, old, new, exposure) },
         { it.aliases },
-        { entry, old -> removedEvent(entry, old, current.retired) },
+        removed = { entry, old -> removedEvent(entry, old, current.retired) },
     )
     compareValues("$path.retired", baseline.retired, current.retired, "retired event")
     compareNamed("$path.queries", baseline.queries, current.queries, { it.model }, "query model", this::compareQuery)
@@ -180,6 +180,10 @@ private fun Changes.readerBreaks(
     }
     list += breaks.map { it.copy(description = "${it.description}: ${readers.joinToString(" and ")} read it") }
 }
+
+/** A context's own command, a schedule job's: compared as an aggregate's, with no id source to change. */
+internal fun Changes.compareContextCommand(path: String, baseline: CommandManifest, current: CommandManifest) =
+    compareCommand(path, baseline, current, owned = null)
 
 /**
  * A command; [owned] is the side whose aggregate's id is its owner's when the id source changed: its routes by no

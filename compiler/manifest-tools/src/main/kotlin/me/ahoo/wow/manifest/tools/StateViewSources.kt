@@ -100,7 +100,8 @@ internal class StateViewSources(
             appendLine("@me.ahoo.wow.api.read.StateView(${literal(aggregate)})")
             append(body)
         }
-        return ContractSources.Source("${pkg.replace('.', '/')}/$name.kt", text)
+        val from = "the view of the state $state of $aggregate"
+        return ContractSources.Source("${pkg.replace('.', '/')}/$name.kt", text, from)
     }
 
     /**

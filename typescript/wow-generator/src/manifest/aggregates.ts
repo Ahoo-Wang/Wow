@@ -18,6 +18,7 @@ import {
   type ManifestCommand,
   type ManifestContext,
   isObject,
+  requiresOf,
   schemaKey,
   typesOf,
 } from './document';
@@ -29,7 +30,12 @@ import type {
   Route,
   RoutingCommandModel,
 } from './model';
-import { aggregateTypeName, LIFECYCLE_BODIES, memberName } from './names';
+import {
+  aggregateDirectory,
+  aggregateTypeName,
+  LIFECYCLE_BODIES,
+  memberName,
+} from './names';
 import type { Position, SchemaTypes } from './schemaTypes';
 import type { TextNumbers, TextNumbersModel } from './textNumbers';
 
@@ -375,9 +381,10 @@ export function aggregateModel(
   return {
     context: context.name,
     name: aggregate.name,
+    ...requiresOf(aggregate.requires),
     ...(aggregate.description ? { description: aggregate.description } : {}),
     typeName,
-    directory: `${context.name}/${aggregate.name}`,
+    directory: aggregateDirectory(context, aggregate),
     ownership: aggregate.ownership ?? 'owner',
     idSource,
     snapshot: aggregate.snapshot?.enabled ?? true,

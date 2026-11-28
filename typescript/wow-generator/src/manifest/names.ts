@@ -121,6 +121,72 @@ export function aggregateTypeName(
 }
 
 /**
+ * The members a context's contract declares besides its aggregates, as the
+ * Kotlin contract's object declares them: its name, its shared codes and its
+ * hops (`Wait`).
+ */
+const CONTRACT_MEMBERS: ReadonlySet<string> = new Set([
+  'NAME',
+  'Errors',
+  'Wait',
+]);
+
+/**
+ * The member of the aggregate of the type name `typeName` in its context's
+ * contract: its type name, as the Kotlin contract's object is named, or, for
+ * a name the contract's own members take (an aggregate `errors` or `wait`),
+ * its constant's, `ErrorsAggregate` or `WaitAggregate`, as the Kotlin
+ * contract names it (#6945).
+ */
+export function contractMemberName(typeName: string): string {
+  return CONTRACT_MEMBERS.has(typeName) ? `${typeName}Aggregate` : typeName;
+}
+
+/**
+ * The directory of a context's modules in the output: its name. A name is
+ * letters, digits, `_` and `-` (nameRules), so it is one path segment.
+ */
+export function contextDirectory(
+  context: Pick<ManifestContext, 'name'>,
+): string {
+  return context.name;
+}
+
+/** The directory of an aggregate's modules, in its context's: its name. */
+export function aggregateDirectory(
+  context: Pick<ManifestContext, 'name'>,
+  aggregate: Pick<ManifestAggregate, 'name'>,
+): string {
+  return `${contextDirectory(context)}/${aggregate.name}`;
+}
+
+/**
+ * The local name of `code` when it is a code of the aggregate `aggregate` of
+ * the context `context` (`context.aggregate.name`, with no further dot), as
+ * the Kotlin contract's `aggregateCodeOf` reads it; `undefined` otherwise.
+ */
+export function aggregateCodeOf(
+  context: string,
+  aggregate: string,
+  code: string,
+): string | undefined {
+  const prefix = `${context}.${aggregate}.`;
+  if (!code.startsWith(prefix)) return undefined;
+  const local = code.slice(prefix.length);
+  return local.includes('.') ? undefined : local;
+}
+
+/**
+ * What the constant of `code`, one the context `context` shares, is named
+ * after: what follows the context's name, as the Kotlin contract's
+ * `sharedCodeName` reads it.
+ */
+export function sharedCodeName(context: string, code: string): string {
+  const prefix = `${context}.`;
+  return code.startsWith(prefix) ? code.slice(prefix.length) : code;
+}
+
+/**
  * The names the modules generated from `manifest` bind besides its types:
  * the TypeScript globals they use, what they import from
  * `@ahoo-wang/wow-client` (the lifecycle bodies among them), and what the
@@ -149,24 +215,51 @@ export function generatedNames(manifest: ManifestDocument): Set<string> {
 
 /**
  * Refuses a Manifest two of whose names in one context give one generated
- * name: two aggregates of one type name (`order-item` and `order_item`, which
- * the Kotlin contract cannot hold either), or a context's declaration that is
- * an aggregate's (a context `order-command` holding an aggregate `order`,
- * both `OrderCommandClient`). Names two contexts share are the root index's
- * to leave out, not a refusal.
+ * name: two aggregates of one type name (`order-item` and `order_item`) or of
+ * one member of the contract (`errors` and `errors-aggregate`, both
+ * `ErrorsAggregate`), which the Kotlin contract refuses as one object too
+ * (`ContractNames` of `compiler/manifest-tools`), or a context's declaration
+ * that is an aggregate's (a context `order-command` holding an aggregate
+ * `order`, both `OrderCommandClient`). Two error codes of one constant of an
+ * `Errors` (`invalid-item` and `invalid_item`, both `INVALID_ITEM`) are
+ * refused too, as the Kotlin contract refuses them: the second was once left
+ * out in silence. Names two contexts share are the root index's to leave out,
+ * not a refusal.
+ *
+ * Two contexts, or two aggregates of one context, whose directories are apart
+ * only by case (`orderItem` and `orderitem`) are refused as well: a file
+ * system that folds case, macOS's and Windows's by default, writes both into
+ * one directory. Only a directory is named after a name; every module in it
+ * has a name of the generator's own, and a member or a type is held apart by
+ * its case.
  *
  * @param manifest - The Manifest
  * @throws GeneratorError of kind `specification` naming both and the name
  */
 export function checkGeneratedNames(manifest: ManifestDocument): void {
+  const directories = new Map<string, { path: string; owner: string }>();
+  const place = (path: string, owner: string, advice: string) => {
+    const other = directories.get(path.toLowerCase());
+    if (other !== undefined && other.path !== path) {
+      throw new GeneratorError(
+        'specification',
+        `The directories ${other.path} of ${other.owner} and ${path} of ${owner} are apart only by case, and are one directory on a file system that folds case: ${advice}.`,
+      );
+    }
+    directories.set(path.toLowerCase(), { path, owner });
+  };
   for (const context of manifest.contexts) {
     const owners = new Map<string, string>();
-    const claim = (name: string, owner: string) => {
+    const claim = (
+      name: string,
+      owner: string,
+      advice = 'name one of them otherwise (@Name)',
+    ) => {
       const other = owners.get(name);
       if (other !== undefined && other !== owner) {
         throw new GeneratorError(
           'specification',
-          `In ${context.name}, ${other} and ${owner} both generate ${name}: name one of them otherwise (@Name).`,
+          `In ${context.name}, ${other} and ${owner} both generate ${name}: ${advice}.`,
         );
       }
       owners.set(name, owner);
@@ -175,13 +268,49 @@ export function checkGeneratedNames(manifest: ManifestDocument): void {
     for (const suffix of CONTEXT_DECLARATIONS) {
       claim(`${type}${suffix}`, `the context ${context.name}`);
     }
+    place(
+      contextDirectory(context),
+      `the context ${context.name}`,
+      'name one of the contexts otherwise',
+    );
     for (const aggregate of context.aggregates ?? []) {
       const name = aggregateTypeName(aggregate);
       for (const suffix of AGGREGATE_DECLARATIONS) {
         claim(`${name}${suffix}`, `the aggregate ${aggregate.name}`);
       }
+      claim(
+        `${type}Contract.${contractMemberName(name)}`,
+        `the aggregate ${aggregate.name}`,
+      );
+      place(
+        aggregateDirectory(context, aggregate),
+        `the aggregate ${aggregate.name}`,
+        'name one of them otherwise (@Name)',
+      );
+    }
+    for (const { code } of context.errors ?? []) {
+      claim(
+        `${type}Contract.${errorConstantPath(context, code)}`,
+        `the error code ${code}`,
+        'give one of them another code',
+      );
     }
   }
+}
+
+/**
+ * The constant of `code` within its context's contract: `Errors.<CONSTANT>`
+ * of the aggregate it is a code of, by that aggregate's member, or of the
+ * context when it is none's.
+ */
+function errorConstantPath(context: ManifestContext, code: string): string {
+  for (const aggregate of context.aggregates ?? []) {
+    const local = aggregateCodeOf(context.name, aggregate.name, code);
+    if (local !== undefined) {
+      return `${contractMemberName(aggregateTypeName(aggregate))}.Errors.${errorConstantName(local)}`;
+    }
+  }
+  return `Errors.${errorConstantName(sharedCodeName(context.name, code))}`;
 }
 
 /**

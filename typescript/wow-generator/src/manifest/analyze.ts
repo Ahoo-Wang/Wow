@@ -18,6 +18,7 @@ import {
   type JsonSchema,
   type ManifestContext,
   type ManifestDocument,
+  requiresOf,
   schemaKey,
   typesOf,
 } from './document';
@@ -28,8 +29,10 @@ import {
   routingCommands,
 } from './aggregates';
 import type { ContextModel, ManifestModel, TypeModel } from './model';
+import { checkNames } from './nameRules';
 import {
   checkGeneratedNames,
+  contextDirectory,
   contextTypeName,
   generatedNames,
   memberName,
@@ -54,6 +57,7 @@ export function analyzeManifest(document: ManifestDocument): {
   warnings: string[];
 } {
   const { manifest, warnings: unknown } = knownValues(document);
+  checkNames(manifest);
   checkGeneratedNames(manifest);
   const types = new SchemaTypes(manifest.$defs ?? {});
   const contexts = manifest.contexts;
@@ -138,6 +142,7 @@ export function analyzeManifest(document: ManifestDocument): {
   return {
     model: {
       ...(manifest.service?.name ? { service: manifest.service.name } : {}),
+      ...requiresOf(manifest.requires),
       types: typeModels,
       contexts: contextModels,
     },
@@ -251,10 +256,11 @@ function contextModel(
 ): Omit<ContextModel, 'textNumbers'> {
   return {
     name: context.name,
+    ...requiresOf(context.requires),
     ...(context.description ? { description: context.description } : {}),
     typeName: contextTypeName(context),
     constantName: upperSnakeCase(context.name),
-    directory: context.name,
+    directory: contextDirectory(context),
     errors: (context.errors ?? []).map(error => ({
       code: error.code,
       status: error.status,
