@@ -26,13 +26,20 @@ class Stamped(val version: Int, val access: Map<String, Any?>)
 
 /**
  * The access schema of an aggregate type: what its streams' attributes are derived as, the declared ones by name, each
- * with the kind of its stored values and whether it holds many (`department:string,teams:string[]`), empty for none.
- * The built-in owner and space are of every schema.
+ * with the kind of its stored values and whether it holds many (`department:string,teams:string[]`), empty for none,
+ * then the revision of how they are derived when it is raised ([AggregateModel.accessRevision]):
+ * `department:string;revision=2`, `revision=2` with no declared attribute. The built-in owner and space are of every
+ * schema. A walk is claimed for each schema ([AccessWalking]), so a raised revision walks the history again, though
+ * the attributes are declared as they were.
  */
 @InternalWowApi
 object AccessSchema {
-    fun of(model: AggregateModel<*>): String = model.accessAttributes.sortedBy { it.name }.joinToString(",") {
-        "${it.name}:${kindOf(it.type)}${if (it.multiple) "[]" else ""}"
+    fun of(model: AggregateModel<*>): String {
+        val attributes = model.accessAttributes.sortedBy { it.name }.joinToString(",") {
+            "${it.name}:${kindOf(it.type)}${if (it.multiple) "[]" else ""}"
+        }
+        val revision = model.accessRevision.takeIf { it != 1 }?.let { "revision=$it" }
+        return listOfNotNull(attributes.ifEmpty { null }, revision).joinToString(";")
     }
 
     /** A short hash of [schema], for a name. */

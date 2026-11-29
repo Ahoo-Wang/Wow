@@ -166,7 +166,8 @@ fun interface EventUpgrade {
  * [access] are the aggregate's access attributes (`@Access`), each with the function that reads it from the state:
  * the facts its access policies compare with a caller's claims, derived from the state alone ([accessOf]) by pure,
  * cheap functions, since they run on each commit. Their names differ even ignoring case, and none is a built-in
- * attribute's ([AccessAttribute.BUILT_IN]).
+ * attribute's ([AccessAttribute.BUILT_IN]). [accessRevision] is the revision of how they are derived
+ * (`@AggregateRoot(accessRevision)`): raised, the history is stamped again with what the state derives now.
  */
 class AggregateModel<S : Any> @InternalWowApi constructor(
     val type: AggregateType,
@@ -195,6 +196,7 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
      * a command that creates its aggregate, whose creating commit is at that time ([occurredAtOf]).
      */
     private val occurredAts: Map<Class<*>, (Any) -> Long?> = emptyMap(),
+    val accessRevision: Int = 1,
 ) {
     /** The stored names of the events this aggregate retired: their records are skipped. */
     val retiredEvents: Set<String> = retiredEvents.toSet()
@@ -285,6 +287,7 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
 
     init {
         require(stateRevision >= 1) { "The state revision of $type starts at 1, not $stateRevision." }
+        require(accessRevision >= 1) { "The access revision of $type starts at 1, not $accessRevision." }
         require(idSource == AggregateIdSource.ASSIGNED || ownership == Ownership.OWNER) {
             "The id of $type is its owner's (AggregateIdSource.OWNER), so it belongs to its owner, not its tenant."
         }

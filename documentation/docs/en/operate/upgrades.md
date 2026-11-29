@@ -35,6 +35,10 @@ A change of the state's structure raises `@AggregateRoot(stateRevision = n)`. Du
 
 The warehouse's flat view follows the same rule: a writer replaces it only with a newer definition, so an old node that restarts does not undo a new one's view ([ClickHouse](./clickhouse#schema-management)).
 
+## Your code: access attributes
+
+A new or removed access attribute needs nothing: the nodes walk the history once the last node of the version before has stopped. An attribute derived another way, its name, type and multiplicity unchanged, raises `@AggregateRoot(accessRevision = n)`, which walks the history the same way; a rollback walks it again ([Rebuild and Replay](./replay#access-attributes)). Wow cannot see a changed derivation: without a new revision the history keeps the earlier values until each aggregate commits again.
+
 ## Your code: the contract
 
 The commands, events, state and errors a service exposes are its contract with its clients and peers. The Gradle plugin compares each build's Manifest with the committed baseline and fails a change that breaks a client: a removed command or event, a new required field, a field removed or retyped. Record an intended change with `updateWowManifestBaseline` and review it with the code ([Test a Service](../guide/testing-services#check-the-contract)). Within the baseline's compatibility line, the service's major version, the update refuses a breaking change: it needs the service's next major version, which records the break and the new line, or a new command beside the old one.

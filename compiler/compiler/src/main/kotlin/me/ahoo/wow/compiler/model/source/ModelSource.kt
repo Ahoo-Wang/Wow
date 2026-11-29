@@ -161,6 +161,9 @@ internal object ModelSource {
         if (binding.stateRevision != 1) {
             appendLine("        stateRevision(${binding.stateRevision})")
         }
+        if (binding.accessRevision != 1) {
+            appendLine("        accessRevision(${binding.accessRevision})")
+        }
         if (binding.retiredEvents.isNotEmpty()) {
             val names = binding.retiredEvents.joinToString(", ") { "\"${former(it)}\"" }
             appendLine("        retired($names)")

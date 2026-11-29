@@ -72,7 +72,7 @@ fun interface AccessSnapshots {
  * The access walks of one bounded context, on every node, every [AccessStampOptions.interval]: each aggregate type's
  * history stamped with the attributes of its aggregates' current states, where no commit stamped it with the type's
  * current access schema ([AccessSchema]): a log an earlier version wrote, an import, an attribute the model declares
- * since.
+ * since, an access revision it raised since (a changed derivation of the same attributes).
  *
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
  *   heads when it was claimed. A node claims its own schema's when none is recorded, and in place of another schema's

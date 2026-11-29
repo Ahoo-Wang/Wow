@@ -43,6 +43,12 @@ package me.ahoo.wow.api.annotation
  *   generated attribute references and the stored records name the attribute: lower camel case, a lower-case letter
  *   then letters and digits, at most 40 characters (`me.ahoo.wow.manifest.AccessAttributeName`), unique within the
  *   aggregate ignoring case, and neither `owner` nor `space`, the built-in attributes every aggregate has.
+ * - **A changed derivation raises the aggregate's `@AggregateRoot(accessRevision)`**: the streams, the snapshots and
+ *   the search copies keep the values they were stamped with, and queries under an access policy compare those. A
+ *   member that derives its value another way, its name and type unchanged, is a new derivation: raise the revision,
+ *   and the service stamps the history again. Wow cannot see that a derivation changed: without a new revision the
+ *   history keeps the earlier values until each aggregate commits again, and nothing tells an operator, short of
+ *   comparing what a query under a policy answers with the aggregates' states.
  *
  * The compiler writes each attribute into the Manifest (its name, type, and whether it holds several values) and
  * generates `<State>Access`, an object with a typed reference to each, beside the state. An attribute changes only as
