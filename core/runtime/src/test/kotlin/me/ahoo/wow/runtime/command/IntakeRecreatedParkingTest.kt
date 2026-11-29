@@ -221,6 +221,10 @@ class IntakeRecreatedParkingTest {
     @Test
     fun `a skip of the new parking discards what that parking names and held back, knowingly`(): Unit = runBlocking {
         val (b, inB) = parkedAgainInB()
+        // c-3 held back: passed over behind the parking, the checkpoint past it. Queued behind c-2 still, it would be
+        // run after the skip, which goes first in the aggregate's lane, and be handled as any command after it (#7448).
+        eventually { (checkpoints.load("stock#$B", NAME, partition) ?: 0L) == 2L }
+        handled.assert().isEmpty()
 
         // What the operator sees, and skips, is the parking that failed in this topic, not the earlier topic's.
         val shown = parked()!!
