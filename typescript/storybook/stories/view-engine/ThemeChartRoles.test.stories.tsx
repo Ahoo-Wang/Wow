@@ -112,8 +112,16 @@ const frame = (canvas: HTMLElement, which: 'bars' | 'line') =>
   canvas.querySelector<HTMLElement>(`[data-chart="${which}"]`)!;
 
 /**
+ * A path's geometry: its box without its stroke, which SVG defines alike in
+ * every browser (`getBBox`). Its rendered box (`getBoundingClientRect`) is
+ * each engine's own: Firefox counts the stroke, so a 1px rule across the
+ * plot is 4px tall there and 0 in Chromium (#7312).
+ */
+const geometry = (path: SVGPathElement) => path.getBBox();
+
+/**
  * The drawing's rules — gridlines and axis lines: stroked, unfilled paths
- * that are straight across the plot.
+ * whose geometry is a straight line across the plot.
  */
 function rules(root: HTMLElement): SVGPathElement[] {
   return [
@@ -121,7 +129,7 @@ function rules(root: HTMLElement): SVGPathElement[] {
       '[data-slot="chart-plot"] svg path[stroke]',
     ),
   ].filter(path => {
-    const box = path.getBoundingClientRect();
+    const box = geometry(path);
     return (
       (path.getAttribute('fill') ?? 'none') === 'none' &&
       box.height < 2 &&
@@ -140,12 +148,9 @@ function seriesLine(root: HTMLElement): SVGPathElement {
     .filter(
       path =>
         (path.getAttribute('fill') ?? 'none') === 'none' &&
-        path.getBoundingClientRect().height >= 2,
+        geometry(path).height >= 2,
     )
-    .sort(
-      (a, b) =>
-        b.getBoundingClientRect().width - a.getBoundingClientRect().width,
-    );
+    .sort((a, b) => geometry(b).width - geometry(a).width);
   if (!found) throw new Error('no line drawn');
   return found;
 }
