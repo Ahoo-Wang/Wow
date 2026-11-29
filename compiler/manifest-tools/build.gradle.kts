@@ -71,6 +71,19 @@ tasks.named<Test>("test") {
     systemProperty("wow-test.repository.root", root.path)
 }
 
+// A service's updateWowManifestBaseline writes the baseline.json these tests read (repositoryManifests, above), and
+// nothing ordered them: named in one invocation, a test could read a baseline before or while its update writes it,
+// which Gradle refuses as an undeclared dependency. Every test task, testOnSpringdocJackson included (it copies
+// test's inputs), runs after each update in the invocation; mustRunAfter, never dependsOn: running the tests must not
+// rewrite the baselines. Resolved when the task graph is built, once every project has registered its tasks.
+val baselineUpdates = provider {
+    rootProject.subprojects.filter { "updateWowManifestBaseline" in it.tasks.names }
+        .map { it.tasks.named("updateWowManifestBaseline") }
+}
+tasks.withType<Test>().configureEach {
+    mustRunAfter(baselineUpdates)
+}
+
 // detekt (and so :check) covers the fixtures, which no other check reads.
 tasks.named<io.gitlab.arturbosch.detekt.Detekt>("detekt") {
     source(files("src/jvmDefault/kotlin"))
