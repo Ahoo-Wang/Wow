@@ -208,18 +208,14 @@ export const ColumnsKeepTheirWidthAndRowsFillTheFrame: Story = {
     await expect(amount.dataset.pin).toBe('right');
     await expect(port.hasAttribute('data-overflowing')).toBe(false);
     await expect(getComputedStyle(amount).boxShadow).toBe('none');
-    const DIAG_L = filler.getBoundingClientRect().left;
-    const DIAG_R = amount.getBoundingClientRect().right;
-    console.log(
-      `DIAG layout filler.left=${DIAG_L} amount.right=${DIAG_R} diff=${DIAG_L - DIAG_R}`,
+    // The filler is the next cell of the same row: it starts where the
+    // amount column ends, to the browser's float precision (Firefox gave
+    // 597.0499877929688 and 597.0500030517578, 2^-16 px apart, #7312).
+    // Rounded and compared with `Object.is`, that read -0, not 0.
+    await expect(filler.getBoundingClientRect().left).toBeCloseTo(
+      amount.getBoundingClientRect().right,
+      2,
     );
-    await expect(
-      Math.round(
-        filler.getBoundingClientRect().left -
-          amount.getBoundingClientRect().right,
-      ),
-      `DIAG filler.left=${DIAG_L} amount.right=${DIAG_R}`,
-    ).toBe(0);
 
     // And the names survive it. The sort button carries `max-w-full`, which
     // is the cell's content box, while it pulls that padding back out with

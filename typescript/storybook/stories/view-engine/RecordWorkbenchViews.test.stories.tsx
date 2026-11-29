@@ -1026,13 +1026,14 @@ export const PublishAsSystemView: Story = {
       within(managerRow(title)).getByRole('button', {
         name: zhCN['label.manage.delete'],
       });
-    const DIAG_A = deleteOf('我盯的大额单').getBoundingClientRect().x;
-    const DIAG_B = deleteOf('待出库订单').getBoundingClientRect().x;
-    console.log(`DIAG views a=${DIAG_A} b=${DIAG_B} diff=${DIAG_A - DIAG_B}`);
+    // The same cell of two rows: the same left edge, to the browser's float
+    // precision (both browsers measure them equal). Rounded, they read 802
+    // and 803 on some nights in WebKit (#7312), which float error does not
+    // explain: compared unrounded, a step between the rows still fails, and
+    // now says both edges.
     await expect(
-      Math.round(deleteOf('我盯的大额单').getBoundingClientRect().x),
-      `DIAG a=${DIAG_A} b=${DIAG_B}`,
-    ).toBe(Math.round(deleteOf('待出库订单').getBoundingClientRect().x));
+      deleteOf('我盯的大额单').getBoundingClientRect().x,
+    ).toBeCloseTo(deleteOf('待出库订单').getBoundingClientRect().x, 2);
     // Nothing to publish on a system row.
     await expect(managerRow('全员待出库').querySelector('[data-publish]')).toBe(
       null,
