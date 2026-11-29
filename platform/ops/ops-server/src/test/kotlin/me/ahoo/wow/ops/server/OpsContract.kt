@@ -175,7 +175,8 @@ abstract class OpsContract {
         query(and(eq("state.context", context), eq("state.status", ParkedStatus.RESOLVED))).assertOk().ids.assert()
             .containsExactly(id)
         // Nothing is parked to act on any more.
-        ops.post("/ops/parked/$id/skip", "{}", Who.OPERATOR).assertProblem(CONFLICT, ParkedRejections.RESOLVED)
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR)
+            .assertProblem(CONFLICT, ParkedRejections.RESOLVED)
     }
 
     @Test
@@ -198,7 +199,7 @@ abstract class OpsContract {
         refused["refusalReason"].asString().assert().isEqualTo("Taken from the ops context's saga alone.")
         refused["requested"]?.takeUnless { it.isNull }.assert().isNull()
         // The operator may ask again, which clears the refusal.
-        ops.post("/ops/parked/$id/skip", "{}", Who.OPERATOR).assertOk()
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
         state(id)!!["refusedAction"]?.takeUnless { it.isNull }.assert().isNull()
     }
 
@@ -215,7 +216,8 @@ abstract class OpsContract {
             """{"maxRetries":5,"initialBackoff":"1m"}""",
             Who.OPERATOR
         ).assertOk()
-        ops.post("/ops/parked/$id/skip", """{"reason":"Refunded by hand."}""", Who.OPERATOR).assertOk()
+        ops.post("/ops/parked/$id/skip", """{"reason":"Refunded by hand.","failedAt":$FAILED_AT}""", Who.OPERATOR)
+            .assertOk()
         eventually("three commands sent to $context") { ops.ledgerCommands(context).size == 3 }
         val sent = ops.ledgerCommands(context).associateBy { it.type }
         // Each names the parking the entry records, which the owning service refuses once it holds another.
@@ -249,6 +251,22 @@ abstract class OpsContract {
             .assert().containsExactlyInAnyOrder("maxRetries", "initialBackoff")
         ops.post("/ops/parked/$id/apply-retry-spec", """{"maxRetries":2147483648}""", Who.OPERATOR)
             .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `a skip that names no parking should be refused, recording and sending nothing`() {
+        val context = context()
+        val id = ops.publish(entry(context, "p-1"))
+        eventually("$id recorded") { state(id) != null }
+
+        // A skip discards what was parked: it names the parking the operator saw, or is not taken.
+        ops.post("/ops/parked/$id/skip", """{"reason":"Refunded by hand."}""", Who.OPERATOR)
+            .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_MALFORMED)
+        state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
+        // Then a skip that names it: the one command the owning context receives is that skip.
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
+        ops.ledgerCommands(context).map { it.type }.assert().containsExactly(Ledger.SKIP_PARKED)
     }
 
     @Test
@@ -303,7 +321,8 @@ abstract class OpsContract {
         query(eq("state.context", context), Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
         ops.post("/ops/parked/$id/retry", "{}", Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
         ops.post("/ops/parked/$id/retry", "{}", Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        ops.post("/ops/parked/$id/skip", "{}", Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.VIEWER)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
         val resolution = ParkedResolution(
             "$context-service",
             context,

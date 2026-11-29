@@ -72,7 +72,7 @@ describe("the operator's commands", () => {
   it("retry and skip the entry with a reason, waiting for its snapshot", async () => {
     const sent = service(OK);
     await commands().retry(ID, "  The gateway is back. ");
-    await commands().skip(ID, "   ");
+    await commands().skip(ID, "   ", "1760000000000");
     expect(
       sent.map(({ url, method }) => [method, decodeURIComponent(url)]),
     ).toEqual([
@@ -80,7 +80,8 @@ describe("the operator's commands", () => {
       ["POST", `/ops/parked/${ID}/skip`],
     ]);
     expect(sent[0].body).toEqual({ reason: "The gateway is back." });
-    expect(sent[1].body).toEqual({});
+    // A skip always names its parking, the long written as a JSON number.
+    expect(sent[1].body).toEqual({ failedAt: 1760000000000 });
     expect(sent[0].headers.get(WowHeaders.WAIT)).toContain("snapshot");
   });
 
@@ -137,7 +138,7 @@ describe("the operator's commands", () => {
         ),
     );
     const error = await commands()
-      .skip(ID)
+      .skip(ID, undefined, "1760000000000")
       .catch((thrown: unknown) => thrown);
     expect(error).toBeInstanceOf(WowProblemError);
     expect(problemText(error)).toBe(

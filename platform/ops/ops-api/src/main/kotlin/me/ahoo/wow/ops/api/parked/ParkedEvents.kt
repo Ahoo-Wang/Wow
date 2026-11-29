@@ -35,15 +35,15 @@ data class ActionRefused(val action: String, val code: String, val reason: Strin
 
 /** An operator asked the owning service to retry the entry's parking at [failedAt], for [reason]. */
 @Summary("A retry was requested")
-data class RetryRequested(val reason: String? = null, val failedAt: Long? = null)
+data class RetryRequested(val reason: String? = null, val failedAt: Long)
 
 /** An operator asked the owning service to skip the entry's parking at [failedAt], for [reason]. */
 @Summary("A skip was requested")
-data class SkipRequested(val reason: String? = null, val failedAt: Long? = null)
+data class SkipRequested(val reason: String? = null, val failedAt: Long)
 
 /** An operator asked the owning service to mark the entry's parking at [failedAt] [recoverable]. */
 @Summary("A recoverable mark was requested")
-data class MarkRecoverableRequested(val recoverable: String, val failedAt: Long? = null)
+data class MarkRecoverableRequested(val recoverable: String, val failedAt: Long)
 
 /** An operator asked the owning service to apply a retry spec to the entry's parking at [failedAt]; see [ApplyRetrySpec]. */
 @Summary("A retry spec was requested")
@@ -51,7 +51,7 @@ data class ApplyRetrySpecRequested(
     val maxRetries: Int? = null,
     val initialBackoff: String? = null,
     val claimTtl: String? = null,
-    val failedAt: Long? = null,
+    val failedAt: Long,
 )
 
 /** Where an entry is, as the ops view shows it: its ledger's status while parked, then [RESOLVED]. */

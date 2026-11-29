@@ -39,18 +39,17 @@ public final class me/ahoo/wow/ops/api/parked/ApplyRetrySpec {
 }
 
 public final class me/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)V
-	public synthetic fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/Integer;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/Long;
-	public final fun copy (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;
-	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;
+	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getClaimTtl ()Ljava/lang/String;
-	public final fun getFailedAt ()Ljava/lang/Long;
+	public final fun getFailedAt ()J
 	public final fun getInitialBackoff ()Ljava/lang/String;
 	public final fun getMaxRetries ()Ljava/lang/Integer;
 	public fun hashCode ()I
@@ -108,14 +107,13 @@ public final class me/ahoo/wow/ops/api/parked/MarkRecoverable {
 }
 
 public final class me/ahoo/wow/ops/api/parked/MarkRecoverableRequested {
-	public fun <init> (Ljava/lang/String;Ljava/lang/Long;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;J)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun copy (Ljava/lang/String;Ljava/lang/Long;)Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;
-	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;
+	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;Ljava/lang/String;JILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/MarkRecoverableRequested;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFailedAt ()Ljava/lang/Long;
+	public final fun getFailedAt ()J
 	public final fun getRecoverable ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -302,45 +300,42 @@ public final class me/ahoo/wow/ops/api/parked/RetryDuration$Validator : jakarta/
 }
 
 public final class me/ahoo/wow/ops/api/parked/RetryRequested {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;Ljava/lang/Long;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun copy (Ljava/lang/String;Ljava/lang/Long;)Lme/ahoo/wow/ops/api/parked/RetryRequested;
-	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/RetryRequested;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/RetryRequested;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lme/ahoo/wow/ops/api/parked/RetryRequested;
+	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/RetryRequested;Ljava/lang/String;JILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/RetryRequested;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFailedAt ()Ljava/lang/Long;
+	public final fun getFailedAt ()J
 	public final fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/ops/api/parked/Skip {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;Ljava/lang/Long;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun copy (Ljava/lang/String;Ljava/lang/Long;)Lme/ahoo/wow/ops/api/parked/Skip;
-	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/Skip;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/Skip;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lme/ahoo/wow/ops/api/parked/Skip;
+	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/Skip;Ljava/lang/String;JILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/Skip;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFailedAt ()Ljava/lang/Long;
+	public final fun getFailedAt ()J
 	public final fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/ops/api/parked/SkipRequested {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;Ljava/lang/Long;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun copy (Ljava/lang/String;Ljava/lang/Long;)Lme/ahoo/wow/ops/api/parked/SkipRequested;
-	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/SkipRequested;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/SkipRequested;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lme/ahoo/wow/ops/api/parked/SkipRequested;
+	public static synthetic fun copy$default (Lme/ahoo/wow/ops/api/parked/SkipRequested;Ljava/lang/String;JILjava/lang/Object;)Lme/ahoo/wow/ops/api/parked/SkipRequested;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFailedAt ()Ljava/lang/Long;
+	public final fun getFailedAt ()J
 	public final fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

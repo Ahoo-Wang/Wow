@@ -130,7 +130,8 @@ class OpsCoSecTest {
         val id = ops.publish(entry("shop-viewer", "p-1"))
         val viewer = signedIn("victor", OpsRoles.VIEWER)
         eventually("$id recorded") { ops.get("/ops/parked/$id/state", viewer).status == OK }
-        ops.post("/ops/parked/$id/skip", "{}", viewer).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", viewer)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
     }
 
     @Test

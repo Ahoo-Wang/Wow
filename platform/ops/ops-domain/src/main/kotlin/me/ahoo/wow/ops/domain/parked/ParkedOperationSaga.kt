@@ -58,20 +58,11 @@ class ParkedOperationSaga {
         val tenantId = aggregate.tenantId
         val id = aggregate.id
         val command = when (val requested = event.events.lastOrNull()) {
-            // The parking the operator acted on: the owning service refuses it when it holds another.
+            // Each names the parking the operator acted on, which the entry recorded with the request: the owning
+            // service refuses it when it holds another.
             is RetryRequested -> RetryParked.of(subscription, owner, name, tenantId, id, requested.failedAt)
-            // A skip always names the parking it discards: the one the entry records.
-            is SkipRequested -> SkipParked.of(
-                subscription,
-                owner,
-                name,
-                tenantId,
-                id,
-                requested.failedAt ?: state.failedAt
-            )
-            // Its value was checked when the operator asked ([Parked]): one of the mark's wire names. The parking it
-            // names, as a retry's: the owning service refuses it when it holds another (null in an event recorded
-            // before the field, which acts on whichever parking is there).
+            is SkipRequested -> SkipParked.of(subscription, owner, name, tenantId, id, requested.failedAt)
+            // Its value was checked when the operator asked ([Parked]): one of the mark's wire names.
             is MarkRecoverableRequested -> MarkParkedRecoverable.of(
                 subscription,
                 owner,

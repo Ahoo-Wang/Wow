@@ -179,6 +179,8 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 所属服务按操作所指的那一次停放答复运维人员的操作：对它已不再持有的停放所做的重试、跳过、标记或重试规格，只对那一次停放发布为已解决，所以 ops 服务让更晚的停放保持未解决。让条目保持原样的答复（例如再次应用未变的重试规格）现在会结束 ops 控制台显示为待处理的请求。修复在两端：仍在旧运行时上的服务会发布不带日期的解决结果，并复用条目的请求 ID，所以除了 ops 服务，也要升级发布台账的各个服务（[ops 服务与控制台](./ops-console)）。
 
+**ops 服务记录的运维请求指明它们的停放。** 通过 ops 服务跳过（`POST /ops/parked/{id}/skip`）要指明它丢弃的那次停放，即条目显示的 `{"failedAt": <纪元毫秒>}`，没有它的跳过以 400 `wow.command.malformed` 拒绝；重试、标记与重试规格仍可不带它，作用于条目当前的停放。ops 控制台总是发送它；通过 ops 服务跳过的脚本也要发送。`parked` 聚合记录的四种请求，`RetryRequested`、`SkipRequested`、`MarkRecoverableRequested` 与 `ApplyRetrySpecRequested`，都以必填字段携带 `failedAt`。10.0.0-alpha.1 到 alpha.5 记录的跳过请求没有它，alpha.1 到 beta.1 记录的标记与重试规格请求也没有；这些版本的重试请求是 `ResumeRequested`，之后的版本都不再读取它。按上文升级的 ops 服务从空库开始（自 beta.17 起，条目以哈希命名），所以不会持有这些事件。仍保留了这些版本的 ops 存储时，这样的条目无法重放。运维人员对它的操作以 500 `wow.command.failed` 答复，什么也不提交。所属服务对它的下一条记录在 ops 服务的命令入口失败，入口把条目停放在 ops 服务自己的停放条目里（`ops.wow.commands`），条目从此不再跟随所属服务。它的历史仍按存储的原样读取。让 ops 服务从空库开始：各服务在下一次扫描（`wow.ops.publish.interval`，默认 30 秒）时重新发布它的账本持有的每个条目，连同条目上待处理的请求，控制台随之重新列出它们。ops 存储里已解决条目和过往请求的历史不会重建。
+
 ### 配置 {#configuration}
 
 节点的端口监听在哪里、何时运行于开发模式，取决于你写下的配置，而不是机器（[配置服务](./configuration#development-and-production)）：

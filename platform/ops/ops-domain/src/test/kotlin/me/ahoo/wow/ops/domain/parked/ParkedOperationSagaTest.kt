@@ -48,44 +48,36 @@ class ParkedOperationSagaTest {
     )
 
     @Test
-    fun `a retry and a skip go to the context that holds the entry`() = sagaSpec(handlers) {
-        recorded()
-        whenEvent(RetryRequested(), by = Retry::class) {
-            expectCommand(RetryParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef()), to = target)
-            expectDeterministic()
+    fun `a retry and a skip go to the context that holds the entry, naming the parking the entry recorded`() =
+        sagaSpec(handlers) {
+            recorded()
+            // The parking the operator acted on goes with it, for the owning service to refuse another.
+            whenEvent(RetryRequested(failedAt = 100), by = Retry::class) {
+                expectCommand(RetryParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
+                expectDeterministic()
+            }
+            whenEvent(SkipRequested("not needed", 100), by = Skip::class) {
+                expectCommand(SkipParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
+            }
         }
-        // A skip always names a parking: without the one the operator saw, the one the entry records.
-        whenEvent(SkipRequested("not needed"), by = Skip::class) {
-            expectCommand(
-                SkipParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), ParkedSpec.ENTRY.failedAt),
-                to = target,
-            )
-        }
-        // The parking the operator acted on goes with it, for the owning service to refuse another.
-        whenEvent(SkipRequested(failedAt = 100), by = Skip::class) {
-            expectCommand(SkipParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
-        }
-        whenEvent(RetryRequested(failedAt = 100), by = Retry::class) {
-            expectCommand(RetryParked.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 100), to = target)
-        }
-    }
 
     @Test
     fun `a mark and a retry spec carry what the operator asked`() = sagaSpec(handlers) {
         recorded()
-        whenEvent(MarkRecoverableRequested("recoverable"), by = MarkRecoverable::class) {
+        whenEvent(MarkRecoverableRequested("recoverable", 100), by = MarkRecoverable::class) {
             expectCommand(
                 MarkParkedRecoverable.of(
                     ParkedSpec.SUBSCRIPTION,
                     ParkedSpec.AGGREGATE.toRef(),
                     Recoverable.RECOVERABLE,
+                    failedAt = 100,
                 ),
                 to = target
             )
         }
-        whenEvent(ApplyRetrySpecRequested(1, "PT1M", null), by = ApplyRetrySpec::class) {
+        whenEvent(ApplyRetrySpecRequested(1, "PT1M", null, 100), by = ApplyRetrySpec::class) {
             expectCommand(
-                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 1, "PT1M", null),
+                ApplyParkedRetrySpec.of(ParkedSpec.SUBSCRIPTION, ParkedSpec.AGGREGATE.toRef(), 1, "PT1M", null, 100),
                 to = target,
             )
         }
@@ -112,7 +104,7 @@ class ParkedOperationSagaTest {
     @Test
     fun `a command the owning service refuses is recorded on the entry (D226)`() = sagaSpec(handlers) {
         val parked = recorded()
-        whenEvent(RetryRequested(), by = Retry::class) {
+        whenEvent(RetryRequested(failedAt = 100), by = Retry::class) {
             val retry = commands.single()
             whenRejected(
                 retry,
