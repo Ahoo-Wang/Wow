@@ -148,17 +148,21 @@ object EventStreamRecords {
         return record
     }
 
+    /** Where an `events` record's event bodies are, and a trace's: `events.body`, as the model names them. */
+    internal const val BODIES: String = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
+
     /**
      * Reads a stored record of [type] as the model shows it: each event as [reading] gives it (its current name and
      * revision, its body upgraded; null leaves it out), its body masked by [masks], its `DISPLAY` values raw for a
-     * query that reveals them. A record without `events` (a projection dropped them) is returned as it is.
+     * query that reveals them. A record without `events` (a projection dropped them) is returned as it is. The masked
+     * fields of a scheduled command a body holds, which the model's schema does not name, go to the reader's `met`.
      */
     @JvmStatic
     fun reader(
         type: AggregateType,
         masks: PayloadMasks = PayloadMasks.NONE,
         reading: (EventRecord) -> EventRecord? = { it },
-    ): QueryRecordReader = QueryRecordReader { record, revealsDisplay ->
+    ): QueryRecordReader = QueryRecordReader { record, revealsDisplay, met ->
         val stored = record.get(EventStreamFields.EVENTS)
         if (stored != null && stored.isArray) {
             val events = record.putArray(EventStreamFields.EVENTS)
@@ -170,19 +174,13 @@ object EventStreamRecords {
                         WowJson.mapper.writeValueAsString(event.get(EventFields.BODY)),
                     ),
                 ) ?: return@forEach
+                val payload = WowJson.mapper.readTree(read.payload)
+                val body = masks.event(type, read.name, read.revision, payload, revealsDisplay)
+                met(masks.heldFields(read.name, body).under(BODIES))
                 events.addObject()
                     .put(EventFields.NAME, read.name)
                     .put(EventFields.REVISION, read.revision)
-                    .set(
-                        EventFields.BODY,
-                        masks.event(
-                            type,
-                            read.name,
-                            read.revision,
-                            WowJson.mapper.readTree(read.payload),
-                            revealsDisplay,
-                        ),
-                    )
+                    .set(EventFields.BODY, body)
             }
         }
         record

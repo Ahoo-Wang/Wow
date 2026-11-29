@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.mask
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.schema.QueryModelSchema
 
 /**
@@ -20,7 +21,8 @@ import me.ahoo.wow.query.schema.QueryModelSchema
  * [display], those of them a read that reveals `DISPLAY` values returns raw. The audit names a read's fields from them
  * ([me.ahoo.wow.query.observe.QueryAudit.maskedFields]).
  */
-internal class MaskedPaths(val masked: List<String>, val display: List<String>) {
+@InternalWowApi
+class MaskedPaths(val masked: List<String>, val display: List<String>) {
     /** These paths, each within a payload, as the paths of that payload where it sits at [root]. */
     fun under(root: String): MaskedPaths = MaskedPaths(masked.map { at(root, it) }, display.map { at(root, it) })
 
@@ -28,11 +30,13 @@ internal class MaskedPaths(val masked: List<String>, val display: List<String>) 
     operator fun plus(other: MaskedPaths): MaskedPaths =
         MaskedPaths((masked + other.masked).distinct(), (display + other.display).distinct())
 
+    @InternalWowApi
     companion object {
+        @JvmField
         val NONE: MaskedPaths = MaskedPaths(emptyList(), emptyList())
 
         /** The masked fields of [schema]. */
-        fun of(schema: QueryModelSchema): MaskedPaths = MaskedPaths(schema.maskedFields, schema.displayFields)
+        internal fun of(schema: QueryModelSchema): MaskedPaths = MaskedPaths(schema.maskedFields, schema.displayFields)
 
         private fun at(root: String, path: String): String = if (path.isEmpty()) root else "$root.$path"
     }

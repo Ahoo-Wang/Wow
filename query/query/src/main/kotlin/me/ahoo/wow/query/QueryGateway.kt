@@ -51,6 +51,7 @@ import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.mask.SchemaMasker
 import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.observe.QueryObserver
@@ -212,12 +213,14 @@ class DefaultQueryGateway(
     private val admission = QueryAdmission(aggregateType, filters, policies, entryPolicy, authorizer, model)
 
     override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? =
-        run(QueryOperation.SINGLE, query, caller, rows = { if (it == null) 0 else 1 }) { admitted, _ ->
-            backend.single(admitted)?.let(admitted.reader(caller))
+        run(QueryOperation.SINGLE, query, caller, rows = { if (it == null) 0 else 1 }) { admitted, _, trail ->
+            backend.single(admitted)?.let(admitted.reader(caller, trail))
         }
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> =
-        stream(QueryOperation.LIST, query, caller) { admitted -> backend.list(admitted).map(admitted.reader(caller)) }
+        stream(QueryOperation.LIST, query, caller) { admitted, trail ->
+            backend.list(admitted).map(admitted.reader(caller, trail))
+        }
 
     override suspend fun resumes(query: ListQuery): Boolean = schemaProvider.schema().streamsByKeyset(query.sort)
 
@@ -228,32 +231,32 @@ class DefaultQueryGateway(
         chunkSize: Int,
     ): Flow<PositionedRecord> {
         val chunks = CursorQuery(query.filter, query.projection, query.sort, chunkSize, after)
-        return stream(QueryOperation.STREAM, chunks, caller) { admitted ->
-            val reader = admitted.reader(caller)
+        return stream(QueryOperation.STREAM, chunks, caller) { admitted, trail ->
+            val reader = admitted.reader(caller, trail)
             backend.chunks(admitted, query.limit).map { PositionedRecord(reader(it.record), it.position) }
         }
     }
 
     override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
-        run(QueryOperation.PAGED, query, caller, rows = { it.list.size.toLong() }) { admitted, observation ->
+        run(QueryOperation.PAGED, query, caller, rows = { it.list.size.toLong() }) { admitted, observation, trail ->
             val page = page(admitted, caller, observation)
-            page.copy(list = page.list.map(admitted.reader(caller)))
+            page.copy(list = page.list.map(admitted.reader(caller, trail)))
         }
 
     override suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode> =
-        run(QueryOperation.CURSOR, query, caller, rows = { it.list.size.toLong() }) { admitted, _ ->
+        run(QueryOperation.CURSOR, query, caller, rows = { it.list.size.toLong() }) { admitted, _, trail ->
             val page = backend.cursor(admitted)
-            page.copy(list = page.list.map(admitted.reader(caller)))
+            page.copy(list = page.list.map(admitted.reader(caller, trail)))
         }
 
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
-        run(QueryOperation.COUNT, query, caller, rows = { 1 }) { admitted, observation ->
+        run(QueryOperation.COUNT, query, caller, rows = { 1 }) { admitted, observation, _ ->
             val count = admitted.query
             counted(count.filter, count.limit, caller, observation) { backend.countBounded(admitted) }
         }
 
     override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> =
-        stream(QueryOperation.AGGREGATION, query, caller) { admitted ->
+        stream(QueryOperation.AGGREGATION, query, caller) { admitted, _ ->
             backend.aggregate(admitted, entryPolicy.budget(admitted.entry))
         }
 
@@ -274,11 +277,14 @@ class DefaultQueryGateway(
     /**
      * Reads each backend record by [records], else masks it by the schema's response masks: every caller sees masked
      * values, but for the `DISPLAY` values of a [caller] that reveals them ([QueryCaller.revealsDisplay]). The masker is
-     * chosen once per query.
+     * chosen once per query. What a reader masks beyond the model's schema goes to the query's [trail].
      */
-    private fun AdmittedQuery<*>.reader(caller: QueryCaller): (ObjectNode) -> ObjectNode {
+    private fun AdmittedQuery<*>.reader(caller: QueryCaller, trail: QueryAuditTrail?): (ObjectNode) -> ObjectNode {
         val reveals = caller.revealsDisplay
-        records?.let { reader -> return { reader.read(it, reveals) } }
+        records?.let { reader ->
+            val met: (MaskedPaths) -> Unit = trail?.let { it::met } ?: NOWHERE
+            return { reader.read(it, reveals, met) }
+        }
         val masker = SchemaMasker.create(schema, reveals) ?: return { it }
         return masker::mask
     }
@@ -336,7 +342,7 @@ class DefaultQueryGateway(
         query: Q,
         caller: QueryCaller,
         rows: (T) -> Long,
-        execute: suspend (AdmittedQuery<Q>, Observation) -> T,
+        execute: suspend (AdmittedQuery<Q>, Observation, QueryAuditTrail?) -> T,
     ): T {
         val observation = observer.started(aggregateType, operation.queryType, model)
         return observation.observe {
@@ -345,7 +351,7 @@ class DefaultQueryGateway(
                 val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
                 trail?.admitted(admitted.query)
                 refuseUnavailable()
-                execute(admitted, observation).also { result ->
+                execute(admitted, observation, trail).also { result ->
                     trail?.rows(rows(result))
                     finished(operation.queryType, trail, null)
                 }
@@ -362,7 +368,7 @@ class DefaultQueryGateway(
         operation: QueryOperation<Q>,
         query: Q,
         caller: QueryCaller,
-        execute: (AdmittedQuery<Q>) -> Flow<T>,
+        execute: (AdmittedQuery<Q>, QueryAuditTrail?) -> Flow<T>,
     ): Flow<T> = flow {
         // Its rows are emitted to the collector, so the observation times the stream without running it in its context.
         val observed = observer.started(aggregateType, operation.queryType, model)
@@ -371,7 +377,7 @@ class DefaultQueryGateway(
             val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
             trail?.admitted(admitted.query)
             refuseUnavailable()
-            execute(admitted).collect { row ->
+            execute(admitted, trail).collect { row ->
                 trail?.rows(1)
                 emit(row)
             }
@@ -402,8 +408,12 @@ class DefaultQueryGateway(
  * the backend returns as stored and the gateway reads as the model shows them (the `events` model).
  * The record is the backend's own, fresh instance; the reader may change it in place and return it. [revealsDisplay]
  * says whether the query reveals `DISPLAY` values ([QueryCaller.revealsDisplay]), which the reader then returns raw.
+ * The masked fields it met that the model's schema does not name (a scheduled command's) go to [met], for the audit.
  */
 @InternalWowApi
 fun interface QueryRecordReader {
-    fun read(record: ObjectNode, revealsDisplay: Boolean): ObjectNode
+    fun read(record: ObjectNode, revealsDisplay: Boolean, met: (MaskedPaths) -> Unit): ObjectNode
 }
+
+/** Where the masked fields a reader meets go when no audit takes them. */
+private val NOWHERE: (MaskedPaths) -> Unit = {}

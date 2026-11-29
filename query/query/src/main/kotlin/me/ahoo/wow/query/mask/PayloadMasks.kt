@@ -129,6 +129,18 @@ class PayloadMasks(
             fields + fieldsOf(SchemaKey(type.context, event.schema))
         }
 
+    /**
+     * The masked fields of what [body], the body of an event named [name], holds beside the event's own properties, by
+     * their paths within the body: a schedule's command (`command.<path>`), by its command type's schema, as [event]
+     * and [eventMaskOf] mask it. None for any other event, nor for a command no schema names, which is masked whole.
+     */
+    internal fun heldFields(name: String, body: JsonNode): MaskedPaths {
+        if (name != Schedules.SCHEDULE_SET) return MaskedPaths.NONE
+        val schema = body.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
+        if (schema == null || body.get(COMMAND)?.isObject != true) return MaskedPaths.NONE
+        return fieldsOf(SchemaKey(schema.context, schema.ref, schema.source)).under(COMMAND)
+    }
+
     /** The masked fields of [key]'s schema, by their paths within the payload it describes. */
     private fun fieldsOf(key: SchemaKey): MaskedPaths {
         val schema = schema(key) ?: return MaskedPaths.NONE
