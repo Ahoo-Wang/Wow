@@ -40,6 +40,8 @@ import java.sql.SQLException
 class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = PostgresFixture.snapshotStore(context)
 
+    override val renews: Boolean = true
+
     override suspend fun removeTable(aggregate: AggregateType): Boolean {
         val table = PostgresSnapshotTables(aggregate.context, aggregate.name).snapshot
         PostgresFixture.dataSource.connection.use { connection ->

@@ -129,17 +129,7 @@ class PostgresSnapshotStore(
                     removed.found(aggregateName)
                     return@autoCommitted
                 }
-                PostgresFormat.schema(
-                    connection,
-                    ddl,
-                    // The registry of the snapshot tables has its format record too, as the log's and the timers' do: a
-                    // registry missing under validate is refused at start, naming it, not at its first read.
-                    listOf(
-                        tables.base to PostgresSnapshotTables.FORMAT,
-                        PostgresSnapshotTables.TABLES to PostgresSnapshotTables.FORMAT,
-                    ),
-                    tables.ddl()
-                )
+                tables.schema(connection, ddl)
             }
         }
     }
@@ -447,8 +437,8 @@ class PostgresSnapshotStore(
         require(type.context == context) { "$type is not in context $context." }
         val tables = tables(type.name)
         dataSource.autoCommitted { connection -> tables.recorded(connection) }?.also { table ->
-            // A record says removed whatever is there now: a table put back is not served.
-            if (table.removed) removed.found(type.name)
+            // A record says removed whatever is there now: a table put back is not served, one renewed is again.
+            if (table.removed) removed.found(type.name) else removed.served(type.name)
         }
     }
 
@@ -471,6 +461,28 @@ class PostgresSnapshotStore(
                 claim.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
             } ?: checkNotNull(tables.recorded(connection))
         }
+    }
+
+    /**
+     * Makes [type]'s table when it is missing, as at a first use, then resets its record while its generation is
+     * below [generation] (`SnapshotRebuildStore.renew`), on one connection; the record after, or null when it has none.
+     */
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.jdbc {
+        require(type.context == context) { "$type is not in context $context." }
+        val tables = tables(type.name)
+        dataSource.autoCommitted { connection ->
+            val recorded = tables.recorded(connection) ?: return@autoCommitted null
+            if (recorded.generation >= generation) return@autoCommitted recorded
+            // The table before the record: a reset record never stands over a missing table.
+            tables.schema(connection, ddl)
+            connection.prepareStatement(tables.renew).use { renew ->
+                renew.setString(1, WireNames.of(SnapshotFill.BACKFILL))
+                renew.setInt(2, generation)
+                renew.setString(3, tables.base)
+                renew.setInt(4, generation)
+                renew.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
+            } ?: tables.recorded(connection)
+        }?.also { table -> if (!table.removed) removed.served(type.name) }
     }
 
     override suspend fun mark(

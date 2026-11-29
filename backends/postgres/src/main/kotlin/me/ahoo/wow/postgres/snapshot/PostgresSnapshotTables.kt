@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.snapshot
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.slf4j.LoggerFactory
@@ -91,7 +92,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             rebuilding boolean NOT NULL,
             backfilled boolean NOT NULL,
             fill text NOT NULL,
-            removed boolean NOT NULL DEFAULT false
+            removed boolean NOT NULL DEFAULT false,
+            generation integer NOT NULL DEFAULT 1
         )
         """.trimIndent(),
     )
@@ -237,7 +239,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     }
 
     /** The table's record. */
-    val table = "SELECT revision, rebuilding, backfilled, fill, removed FROM $TABLES WHERE structure = ?"
+    val table = "SELECT $RECORD FROM $TABLES WHERE structure = ?"
 
     /** The table's record on [connection], or null when it has none. */
     fun recorded(connection: Connection): SnapshotTable? =
@@ -263,15 +265,39 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         INSERT INTO $TABLES AS recorded (structure, revision, rebuilding, backfilled, fill) VALUES (?, ?, ?, false, ?)
         ON CONFLICT (structure) DO UPDATE SET revision = excluded.revision, rebuilding = true
         WHERE excluded.revision > recorded.revision OR (?::boolean AND excluded.revision < recorded.revision)
-        RETURNING revision, rebuilding, backfilled, fill, removed
+        RETURNING $RECORD
     """.trimIndent()
 
     /** Sets the flags given (null keeps one) while the table is claimed at a revision. */
     val mark = """
         UPDATE $TABLES SET rebuilding = COALESCE(?::boolean, rebuilding), backfilled = COALESCE(?::boolean, backfilled)
         WHERE structure = ? AND revision = ?
-        RETURNING revision, rebuilding, backfilled, fill, removed
+        RETURNING $RECORD
     """.trimIndent()
+
+    /**
+     * A renewal: while the table's generation is below the given one (the fourth parameter), resets its record to be
+     * filled again by a backfill at it, not removed; its revision and rebuilding stay. Returns the record when it was
+     * written, no row otherwise.
+     */
+    val renew = """
+        UPDATE $TABLES SET backfilled = false, fill = ?, removed = false, generation = ?
+        WHERE structure = ? AND generation < ?
+        RETURNING $RECORD
+    """.trimIndent()
+
+    /**
+     * Makes sure of this table and of the registry on [connection], as [ddl] says; refuses snapshots recorded in
+     * another format version ([PostgresFormat]).
+     */
+    fun schema(connection: Connection, ddl: Ddl) = PostgresFormat.schema(
+        connection,
+        ddl,
+        // The registry of the snapshot tables has its format record too, as the log's and the timers' do: a registry
+        // missing under validate is refused at start, naming it, not at its first read.
+        listOf(base to FORMAT, TABLES to FORMAT),
+        ddl(),
+    )
 
     companion object {
         /** A row of [TABLES]: a table's record. */
@@ -285,6 +311,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
                 "A snapshot table's fill ${row.getString("fill")} is not one this version of Wow reads."
             },
             removed = row.getBoolean("removed"),
+            generation = row.getInt("generation"),
         )
 
         /** The version of this layout: the registry of the tables ([TABLES]) is keyed by code point (`COLLATE "C"`). */
@@ -332,6 +359,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
 
         /** The records of the snapshot tables' claimed state revisions. */
         const val TABLES = "wow_snapshot_table"
+
+        /** The columns of a table's record, as [tableOf] reads them. */
+        private const val RECORD = "revision, rebuilding, backfilled, fill, removed, generation"
     }
 }
 
