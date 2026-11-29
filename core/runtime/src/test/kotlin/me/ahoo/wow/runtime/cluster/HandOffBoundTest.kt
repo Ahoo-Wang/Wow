@@ -14,9 +14,6 @@
 package me.ahoo.wow.runtime.cluster
 
 import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,6 +25,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -41,7 +39,6 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -80,9 +77,7 @@ class HandOffBoundTest {
             )
             val leases = InMemoryLeaseStore()
             val runs = runs(leases, ClusterOptions(), listOf(runtime))
-            val logger = LoggerFactory.getLogger(PartitionOwnership::class.java) as Logger
-            val logged = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(logged)
+            val logged = LoggedEvents.of<PartitionOwnership>()
             try {
                 runtime.start()
                 (0 until 4).forEach { runs.acquire(it, null) }
@@ -99,12 +94,12 @@ class HandOffBoundTest {
                 runs.handOff(listOf(0, 1, 2, 3))
                 gates.assert().isEmpty()
                 leases.owners(GROUP.name).assert().isEmpty()
-                logged.list.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().contains(
+                logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().contains(
                     "$NODE failed to stop the subscriptions of partition 1 in $GROUP; " +
                         "the partition's other parts are stopped all the same.",
                 )
             } finally {
-                logger.detachAppender(logged)
+                logged.close()
                 runtime.stop()
             }
         }

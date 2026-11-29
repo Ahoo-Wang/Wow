@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.runtime.source
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -23,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -31,8 +29,9 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,6 +43,12 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     private val source = Recreatable()
+    private val logged = CopyOnWriteArrayList<LoggedEvents>()
+
+    @AfterEach
+    fun detach() {
+        logged.forEach(LoggedEvents::close)
+    }
 
     private fun groupOf(subscriptions: TopicSubscriptions, incarnation: String) =
         "${subscriptions.group.name}${TopicIncarnations.SEPARATOR}$incarnation"
@@ -124,8 +129,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             ledger.list(BOARD_ID).assert().isEmpty()
             eventually { checkpoints.list(groupOf(subscriptions, B)).sumOf { it.position } == 21L }
             checkpoints.list(old).map { it.partition to it.position }.toSet().assert().isEqualTo(before)
-            eventually { warnings.list.any { "created again" in it.formattedMessage } }
-            warnings.list.single { "created again" in it.formattedMessage }.formattedMessage.assert()
+            eventually { warnings.messages.any { "created again" in it } }
+            warnings.messages.single { "created again" in it }.assert()
                 .contains(ORDER_TOPIC).contains("incarnation $A").contains("incarnation $B")
                 .contains("4 checkpoints").contains("$A: 4 ($BOARD)")
         }
@@ -154,8 +159,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
 
             eventually { handled.size == 3 + 20 }
             (10 until 30).forEach { handled.versionsOf("o-$it").assert().containsExactly(1) }
-            eventually { warnings.list.any { "earlier incarnations" in it.formattedMessage } }
-            warnings.list.single { "earlier incarnations" in it.formattedMessage }.formattedMessage.assert()
+            eventually { warnings.messages.any { "earlier incarnations" in it } }
+            warnings.messages.single { "earlier incarnations" in it }.assert()
                 .contains("incarnation $B").contains("$A: 4 ($BOARD)").contains("none named: 1 ($BOARD)")
                 .doesNotContain("created again")
         }
@@ -228,7 +233,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             }
             write("o-1")
             eventually { handled.size == 1 }
-            warnings.list.any { "could not read the checkpoints of the earlier incarnations" in it.formattedMessage }
+            warnings.messages.any { "could not read the checkpoints of the earlier incarnations" in it }
                 .assert().isTrue()
         }
 
@@ -243,7 +248,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         write("o-1")
         eventually { handled.size == 1 }
         source.failing = true
-        eventually { warnings.list.any { "failed to read the partitions or the incarnation" in it.formattedMessage } }
+        eventually { warnings.messages.any { "failed to read the partitions or the incarnation" in it } }
         source.failing = false
 
         // Created again, and its partitions not seen yet: the refresh waits for them.
@@ -268,12 +273,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             TopicIncarnations(ORDER_TOPIC, "g", checkpoints).groupOf(null).assert().isEqualTo("g")
         }
 
-    private inline fun <reified T> warningsOf(): ListAppender<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(T::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        return appender
-    }
+    /** What [T]'s logger logs from now on, until the test ends. */
+    private inline fun <reified T> warningsOf(): LoggedEvents = LoggedEvents.of<T>().also { logged += it }
 
     /**
      * A topic of [PARTITIONS] partitions that may be deleted and created again ([recreate]): another [InMemoryTopics],

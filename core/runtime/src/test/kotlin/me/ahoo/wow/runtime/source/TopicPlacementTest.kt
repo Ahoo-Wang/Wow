@@ -13,12 +13,10 @@
 
 package me.ahoo.wow.runtime.source
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.sink.TopicSink
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -32,7 +30,6 @@ import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -42,16 +39,15 @@ import kotlin.time.Duration.Companion.seconds
  * a record placed otherwise.
  */
 class TopicPlacementTest : TopicSubscriptionsFixtures() {
-    private val logger = LoggerFactory.getLogger(TopicEntries::class.java) as Logger
-    private val warnings = ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
+    private val warnings = LoggedEvents.of<TopicEntries>()
 
     @AfterEach
     fun detach() {
-        logger.detachAppender(warnings)
+        warnings.close()
     }
 
     private fun placementWarnings(topic: String): List<String> =
-        warnings.list.map { it.formattedMessage }.filter { "of $topic holds a record" in it }
+        warnings.messages.filter { "of $topic holds a record" in it }
 
     private suspend fun reading(topic: String, spec: ParkedRetrySpec = ParkedRetrySpec()) = TopicSubscriptions(
         service = SERVICE,

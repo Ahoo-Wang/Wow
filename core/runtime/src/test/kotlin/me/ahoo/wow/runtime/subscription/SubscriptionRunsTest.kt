@@ -15,8 +15,6 @@ package me.ahoo.wow.runtime.subscription
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
@@ -33,6 +31,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -589,14 +588,13 @@ class SubscriptionRunsTest {
     private suspend fun runLines(block: suspend () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(SubscriptionWorker::class.java.name) as Logger
         val level = logger.level
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.level = Level.DEBUG
-        logger.addAppender(appender)
+        val logged = LoggedEvents(logger)
         try {
             block()
-            return appender.list.map { it.formattedMessage }.filter { it.startsWith("The run of ") }
+            return logged.messages.filter { it.startsWith("The run of ") }
         } finally {
-            logger.detachAppender(appender)
+            logged.close()
             logger.level = level
         }
     }

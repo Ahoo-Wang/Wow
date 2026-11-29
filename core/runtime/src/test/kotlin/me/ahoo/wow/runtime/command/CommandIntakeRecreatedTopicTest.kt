@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.runtime.command
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -24,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -36,8 +34,9 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -48,6 +47,12 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
     private val commands = Recreatable()
+    private val logged = CopyOnWriteArrayList<LoggedEvents>()
+
+    @AfterEach
+    fun detach() {
+        logged.forEach(LoggedEvents::close)
+    }
 
     @Test
     fun `a node that starts after its command topic was created again takes every command of the new one`(): Unit =
@@ -70,7 +75,7 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             eventually { checkpointOf(second, B) == 3L }
             checkpointOf(second, A).assert().isEqualTo(2L)
             // The intake's own checkpoints alone, never those the log subscriptions keep under the log group's name.
-            warnings.list.single { "earlier incarnations" in it.formattedMessage }.formattedMessage.assert()
+            warnings.messages.single { "earlier incarnations" in it }.assert()
                 .contains(COMMANDS).contains("incarnation $B").contains("by incarnation: $A: ")
                 .endsWith(" (${CommandIntake.NAME}).")
             // The incarnations are recorded under the log group's name, whose report passes over Wow's own names.
@@ -94,7 +99,7 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             send("c-2")
             // Taken: the intake resolved its incarnation, and told the earlier ones', before it placed its read.
             eventually { "c-2" in stock.decided }
-            warnings.list.map { it.formattedMessage }.filter { "earlier incarnations" in it }.assert().isEmpty()
+            warnings.messages.filter { "earlier incarnations" in it }.assert().isEmpty()
         }
 
     @Test
@@ -165,11 +170,8 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
         channel.bind(it.address, it.forwardHandler)
     }
 
-    /** What the logger [name] logs: named rather than a class's, so the test compiles against either wiring. */
-    private fun warningsOf(name: String): ListAppender<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(name) as Logger
-        return ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
-    }
+    /** What the logger [name] logs until the test ends: named rather than a class's, so the test compiles against either wiring. */
+    private fun warningsOf(name: String): LoggedEvents = LoggedEvents.of(name).also { logged += it }
 
     /**
      * The command topic, which may be deleted and created again ([recreate]): another [InMemoryTopics], another

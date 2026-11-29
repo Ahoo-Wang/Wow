@@ -145,7 +145,10 @@ class PostgresTailReadsTest : PostgresLogFixtures() {
             val logger = LoggerFactory.getLogger(PostgresEventLog::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
-            fun warnings() = appender.list.filter { it.level == Level.WARN && context in it.formattedMessage }
+            // Polled while the tail logs on its own thread: a copy taken under the appender's monitor, which logback
+            // holds while it appends (#7328).
+            fun warnings() = synchronized(appender) { appender.list.toList() }
+                .filter { it.level == Level.WARN && context in it.formattedMessage }
             try {
                 val tail = launch { log.tail(0).take(2).toList() }
                 withTimeout(TAIL_TIMEOUT_MS) {
