@@ -13,7 +13,7 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 
 数仓所配置的数据库中的每张表和每个视图都是一个源，它的 ID 为 `<connection>:<database>:<table>`。源有两种：
 
-- **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。
+- **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。
 - **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为每个租户共享的平台维度，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
 
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。

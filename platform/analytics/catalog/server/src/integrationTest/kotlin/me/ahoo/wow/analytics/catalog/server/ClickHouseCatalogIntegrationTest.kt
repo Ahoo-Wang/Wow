@@ -146,6 +146,35 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
+    fun `a wow_catalog whose writer column is not the inserting account should be refused, naming it`(): Unit =
+        runBlocking {
+            // #7321: an account that may create a table in a configured database makes its own wow_catalog.
+            listOf(
+                Triple("`writer` String", "ReplacingMergeTree(written_at)", "a plain `writer` column on Replacing"),
+                Triple(
+                    "`writer` String MATERIALIZED 'trusted'",
+                    "ReplacingMergeTree(written_at)",
+                    "MATERIALIZED 'trusted'",
+                ),
+                Triple("`writer` String MATERIALIZED currentUser()", "MergeTree", "currentUser() on MergeTree."),
+                Triple("`author` String", "ReplacingMergeTree(written_at)", "no `writer` column"),
+            ).forEachIndexed { index, (writer, engine, found) ->
+                val database = "forged_$index"
+                execute("DROP DATABASE IF EXISTS $database")
+                execute("CREATE DATABASE $database")
+                execute(
+                    "CREATE TABLE $database.wow_catalog (`format` UInt32, `database` String, `table` String, " +
+                        "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), $writer) " +
+                        "ENGINE = $engine ORDER BY (`database`, `table`)",
+                )
+                val refused = runCatching { catalog.catalogRows(database, STATE) }.exceptionOrNull()
+                refused.assert().describedAs(writer).isInstanceOf(IllegalStateException::class.java)
+                refused!!.message.assert().contains("`$database`.wow_catalog", "`MATERIALIZED currentUser()`", found)
+                execute("DROP DATABASE $database")
+            }
+        }
+
+    @Test
     fun `the catalog should adopt the Wow table its trusted writer describes`() {
         appendRow("f-catalog")
         startCatalog(
