@@ -263,6 +263,45 @@ describe('defineView', () => {
     ]);
   });
 
+  it('labels an unlabelled field by its title, else its description, else its path', () => {
+    const base = descriptor();
+    const titled = {
+      ...base,
+      fields: base.fields.map(field =>
+        field.path === 'status'
+          ? { ...field, title: 'Status' }
+          : field.path === 'amount'
+            ? { ...field, title: 'Amount' }
+            : field,
+      ),
+    };
+    const definition = defineView(titled, {
+      id: 'orders',
+      source: 'orders',
+      title: 'Orders',
+      fields: { id: 'Order', status: {}, amount: {}, paid: {} },
+    });
+    expect(
+      Object.fromEntries(definition.fields.map(f => [f.name, f.label])),
+    ).toEqual({
+      // The title is the word a label is, ahead of the description beside it.
+      id: 'Order',
+      status: 'Status',
+      amount: 'Amount',
+      // Neither: the path, as before.
+      paid: 'paid',
+    });
+    // The host's own label is still ahead of every word of the descriptor.
+    expect(
+      defineView(titled, {
+        id: 'orders',
+        source: 'orders',
+        title: 'Orders',
+        fields: { status: { label: 'State' } },
+      }).fields[0].label,
+    ).toBe('State');
+  });
+
   it('sorts where the path sorts, unless the host says not', () => {
     const { fields, described } = define({
       fields: {

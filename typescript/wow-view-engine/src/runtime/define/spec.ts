@@ -67,8 +67,9 @@ export type OptionSpec = string | Omit<FieldOption, 'value'> | false;
 /** One field: what the host says of it, over what its path is. */
 export interface FieldSpec {
   /**
-   * The word a reader knows it by. Left out, the descriptor's description,
-   * else the path — and admission says so (`definition.field.unlabelled`).
+   * The word a reader knows it by. Left out, the descriptor's title, else
+   * its description, else the path — and admission says so
+   * (`definition.field.unlabelled`).
    */
   label?: string;
   /**

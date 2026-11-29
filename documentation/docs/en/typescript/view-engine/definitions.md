@@ -228,7 +228,7 @@ export const SALES_ORDER_WORDS = {
 } as const;
 ```
 
-The words are the readers': never a path, a constant, a class name or a storage word. A field left without words falls back to the description, then to its path, and admission notes it.
+The words are the readers': never a path, a constant, a class name or a storage word. A field left without words falls back to the descriptor's title, the summary the service declares for it, then to its description, then to its path, and admission notes it. `defineDataset` labels each column the same way.
 
 **Narrow for the audience, never to restate the store.** Capabilities you leave out follow the deployment: one definition offers a phrase search on Elasticsearch and none on MongoDB. Narrow what would mislead readers, such as an average of order numbers or a group by an id. Do not repeat what the description already withholds or the server's limits. At run time the engine intersects what you wrote with the live description again.
 
