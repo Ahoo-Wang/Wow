@@ -78,7 +78,8 @@ data class MongoQueryIndexReport(
  * owner_ix: {tenant_id: 1, owner_id: 1}, partialFilterExpression: {deleted: false}
  * space_ix: {tenant_id: 1, space_id: 1}, partialFilterExpression: {deleted: false}
  * <name>:   {tenant_id: 1, <key>: 1, ..., _id: 1}, partialFilterExpression: {deleted: false}   (each x-wow-index entry)
- * access_<attribute>: {tenant_id: 1, access.<attribute>: 1, _id: 1},
+ * access_<attribute>: {tenant_id: 1, access.<attribute>: 1, _id: 1}, partialFilterExpression: {deleted: false}
+ * access_<attribute>_present: {tenant_id: 1, access.<attribute>: 1, _id: 1},
  *           partialFilterExpression: {deleted: false, access.<attribute>: {$exists: true}}   (#7425, measured)
  * ```
  *
@@ -99,6 +100,7 @@ object MongoQueryIndexes {
     private val log = LoggerFactory.getLogger(MongoQueryIndexes::class.java)
 
     private const val ACCESS_PATH = "access."
+    private const val PRESENT_SUFFIX = "_present"
 
     /** The index names the store keeps for itself. */
     private val RESERVED = setOf(MongoSnapshotDocuments.ID + "_")
@@ -116,7 +118,7 @@ object MongoQueryIndexes {
             MongoQueryIndex(context, aggregate, name, listOf(MongoSnapshotDocuments.TENANT_ID, field))
         }
         val names = scope.map { it.name }.toMutableSet()
-        val declared = plan.indexes.map { index ->
+        val declared = plan.indexes.flatMap { index ->
             require(index.name !in RESERVED && names.add(index.name)) {
                 "Index [${index.name}] of $context.$aggregate reuses a name the collection already has."
             }
@@ -130,7 +132,23 @@ object MongoQueryIndexes {
                 val physical = key.physicalField
                 MongoSnapshotDocuments.checked(physical.path)
             } + MongoSnapshotDocuments.tieBreakers
-            MongoQueryIndex(context, aggregate, index.name, paths.distinct(), partial = partialOf(index.name, paths))
+            val partial = partialOf(index.name, paths)
+            if (partial == MongoSnapshotStore.notDeleted()) {
+                listOf(MongoQueryIndex(context, aggregate, index.name, paths.distinct()))
+            } else {
+                // The variant that keeps the attribute's index as it was, beside the one of the snapshots with its key:
+                // a caller's bare `eq null` (IS_NULL without EXISTS) implies no partial filter on the key's existence.
+                listOf(
+                    MongoQueryIndex(context, aggregate, index.name, paths.distinct()),
+                    MongoQueryIndex(
+                        context,
+                        aggregate,
+                        index.name + PRESENT_SUFFIX,
+                        paths.distinct(),
+                        partial = partial,
+                    ),
+                )
+            }
         }
         return scope + declared
     }
