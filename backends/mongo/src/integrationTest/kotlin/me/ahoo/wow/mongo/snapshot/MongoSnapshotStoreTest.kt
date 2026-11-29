@@ -13,9 +13,15 @@
 
 package me.ahoo.wow.mongo.snapshot
 
+import com.mongodb.ConnectionString
+import com.mongodb.MongoClientSettings
 import com.mongodb.MongoWriteException
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Updates
+import com.mongodb.event.CommandListener
+import com.mongodb.event.CommandStartedEvent
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
@@ -31,6 +37,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.tck.ExactJson
+import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.bson.BsonDocument
 import org.bson.Document
@@ -46,6 +53,11 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoSnapshotStore.collectionName(aggregate.context, aggregate.name)).drop()
         return true
+    }
+
+    override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore {
+        heldWrites = beforeRecordWrite
+        return MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context)
     }
 
     @Test
@@ -434,6 +446,36 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     private companion object {
+        /** What [gatedClient] calls before each write to a table's record: the gated store of the running case. */
+        @Volatile
+        var heldWrites: () -> Unit = {}
+
+        /**
+         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first: the driver announces a
+         * command on the thread that sends it, before it sends it, and waits while the listener runs.
+         */
+        val gatedClient: MongoClient by lazy {
+            MongoClients.create(
+                MongoClientSettings.builder()
+                    .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
+                    .addCommandListener(
+                        object : CommandListener {
+                            override fun commandStarted(event: CommandStartedEvent) {
+                                val target = event.command[event.commandName]
+                                if (event.commandName in RECORD_WRITES && target?.isString == true &&
+                                    target.asString().value == MongoSnapshotStore.TABLES
+                                ) {
+                                    heldWrites()
+                                }
+                            }
+                        },
+                    )
+                    .build(),
+            )
+        }
+
+        val RECORD_WRITES = setOf("insert", "update", "findAndModify")
+
         /** A state beyond MongoDB's 16 MiB document size limit. */
         val TOO_LARGE: String = """{"blob":"${"x".repeat(17 * 1024 * 1024)}"}"""
         const val BATCH = 20

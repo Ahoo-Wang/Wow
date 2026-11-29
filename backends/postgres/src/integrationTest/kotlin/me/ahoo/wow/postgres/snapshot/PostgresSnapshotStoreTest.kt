@@ -35,7 +35,11 @@ import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+import java.sql.Connection
 import java.sql.SQLException
+import javax.sql.DataSource
 
 class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = PostgresFixture.snapshotStore(context)
@@ -50,21 +54,31 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         return true
     }
 
-    @Test
-    fun `a renewal's write that comes after another renewal of its generation should change nothing`(): Unit =
-        runBlocking {
-            val context = PostgresFixture.newContext()
-            val type = AggregateType(context, "aggregate")
-            val store = PostgresFixture.snapshotStore(context)
-            store.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-            store.rebuilds!!.renew(type, 2)
-            val marked = checkNotNull(store.rebuilds!!.markBackfilled(type, 1, 2))
-            // A node that read generation 1 before the renewal above sends its write now: the guard keeps the mark.
-            PostgresFixture.dataSource.connection.use { connection ->
-                PostgresSnapshotTables(context, "aggregate").renewed(connection, 2).assert().isNull()
-            }
-            store.rebuilds!!.table(type).assert().isEqualTo(marked)
-        }
+    override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore =
+        PostgresSnapshotStore(gated(PostgresFixture.dataSource, beforeRecordWrite), context).also { it.createSchema() }
+
+    /**
+     * [target], each statement that writes a table's record ([PostgresSnapshotTables.TABLES]) prepared once
+     * [beforeRecordWrite] has returned, on the thread that prepares it, right before it runs.
+     */
+    private fun gated(target: DataSource, beforeRecordWrite: () -> Unit): DataSource {
+        val writes = Regex("^(UPDATE|INSERT INTO) ${PostgresSnapshotTables.TABLES}\\b")
+        fun <T : Any> proxy(type: Class<T>, delegate: T): T = type.cast(
+            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+                val sql = (args?.firstOrNull() as? String)?.trimStart()
+                if (method.name == "prepareStatement" && sql != null && writes.containsMatchIn(sql)) {
+                    beforeRecordWrite()
+                }
+                val result = try {
+                    method.invoke(delegate, *(args ?: emptyArray()))
+                } catch (failure: InvocationTargetException) {
+                    throw failure.targetException
+                }
+                if (method.name == "getConnection") proxy(Connection::class.java, result as Connection) else result
+            },
+        )
+        return proxy(DataSource::class.java, target)
+    }
 
     @Test
     fun `a table dropped under a running store should fail no write or load, the statement that misses it finding it`():

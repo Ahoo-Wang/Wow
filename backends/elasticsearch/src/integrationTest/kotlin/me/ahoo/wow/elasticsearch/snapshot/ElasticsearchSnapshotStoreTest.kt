@@ -13,7 +13,13 @@
 
 package me.ahoo.wow.elasticsearch.snapshot
 
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
+import co.elastic.clients.elasticsearch.core.IndexRequest
+import co.elastic.clients.json.JsonpMapper
+import co.elastic.clients.transport.ElasticsearchTransport
+import co.elastic.clients.transport.Endpoint
+import co.elastic.clients.transport.TransportOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -37,6 +43,7 @@ import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.CompletableFuture
 
 class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = ElasticsearchFixture.store().snapshots(context)
@@ -242,6 +249,47 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val index = ElasticsearchFixture.names.snapshots(aggregate.context, aggregate.name)
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
         return true
+    }
+
+    override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore {
+        val names = ElasticsearchFixture.names
+        val client = ElasticsearchFixture.client._transport()
+        val transport = GatedTransport(client, names.snapshotTables, beforeRecordWrite)
+        return ElasticsearchSnapshotStore(ElasticsearchAsyncClient(transport), names, context, refresh = Refresh.True)
+    }
+
+    /**
+     * [delegate], each write of a document of [tables], the registry of the tables' records, sent once
+     * [beforeRecordWrite] has returned, which runs on a thread of its own.
+     */
+    private class GatedTransport(
+        private val delegate: ElasticsearchTransport,
+        private val tables: String,
+        private val beforeRecordWrite: () -> Unit,
+    ) : ElasticsearchTransport {
+        override fun <RequestT, ResponseT, ErrorT> performRequest(
+            request: RequestT,
+            endpoint: Endpoint<RequestT, ResponseT, ErrorT>,
+            options: TransportOptions?,
+        ): ResponseT = delegate.performRequest(request, endpoint, options)
+
+        override fun <RequestT, ResponseT, ErrorT> performRequestAsync(
+            request: RequestT,
+            endpoint: Endpoint<RequestT, ResponseT, ErrorT>,
+            options: TransportOptions?,
+        ): CompletableFuture<ResponseT> = if (request is IndexRequest<*> && request.index() == tables) {
+            CompletableFuture.runAsync(beforeRecordWrite)
+                .thenCompose { delegate.performRequestAsync(request, endpoint, options) }
+        } else {
+            delegate.performRequestAsync(request, endpoint, options)
+        }
+
+        override fun jsonpMapper(): JsonpMapper = delegate.jsonpMapper()
+
+        override fun options(): TransportOptions = delegate.options()
+
+        /** The fixture's client stays open for the other tests. */
+        override fun close() = Unit
     }
 
     @Test

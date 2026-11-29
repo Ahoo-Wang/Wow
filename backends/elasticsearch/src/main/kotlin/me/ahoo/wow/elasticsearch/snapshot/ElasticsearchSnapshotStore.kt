@@ -138,28 +138,24 @@ class ElasticsearchSnapshotStore internal constructor(
     }
 
     /**
-     * Whether [aggregate]'s table was removed under its record, its index found missing ([ElasticsearchSnapshotTables
-     * .removedUnder]: the record read first, then the index), which its record says from now on ([SnapshotTable.removed]).
+     * Whether [aggregate]'s table was removed under its record, which its record says from now on
+     * ([SnapshotTable.removed]): the record read first, then the index, in the order
+     * [ElasticsearchSnapshotTables.removedUnder] gives the reason for. The store reads the record itself, so that the mark
+     * is written guarded by the very read that was checked: it lands only on that record. Beaten by another write of it
+     * (a renewal, which makes the index before it resets the record, or another node's mark), it checks again.
      */
     private suspend fun removedUnder(aggregate: String): Boolean {
-        if (!ElasticsearchSnapshotTables.removedUnder(client, names, context, aggregate)) return false
-        val index = indexes.tables()
+        val index = names.snapshotTables
         val alias = names.snapshots(context, aggregate)
-        var marked = false
-        documents.decide(index, alias) { stored ->
-            val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
-            if (table == null || table.removed) {
-                Decision.Keep(true)
-            } else {
-                marked = true
-                Decision.Write(ElasticsearchSnapshotTables.document(table.copyWith(removed = true)), true)
-            }
-        }
-        if (marked) {
-            logger.warn {
-                "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in [$index]: " +
-                    "the snapshots it held were removed, and the store serves it no more."
-            }
+        val checked = documents.read(index, alias) ?: return false
+        val table = ElasticsearchSnapshotTables.tableOf(checked.source)
+        if (table.removed) return true
+        if (ElasticsearchIndices(client).exists(alias)) return false
+        val marked = ElasticsearchSnapshotTables.document(table.copyWith(removed = true))
+        if (!documents.write(index, alias, marked, checked)) return removedUnder(aggregate)
+        logger.warn {
+            "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in [$index]: " +
+                "the snapshots it held were removed, and the store serves it no more."
         }
         return true
     }

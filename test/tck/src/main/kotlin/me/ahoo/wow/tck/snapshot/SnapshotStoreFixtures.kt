@@ -29,7 +29,8 @@ import java.util.UUID
 
 /**
  * The fixtures and hooks of the [SnapshotStore] contract ([SnapshotStoreSpec], the class a backend's test extends): the
- * backend's hooks ([createStore], [removeTable], [renews]), the records a test saves ([snapshot]) and the suite's constants.
+ * backend's hooks ([createStore], [removeTable], [createGatedStore], [renews]), the records a test saves ([snapshot])
+ * and the suite's constants.
  *
  * The contract's cases come in two families, one class each: [SnapshotTableCases], the records of the tables
  * (claims, a table removed under its record, a renewal), then [SnapshotStoreSpec] with the snapshots themselves. They
@@ -100,6 +101,20 @@ abstract class SnapshotStoreFixtures internal constructor() {
      * a table removed under its record (`SnapshotRebuildStore`'s contract): its spec says how its structure is removed.
      */
     protected open suspend fun removeTable(aggregate: AggregateType): Boolean = false
+
+    /**
+     * A new store of [context], as [createStore] gives, each of whose writes to its tables' records (a claim, a mark, a
+     * renewal, a removal's mark) calls [beforeRecordWrite] first and is sent once it returns; null when the spec cannot
+     * hold them, which skips the cases that need it. Those cases hold an interleaving of two nodes with it, on the
+     * test's side: one node's write waits, between what it read and what it writes, while the other acts.
+     */
+    protected open fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore? = null
+
+    /** [createGatedStore] of this test's context, held by [gate]; a spec that cannot hold its writes skips the case. */
+    internal fun gatedStore(gate: RecordWriteGate): SnapshotStore =
+        createGatedStore(context, gate::pass).also {
+            assumeTrue(it != null, "The store's record writes cannot be held.")
+        }!!
 
     /**
      * Whether the store renews a table ([SnapshotRebuildStore.renew]). A store whose spec does not say so, as one that
