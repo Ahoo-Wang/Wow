@@ -88,7 +88,7 @@ One field: what the host says of it, over what its path is.
 
 | Member | Role |
 |---|---|
-| `label` | The word a reader knows it by. Left out, the descriptor's description, else the path — and admission says so (`definition.field.unlabelled`, a note) |
+| `label` | The word a reader knows it by. Left out, the descriptor's title, else its description, else the path — and admission says so (`definition.field.unlabelled`, a note) |
 | `kind` | The kind, where the descriptor leaves a choice: copyable reference ids, a string read as a category. Left out, the descriptor's value type decides |
 | `cell` | How a cell reads it: `string`, `number`, `boolean`, `date`, `datetime`, `enum`, `status`, `tags`, `link`, `text`, `copyable` |
 | `operators` | The comparisons offered, a subset of the path's; asking more is the warning `definition.field.operator-wider` |

@@ -228,7 +228,10 @@ function searchField(
 }
 
 /** What building a field reads of the descriptor's entry for its path. */
-type RawField = Pick<FieldDescriptor, 'types' | 'kind' | 'description'>;
+type RawField = Pick<
+  FieldDescriptor,
+  'types' | 'kind' | 'title' | 'description'
+>;
 
 /**
  * The descriptor's own entry for a path, for what `describedField` leaves
@@ -331,8 +334,9 @@ function kindOf(
 }
 
 /**
- * The host's word, else the domain's description, else the path — the two
- * fallbacks said, since a reader would see a program's word.
+ * The host's word, else the domain's title (the summary the model declares
+ * for the field), else its description, else the path — the fallbacks said,
+ * since a reader would see a word the host did not choose.
  */
 function labelOf(
   spec: FieldSpec,
@@ -342,7 +346,7 @@ function labelOf(
 ): string {
   if (spec.label !== undefined) return spec.label;
   findings.push(found('definition.field.unlabelled', { field: path }, 'note'));
-  return raw?.description ?? path;
+  return raw?.title ?? raw?.description ?? path;
 }
 
 /**

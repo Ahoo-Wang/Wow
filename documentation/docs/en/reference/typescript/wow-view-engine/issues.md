@@ -387,7 +387,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.field.time-precision-misplaced` | {field} declares a time precision, but reads as {cell}, which has no time of day. |
 | `definition.field.tone-invalid` | {field} declares an unknown option tone: {value}. |
 | `definition.field.undescribed` | {field} is not a path the source’s descriptor lists. |
-| `definition.field.unlabelled` | {field} has no label of its own, so it is shown by its description or its path. |
+| `definition.field.unlabelled` | {field} has no label of its own, so it is shown by its title, its description or its path. |
 | `definition.fieldGroup.duplicate` | The group {group} is declared twice. |
 | `definition.fieldGroup.field-duplicate` | The group {group} lists {field}, which is already listed under another group. |
 | `definition.fieldGroup.field-unknown` | The group {group} lists {field}, which the definition does not declare. |

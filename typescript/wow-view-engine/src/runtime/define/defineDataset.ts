@@ -40,8 +40,8 @@ export interface DefineDatasetSpec {
  * 3.2): a dataset is published at run time, so its definition is not
  * code. Every field of the record the descriptor lists appears, in the
  * descriptor's order — a dataset's declaration already chose them, as a
- * column it does not declare is never exposed — labelled by its
- * description, else its path. The rest is **defineView**'s: sensitive
+ * column it does not declare is never exposed — labelled by its title,
+ * else its description, else its path. The rest is **defineView**'s: sensitive
  * fields stay out of analyses, capabilities follow the descriptor in force,
  * and the row key is the descriptor's identity.
  *
@@ -56,7 +56,7 @@ export function defineDataset(
   const derived = new Map<string, string>();
   for (const field of descriptor.fields)
     if (field.scope === undefined)
-      derived.set(field.path, field.description ?? field.path);
+      derived.set(field.path, field.title ?? field.description ?? field.path);
   const fields: Record<string, FieldSpec | string> = {};
   for (const [path, override] of Object.entries(spec.fields ?? {})) {
     const label = derived.get(path);

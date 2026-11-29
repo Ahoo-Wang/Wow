@@ -114,7 +114,7 @@ export const definitionMessages = {
   'definition.field.kind-unknown':
     'The descriptor does not say what kind of value {field} holds; give it a kind.',
   'definition.field.unlabelled':
-    '{field} has no label of its own, so it is shown by its description or its path.',
+    '{field} has no label of its own, so it is shown by its title, its description or its path.',
   'definition.field.deprecated':
     '{field} is deprecated by its source ({message}); say why it is kept.',
   'definition.field.not-elements':

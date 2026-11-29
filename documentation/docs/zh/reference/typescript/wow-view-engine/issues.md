@@ -387,7 +387,7 @@ export type IssuePath = (string | number)[];
 | `definition.field.time-precision-misplaced` | {field} 声明了时间精度，但它读作 {cell}，没有时刻。 |
 | `definition.field.tone-invalid` | {field} 声明了未知的选项语气：{value}。 |
 | `definition.field.undescribed` | 数据源的描述里没有 {field} 这个路径。 |
-| `definition.field.unlabelled` | {field} 没有写名字，只能按描述或路径显示。 |
+| `definition.field.unlabelled` | {field} 没有写名字，只能按标题、描述或路径显示。 |
 | `definition.fieldGroup.duplicate` | 分组 {group} 声明了两次。 |
 | `definition.fieldGroup.field-duplicate` | 分组 {group} 列了 {field}，它已经列在另一个分组下。 |
 | `definition.fieldGroup.field-unknown` | 分组 {group} 列了 {field}，定义没有声明它。 |

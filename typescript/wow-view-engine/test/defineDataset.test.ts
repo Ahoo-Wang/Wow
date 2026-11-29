@@ -92,6 +92,38 @@ describe('defineDataset', () => {
     expect(JSON.stringify(definition.analysis)).not.toContain('"phone"');
   });
 
+  it('labels a column by its title, else its description, else its path', () => {
+    const definition = defineDataset(
+      dataset({
+        fields: [
+          describedField('order_id'),
+          describedField('city', {
+            title: 'City',
+            description: 'Where it ships',
+          }),
+          describedField('amount', {
+            types: [QueryValueTypes.DECIMAL],
+            title: 'GMV',
+          }),
+          describedField('note', { description: 'A note' }),
+        ],
+      }),
+      {
+        id: 'analytics.order_wide',
+        source: 'analytics.order_wide',
+        title: 'Order wide table',
+      },
+    );
+    expect(
+      Object.fromEntries(definition.fields.map(f => [f.name, f.label])),
+    ).toEqual({
+      order_id: 'order_id',
+      city: 'City',
+      amount: 'GMV',
+      note: 'A note',
+    });
+  });
+
   // A dataset's columns are scalars or arrays of strings; an array of objects
   // would need its entries written (`elements`), which nothing here writes.
   it('leaves out the fields of an element, and pages by cursor where the model only does', () => {
