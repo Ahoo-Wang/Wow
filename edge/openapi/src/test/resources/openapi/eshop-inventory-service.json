@@ -3518,8 +3518,8 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.api.schedule.JobRule-nullable" : {
-        "type" : [ "object", "null" ],
+      "me.ahoo.wow.api.schedule.JobRule" : {
+        "type" : "object",
         "properties" : {
           "cron" : {
             "type" : [ "string", "null" ]

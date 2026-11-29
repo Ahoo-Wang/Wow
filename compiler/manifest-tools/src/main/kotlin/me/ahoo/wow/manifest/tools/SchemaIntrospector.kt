@@ -80,7 +80,8 @@ import kotlin.reflect.jvm.kotlinProperty
  * - Every type the fragment refers to, and every type referred to more than once, is a definition keyed by its JVM
  *   binary name (`a.b.Outer$Inner`; a parameterized one as `a.b.Page(a.b.Item)`, an argument nullable where it is
  *   used followed by `?`, `a.b.Box(java.lang.String?)`), the key the fragment's references use; a type referred to
- *   once is inlined. A property's list, set, object array or map is no named type: it is written where it is used,
+ *   once is inlined. A nullable reference to a definition is `anyOf` of `{"type": "null"}` and the reference, and no
+ *   key names a nullable variant of a type ([NullableReferences]). A property's list, set, object array or map is no named type: it is written where it is used,
  *   each element or value nullable as its Kotlin type argument is ([TypeArguments]).
  * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
  *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
@@ -122,8 +123,8 @@ internal class SchemaIntrospector(
         // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
         val defined = definitions.properties().associate { it.key to it.value }
         val inlined = references.filterKeys { !definitions.has(it) }
-        val generated = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
-            .mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
+        val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
+        val generated = NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
         val defs = fragment.defs + described(generated, aggregates)
         return fragment.copyWith(
             contexts =
@@ -450,6 +451,10 @@ internal class SchemaIntrospector(
     private object BinaryNames : SchemaDefinitionNamingStrategy {
         override fun getDefinitionNameForKey(key: DefinitionKey, context: SchemaGenerationContext): String =
             TypeArguments.generatorKey(name(key.type))
+
+        /** The key of a nullable variant of a definition, which never reaches the Manifest ([NullableReferences]). */
+        override fun adjustNullableName(key: DefinitionKey, definitionName: String, context: SchemaGenerationContext) =
+            NullableReferences.variantName(definitionName)
 
         /** The key of [type]: its binary name, with its arguments' keys, a nullable one followed by `?`. */
         fun name(type: ResolvedType): String = TypeArguments.nullableValue(type)?.let { name(it) + "?" }

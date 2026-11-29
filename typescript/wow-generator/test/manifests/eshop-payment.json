@@ -1,7 +1,9 @@
 {
   "format": 1,
   "line": 10,
-  "service": { "name": "eshop-payment-service" },
+  "service": {
+    "name": "eshop-payment-service"
+  },
   "contexts": [
     {
       "name": "eshop-payment",
@@ -14,7 +16,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState",
             "fingerprint": "023c24b7e46d7376"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "ChargebackNotified",
@@ -103,7 +107,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-payment/payment/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-payment/payment/{id}"
+                }
               ],
               "system": true
             },
@@ -222,6 +229,22 @@
       ],
       "subscriptions": [
         {
+          "name": "OrderPaymentSaga.onCancelRejected",
+          "kind": "saga",
+          "source": {
+            "aggregates": [],
+            "events": []
+          },
+          "function": {
+            "kind": "saga",
+            "context": "eshop-payment",
+            "processor": "OrderPaymentSaga",
+            "name": "onCancelRejected"
+          },
+          "derives": [],
+          "rejected": ["eshop-ordering.order.CancelOrder"]
+        },
+        {
           "name": "OrderPaymentSaga.onOrderStockConfirmed",
           "kind": "saga",
           "source": {
@@ -241,7 +264,10 @@
         {
           "name": "OrderPaymentSaga.onPayRejected",
           "kind": "saga",
-          "source": { "aggregates": [], "events": [] },
+          "source": {
+            "aggregates": [],
+            "events": []
+          },
           "function": {
             "kind": "saga",
             "context": "eshop-payment",
@@ -249,9 +275,7 @@
             "name": "onPayRejected"
           },
           "derives": ["eshop-payment.payment.RefundPayment"],
-          "rejected": [
-            "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
-          ]
+          "rejected": ["eshop-ordering.order.PayOrder"]
         },
         {
           "name": "OrderPaymentSaga.onPaymentFailed",
@@ -267,9 +291,7 @@
             "processor": "OrderPaymentSaga",
             "name": "onPaymentFailed"
           },
-          "derives": [
-            "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
-          ],
+          "derives": ["eshop-ordering.order.CancelOrder"],
           "start": "end"
         },
         {
@@ -286,9 +308,7 @@
             "processor": "OrderPaymentSaga",
             "name": "onPaymentSucceeded"
           },
-          "derives": [
-            "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
-          ],
+          "derives": ["eshop-ordering.order.PayOrder"],
           "start": "end"
         },
         {
@@ -340,6 +360,13 @@
       "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
     },
     {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
       "code": "wow.aggregate.forbidden",
       "status": 403,
       "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
@@ -348,6 +375,18 @@
       "code": "wow.request.malformed",
       "status": 400,
       "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
     },
     {
       "code": "wow.command.malformed",
@@ -428,7 +467,7 @@
     {
       "code": "wow.command.undeclared-event",
       "status": 500,
-      "description": "The command's handling produced an event its decide function or after hooks do not declare: a bug in the model, which the message names; it committed nothing."
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
     },
     {
       "code": "wow.node.closing",
@@ -558,73 +597,85 @@
     }
   ],
   "$defs": {
-    "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder": {
-      "type": "object",
-      "properties": { "reason": { "type": "string" } },
-      "required": ["reason"],
-      "description": "Cancel the order",
-      "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
-    },
-    "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder": {
-      "type": "object",
-      "properties": {
-        "amount": { "type": "number", "format": "decimal" },
-        "paymentId": { "type": "string" }
-      },
-      "required": ["amount", "paymentId"],
-      "description": "Pay the order",
-      "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
-    },
     "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment": {
       "type": "object",
-      "properties": { "transactionId": { "type": "string" } },
+      "properties": {
+        "transactionId": {
+          "type": "string"
+        }
+      },
       "required": ["transactionId"],
-      "description": "Confirm a payment",
+      "title": "Confirm a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "Fail a payment",
+      "title": "Fail a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "The gateway declined a payment",
+      "title": "The gateway declined a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "A payment was refunded",
+      "title": "A payment was refunded",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested": {
       "type": "object",
       "properties": {
-        "amount": { "type": "number", "format": "decimal" },
-        "orderId": { "type": "string" }
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "orderId": {
+          "type": "string"
+        }
       },
       "required": ["amount", "orderId"],
-      "description": "A payment was requested",
+      "title": "A payment was requested",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded": {
       "type": "object",
-      "properties": { "transactionId": { "type": "string" } },
+      "properties": {
+        "transactionId": {
+          "type": "string"
+        }
+      },
       "required": ["transactionId"],
-      "description": "The gateway approved a payment",
+      "title": "The gateway approved a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "Refund a payment",
+      "title": "Refund a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment"
     },
     "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment": {
@@ -635,18 +686,26 @@
           "format": "decimal",
           "exclusiveMinimum": 0
         },
-        "orderId": { "type": "string" }
+        "orderId": {
+          "type": "string"
+        }
       },
       "required": ["amount", "orderId"],
-      "description": "Request a payment",
+      "title": "Request a payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment"
     },
     "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified": {
       "type": "object",
       "properties": {
-        "disputeId": { "type": "string" },
-        "merchantReference": { "type": "string" },
-        "reason": { "type": "string" }
+        "disputeId": {
+          "type": "string"
+        },
+        "merchantReference": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
       },
       "required": ["disputeId", "merchantReference", "reason"],
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified",
@@ -655,15 +714,24 @@
     "me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState": {
       "type": "object",
       "properties": {
-        "amount": { "type": "number", "format": "decimal" },
-        "orderId": { "type": "string" },
-        "reason": { "type": ["string", "null"] },
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": ["string", "null"]
+        },
         "status": {
           "type": "string",
           "enum": ["REQUESTED", "SUCCEEDED", "FAILED", "REFUNDED"],
           "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus"
         },
-        "transactionId": { "type": ["string", "null"] }
+        "transactionId": {
+          "type": ["string", "null"]
+        }
       },
       "required": ["amount", "orderId", "status"],
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
@@ -680,14 +748,22 @@
     },
     "wow.lifecycle.TransferOwner": {
       "type": "object",
-      "properties": { "ownerId": { "type": "string" } },
+      "properties": {
+        "ownerId": {
+          "type": "string"
+        }
+      },
       "required": ["ownerId"],
       "description": "Gives the aggregate to the owner ownerId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferOwner"
     },
     "wow.lifecycle.TransferSpace": {
       "type": "object",
-      "properties": { "spaceId": { "type": "string" } },
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
       "required": ["spaceId"],
       "description": "Moves the aggregate to the space spaceId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
@@ -695,7 +771,12 @@
     "wow.snapshot.RebuildSnapshot": {
       "type": "object",
       "properties": {
-        "ids": { "type": "array", "items": { "type": "string" } }
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"

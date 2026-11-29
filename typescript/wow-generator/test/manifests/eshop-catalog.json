@@ -1,7 +1,9 @@
 {
   "format": 1,
   "line": 10,
-  "service": { "name": "eshop-catalog-service" },
+  "service": {
+    "name": "eshop-catalog-service"
+  },
   "contexts": [
     {
       "name": "eshop-catalog",
@@ -14,7 +16,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState",
             "fingerprint": "f7053ff71b889c2f"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "CreateBrand",
@@ -54,7 +58,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-catalog/brand/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-catalog/brand/{id}"
+                }
               ],
               "system": true
             },
@@ -135,7 +142,10 @@
                   "method": "POST",
                   "path": "/eshop-catalog/brand/events/query"
                 },
-                { "method": "GET", "path": "/eshop-catalog/brand/events/query" }
+                {
+                  "method": "GET",
+                  "path": "/eshop-catalog/brand/events/query"
+                }
               ]
             }
           ],
@@ -148,7 +158,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState",
             "fingerprint": "f7053ff71b889c2f"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "CreateCategory",
@@ -188,7 +200,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-catalog/category/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-catalog/category/{id}"
+                }
               ],
               "system": true
             },
@@ -285,7 +300,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.catalog.domain.product.ProductState",
             "fingerprint": "2750dd38582ead29"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "ChangeProductPrice",
@@ -384,7 +401,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-catalog/product/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-catalog/product/{id}"
+                }
               ],
               "system": true
             },
@@ -533,6 +553,16 @@
           "description": "Another category has this name."
         },
         {
+          "code": "eshop-catalog.limit-out-of-range",
+          "status": 400,
+          "description": "A page of listings holds 1 to 50 products."
+        },
+        {
+          "code": "eshop-catalog.not-on-sale",
+          "status": 409,
+          "description": "A quote's product is not published on the storefront."
+        },
+        {
           "code": "eshop-catalog.product.incomplete",
           "status": 409,
           "description": "A published product has a brand and a category."
@@ -541,6 +571,87 @@
           "code": "eshop-catalog.product.not-published",
           "status": 409,
           "description": "Only a published product can be delisted."
+        },
+        {
+          "code": "eshop-catalog.quantity-not-positive",
+          "status": 400,
+          "description": "A quote's line asks for one or more of its product."
+        }
+      ],
+      "routes": [
+        {
+          "name": "categoryListings",
+          "route": {
+            "method": "GET",
+            "path": "/eshop-catalog/categories/{categoryId}/listings"
+          },
+          "parameters": [
+            {
+              "name": "categoryId",
+              "in": "path",
+              "schema": {
+                "type": "string"
+              },
+              "required": true
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "required": false
+            }
+          ],
+          "response": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
+            }
+          },
+          "errors": ["eshop-catalog.limit-out-of-range"],
+          "description": "The published products of categoryId, cheapest first: limit of them, 20 when it is not given."
+        },
+        {
+          "name": "listing",
+          "route": {
+            "method": "GET",
+            "path": "/eshop-catalog/listings/{id}"
+          },
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "schema": {
+                "type": "string"
+              },
+              "required": true
+            }
+          ],
+          "response": {
+            "$ref": "#/$defs/me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
+          },
+          "responseOptional": true,
+          "description": "The product id as the storefront shows it; none (`204 No Content`) while it is not published."
+        },
+        {
+          "name": "quote",
+          "route": {
+            "method": "POST",
+            "path": "/eshop-catalog/quotes"
+          },
+          "request": {
+            "$ref": "#/$defs/me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/me.ahoo.wow.example.eshop.catalog.api.product.Quote"
+          },
+          "errors": [
+            "eshop-catalog.not-on-sale",
+            "eshop-catalog.quantity-not-positive"
+          ],
+          "description": "The price of request's lines, each at its product's price; refused when one is not on the storefront."
         }
       ]
     }
@@ -557,6 +668,13 @@
       "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
     },
     {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
       "code": "wow.aggregate.forbidden",
       "status": 403,
       "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
@@ -565,6 +683,18 @@
       "code": "wow.request.malformed",
       "status": 400,
       "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
     },
     {
       "code": "wow.command.malformed",
@@ -645,7 +775,7 @@
     {
       "code": "wow.command.undeclared-event",
       "status": 500,
-      "description": "The command's handling produced an event its decide function or after hooks do not declare: a bug in the model, which the message names; it committed nothing."
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
     },
     {
       "code": "wow.node.closing",
@@ -777,58 +907,94 @@
   "$defs": {
     "me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
-      "description": "A brand was added to the catalog",
+      "title": "A brand was added to the catalog",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated"
     },
     "me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
-      "description": "A brand was renamed",
+      "title": "A brand was renamed",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed"
     },
     "me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand": {
       "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 } },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
       "required": ["name"],
-      "description": "Create a brand",
+      "title": "Create a brand",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand"
     },
     "me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand": {
       "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 } },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
       "required": ["name"],
-      "description": "Rename a brand",
+      "title": "Rename a brand",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand"
     },
     "me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
-      "description": "A category was added to the catalog",
+      "title": "A category was added to the catalog",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated"
     },
     "me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
-      "description": "A category was renamed",
+      "title": "A category was renamed",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed"
     },
     "me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory": {
       "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 } },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
       "required": ["name"],
-      "description": "Create a category",
+      "title": "Create a category",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory"
     },
     "me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory": {
       "type": "object",
-      "properties": { "name": { "type": "string", "minLength": 1 } },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
       "required": ["name"],
-      "description": "Rename a category",
+      "title": "Rename a category",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ChangeProductPrice": {
@@ -841,16 +1007,25 @@
         }
       },
       "required": ["price"],
-      "description": "Change a product's price",
+      "title": "Change a product's price",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ChangeProductPrice"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.CreateProduct": {
       "type": "object",
       "properties": {
-        "brandId": { "type": ["string", "null"] },
-        "categoryId": { "type": ["string", "null"] },
-        "description": { "type": "string" },
-        "name": { "type": "string", "minLength": 1 },
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "price": {
           "type": "number",
           "format": "decimal",
@@ -858,113 +1033,276 @@
         }
       },
       "required": ["name", "price"],
-      "description": "Create a product",
+      "title": "Create a product",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.CreateProduct"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.DelistProduct": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
-      "description": "Delist a product",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "title": "Delist a product",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.DelistProduct"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.DiscontinueProduct": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "Discontinue a product",
+      "title": "Discontinue a product",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.DiscontinueProduct"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated": {
       "type": "object",
       "properties": {
-        "brandId": { "type": ["string", "null"] },
-        "categoryId": { "type": ["string", "null"] },
-        "description": { "type": "string" },
-        "name": { "type": "string" },
-        "price": { "type": "number", "format": "decimal" }
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
+        },
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
+        },
+        "price": {
+          "type": "number",
+          "format": "decimal"
+        }
       },
       "required": ["name", "price"],
-      "description": "A product was added to the catalog",
+      "title": "A product was added to the catalog",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string",
+          "x-wow-text": {}
+        }
+      },
       "required": ["reason"],
-      "description": "A product was taken off the storefront",
+      "title": "A product was taken off the storefront",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductDiscontinued": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string",
+          "x-wow-text": {}
+        }
+      },
       "required": ["reason"],
-      "description": "A product was discontinued for good",
+      "title": "A product was discontinued for good",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductDiscontinued"
+    },
+    "me.ahoo.wow.example.eshop.catalog.api.product.ProductListing": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "price": {
+          "type": "number",
+          "format": "decimal"
+        }
+      },
+      "required": ["description", "id", "name", "price"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductPriceChanged": {
       "type": "object",
       "properties": {
-        "previous": { "type": "number", "format": "decimal" },
-        "price": { "type": "number", "format": "decimal" }
+        "previous": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "price": {
+          "type": "number",
+          "format": "decimal"
+        }
       },
       "required": ["previous", "price"],
-      "description": "A product's price changed",
+      "title": "A product's price changed",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductPriceChanged"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished": {
       "type": "object",
-      "description": "A product was published on the storefront",
+      "title": "A product was published on the storefront",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.ProductUpdated": {
       "type": "object",
       "properties": {
-        "brandId": { "type": ["string", "null"] },
-        "categoryId": { "type": ["string", "null"] },
-        "description": { "type": "string" },
-        "name": { "type": "string" }
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
+        },
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
+        }
       },
       "required": ["description", "name"],
-      "description": "A product's name, description, brand or category changed",
+      "title": "A product's name, description, brand or category changed",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.ProductUpdated"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct": {
       "type": "object",
-      "description": "Publish a product",
+      "title": "Publish a product",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct"
+    },
+    "me.ahoo.wow.example.eshop.catalog.api.product.Quote": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "number",
+                "format": "decimal"
+              },
+              "productId": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "unitPrice": {
+                "type": "number",
+                "format": "decimal"
+              }
+            },
+            "required": ["amount", "productId", "quantity", "unitPrice"],
+            "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuotedLine"
+          }
+        },
+        "total": {
+          "type": "number",
+          "format": "decimal"
+        }
+      },
+      "required": ["lines", "total"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.Quote"
+    },
+    "me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productId": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer",
+                "format": "int32"
+              }
+            },
+            "required": ["productId", "quantity"],
+            "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuoteLine"
+          }
+        }
+      },
+      "required": ["lines"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest"
     },
     "me.ahoo.wow.example.eshop.catalog.api.product.UpdateProduct": {
       "type": "object",
       "properties": {
-        "brandId": { "type": ["string", "null"] },
-        "categoryId": { "type": ["string", "null"] },
-        "description": { "type": "string" },
-        "name": { "type": "string", "minLength": 1 }
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
       },
       "required": ["name"],
-      "description": "Update a product",
+      "title": "Update a product",
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.api.product.UpdateProduct"
     },
     "me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState"
     },
     "me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState": {
       "type": "object",
-      "properties": { "name": { "type": "string" } },
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
       "required": ["name"],
       "x-wow-class": "me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState"
     },
     "me.ahoo.wow.example.eshop.catalog.domain.product.ProductState": {
       "type": "object",
       "properties": {
-        "brandId": { "type": ["string", "null"] },
-        "categoryId": { "type": ["string", "null"] },
-        "description": { "type": "string" },
-        "name": { "type": "string" },
-        "price": { "type": "number", "format": "decimal" },
+        "brandId": {
+          "type": ["string", "null"]
+        },
+        "categoryId": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": "string",
+          "x-wow-text": {}
+        },
+        "name": {
+          "type": "string",
+          "x-wow-text": {}
+        },
+        "price": {
+          "type": "number",
+          "format": "decimal"
+        },
         "status": {
           "type": "string",
           "enum": ["DRAFT", "PUBLISHED", "DELISTED"],
@@ -982,7 +1320,10 @@
           "name": "ix_product_state_category_id_state_status_state_price",
           "keys": ["state.categoryId", "state.status", "state.price"]
         },
-        { "name": "ix_product_state_price", "keys": ["state.price"] },
+        {
+          "name": "ix_product_state_price",
+          "keys": ["state.price"]
+        },
         {
           "name": "ix_product_state_status_state_price",
           "keys": ["state.status", "state.price"]
@@ -1001,7 +1342,11 @@
     },
     "wow.lifecycle.TransferSpace": {
       "type": "object",
-      "properties": { "spaceId": { "type": "string" } },
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
       "required": ["spaceId"],
       "description": "Moves the aggregate to the space spaceId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
@@ -1009,7 +1354,12 @@
     "wow.snapshot.RebuildSnapshot": {
       "type": "object",
       "properties": {
-        "ids": { "type": "array", "items": { "type": "string" } }
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"

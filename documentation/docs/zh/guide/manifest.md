@@ -125,7 +125,7 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 `$defs` 的键是类型的 JVM 二进制名，例如 `a.b.Outer$Inner`。参数化类型的键在括号中加上其类型参数的键，以逗号连接，例如 `a.b.Page(a.b.Item)`；在使用处可为 null 的类型参数后接 `?`，例如 `a.b.Box(java.lang.String?)`。系统命令的请求体以命令的名称为键，例如 `wow.lifecycle.TransferOwner`。schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：公开端口略去的是 `x-wow-class` 关键字，即写出这个值的类，契约和内部端口保留它。
 
-可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
+可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。无论怎样使用，一个类型只有一个定义：没有哪个键指称类型的可为 null 的变体，只在可为 null 处使用的类型也以它自己的键定义，并照此引用。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
 
 ## 谁读取 Manifest {#what-reads-the-manifest}
 

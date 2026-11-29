@@ -202,17 +202,15 @@ class Resolution {
         (isReadOnly(propSchema) ? 'readonly ' : '') +
         resolvePropertyName(propName) +
         (isOptionalProperty(schema, propName) ? '?' : '');
-      if (!isReference(propSchema)) {
-        const jsDocDescriptions = schemaJSDoc(propSchema);
-        const doc = jsDoc(jsDocDescriptions, '\n * ');
-        if (doc) {
-          return `
+      // A reference's own words, written beside its $ref, document it too.
+      const doc = jsDoc(schemaJSDoc(propSchema as Schema), '\n * ');
+      if (doc) {
+        return `
           /**
            * ${doc}
            */
           ${resolvedPropName}: ${type}
           `;
-        }
       }
       return `${resolvedPropName}: ${type}`;
     });

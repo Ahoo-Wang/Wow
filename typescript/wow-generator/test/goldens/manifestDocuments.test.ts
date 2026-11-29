@@ -35,9 +35,11 @@ import {
 /**
  * The Manifests of the eShop's five services (roadmap 5a.3), as each server
  * answers `GET /wow/manifest`, committed under test/manifests/, generate the
- * clients under expected/eshop-manifest/, byte for byte. Regenerate the
- * Manifests from a build of the eShop (each server on Kafka, `curl
- * /wow/manifest`), then accept an intended change with
+ * clients under expected/eshop-manifest/, byte for byte. Each is a copy of its
+ * service's recorded baseline (`manifest/baseline.json`, which the build
+ * writes as the node serves it), held below to the same JSON (Prettier formats
+ * the copy): after `updateWowManifestBaseline`, copy the baselines over them
+ * and format them, then accept an intended change with
  *   UPDATE_SNAPSHOTS=true pnpm --filter @ahoo-wang/wow-generator test
  * and review the diff.
  */
@@ -59,6 +61,31 @@ function listFiles(dir: string, base: string = dir): string[] {
     })
     .sort();
 }
+
+describe('the eShop Manifests, as the services write them today', () => {
+  it.each(SERVICES)(
+    "test/manifests/eshop-%s.json holds the service's baseline",
+    service => {
+      const json = (...segments: string[]) =>
+        JSON.parse(readFileSync(path.join(PACKAGE_ROOT, ...segments), 'utf8'));
+      expect(
+        json('test', 'manifests', `eshop-${service}.json`),
+        `copy examples/eshop/${service}/${service}-server/manifest/baseline.json to test/manifests/eshop-${service}.json`,
+      ).toEqual(
+        json(
+          '..',
+          '..',
+          'examples',
+          'eshop',
+          service,
+          `${service}-server`,
+          'manifest',
+          'baseline.json',
+        ),
+      );
+    },
+  );
+});
 
 describe('the eShop Manifests, file by file', () => {
   it.each(SERVICES)(

@@ -39,7 +39,7 @@ export interface DatasetArtifact {
   database: string;
   ddl: string;
   eventTime?: string | null;
-  fields: { computed?: boolean; inputs?: string[]; name: string; reference?: { aggregate: string; context: string; } | null; sensitivity?: DatasetSensitivityNullable; title?: string | null; }[];
+  fields: { computed?: boolean; inputs?: string[]; name: string; reference?: { aggregate: string; context: string; } | null; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
   identity?: string | null;
   name: string;
   scope: { owner?: string | null; platform?: boolean; space?: string | null; tenant?: string | null; };
@@ -53,7 +53,7 @@ export interface DatasetArtifact {
 
 /** - key: `me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition` */
 export interface DatasetDefinition {
-  columns: { expression?: string | null; from?: string | null; name: string; sensitivity?: DatasetSensitivityNullable; title?: string | null; }[];
+  columns: { expression?: string | null; from?: string | null; name: string; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
   eventTime?: string | null;
   filters?: string[];
   identity?: string | null;
@@ -62,9 +62,6 @@ export interface DatasetDefinition {
   subject: string;
 }
 
-
-/** - key: `me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition-nullable` */
-export type DatasetDefinitionNullable = null | DatasetDefinition;
 
 /**
  * A dataset was drafted
@@ -158,20 +155,25 @@ export interface DatasetRolledBack {
 }
 
 
-/** - key: `me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity-nullable` */
-export type DatasetSensitivityNullable = { keepPrefix?: number; keepSuffix?: number; level?: SensitivityLevelNullable; } | null;
+/** - key: `me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity` */
+export interface DatasetSensitivity {
+  keepPrefix?: number;
+  keepSuffix?: number;
+  level?: null | SensitivityLevel;
+}
+
 
 /** - key: `me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState` */
 export interface DatasetState {
   context: string;
   current: number;
-  definition?: DatasetDefinitionNullable;
+  definition?: null | DatasetDefinition;
   dropped: boolean;
   readonly exists: boolean;
   name: string;
   problems: string[];
   requestReasons: string[];
-  requested?: DatasetDefinitionNullable;
+  requested?: null | DatasetDefinition;
   sources: string[];
   status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION';
   stillServing: boolean;
@@ -216,7 +218,7 @@ export interface FieldSensitivity {
   event?: string;
   keepPrefix?: number;
   keepSuffix?: number;
-  level?: SensitivityLevelNullable;
+  level?: null | SensitivityLevel;
   path: string;
   revision?: number;
   strategy?: string | null;
@@ -338,8 +340,8 @@ export interface SensitivityChangeApproved {
 }
 
 
-/** - key: `me.ahoo.wow.api.query.annotation.SensitivityLevel-nullable` */
-export type SensitivityLevelNullable = null | ('display' | 'confidential');
+/** - key: `me.ahoo.wow.api.query.annotation.SensitivityLevel` */
+export type SensitivityLevel = 'display' | 'confidential';
 
 /**
  * A source was approved for the datasets

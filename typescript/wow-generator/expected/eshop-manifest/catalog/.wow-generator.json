@@ -9,15 +9,16 @@
     "eshop-catalog/category/commandClient.ts": "42b68e4162f920679a6d6120e4891be6d90577bb5dda96aa74ad085152e219c5",
     "eshop-catalog/category/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/category/queryClient.ts": "51769dace5e09ca4e3d9aa7fec055f028ba94eb02b77f404c053aa1aa34691bd",
-    "eshop-catalog/client.ts": "031c2c075f93d094ef2ee876d385a327a626846d351167af6d6aa291e8640711",
-    "eshop-catalog/contract.ts": "12a0da3e6d05f07932ce8b55ce177d00212941ece07005602ea176af23812f0c",
-    "eshop-catalog/index.ts": "a5174f7adb99ff0f92207ae045ea5d608cfe9653bc140102b2124142e10a89ac",
-    "eshop-catalog/manifest.ts": "25662440835ac5d5a30e311e40cf02be010e9719496afc1ad986a79c5cadcb8f",
+    "eshop-catalog/client.ts": "28cfa7b6a2f12a1290cb25ff9a738b79152724a58ba8b2682c27785f3d76f232",
+    "eshop-catalog/contract.ts": "f1498719ab8e342ec7762115c246c79cc5e38fc02b096bc36d53b60e51e91aaf",
+    "eshop-catalog/index.ts": "372a9e6e97dc70386f0657d43ee79940d3ecface826dc1ea7a21ea6ab2e700cb",
+    "eshop-catalog/manifest.ts": "72d8fb9cc98aaf53ff357298814d9de8029e16726013b471801d03f14de3ce05",
     "eshop-catalog/product/aggregate.ts": "8c105af1143f46b65faa5233a9eb27699d4b9b50b2fed76ceacec50bf0b1f655",
     "eshop-catalog/product/commandClient.ts": "77fe4ba7d504ba826838c522ff5d8d7e0d6cbbc673ffa624494edba63502eedb",
     "eshop-catalog/product/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/product/queryClient.ts": "14b2a43ef910149950872559f32de82d5e5220e132009e04623b406430d42cc3",
-    "eshop-catalog/types.ts": "8e656b73f12d3fe2f2aed265b60160d0704ee3880cb92714cff748b65ffb7f6e",
+    "eshop-catalog/routes.ts": "bcccd1a79e0e45641e28c87b108152117716e00883d577f43498ab7edd74f0dd",
+    "eshop-catalog/types.ts": "67693d0e239fcfb72e33ac2f4c8b4620b01b56f79c931447ddee16d67fc1fae2",
     "index.ts": "53358c402aac5a307b6b750416698301221b17837af9410680e7cc0fae083b90"
   }
 }

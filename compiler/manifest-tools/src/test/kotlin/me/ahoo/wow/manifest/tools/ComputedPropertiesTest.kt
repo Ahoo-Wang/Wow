@@ -214,7 +214,7 @@ class ComputedPropertiesTest {
     fun `a getter Wow's JSON does not write should be no computed property`() {
         val completed = introspector.complete(stateFragment(RoutedState::class.java))
         // Wow writes a ref with a serializer of its own, its derived isAssigned left out.
-        val ref = completed.defs["${AggregateRef::class.java.name}-nullable"] as Map<*, *>
+        val ref = completed.defs[AggregateRef::class.java.name] as Map<*, *>
         (ref["properties"] as Map<*, *>).keys.assert().containsExactlyInAnyOrder("id", "tenantId", "type")
     }
 }

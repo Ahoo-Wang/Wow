@@ -831,7 +831,11 @@
                 "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference"
               },
               "sensitivity" : {
-                "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity-nullable"
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
+                } ]
               },
               "title" : {
                 "type" : [ "string", "null" ]
@@ -906,7 +910,11 @@
                 "type" : "string"
               },
               "sensitivity" : {
-                "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity-nullable"
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
+                } ]
               },
               "title" : {
                 "type" : [ "string", "null" ]
@@ -984,13 +992,6 @@
       },
       "required" : [ "columns", "sources", "subject" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition-nullable" : {
-      "anyOf" : [ {
-        "type" : "null"
-      }, {
-        "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-      } ]
     },
     "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted" : {
       "type" : "object",
@@ -1140,8 +1141,8 @@
       "title" : "A dataset was switched back to an earlier version",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack"
     },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity-nullable" : {
-      "type" : [ "object", "null" ],
+    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity" : {
+      "type" : "object",
       "properties" : {
         "keepPrefix" : {
           "type" : "integer",
@@ -1152,7 +1153,11 @@
           "format" : "int32"
         },
         "level" : {
-          "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel"
+          } ]
         }
       },
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
@@ -1295,7 +1300,11 @@
           "format" : "int32"
         },
         "level" : {
-          "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel"
+          } ]
         },
         "path" : {
           "type" : "string"
@@ -1687,7 +1696,11 @@
           "format" : "int32"
         },
         "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
+          } ]
         },
         "dropped" : {
           "type" : "boolean"
@@ -1712,7 +1725,11 @@
           }
         },
         "requested" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
+          } ]
         },
         "sources" : {
           "type" : "array",
@@ -1949,14 +1966,10 @@
       "required" : [ "dataset", "fields" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceActions"
     },
-    "me.ahoo.wow.api.query.annotation.SensitivityLevel-nullable" : {
-      "anyOf" : [ {
-        "type" : "null"
-      }, {
-        "type" : "string",
-        "enum" : [ "display", "confidential" ],
-        "x-wow-class" : "me.ahoo.wow.api.query.annotation.SensitivityLevel"
-      } ]
+    "me.ahoo.wow.api.query.annotation.SensitivityLevel" : {
+      "type" : "string",
+      "enum" : [ "display", "confidential" ],
+      "x-wow-class" : "me.ahoo.wow.api.query.annotation.SensitivityLevel"
     },
     "me.ahoo.wow.api.result.CommandResult" : {
       "type" : "object",
