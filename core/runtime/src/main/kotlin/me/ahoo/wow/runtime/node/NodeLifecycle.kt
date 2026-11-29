@@ -149,7 +149,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         check(hasAddress) { "Node $node has no internal address: bind it before it starts." }
         JdkCheck.PROCESS.warnOnce()
         state = ServiceNode.State.STARTING
+        // Decided now: until then the gateway refused every command (#7310), and from now it admits unless on standby.
         gateway.standby = standby
+        gateway.started = true
         try {
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }

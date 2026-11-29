@@ -1,0 +1,58 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.admission
+
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
+
+/**
+ * Whether the node's gateway admits commands now, decided before anything of a request is read ([CommandGateway]):
+ * not before the node has [started], so that a command reaching its ports between the internal port's start and the
+ * node's is not decided by a node that holds no lease yet nor knows whether it is on standby (#7310); not while it is
+ * on [standby] until the cut-over; not once its gateway is [closed]. Each refusal is FAILED, and a caller sends the
+ * request again, to this node later or to another.
+ */
+internal class NodeGate(started: Boolean) {
+    /** Whether the node started: its start decided whether it is on [standby]. */
+    @Volatile
+    var started: Boolean = started
+
+    /** Whether the node is on standby: started so ([me.ahoo.wow.runtime.node.ServiceNode.start]), not activated yet. */
+    @Volatile
+    var standby: Boolean = false
+
+    /** Whether the gateway is closing ([CommandGateway.close]). */
+    @Volatile
+    var closed: Boolean = false
+
+    /** Why [facts]' request is refused now, or null when the node admits commands. */
+    fun refusalOf(facts: Facts): Admission.Refused? = when {
+        closed -> closing(facts)
+        !started -> facts.refuse(
+            FrameworkCodes.NODE_STANDBY,
+            "The node has not started: it refuses commands until it has.",
+            CommandResult.Status.FAILED,
+        )
+        standby -> facts.refuse(
+            FrameworkCodes.NODE_STANDBY,
+            "The node is on standby until the cut-over: it serves reads and refuses commands.",
+            CommandResult.Status.FAILED,
+        )
+        else -> null
+    }
+
+    /** [facts] refused because the node is closing. */
+    fun closing(facts: Facts): Admission.Refused =
+        facts.refuse(FrameworkCodes.NODE_CLOSING, "The node is closing.", CommandResult.Status.FAILED)
+}

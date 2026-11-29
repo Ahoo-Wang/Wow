@@ -43,7 +43,7 @@ outline: deep
 | `wow.auth.forbidden`（403） | 授权器拒绝调用方执行这条命令 | 检查调用方的角色或策略 |
 | `wow.call.command-forbidden`（403） | 某个服务调用了它在 `wow.callers` 下的那一项没有列出的命令 | 在目标服务上为这个服务列出这条命令 |
 | `wow.storage.unavailable`（503） | 访问不到某个存储 | 检查数据库；用同一个请求 ID 重试 |
-| `wow.node.standby`（503） | 节点正为迁移切换处于待机 | 在切换时激活它（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
+| `wow.node.standby`（503） | 节点正为迁移切换处于待机，或者还没有启动：节点启动之前内部端口就已开启，在它的启动决定是否待机之前，它拒绝命令 | 在切换时激活它（[部署模型](./topology#standby-for-a-migrations-cut-over)）；还没有启动的节点在启动后即接受命令 |
 
 ## 订阅停放聚合 {#a-subscription-parks-aggregates}
 

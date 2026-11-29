@@ -43,7 +43,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 | `wow.auth.forbidden` (403) | The authorizer refused the command for the caller | Check the caller's roles or policies |
 | `wow.call.command-forbidden` (403) | A service called a command its entry under `wow.callers` does not list | List the command for that service, on the target |
 | `wow.storage.unavailable` (503) | A store could not be reached | Check the database; retry with the same request id |
-| `wow.node.standby` (503) | The node is on standby for a migration's cut-over | Activate it at the cut-over ([Deployment Model](./topology#standby-for-a-migrations-cut-over)) |
+| `wow.node.standby` (503) | The node is on standby for a migration's cut-over, or has not started yet: its internal port is up before the node starts, and it refuses commands until its start decides whether it is on standby | Activate it at the cut-over ([Deployment Model](./topology#standby-for-a-migrations-cut-over)); a node that has not started admits them once it has |
 
 ## A subscription parks aggregates
 
