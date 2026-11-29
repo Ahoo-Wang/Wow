@@ -58,7 +58,7 @@ outline: deep
 | --- | --- |
 | `<ctx>_<agg>_state_flat` | 状态属性带 `@Sensitive` 的每个扁平列，按状态的方式脱敏 |
 | `<ctx>_<agg>_state` | 同样的扁平列；以及 `state`、`state_numbers` 列，即含有受保护值的文档 |
-| `<ctx>_<agg>_state_events`、`<ctx>_<agg>_events` | `state`、`state_numbers`、`events` 和 `payload` 列，即含有受保护值的文档 |
+| `<ctx>_<agg>_state_events`、`<ctx>_<agg>_events` | `state`、`state_numbers`、`events` 和 `body` 列，即含有受保护值的文档 |
 
 - **声明只能收紧。** 字段可以声明 `sensitive`：级别更高，或者脱敏后保留的部分更少，就按声明脱敏。比来源更松的声明（级别更低，或保留得更多）会被拒绝，节点不会启动；错误信息指明状态里的路径。服务自己的数据集没有审批人，所以放宽保护就是修改状态上的 `@Sensitive`，随代码评审。需要降低保护的数据集应放在[分析目录](../data/datasets#sources)里。
 - **不读文档列。** 字段只能整列脱敏，不能只遮其中一个值，所以读取含有受保护值的文档列的数据集会被拒绝。请从这个值自己的列读它，即 `_state_flat` 里的那一列。

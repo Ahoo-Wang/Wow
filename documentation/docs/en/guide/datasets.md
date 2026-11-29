@@ -58,7 +58,7 @@ A dataset's columns are protected as their source is, whether the dataset declar
 | --- | --- |
 | `<ctx>_<agg>_state_flat` | Each flat column whose state property is `@Sensitive`, masked as the state masks it |
 | `<ctx>_<agg>_state` | The same flat columns. The `state` and `state_numbers` columns, documents holding the protected values |
-| `<ctx>_<agg>_state_events`, `<ctx>_<agg>_events` | The `state`, `state_numbers`, `events` and `payload` columns, documents holding the protected values |
+| `<ctx>_<agg>_state_events`, `<ctx>_<agg>_events` | The `state`, `state_numbers`, `events` and `body` columns, documents holding the protected values |
 
 - **A declaration only tightens.** A field may declare `sensitive`: at a higher level, or with a mask that keeps less of the value, it is masked as declared. A declaration looser than its source, a lower level or a mask that keeps more, is refused, and the node does not start; the message names the state's path. A service's dataset has no approver, so loosening a protection is a change to the state's `@Sensitive`, reviewed with the code. A dataset that must lower one belongs in the [analytics catalog](../data/datasets#sources).
 - **A document column is not read.** A field masks a column whole, never one value inside it, so a dataset that reads a document column holding a protected value is refused. Read the value from its own column, as `_state_flat` holds it.
