@@ -73,6 +73,8 @@ Jackson 的树不需要声明。Wow 的 JSON 把它写成它所承载的 JSON，
 Polymorphic types no schema can describe: com.example.ledger.Ledger.payments[] (com.example.ledger.Payment): it declares a type id (@JsonTypeInfo) and lists no subtypes of its own, so Jackson writes the class of each value, which this build cannot know. Declare the classes a value is written as with @JsonSubTypes, make the type a sealed class or interface, or declare its schema in wow { schemaOverrides.put("<the class's binary name>", "<JSON Schema>") }.
 ```
 
+类型标识的每种 include 方式都按 Jackson 写出的样子描述：`PROPERTY` 和 `EXISTING_PROPERTY` 是每个子类型的一个属性，`WRAPPER_OBJECT` 是只有一个属性、以类型标识为名的对象，`WRAPPER_ARRAY` 是由类型标识和值组成的数组（`prefixItems`），其中的 `@Sensitive` 值与其他值一样被脱敏。Wow 按查询路径脱敏敏感值，查询路径用字母或 `_` 开头、后跟字母、数字、`_` 和 `-` 的名字指明属性。所以状态、事件或命令在其他名字下持有 `@Sensitive` 值时，构建会停下，并指明所在的载荷和路径：例如嵌套类的 `WRAPPER_OBJECT` 类型标识，Jackson 写出的名字带 `$`（`Shape$Pin`），或者 `use = CLASS` 的类型标识，带点号，或者由其他字符组成的 `@JsonProperty` 名字。请给属性取这样的名字、给每个子类型取这样的类型标识（`@JsonTypeName`），或者把类型标识写成属性（`include = PROPERTY`）。不含敏感值时，这样的属性不在查询可指明的范围内，按存储的样子返回。
+
 键用二进制名指明一个类；或者指明一个属性：声明 Jackson 写出它所用的访问器的那个类，加上 `#`，再加上这个类声明的属性名，与它的 JSON 名无关。构建停下时会打印出确切的那一行。所以继承来的属性只由声明它的类指明一次，被某个类覆盖的属性由那个类指明，由接口上带注解的 getter 声明的属性则由实现它的每个类指明。只要键存在，它声明的 schema 就代表整个类，或者代表线上写出的整个属性，包括属性的列表元素和映射的值。生成器给声明的属性加上的，只有它给任何属性都会加上的东西：可以为 null 的属性在类型中加上 `null`，以及它的查询注解的关键字。属性的键优先于它的类型的键；在模块中没有指明任何东西的键会被忽略，所以约定插件可以共用一个 `wow { }` 块。键的序列化器（`keyUsing`）不需要声明：JSON 对象的键都是字符串，schema 不约束它们。
 
 凡是读取 Manifest 的地方，声明的 schema 都代表这个类：

@@ -23,6 +23,9 @@ import tools.jackson.databind.JsonNode
 
 private const val REF = "\$ref"
 
+/** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
+private const val PREFIX_ITEMS = "prefixItems"
+
 /** The class a value is written from, as `manifest-tools` writes it: an object of one closes it ([closes]). */
 private const val CLASS = "x-wow-class"
 
@@ -30,7 +33,8 @@ private const val CLASS = "x-wow-class"
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque), `anyOf`
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
- * nullable), `properties` and `required`, `items`, `additionalProperties`, `enum` and `const`, `title`, `description`,
+ * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
+ * `description`,
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], and the `x-wow-*` keywords
  * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
  * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
@@ -123,7 +127,7 @@ internal class ManifestSchemaReader(
      * `enum` values narrow, its type left to [settled]; `null` for none.
      */
     private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? = when {
-        "items" in schema -> array(schema, field, resolving, nullable = null)
+        "items" in schema || PREFIX_ITEMS in schema -> array(schema, field, resolving, nullable = null)
         "properties" in schema || "additionalProperties" in schema -> obj(schema, field, resolving, null)
         schema.listedValues()?.all { it.isValueNode } == true ->
             QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
@@ -205,9 +209,24 @@ internal class ManifestSchemaReader(
     private fun Map<*, *>.closes(): Boolean =
         (this[CLASS] is String || "properties" in this) && this["additionalProperties"].let { it == null || it == false }
 
-    private fun array(schema: Map<*, *>, field: String, resolving: Set<String>, nullable: Boolean?): QueryFieldDeclaration {
-        val items = (schema["items"] as? Map<*, *>)?.let { read(it, field, resolving) }
-            ?: QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+    /**
+     * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
+     * positions, as a type id of `include = WRAPPER_ARRAY` writes `[id, value]`, are read as items of any of them, so a
+     * sensitive value at one is masked wherever it stands. Of neither, its items are unknown.
+     */
+    private fun array(
+        schema: Map<*, *>,
+        field: String,
+        resolving: Set<String>,
+        nullable: Boolean?
+    ): QueryFieldDeclaration {
+        val positions = schema.list(PREFIX_ITEMS).map { read(it.asSchema(field), field, resolving) } +
+            listOfNotNull((schema["items"] as? Map<*, *>)?.let { read(it, field, resolving) })
+        val items = when (positions.size) {
+            0 -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+            1 -> positions.single()
+            else -> union(positions, field)
+        }
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.ARRAY),
             nullable = nullable?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,

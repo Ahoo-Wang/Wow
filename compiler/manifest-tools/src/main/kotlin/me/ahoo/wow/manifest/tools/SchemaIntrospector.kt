@@ -101,6 +101,9 @@ import kotlin.reflect.jvm.kotlinProperty
  * - An event or a state that holds a type of Wow's query protocol, anywhere in what Wow writes of it, fails the
  *   generation, naming each path to one ([StoredQueryTypes]): Wow's JSON does not read them back from a store. A
  *   command or a query holds them freely.
+ * - A state, an event or a command that holds a `@Sensitive` value under a property name no query path can name (a
+ *   nested class's `WRAPPER_OBJECT` type id, `Shape$Pin`) fails the generation, naming each path to one
+ *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail.
  */
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,
@@ -131,6 +134,9 @@ internal class SchemaIntrospector(
         val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
         val generated = NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
         val defs = fragment.defs + described(generated, aggregates)
+        // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
+        val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
+        check(unmaskable.isEmpty()) { UnmaskableSensitives.problem(unmaskable) }
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->

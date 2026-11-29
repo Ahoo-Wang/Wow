@@ -104,6 +104,29 @@ internal object ManifestFixtures {
     }
     const val SEALED_STATE = "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest\$Canvas"
 
+    /**
+     * The `$defs` of `WrapperIncludesTest`'s `ArrayShapes`, a state of a sealed type Jackson writes as `[type id, value]`
+     * (`include = WRAPPER_ARRAY`), one subclass of a `@Sensitive` property (#7401): `manifest/wrapper-array-state.defs.json`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WRAPPER_ARRAY_DEFS: Map<String, Any?> by lazy {
+        val text = checkNotNull(javaClass.classLoader.getResource("manifest/wrapper-array-state.defs.json")).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+    const val WRAPPER_ARRAY_STATE = "me.ahoo.wow.manifest.tools.ArrayShapes"
+
+    /**
+     * The `$defs` of `WrapperIncludesTest`'s `NamedObjectShapes`, a state of a sealed type Jackson writes as
+     * `{type id: value}` (`include = WRAPPER_OBJECT`), its ids names a query path takes (#7401):
+     * `manifest/wrapper-object-state.defs.json`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val WRAPPER_OBJECT_DEFS: Map<String, Any?> by lazy {
+        val text = checkNotNull(javaClass.classLoader.getResource("manifest/wrapper-object-state.defs.json")).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+    const val WRAPPER_OBJECT_STATE = "me.ahoo.wow.manifest.tools.NamedObjectShapes"
+
     /** A Manifest of one aggregate `shop.order` with the state [state] (a `$defs` key) among [defs]. */
     fun manifest(
         defs: Map<String, Any?> = ORDER_DEFS,

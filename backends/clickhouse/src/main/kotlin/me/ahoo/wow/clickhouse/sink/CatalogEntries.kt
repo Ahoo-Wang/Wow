@@ -33,8 +33,9 @@ import me.ahoo.wow.spi.json.WowJson
  * | `_state_flat` | the flat column of a top-level property |
  *
  * A path goes through an object's properties (`.name`), a map's values (`.{key}`) and an array's items (no segment,
- * as a query path does); a `$ref` is followed, a recursive one not again; `allOf`, `anyOf` and `oneOf` branches are
- * all read. A value marked twice keeps its highest level.
+ * as a query path does), a tuple's positions (`prefixItems`, a `WRAPPER_ARRAY` type id's `[id, value]`) among them; a
+ * `$ref` is followed, a recursive one not again; `allOf`, `anyOf` and `oneOf` branches are all read. A value marked
+ * twice keeps its highest level.
  */
 internal object CatalogEntries {
     const val STATE_EVENTS: String = "state_events"
@@ -142,6 +143,7 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
             (child as? Map<*, *>)?.let { walk(it, join(path, name.toString()), resolving, visit) }
         }
         (node["items"] as? Map<*, *>)?.let { walk(it, path, resolving, visit) }
+        (node["prefixItems"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { walk(it, path, resolving, visit) }
         (node["additionalProperties"] as? Map<*, *>)?.let { walk(it, join(path, KEY), resolving, visit) }
     }
 
