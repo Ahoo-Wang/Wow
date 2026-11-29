@@ -75,6 +75,33 @@ export async function serve(
   return { fetcher, received };
 }
 
+/**
+ * The 415 detail a Wow service answers `request` with, `undefined` when it
+ * admits the request's type: a body is JSON (`application/json` or
+ * `application/<name>+json`, any parameters), and a `POST` that executes a
+ * command or a service route takes that type with no body too (#7343); a
+ * request of another method without a body needs none. The rule of
+ * `RequestHeaders.checkJsonBody` in `edge/http`.
+ */
+export function unsupportedMediaType(
+  request: IncomingMessage,
+): string | undefined {
+  const type = request.headers['content-type'];
+  if (type === undefined) {
+    const length = Number(request.headers['content-length'] ?? 0);
+    const body =
+      length > 0 || request.headers['transfer-encoding'] !== undefined;
+    return request.method === 'POST' || body
+      ? 'sent with Content-Type application/json or application/*+json; none was given.'
+      : undefined;
+  }
+  const essence = type.split(';')[0]!.trim().toLowerCase();
+  return essence === 'application/json' ||
+    (essence.startsWith('application/') && essence.endsWith('+json'))
+    ? undefined
+    : `sent as application/json or application/*+json, not ${type}.`;
+}
+
 /** What `pending` settles with, or `'pending'` once `ms` passed first. */
 export function within<T>(
   pending: Promise<T>,

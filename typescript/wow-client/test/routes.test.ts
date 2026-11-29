@@ -20,6 +20,7 @@ import {
   stubFetch,
   testFetcher,
 } from './fixtures/fetchStub';
+import { serve, unsupportedMediaType } from './fixtures/httpServer';
 
 const MANIFEST = {
   format: 1,
@@ -32,6 +33,11 @@ const MANIFEST = {
           route: { method: 'GET', path: '/shop/summaries/{day}' },
         },
         { name: 'addNote', route: { method: 'POST', path: '/shop/notes' } },
+        { name: 'close', route: { method: 'POST', path: '/shop/close' } },
+        {
+          name: 'dropNotes',
+          route: { method: 'DELETE', path: '/shop/notes' },
+        },
       ],
     },
   ],
@@ -72,6 +78,35 @@ describe('ServiceRoutes', () => {
     ).toBeUndefined();
     expect(requests[0].method).toBe('POST');
     expect(requests[0].body).toEqual({ text: 'hi' });
+  });
+
+  it('sends a POST without a body as JSON, which a service refuses untyped, and a DELETE without a body untyped', async () => {
+    const types: Array<[string, string | undefined]> = [];
+    const { fetcher } = await serve((request, response) => {
+      types.push([request.method ?? '', request.headers['content-type']]);
+      const refusal = unsupportedMediaType(request);
+      if (refusal === undefined) {
+        response.writeHead(204).end();
+        return;
+      }
+      response
+        .writeHead(415, { 'Content-Type': 'application/problem+json' })
+        .end(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Unsupported Media Type',
+            status: 415,
+            detail: `A POST to a service route is ${refusal}`,
+          }),
+        );
+    });
+    const routes = new ServiceRoutes({ fetcher }, { manifest: MANIFEST });
+    await expect(routes.call('shop', 'close')).resolves.toBeUndefined();
+    await expect(routes.call('shop', 'dropNotes')).resolves.toBeUndefined();
+    expect(types).toEqual([
+      ['POST', 'application/json'],
+      ['DELETE', undefined],
+    ]);
   });
 
   it('rejects a refusal with its problem', async () => {

@@ -259,8 +259,13 @@ export async function send(
   // A body with exact numbers goes as its own JSON text, those numbers unquoted.
   const exact = call.body !== undefined && !marksNothing(call.numbers.body);
   // Every body says it is JSON, whatever the fetcher adds: a service answers
-  // one with no Content-Type 415, as it answers one of another type.
-  if (call.body !== undefined) headers['Content-Type'] = 'application/json';
+  // one with no Content-Type 415, as it answers one of another type. So does
+  // every POST without a body: a service answers a body-less POST of a command
+  // or a service route with no Content-Type 415 too, since a browser sends one
+  // cross-site without a preflight. A DELETE without a body goes untyped.
+  if (call.body !== undefined || call.method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+  }
   const url = `${client.basePath ?? ''}${call.path}${queryString(call.query)}`;
   try {
     const response = await (client.fetcher ?? defaultFetcher).fetch(url, {
