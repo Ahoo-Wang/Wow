@@ -462,6 +462,8 @@ A platform role is a role by whose name a service grants platform-wide power: th
 - **No exemption.** A deployment with a single tenant moves the accounts that hold these roles to `(platform)`, in CoSec or whichever identity service issues them.
 - **Development callers.** The host's development callers never act across scopes: `Wow-Roles` sets roles, and a platform role among them counts only with `Wow-Tenant: (platform)`.
 
+A service may also reserve targets (`ReservedTargets`, `@ExperimentalWowApi`), as the view store reserves its owner `(shared)` and the system views of `(platform)`: any caller its resolver gives may name one in `Wow-Scope`. That is all a reserved target grants. It gives no reach, since only a cross-scope caller reaches every tenant, on the operator's routes as anywhere, and no other target; who may write there is the authorizer's to decide.
+
 ## Tenants
 
 All the services of a system share one tenant space: a tenant id means the same customer in every service, and crosses services as it is. Resolve the caller's tenant the same way in every service. An aggregate type can be given a fixed tenant, `wow.aggregates.[<context>.<aggregate>].tenant`, which puts all its commands and reads in that tenant whoever the caller is, a saga's, a timer's and a job's commands included. Its owners are then compared by their ids alone, so its owner ids must be unique across the callers' tenants ([A fixed tenant](../guide/ownership#a-fixed-tenant)).

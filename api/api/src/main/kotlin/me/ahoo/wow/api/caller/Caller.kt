@@ -27,7 +27,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * - [scope] is the caller's owner and space: the scope it acts in.
  * - [subject] is the principal's opaque id, for authorizers, logs and the [Operator] of what it commits; null for an
  *   anonymous caller.
- * - [crossScope] says the caller may act in another tenant or scope by naming it (the `Wow-Scope` header).
+ * - [crossScope] says two things of the caller: it may name any other tenant or scope in the `Wow-Scope` header, and
+ *   it reaches every tenant where a route reads reach (an operator's routes: the parked entries, the subscriptions).
+ *   A target the service reserves (the view store's owner `(shared)`, `TenantPolicy.reservedTargets`) is named by any
+ *   caller without it, and gives neither: no reach, and no other target (#7333).
  * - [attributes] are further facts about the principal (its [roles], policies, claims) that an authorizer, a read authorizer
  *   (`ReadAuthorizer`) or an access policy ([me.ahoo.wow.api.access.AccessPolicy]) may read. They live only as long
  *   as the request: none of them is written into a fact, but for the standard attribute [APP], the calling

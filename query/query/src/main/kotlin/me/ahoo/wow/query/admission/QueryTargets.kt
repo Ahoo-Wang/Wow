@@ -31,7 +31,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * dataset listing all read through [of].
  *
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
- *   ([Caller.crossScope]); any other caller naming one is refused, [QueryErrors.FORBIDDEN].
+ *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
+ *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. The tenants it reads across (`reads`) take a
+ *   cross-scope caller alone.
  * - A cross-tenant read is refused while [crossTenant] is off (`wow.query.allow-cross-tenant`),
  *   [QueryErrors.FORBIDDEN] too.
  * - The tenant follows [tenants]: a type whose tenant is fixed is read in that tenant alone, so a
@@ -90,7 +92,8 @@ class QueryTargets(
      * [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun admit(caller: Caller, target: TargetScope? = null, reads: CrossTenant? = null) {
-        if ((target != null || reads != null) && !caller.crossScope) {
+        val named = target != null && target !in tenants.reservedTargets
+        if ((named || reads != null) && !caller.crossScope) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, "The caller may not read in another scope.")
         }
         if (reads != null && !crossTenant) {

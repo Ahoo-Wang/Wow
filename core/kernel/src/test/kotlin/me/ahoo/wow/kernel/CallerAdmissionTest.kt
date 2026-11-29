@@ -170,6 +170,27 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a target the service reserves is named by any caller, and the platform tenant stays refused (#7333)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val reserved = TenantPolicy.CALLERS.withReserved(listOf(shared, system))
+        (CallerAdmission.admit(cart, alice, shared, null, reserved) as CallerAdmission).let {
+            listOf(it.tenantId, it.scope).assert().isEqualTo(listOf("acme", Scope("(shared)")))
+        }
+        (CallerAdmission.admit(cart, Caller.ANONYMOUS, shared, null, reserved) as CallerAdmission).scope.assert()
+            .isEqualTo(Scope("(shared)"))
+        // No other target: a reserved one grants that one alone.
+        refused(CallerAdmission.admit(cart, alice, TargetScope.of(scope = Scope("bob")), null, reserved)).assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN to "The caller may not act in another scope.")
+        // Naming the system views lands in the platform tenant, which a caller of another tenant may not write (#7346).
+        refused(CallerAdmission.admit(cart, alice, system, null, reserved)).second.assert()
+            .startsWith("A caller of tenant acme may not send a command into tenant (platform)")
+        val operator = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "operator")
+        (CallerAdmission.admit(cart, operator, system, null, reserved) as CallerAdmission).tenantId.assert()
+            .isEqualTo(Caller.PLATFORM_TENANT)
+    }
+
+    @Test
     fun `a ref or a target naming another tenant than the one decided is malformed`() {
         refused(CallerAdmission.admit(cart, alice, null, "globex", TenantPolicy.CALLERS)).assert().isEqualTo(
             FrameworkCodes.COMMAND_MALFORMED to

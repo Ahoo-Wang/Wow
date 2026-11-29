@@ -67,15 +67,19 @@ class ViewStoreDevelopmentCallersTest {
     }
 
     @Test
-    fun `only the reserved scopes should be opened to Wow-Scope`() {
+    fun `only a reserved scope should become the caller's owner, and none should make it cross-scope (#7333)`() {
         resolve(USER to "bob", OWNER to "bob", WowHeaders.SCOPE to """owner="(shared)"""").let { caller ->
             caller.scope.assert().isEqualTo(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))
-            caller.crossScope.assert().isTrue()
             caller.subject.assert().isEqualTo("bob")
+            // The target is the service's to grant: no reach, and the caller's own tenant.
+            caller.crossScope.assert().isFalse()
+            caller.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
         }
+        // The anonymous caller of development names the reserved owners too, and reaches nothing more.
         resolve(WowHeaders.SCOPE to """tenant="(platform)", owner="(system)"""").let { caller ->
             caller.scope.assert().isEqualTo(Scope(ownerId = ViewStoreContext.SYSTEM_OWNER_ID))
-            caller.crossScope.assert().isTrue()
+            caller.crossScope.assert().isFalse()
+            caller.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
         }
         listOf(
             """owner="bob"""",
@@ -83,8 +87,9 @@ class ViewStoreDevelopmentCallersTest {
             """tenant="(platform)", owner="(shared)"""",
             "owner="
         ).forEach {
-            resolve(USER to "alice", OWNER to "alice", WowHeaders.SCOPE to it).crossScope.assert().describedAs(it)
-                .isFalse()
+            resolve(USER to "alice", OWNER to "alice", WowHeaders.SCOPE to it).scope.assert().describedAs(it)
+                .isEqualTo(Scope("alice"))
         }
+        ViewStoreRoles.RESERVED.assert().containsExactlyInAnyOrder(ViewStoreRoles.SHARED, ViewStoreRoles.SYSTEM)
     }
 }

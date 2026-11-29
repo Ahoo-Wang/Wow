@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.node
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.http.ops.WebhookNotifier
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.Dependencies
@@ -131,6 +132,7 @@ internal class NodeService {
         clock: Clock,
         replayGates: ObjectProvider<ReplayGate>,
         customizer: ObjectProvider<NodeOptionsCustomizer>,
+        reserved: ObjectProvider<ReservedTargets>,
     ): ServiceNode {
         checkShutdownTimeout(environment)
         CoSecAuthorizerSwitch.check(properties, environment, beanFactory)
@@ -178,7 +180,9 @@ internal class NodeService {
                         idGeneratorLookup(beanFactory, idSources.orderedStream().toList()),
                     ),
                 ),
-                tenants = tenants(properties, models.models),
+                // The targets the service's code reserves, which any of its callers names (#7333).
+                tenants = tenants(properties, models.models)
+                    .withReserved(reserved.orderedStream().toList().flatMap { it.targets }),
                 policies = writePolicies(properties, models, access),
             ),
             subscriptions = bindings(

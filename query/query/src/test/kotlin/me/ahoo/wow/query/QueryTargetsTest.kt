@@ -73,6 +73,21 @@ class QueryTargetsTest {
     }
 
     @Test
+    fun `a target the service reserves is named by any caller, and grants nothing else (#7333)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val reserved = QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), crossTenant = true)
+        val read = reserved.of(cart, user, shared)
+        listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(user.tenantId, Scope("(shared)")))
+        read.caller!!.crossScope.assert().isFalse()
+        reserved.admit(Caller.ANONYMOUS, shared)
+        // Another target, and the tenants a read crosses, still take a cross-scope caller.
+        refusal { reserved.of(cart, user, TargetScope.of(scope = Scope("bob"))) }
+            .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        refusal { reserved.of(cart, user, shared, CrossTenant.ALL) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        refusal { QueryTargets().of(cart, user, shared) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+    }
+
+    @Test
     fun `a cross-tenant read is refused while cross-tenant queries are off`() {
         refusal { QueryTargets().of(cart, operator, reads = CrossTenant.ALL) }
             .message.assert().contains("wow.query.allow-cross-tenant")

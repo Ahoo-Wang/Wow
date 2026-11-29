@@ -47,7 +47,9 @@ object ViewStoreRoles {
     val SHARED: TargetScope = TargetScope.of(scope = Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))
     val SYSTEM: TargetScope =
         TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, Scope(ownerId = ViewStoreContext.SYSTEM_OWNER_ID))
-    private val RESERVED = setOf(SHARED, SYSTEM)
+
+    /** The view store's reserved targets, which any caller names ([ReservedScopeCallers], #7333). */
+    val RESERVED: Set<TargetScope> = setOf(SHARED, SYSTEM)
 
     /**
      * The reserved scope [value] names, when it names only one: the owner `(shared)` alone, or the tenant
