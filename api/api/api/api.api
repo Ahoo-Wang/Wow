@@ -1535,7 +1535,10 @@ public final class me/ahoo/wow/api/schedule/EnableJob$Companion {
 
 public final class me/ahoo/wow/api/schedule/JobDisabled {
 	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeld ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

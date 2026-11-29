@@ -159,8 +159,9 @@ internal object ScheduleJobRuntime {
     /**
      * The commands that bring the [JobScope.SYSTEM] and [JobScope.SHARDED] [jobs] of [context] in line with the host's
      * configuration at startup: `wow.schedule.EnableJob` of each instance (one per partition of [partitions] for a
-     * SHARDED job) when the job is enabled, which its instance decides as a no-op when nothing changed and reschedules
-     * when its default did; `wow.schedule.DisableJob` otherwise.
+     * SHARDED job) when the job is enabled, which its instance decides as a no-op when nothing changed or an operator's
+     * disable holds it, and reschedules when its default did; `wow.schedule.DisableJob` otherwise, which is not held.
+     * They are sent as the schedule component ([send]), which is how the instance tells them from an operator's.
      */
     @JvmStatic
     fun startup(

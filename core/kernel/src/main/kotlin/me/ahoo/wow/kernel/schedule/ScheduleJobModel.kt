@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Rejection
@@ -80,7 +81,8 @@ class ScheduleJob @InternalWowApi constructor(
 
 /**
  * The state of one job instance, the aggregate `<context>.schedule`: the [job] it runs, by [rule], whose own part is
- * [override] (null: the job's default); whether it is [enabled]; the log [partition] of a [JobScope.SHARDED] job's
+ * [override] (null: the job's default); whether it is [enabled], and, disabled, whether an operator's disable [held]
+ * it ([JobDisabled.held]); the log [partition] of a [JobScope.SHARDED] job's
  * instance; and the last tick: the [timer] and [slot] it ran, due at [due], with how many [ticks] and how many slots
  * [skipped] in all. Only the job aggregate's own evolve functions change it: a test reads it
  * (`ScheduleSpec.instanceOf`) but cannot set it.
@@ -93,6 +95,8 @@ class JobState {
     var override: JobRule? = null
         internal set
     var enabled: Boolean = false
+        internal set
+    var held: Boolean = false
         internal set
     var partition: Int? = null
         internal set
@@ -137,9 +141,11 @@ fun jobStateOf(
  *
  * - `wow.schedule.EnableJob(job, rule?)`: creates the instance or enables it again, with the job's default rule under its
  *   own override (the command's, else the one it kept); unchanged, nothing. It schedules its own `wow.schedule.TickJob`
- *   under the key `tick` by that rule, so the firing loop of the partition's owner sends it each slot.
+ *   under the key `tick` by that rule, so the firing loop of the partition's owner sends it each slot. The host's own
+ *   (sent as `system:schedule` as it brings its jobs in line) enables no instance an operator's disable holds.
  * - `wow.schedule.RescheduleJob(rule?)`: an enabled instance's own override, null to follow the default again.
- * - `wow.schedule.DisableJob`: cancels the schedule.
+ * - `wow.schedule.DisableJob`: cancels the schedule. An operator's is held ([JobDisabled.held]), also over the host's
+ *   disable of an instance; the host's own disables an enabled instance alone, keeping an operator's.
  * - `wow.schedule.TickJob`, sent by the schedule: commits `wow.schedule.JobTicked(slot)` when the slot is newer than the last one it
  *   ran, of the same timer or a later one; an older or repeated slot, or a disabled instance, changes nothing. The tick
  *   also reschedules an instance whose rule is no longer its job's default under its override: one that did not
@@ -172,12 +178,16 @@ object ScheduleJobModel {
                 override = event.override
                 partition = event.partition
                 enabled = true
+                held = false
             }
             evolve<JobRescheduled>(ScheduleJobs.JOB_RESCHEDULED) { event ->
                 rule = event.rule
                 override = event.override
             }
-            evolve<JobDisabled>(ScheduleJobs.JOB_DISABLED) { enabled = false }
+            evolve<JobDisabled>(ScheduleJobs.JOB_DISABLED) { event ->
+                enabled = false
+                held = event.held
+            }
             evolve<JobTicked>(ScheduleJobs.JOB_TICKED) { event ->
                 timer = event.timer
                 slot = event.slot
@@ -221,6 +231,10 @@ object ScheduleJobModel {
     private fun DecideScope.enable(jobs: Map<String, ScheduleJob>, state: JobState, body: EnableJob): Decision {
         val job = jobs[body.job] ?: return invalid("No job ${body.job} in ${command.ref.type.context}.")
         problemOf(job, command.ref, state, body)?.let { return invalid(it) }
+        if (bringsInLine && !state.enabled && state.held) {
+            // An operator disabled it: the host's bringing-in-line leaves it so (#7361).
+            return Decision.NoOp
+        }
         val override = body.rule ?: state.override
         // A rule the command carries comes in new; the instance's stored override is read as it was stored.
         val rule = ruleOf(job, override, fires = body.rule != null).getOrElse {
@@ -268,12 +282,22 @@ object ScheduleJobModel {
     }
 
     private fun DecideScope.disable(state: JobState): Decision {
+        val held = !bringsInLine
         if (!state.enabled) {
-            return Decision.NoOp
+            // Disabled already: an operator's disable over the host's is recorded, so the host's enable keeps it so.
+            return if (held && !state.held) Decision.events(JobDisabled(held = true)) else Decision.NoOp
         }
         cancelSchedule(ScheduleJobs.TICK_KEY)
-        return Decision.events(JobDisabled())
+        return Decision.events(JobDisabled(held))
     }
+
+    /**
+     * Whether the command is the host's own bringing-in-line of its jobs, which a node sends as the schedule component
+     * (`system:schedule`) at its start: its enable leaves an instance an operator disabled so, and its disable is not
+     * held. A command a job's own handler derives keeps the tick's operator, the same, so it disables as the host does.
+     */
+    private val DecideScope.bringsInLine: Boolean
+        get() = command.operator?.id == SYNC_OPERATOR
 
     private fun DecideScope.tick(jobs: Map<String, ScheduleJob>, state: JobState): Decision {
         val slot = command.schedule ?: return invalid("A tick is sent by the instance's schedule.")
@@ -316,6 +340,9 @@ object ScheduleJobModel {
         val rule = override?.over(job.rule) ?: job.rule
         rule.also { if (fires) ScheduleSlots.requireFires(it) else ScheduleSlots.validate(it) }
     }
+
+    /** The operator id of the host's own job commands. */
+    private val SYNC_OPERATOR = Operator.system(ScheduleJobs.COMPONENT).id
 
     private fun invalid(message: String): Decision = Decision.Rejected(
         Rejection(FrameworkCodes.SCHEDULE_JOB_INVALID, message)

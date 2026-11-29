@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.DisableJob
@@ -39,6 +40,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -55,6 +57,10 @@ class ScheduleJobModelTest {
     private val invoice = ScheduleJob("invoice", monthly, JobScope.TENANT)
     private val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
     private val model = ScheduleJobModel.model("billing", listOf(nightly, invoice, sweep))
+
+    /** The host's own job commands, as it brings its jobs in line, and an operator's. */
+    private val host = Operator.system(ScheduleJobs.COMPONENT)
+    private val alice = Operator.of("alice", Caller.DEFAULT_TENANT)
 
     @Test
     fun `a job is named plainly, by a rule that runs`() {
@@ -161,8 +167,9 @@ class ScheduleJobModelTest {
     fun `disabling cancels the tick, and enabling again schedules it anew`() {
         aggregateSpec(model, id = "invoice", tenantId = "acme") {
             whenCommand(EnableJob("invoice")) { expectEventTypes(JobEnabled::class) }
+            // A tenant's disable is an operator's: held.
             whenCommand(DisableJob()) {
-                expectEvents(JobDisabled())
+                expectEvents(JobDisabled(held = true))
                 expectScheduleCancelled(ScheduleJobs.TICK_KEY)
                 expectState { enabled.assert().isFalse() }
             }
@@ -172,6 +179,67 @@ class ScheduleJobModelTest {
             whenCommand(EnableJob("invoice")) { expectEventTypes(JobEnabled::class) }
             advanceTime(31.days) { expectEventTypes(JobTicked::class) }
         }
+    }
+
+    @Test
+    fun `an operator's disable is held, the host's enable leaving it so, until an operator enables it`() {
+        aggregateSpec(model, id = "nightly", tenantId = Caller.DEFAULT_TENANT) {
+            whenCommand(EnableJob("nightly"), operator = host) { expectEventTypes(JobEnabled::class) }
+            whenCommand(DisableJob(), operator = alice) {
+                expectEvents(JobDisabled(held = true))
+                expectScheduleCancelled(ScheduleJobs.TICK_KEY)
+                expectState {
+                    enabled.assert().isFalse()
+                    held.assert().isTrue()
+                }
+            }
+            // The host's bringing-in-line, a node's start: neither its enable nor its disable changes it.
+            whenCommand(EnableJob("nightly"), operator = host) { expectUnchanged() }
+            whenCommand(DisableJob(), operator = host) {
+                expectUnchanged()
+                expectState { held.assert().isTrue() }
+            }
+            whenCommand(DisableJob(), operator = alice) { expectUnchanged() }
+            whenCommand(EnableJob("nightly"), operator = alice) {
+                expectEventTypes(JobEnabled::class)
+                expectState {
+                    enabled.assert().isTrue()
+                    held.assert().isFalse()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the host's disable is not held, its enable enabling again, and an operator's disable over it is held`() {
+        aggregateSpec(model, id = "nightly", tenantId = Caller.DEFAULT_TENANT) {
+            whenCommand(EnableJob("nightly"), operator = host) { expectEventTypes(JobEnabled::class) }
+            // `wow.schedules.nightly.enabled: false`, then true again.
+            whenCommand(DisableJob(), operator = host) {
+                expectEvents(JobDisabled())
+                expectScheduleCancelled(ScheduleJobs.TICK_KEY)
+                expectState { held.assert().isFalse() }
+            }
+            whenCommand(EnableJob("nightly"), operator = host) {
+                expectEventTypes(JobEnabled::class)
+                expectState { enabled.assert().isTrue() }
+            }
+            // Disabled by the configuration, then by an operator: the operator's is recorded, and holds.
+            whenCommand(DisableJob(), operator = host) { expectEvents(JobDisabled()) }
+            whenCommand(DisableJob(), operator = alice) {
+                expectEvents(JobDisabled(held = true))
+                expectState { held.assert().isTrue() }
+            }
+            whenCommand(EnableJob("nightly"), operator = host) { expectUnchanged() }
+        }
+    }
+
+    @Test
+    fun `a JobDisabled stored before it said whether it is held reads as the host's`() {
+        val codec = EventCodec()
+        val stored = codec.encode(model, JobDisabled())
+        codec.decode(model, EventRecord(stored.name, stored.revision, "{}")).assert().isEqualTo(JobDisabled())
+        codec.encode(model, JobDisabled(held = true)).payload.assert().isEqualTo("""{"held":true}""")
     }
 
     @Test
