@@ -1026,17 +1026,15 @@ export const PublishAsSystemView: Story = {
       within(managerRow(title)).getByRole('button', {
         name: zhCN['label.manage.delete'],
       });
-    // The same cell of two rows: one column of icons, the two left edges
-    // within half a pixel. Not equal: WebKit lays a row out in 1/64px units,
-    // and its macOS runner put them 0.023px apart (806.7986 and 806.8217),
-    // which rounded each to its own pixel on a night they straddled a half
-    // (802 and 803, #7312).
-    const mine = deleteOf('我盯的大额单').getBoundingClientRect().x;
-    const shared = deleteOf('待出库订单').getBoundingClientRect().x;
+    // The same cell of two rows: one column of icons, lined up to the pixel
+    // (within half a pixel). Not to the hundredth: on CI's macOS WebKit the
+    // two edges were 806.7986 and 806.8217, 0.023px apart (run 46264143152,
+    // #7312), a sub-pixel difference between the two rows observed there and
+    // not here; rounded, two such edges on either side of a half read 802
+    // and 803, which is how this failed on some nights.
     await expect(
-      Math.abs(mine - shared),
-      `the delete buttons' left edges, ${mine} and ${shared}`,
-    ).toBeLessThan(0.5);
+      deleteOf('我盯的大额单').getBoundingClientRect().x,
+    ).toBeCloseTo(deleteOf('待出库订单').getBoundingClientRect().x, 0);
     // Nothing to publish on a system row.
     await expect(managerRow('全员待出库').querySelector('[data-publish]')).toBe(
       null,
