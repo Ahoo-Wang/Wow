@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -70,6 +71,25 @@ class ParkedReplayTest {
     /** The parks of `x` written, the one [beforePark] races included. */
     private val xParks = AtomicInteger()
 
+    /** How many reads of `x`'s entry pass before [afterCheck] runs: a retry's lookup reads it before the worker does. */
+    @Volatile
+    private var skipReads = 0
+
+    /** Run once after a read of `x`'s entry returns, past [skipReads] reads: a test holds the reader there. */
+    @Volatile
+    private var afterCheck: (suspend () -> Unit)? = null
+
+    /** The aggregate whose next ledger read fails once, as of a ledger that does not answer it. */
+    @Volatile
+    private var failReadOf: AggregateRef? = null
+
+    /** The aggregates whose [failingVersion] fails while [failing] is set. */
+    @Volatile
+    private var failingIds = setOf("x")
+
+    @Volatile
+    private var failingVersion = 1
+
     private val ledger = object : FailureLedger by inner {
         override suspend fun due(
             subscription: SubscriptionId,
@@ -91,19 +111,33 @@ class ParkedReplayTest {
         }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            if (ref == failReadOf) {
+                failReadOf = null
+                error("The ledger is unavailable.")
+            }
             if (ref == cart("x")) {
                 onCheck?.let { hold ->
                     onCheck = null
                     hold()
                 }
             }
-            return inner.parked(subscription, ref).also { found -> if (ref == cart("x")) afterRead?.invoke(found) }
+            val found = inner.parked(subscription, ref)
+            if (ref == cart("x")) {
+                afterRead?.invoke(found)
+                if (afterCheck != null && skipReads-- <= 0) {
+                    afterCheck?.let { hold ->
+                        afterCheck = null
+                        hold()
+                    }
+                }
+            }
+            return found
         }
     }
 
     private fun runtime(): SubscriptionRuntime {
         val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
-            if (entry.ref.id == "x" && entry.version == 1 && failing.get()) error("x-1 is broken")
+            if (entry.ref.id in failingIds && entry.version == failingVersion && failing.get()) error("it is broken")
             handled.record(entry)
         }
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = SCAN))
@@ -268,6 +302,122 @@ class ParkedReplayTest {
             notices.map { it.entry.reason }.assert().containsExactly("java.lang.IllegalStateException")
             inner.parked(ID, cart("x"))!!.reason.assert().isEqualTo("elsewhere")
         }
+
+    @Test
+    fun `a retry whose ledger read found nothing leaves the park that landed after its read`(): Unit = runBlocking {
+        failingVersion = 2
+        val runtime = runtime()
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        eventually { handled.versionsOf("x") == listOf(1) }
+        // The retry's own read of the ledger (after its lookup's) finds nothing, and is held once it has read.
+        val read = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        skipReads = 1
+        afterCheck = {
+            read.complete(Unit)
+            proceed.await()
+        }
+        val retrying = async { runtime.retry(NAME, cart("x")) }
+        untilOrScans(SCANS) { read.isCompleted }
+        read.isCompleted.assert().isTrue()
+        // Meanwhile x2 fails and parks, and x3 is held back behind it.
+        appender.append("x")
+        eventually { inner.parked(ID, cart("x")) != null }
+        appender.append("x")
+        passed(runtime)
+        proceed.complete(Unit)
+
+        retrying.await().assert().isEqualTo(RetryOutcome.NOT_PARKED)
+        // The park stands: x4 is held back too, the ledger parks x from version 2.
+        appender.append("x")
+        passed(runtime)
+        handled.versionsOf("x").assert().containsExactly(1)
+        inner.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a retry that finds the entry of the parking it holds gone replays it, as the check does`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parked(runtime)
+            failing.set(false)
+            // Resolved behind the worker; the operator's retry comes before any check.
+            inner.resolveAnywhere(ID, cart("x"))
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            handled.versionsOf("x").assert().containsExactly(1, 2)
+            warnings.messages.single { "resolved elsewhere" in it }.assert().contains("It is replayed")
+        }
+
+    @Test
+    fun `a check whose read of one aggregate fails puts off that aggregate alone, to the next scan`(): Unit =
+        runBlocking {
+            val y = generateSequence(0) { it + 1 }.map { "y-$it" }
+                .first { Partitioner.partitionOf(cart(it), 2) == Partitioner.partitionOf(cart("x"), 2) }
+            failingIds = setOf("x", y)
+            val runtime = runtime()
+            appender.append("x")
+            appender.append(y)
+            runtime.start(setOf(0, 1))
+            eventually { inner.parked(ID, cart("x")) != null && inner.parked(ID, cart(y)) != null }
+            failing.set(false)
+            // Both resolved behind the worker before they hold anything back; x's next read fails.
+            inner.resolveAnywhere(ID, cart("x"))
+            inner.resolveAnywhere(ID, cart(y))
+            failReadOf = cart("x")
+            appender.append("x")
+            appender.append(y)
+            passed(runtime)
+
+            // Within a few scans, not the thirty a re-check waits: y at the check x's read failed in, x at the next.
+            untilOrScans(4) { handled.versionsOf("x").size == 2 && handled.versionsOf(y).size == 2 }
+            handled.versionsOf(y).assert().containsExactly(1, 2)
+            handled.versionsOf("x").assert().containsExactly(1, 2)
+            warnings.messages.single { "Failed to read the ledger entry of ${cart("x")}" in it }
+        }
+
+    @Test
+    fun `a check whose read a stop cancels tells no failed read`(): Unit = runBlocking {
+        val runtime = runtime()
+        parked(runtime)
+        passed(runtime)
+        val reading = CompletableDeferred<Unit>()
+        onCheck = {
+            reading.complete(Unit)
+            awaitCancellation()
+        }
+        // x3 held back marks the parking due: the next scan's check reads its entry, and is held there.
+        appender.append("x")
+        reading.await()
+
+        runtime.stop()
+
+        warnings.messages.filter { "Failed to read the ledger entry" in it }.assert().isEmpty()
+    }
+
+    @Test
+    fun `a retry that finds the entry of a parking it holds that can only be skipped gone clears it, not replayed`():
+        Unit = runBlocking {
+        // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
+        appender.append("x")
+        inner.park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
+        val runtime = runtime()
+        runtime.start(setOf(0, 1))
+        failing.set(false)
+        passed(runtime)
+        inner.resolveAnywhere(ID, cart("x"))
+
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+
+        warnings.messages.single { "resolved elsewhere" in it }.assert()
+            .contains("not replayed, since it can only be skipped")
+        // What it held back is not handled; what comes after is, as it comes.
+        appender.append("x")
+        eventually { handled.versionsOf("x").isNotEmpty() }
+        handled.versionsOf("x").assert().containsExactly(2)
+    }
 
     @Test
     fun `a partition stopped between the check's read and its decision replays nothing, and says nothing`(): Unit =
