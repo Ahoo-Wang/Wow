@@ -69,6 +69,50 @@ class SnapshotGenerationTest {
     private val type = AggregateType(CONTEXT, "counter")
     private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
 
+    /** A store whose first backfill mark comes after another node renewed the table to 3, as a race would have it. */
+    private class RenewedBeforeMark(private val memory: InMemorySnapshotStore) :
+        SnapshotStore by memory,
+        SnapshotRebuildStore by memory {
+        override val rebuilds: SnapshotRebuildStore get() = this
+
+        private suspend fun renewedFirst(type: AggregateType) {
+            memory.renew(type, RACED)
+        }
+
+        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? {
+            renewedFirst(type)
+            return memory.markBackfilled(type, revision, generation)
+        }
+
+        override suspend fun mark(type: AggregateType, revision: Int, rebuilding: Boolean?, backfilled: Boolean?):
+            SnapshotTable? {
+            if (backfilled == true) renewedFirst(type)
+            return memory.mark(type, revision, rebuilding, backfilled)
+        }
+    }
+
+    /** A store whose table is found removed once [gone] is set, until a renewal fills it again. */
+    private class Removable(private val memory: InMemorySnapshotStore) :
+        SnapshotStore by memory,
+        SnapshotRebuildStore by memory {
+        @Volatile
+        var gone = false
+
+        override val rebuilds: SnapshotRebuildStore get() = this
+
+        private fun SnapshotTable.read() = if (gone) copyWith(removed = true) else this
+
+        override suspend fun table(type: AggregateType): SnapshotTable? = memory.table(type)?.read()
+
+        override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
+            memory.claim(type, revision, fill, lower).read()
+
+        override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? {
+            gone = false
+            return memory.renew(type, generation)
+        }
+    }
+
     /** A store that keeps its records in memory and cannot renew them, as the SPI's default. */
     private class Unrenewable(private val memory: InMemorySnapshotStore) :
         SnapshotStore by memory,
@@ -116,7 +160,7 @@ class SnapshotGenerationTest {
         return checkNotNull(memory.table(type)).also { it.backfilled.assert().isTrue() }
     }
 
-    private suspend fun warned(block: suspend () -> Unit): List<String> {
+    private suspend fun warned(level: Level = Level.WARN, block: suspend () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java.name) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
@@ -125,7 +169,7 @@ class SnapshotGenerationTest {
         } finally {
             logger.detachAppender(appender)
         }
-        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        return appender.list.filter { it.level == level }.map { it.formattedMessage }
     }
 
     @Test
@@ -168,8 +212,9 @@ class SnapshotGenerationTest {
             backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
             checkNotNull(memory.table(type)).generation.assert().isEqualTo(2)
             warnings.single().assert().contains(
-                "wow.aggregates.[shop.counter].snapshot.generation is 1, below the generation 2",
+                "wow.aggregates.[shop.counter].snapshot.generation is 1 on this node, below the generation 2",
                 "the record's stands",
+                "this node says so until it restarts with the raised key",
             )
         }
 
@@ -237,7 +282,60 @@ class SnapshotGenerationTest {
             checkNotNull(memory.table(type)).backfilled.assert().isTrue()
         }
 
+    @Test
+    fun `a mark checked at one generation should not mark the table renewed meanwhile`(): Unit = runBlocking {
+        commit("a")
+        caughtUp(maintenance("one", 1))
+        val raised = maintenance("two", 2, RenewedBeforeMark(memory))
+        raised.prepare()
+        atHeads("$primary#counter@2")
+        raised.maintain()
+        raised.maintain()
+        // Its backfill at 2 reached the heads, but the table was renewed to 3 before the mark: it stays not backfilled.
+        checkNotNull(memory.table(type)).assert().isEqualTo(
+            SnapshotTable.of(
+                1,
+                rebuilding = false,
+                backfilled = false,
+                fill = SnapshotFill.BACKFILL,
+                generation = RACED
+            ),
+        )
+        raised.rebuilding(type).assert().isTrue()
+    }
+
+    @Test
+    fun `a running node that found the table removed should serve it again at its next round after a renewal`():
+        Unit = runBlocking {
+        commit("a")
+        val store = Removable(memory)
+        val running = maintenance("running", 1, store)
+        running.prepare()
+        atHeads(primary)
+        running.maintain()
+        running.maintain()
+        store.gone = true
+        val errors = warned(Level.ERROR) { running.maintain() }
+        running.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
+        errors.single().assert().contains(
+            "Raise wow.aggregates.[shop.counter].snapshot.generation above 1 and restart the nodes",
+        )
+        // Another node renews it; the running one, not restarted, reads the record at its next round.
+        maintenance("renewing", 2, store).prepare()
+        val warnings = warned { running.maintain() }
+        running.removedFrom(type).assert().isNull()
+        running.rebuilding(type).assert().isTrue()
+        warnings.single().assert().contains("this node says so until it restarts with the raised key")
+        // It marks the renewed table once the backfill of generation 2 reached heads read after it saw it.
+        atHeads("$primary#counter@2")
+        running.maintain()
+        running.maintain()
+        running.rebuilding(type).assert().isFalse()
+        checkNotNull(store.table(type)).generation.assert().isEqualTo(2)
+    }
+
     private companion object {
+        const val RACED = 3
         const val CONTEXT = "shop"
         const val GROUP = "service/shop"
         const val PARTITIONS = 2

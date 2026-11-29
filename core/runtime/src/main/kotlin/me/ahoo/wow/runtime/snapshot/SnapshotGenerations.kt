@@ -59,9 +59,10 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
         val configured = targets.generationOf(store, type)
         if (configured < table.generation) {
             tell(Lowered(store, type, configured, table.generation)) {
-                "${keyOf(store, type)} is $configured, below the generation ${table.generation} of the snapshot table " +
-                    "of $type in the store $store: the record's stands, and its table is not filled again. Only " +
-                    "raise it."
+                "${keyOf(store, type)} is $configured on this node, below the generation ${table.generation} of the " +
+                    "snapshot table of $type in the store $store: the record's stands. During a rolling restart that " +
+                    "raised it, this node says so until it restarts with the raised key; a key lowered changes " +
+                    "nothing, so only raise it."
             }
         }
         if (configured <= table.generation) {
