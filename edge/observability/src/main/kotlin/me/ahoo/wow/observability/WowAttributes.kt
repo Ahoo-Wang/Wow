@@ -357,17 +357,19 @@ object WowMetrics {
 
     val ACCESS_WALK_PENDING: MetricSpec = MetricSpec.gauge(
         "wow.access.walk.pending",
-        "1 while the access walk of a type has not completed, as its log records it, else 0. Until it completes, " +
-            "the streams it has not reached keep the access attributes they were stamped with, if any: an events " +
-            "query under an access policy leaves out those stamped with none, and a rule that reads an attribute " +
-            "declared since grants none of the others.",
+        "1 until the access walk of a type of this node's access schema has completed, as its log records it, " +
+            "else 0, and 1 while the log records another schema's walk, which it keeps while a node of that schema " +
+            "is left. Until it completes, the streams it has not reached keep the access attributes they were " +
+            "stamped with, if any: an events query under an access policy leaves out those stamped with none, and " +
+            "a rule that reads an attribute declared since grants none of the others.",
         tags = listOf(CONTEXT, AGGREGATE),
     )
 
     val ACCESS_WALK_WALKED: MetricSpec = MetricSpec.gauge(
         "wow.access.walk.walked",
-        "The aggregates of a type its access walk has stamped, as its log records it: every node reports the same, " +
-            "and it survives restarts. Against the type's aggregates, it says how far the walk is.",
+        "The aggregates of a type its access walk of this node's access schema has stamped, as its log records it, " +
+            "0 while it records another schema's: every node of one schema reports the same, and it survives " +
+            "restarts. Against the type's aggregates, it says how far the walk is.",
         tags = listOf(CONTEXT, AGGREGATE),
     )
 

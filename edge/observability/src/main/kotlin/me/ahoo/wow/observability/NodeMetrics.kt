@@ -17,6 +17,8 @@ import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Tags
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -46,10 +48,11 @@ import java.util.concurrent.atomic.AtomicReference
  * - [WowMetrics.EXECUTOR_IN_FLIGHT], [WowMetrics.EXECUTOR_LANES] and [WowMetrics.APPEND_QUEUE_DEPTH], per context: the
  *   commands in its executor, the aggregates with commands in flight, and the appends queued on its partitions,
  *   which show a store slowing down before the node refuses commands as busy.
- * - [WowMetrics.ACCESS_WALK_PENDING] and [WowMetrics.ACCESS_WALK_WALKED], per context and aggregate type: 1 while the
- *   access walk of the type its log records has not completed, and the aggregates it has stamped, as this node last
- *   read it ([me.ahoo.wow.runtime.access.AccessWalking.walks]): every node reads the one record, so each reports the
- *   same.
+ * - [WowMetrics.ACCESS_WALK_PENDING] and [WowMetrics.ACCESS_WALK_WALKED], per context and aggregate type: 1 until the
+ *   access walk of the type of this node's access schema has completed, and the aggregates it has stamped, as this
+ *   node last read its log ([me.ahoo.wow.runtime.access.AccessWalking.ownWalk]); while the log records another
+ *   schema's walk, which it keeps while a node of that schema is left, 1 and 0. Every node reads the one record, so
+ *   each node of one schema reports the same.
  *
  * A gauge a sample no longer takes (a partition handed off to another node, the parked count of a node that no
  * longer reports it) is removed from [meters], so it does not report its last value forever. One whose subject is
@@ -77,6 +80,18 @@ class NodeMetrics(
         sampler.sample()
     }
 
+    /**
+     * Sets the access walk gauges of each type whose walk [walking] has read, from the walk of this node's schema:
+     * another schema's, which the log keeps while a node of it is left, is not this node's.
+     */
+    private fun walks(walking: AccessWalking, taken: MutableSet<Pair<String, Tags>>) {
+        walking.walks().keys.forEach { type ->
+            val tags = WowMetrics.ACCESS_WALK_PENDING.tagsOf(walking.context, type.name)
+            taken += gauge(WowMetrics.ACCESS_WALK_PENDING, tags, if (walking.pending(type)) 1.0 else 0.0)
+            taken += gauge(WowMetrics.ACCESS_WALK_WALKED, tags, (walking.ownWalk(type)?.walked ?: 0L).toDouble())
+        }
+    }
+
     /** Sets every gauge from [sample], and removes the gauges it no longer takes. */
     private fun sampled(sample: NodeSample) {
         val taken = HashSet<Pair<String, Tags>>()
@@ -88,13 +103,8 @@ class NodeMetrics(
             taken += gauge(WowMetrics.EXECUTOR_IN_FLIGHT, tags, context.executor.commandsInFlight.toDouble())
             taken += gauge(WowMetrics.EXECUTOR_LANES, tags, context.executor.activeLanes.toDouble())
             taken += gauge(WowMetrics.APPEND_QUEUE_DEPTH, tags, context.log.queued.toDouble())
-            context.accessWalking?.walks()?.forEach { (type, walk) ->
-                val pending = if (walk.completed) 0.0 else 1.0
-                val walkTags = WowMetrics.ACCESS_WALK_PENDING.tagsOf(name, type.name)
-                taken += gauge(WowMetrics.ACCESS_WALK_PENDING, walkTags, pending)
-                taken += gauge(WowMetrics.ACCESS_WALK_WALKED, walkTags, walk.walked.toDouble())
-            }
         }
+        node.contexts.values.mapNotNull(ContextNode::accessWalking).forEach { walks(it, taken) }
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val subscriptions = HashSet<Tags>(paused.keys + throttled.keys)

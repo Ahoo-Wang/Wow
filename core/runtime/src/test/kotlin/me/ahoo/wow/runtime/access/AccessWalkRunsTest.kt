@@ -249,8 +249,13 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1"), "sales")
         val leases = InMemoryLeaseStore()
         leases.acquire("service/office#access-walk/document", 0, "n-0", 30.seconds)
-        walkingOf(log, leases).maintain().assert().isFalse()
+        val walking = walkingOf(log, leases)
+        walking.ownWalk(type).assert().isNull()
+        walking.maintain().assert().isFalse()
         log.walk(type)!!.walked.assert().isEqualTo(0)
+        // Claimed for this node's schema, not completed: pending.
+        walking.ownWalk(type)!!.completed.assert().isFalse()
+        walking.pending(type).assert().isTrue()
         history(log, "d-1").assert().containsExactly(null)
     }
 }

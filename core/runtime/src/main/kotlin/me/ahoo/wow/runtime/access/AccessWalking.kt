@@ -162,6 +162,19 @@ class AccessWalking(
     /** The walk of each type, as this node last read or claimed it. */
     fun walks(): Map<AggregateType, AccessWalk> = walked.toMap()
 
+    /**
+     * The walk of [type] of this node's access schema, as this node last read or claimed it; null while the log records
+     * none, or another schema's, which stays while a node of that schema is left ([claim]): a rolling deployment's that
+     * changes the schema, completed or not, says nothing of this node's, which has not started.
+     */
+    fun ownWalk(type: AggregateType): AccessWalk? = walked[type]?.takeIf { it.schema == schemas[type] }
+
+    /**
+     * Whether the walk of [type] of this node's access schema is still to complete ([ownWalk]): claimed and not
+     * completed, or not started while the log records another schema's.
+     */
+    fun pending(type: AggregateType): Boolean = ownWalk(type)?.completed != true
+
     /** The share of the time the walk of [type] takes now on this node ([WalkPace.share]); null before it walked here. */
     fun share(type: AggregateType): Double? = paces[type]?.share
 

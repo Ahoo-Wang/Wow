@@ -16,6 +16,7 @@ package me.ahoo.wow.observability
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
@@ -31,6 +32,7 @@ import me.ahoo.wow.runtime.node.throttled
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -55,6 +57,13 @@ class NodeMetricsTest {
     @Volatile
     private var headsDown = false
 
+    /**
+     * While set, the log records this walk of another access schema and refuses this node's claim, as it does while a
+     * node of that schema is left (a rolling deployment that changes the schema).
+     */
+    @Volatile
+    private var foreign: AccessWalk? = null
+
     private val backends = BackendFactory { context ->
         val opened = memory.backends(context)
         val ledger = opened.ledger
@@ -67,6 +76,11 @@ class NodeMetricsTest {
                     check(!headsDown) { "The log is unreachable." }
                     return log.heads(partitions)
                 }
+
+                override suspend fun walk(type: AggregateType): AccessWalk? = foreign ?: walks.walk(type)
+
+                override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
+                    foreign == null && walks.claim(type, walk, expected)
             },
             ledger = object : FailureLedger by ledger {
                 override suspend fun list(
@@ -179,6 +193,29 @@ class NodeMetricsTest {
         capped.meters.find(WowMetrics.PARKED_AGGREGATES.name).tags(WowMetrics.SUBSCRIPTION, BOARD).gauge()!!.value()
             .assert().isEqualTo(1.0)
     }
+
+    @Test
+    fun `another schema's walk the log records, completed, leaves this node's pending with nothing walked`(): Unit =
+        runBlocking {
+            foreign = AccessWalk("department:integer", emptyMap(), walked = 7, completed = true)
+            node.start()
+            place("good-1")
+            val walking = checkNotNull(node.context(SALES).accessWalking)
+            eventually { walking.walks()[ORDER] == foreign }
+            walking.ownWalk(ORDER).assert().isNull()
+            val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
+            metrics.sample()
+            val tags = arrayOf(WowMetrics.CONTEXT, SALES, WowMetrics.AGGREGATE, ORDER.name)
+            gauge(WowMetrics.ACCESS_WALK_PENDING.name, *tags).assert().containsExactly(1.0)
+            gauge(WowMetrics.ACCESS_WALK_WALKED.name, *tags).assert().containsExactly(0.0)
+            // No node of that schema is left: this node claims its own, and walks it.
+            foreign = null
+            eventually { walking.ownWalk(ORDER)?.completed == true }
+            metrics.sample()
+            gauge(WowMetrics.ACCESS_WALK_PENDING.name, *tags).assert().containsExactly(0.0)
+            gauge(WowMetrics.ACCESS_WALK_WALKED.name, *tags)
+                .assert().containsExactly(walking.ownWalk(ORDER)!!.walked.toDouble())
+        }
 
     @Test
     fun `a sample should gauge the partitions paused on a systemic failure, and none once resumed`(): Unit =
