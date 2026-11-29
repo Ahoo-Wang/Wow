@@ -61,7 +61,7 @@ Every code the framework answers a request with, as `code` of the `application/p
 
 ## Query request codes
 
-A rejected query request (`wow.query.malformed` or `wow.query.invalid`) lists what it rejects, each with one of these codes and the part of the request it names, generated from [`QueryErrorCodes`](https://github.com/Ahoo-Wang/Wow/blob/main/api/query-api/src/main/kotlin/me/ahoo/wow/api/query/QueryErrorCodes.kt). Codes are added, never renamed or reused.
+A rejected query request (`wow.query.malformed` or `wow.query.invalid`; `wow.query.too-many-groups` for the violation of that name, its own problem) lists what it rejects, each with one of these codes and the part of the request it names, generated from [`QueryErrorCodes`](https://github.com/Ahoo-Wang/Wow/blob/main/api/query-api/src/main/kotlin/me/ahoo/wow/api/query/QueryErrorCodes.kt). Codes are added, never renamed or reused.
 
 | Code | Group |
 | --- | --- |

@@ -1600,7 +1600,7 @@
   }, {
     "name" : "wow.wait.max-hops",
     "type" : "java.lang.Integer",
-    "description" : "The most hops of a wait plan, at most WaitOptions.MAX_HOPS_CAP; each saga a chain follows adds two.",
+    "description" : "The most hops of a wait plan, at most 32 (WaitOptions.MAX_HOPS_CAP); each saga a chain follows adds two.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.WaitProperties",
     "defaultValue" : 16
   }, {

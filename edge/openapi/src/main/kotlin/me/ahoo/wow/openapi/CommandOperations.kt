@@ -51,7 +51,7 @@ internal class CommandOperations(
 
     /**
      * The operation of the system [command]'s [route], its body the framework's schema ([WowSchemas.SYSTEM_COMMANDS])
-     * unless the Manifest holds the body of a lifecycle command.
+     * unless the Manifest holds the body of a lifecycle command; a [job] command's lists what a job's answer adds.
      */
     fun system(
         context: String,
@@ -59,6 +59,7 @@ internal class CommandOperations(
         command: CommandManifest,
         route: RouteManifest,
         description: String,
+        job: Boolean = false,
     ): Map<String, Any?> {
         val byId = CommandRoutes.ID in route.path
         val key = Manifest.schemaKey(command.schema)
@@ -84,7 +85,7 @@ internal class CommandOperations(
                     else -> obj("type" to "object", "properties" to emptyMap<String, Any?>())
                 },
             ),
-            "responses" to commandResponses(context, domain = false),
+            "responses" to commandResponses(context, domain = false, job = job),
         )
     }
 
@@ -167,7 +168,7 @@ internal class CommandOperations(
         "content" to json(schema),
     )
 
-    private fun commandResponses(context: String, domain: Boolean): Map<String, Any?> {
+    private fun commandResponses(context: String, domain: Boolean, job: Boolean = false): Map<String, Any?> {
         val result = schemaRef(WowSchemas.COMMAND_RESULT)
         return obj(
             "200" to errors.register(
@@ -182,7 +183,17 @@ internal class CommandOperations(
                 "wow.command.202",
                 obj("description" to "The result of a wait that ends at `accepted`.", "content" to json(result)),
             ),
-        ) + errors.of("command", ErrorResponses.COMMAND, context, domain = domain, ifMatch = true, body = true)
+        ) + errors.of(
+            if (job) "job-command" else "command",
+            if (job) ErrorResponses.JOB_COMMAND else ErrorResponses.COMMAND,
+            context,
+            domain = domain,
+            ifMatch = true,
+            body = true,
+            unexpected = true,
+            // A job command's list differs from a command's at the status of a job that is not one alone.
+            like = ("command" to ErrorResponses.COMMAND).takeIf { job },
+        )
     }
 
     private companion object {

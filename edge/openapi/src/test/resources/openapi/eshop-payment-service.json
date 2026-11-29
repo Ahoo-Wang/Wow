@@ -1361,7 +1361,7 @@
         "description" : "The latest state, the state at `version`, the state as of `at`, or the latest state at `minVersion` or later (409 `wow.query.min-version-not-reached` with the current `version` when it is not committed within the wait).",
         "operationId" : "eshop-payment.payment.state",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
+          "$ref" : "#/components/parameters/readId"
         }, {
           "$ref" : "#/components/parameters/version"
         }, {
@@ -1437,6 +1437,9 @@
           "431" : {
             "$ref" : "#/components/responses/wow.state.431"
           },
+          "500" : {
+            "$ref" : "#/components/responses/wow.state.500"
+          },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
           }
@@ -1450,7 +1453,7 @@
         "description" : "The commits from `from` to `to`, at most `limit`, each with its events and the state after it; the next page starts after the last commit's version.",
         "operationId" : "eshop-payment.payment.state.trace",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
+          "$ref" : "#/components/parameters/readId"
         }, {
           "$ref" : "#/components/parameters/from"
         }, {
@@ -1508,6 +1511,9 @@
           },
           "431" : {
             "$ref" : "#/components/responses/wow.state.431"
+          },
+          "500" : {
+            "$ref" : "#/components/responses/wow.state.500"
           },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
@@ -1653,6 +1659,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.query.406"
+          },
+          "409" : {
+            "$ref" : "#/components/responses/wow.query.409"
           },
           "413" : {
             "$ref" : "#/components/responses/wow.query.413"
@@ -1983,7 +1992,8 @@
           },
           "status" : {
             "type" : "string",
-            "enum" : [ "succeeded", "rejected", "failed" ]
+            "description" : "How the command ended at its hop. Known values: `succeeded`, `rejected`, `failed`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "succeeded", "rejected", "failed" ]
           },
           "version" : {
             "type" : [ "integer", "null" ]
@@ -2062,7 +2072,8 @@
         "properties" : {
           "stage" : {
             "type" : "string",
-            "enum" : [ "accepted", "committed", "handled" ]
+            "description" : "How far the command has come. Known values: `accepted`, `committed`, `handled`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "accepted", "committed", "handled" ]
           },
           "context" : {
             "type" : [ "string", "null" ]
@@ -2078,7 +2089,8 @@
         "properties" : {
           "kind" : {
             "type" : "string",
-            "enum" : [ "command", "project", "react", "saga", "system" ]
+            "description" : "The kind of function that produced the result. Known values: `command`, `project`, `react`, `saga`, `system`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "command", "project", "react", "saga", "system" ]
           },
           "context" : {
             "type" : "string"
@@ -2164,8 +2176,8 @@
           },
           "retry" : {
             "type" : "string",
-            "enum" : [ "none", "same-request", "new-request" ],
-            "description" : "What a retry may do, as the error catalog declares it for the code; with `Retry-After` when a retry may get past the problem."
+            "description" : "What a retry may do, as the error catalog declares it for the code; with `Retry-After` when a retry may get past the problem. Known values: `none`, `same-request`, `new-request`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "none", "same-request", "new-request" ]
           },
           "violations" : {
             "type" : "array",
@@ -3314,34 +3326,6 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" : {
-        "type" : "object",
-        "properties" : {
-          "reason" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "reason" ],
-        "title" : "Cancel the order"
-      },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed" : {
-        "type" : "object",
-        "title" : "The inventory reserved every product of the order; it awaits its payment"
-      },
-      "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" : {
-        "type" : "object",
-        "properties" : {
-          "amount" : {
-            "type" : "number",
-            "format" : "decimal"
-          },
-          "paymentId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "amount", "paymentId" ],
-        "title" : "Pay the order"
-      },
       "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed" : {
         "type" : "object",
         "properties" : {
@@ -3728,7 +3712,7 @@
         }
       },
       "wow.dataset-query.500" : {
-        "description" : "`wow.query.failed`: The query backend failed to run the query.",
+        "description" : "`wow.query.failed`: The query backend failed to run the query.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -3739,7 +3723,7 @@
         "x-wow-error-codes" : [ "wow.query.failed" ]
       },
       "wow.dataset-query.503" : {
-        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",
+        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.node.closing`: The node is shutting down; retry on another node.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -3752,7 +3736,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.storage.unavailable" ]
+        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.node.closing" ]
       },
       "wow.dataset-query.504" : {
         "description" : "`wow.query.timeout`: The query ran longer than its budget allows; narrow it rather than run it again.",
@@ -3851,7 +3835,7 @@
         }
       },
       "wow.dataset-descriptor.500" : {
-        "description" : "`wow.query.failed`: The query backend failed to run the query.",
+        "description" : "`wow.query.failed`: The query backend failed to run the query.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -3923,7 +3907,7 @@
         }
       },
       "eshop-payment.command.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.\n`wow.command.malformed`: The command body cannot be read as the command type.\n`wow.command.invalid`: The command failed validation; the problem lists the violations.\n`wow.wait.invalid`: The wait is not a chain the runtime can follow; the command was not run.\n`wow.command.unhandled`: The aggregate does not handle this command.\n`wow.schedule.job-invalid`: The job command does not fit its job or instance: an unknown job, another scope, or an instance not enabled.\n`wow.route.malformed`: A service route's parameter or body cannot be read as its type, or the request gives a query parameter the route does not declare, or one twice; the violation names the parameter.",
+        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.\n`wow.command.malformed`: The command body cannot be read as the command type.\n`wow.command.invalid`: The command failed validation; the problem lists the violations.\n`wow.wait.invalid`: The wait is not a chain the runtime can follow; the command was not run.\n`wow.command.unhandled`: The aggregate does not handle this command.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -3931,7 +3915,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed", "wow.command.malformed", "wow.command.invalid", "wow.wait.invalid", "wow.command.unhandled", "wow.schedule.job-invalid", "wow.route.malformed" ]
+        "x-wow-error-codes" : [ "wow.request.malformed", "wow.command.malformed", "wow.command.invalid", "wow.wait.invalid", "wow.command.unhandled" ]
       },
       "eshop-payment.command.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -4055,7 +4039,7 @@
         }
       },
       "eshop-payment.command.429" : {
-        "description" : "`wow.request.rate-limited`: CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.\n`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
+        "description" : "`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4068,7 +4052,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.rate-limited", "wow.command.busy" ]
+        "x-wow-error-codes" : [ "wow.command.busy" ]
       },
       "eshop-payment.command.431" : {
         "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
@@ -4081,7 +4065,7 @@
         }
       },
       "eshop-payment.command.500" : {
-        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.",
+        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4092,7 +4076,7 @@
         "x-wow-error-codes" : [ "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
       },
       "eshop-payment.command.503" : {
-        "description" : "`wow.auth.unavailable`: CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.\n`wow.command.unknown`: Whether the command committed is unknown; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.schedule.not-due`: A scheduled command arrived too long before its due time on this node's clock; it is sent again later.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
+        "description" : "`wow.command.unknown`: Whether the command committed is unknown; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4105,7 +4089,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.auth.unavailable", "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.schedule.not-due", "wow.peer.unavailable" ]
+        "x-wow-error-codes" : [ "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.peer.unavailable" ]
       },
       "eshop-payment.command.504" : {
         "description" : "`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
@@ -4124,7 +4108,7 @@
         "x-wow-error-codes" : [ "wow.wait.timeout" ]
       },
       "wow.command.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.\n`wow.command.malformed`: The command body cannot be read as the command type.\n`wow.command.invalid`: The command failed validation; the problem lists the violations.\n`wow.wait.invalid`: The wait is not a chain the runtime can follow; the command was not run.\n`wow.command.unhandled`: The aggregate does not handle this command.\n`wow.schedule.job-invalid`: The job command does not fit its job or instance: an unknown job, another scope, or an instance not enabled.\n`wow.route.malformed`: A service route's parameter or body cannot be read as its type, or the request gives a query parameter the route does not declare, or one twice; the violation names the parameter.",
+        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.\n`wow.command.malformed`: The command body cannot be read as the command type.\n`wow.command.invalid`: The command failed validation; the problem lists the violations.\n`wow.wait.invalid`: The wait is not a chain the runtime can follow; the command was not run.\n`wow.command.unhandled`: The aggregate does not handle this command.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4132,7 +4116,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed", "wow.command.malformed", "wow.command.invalid", "wow.wait.invalid", "wow.command.unhandled", "wow.schedule.job-invalid", "wow.route.malformed" ]
+        "x-wow-error-codes" : [ "wow.request.malformed", "wow.command.malformed", "wow.command.invalid", "wow.wait.invalid", "wow.command.unhandled" ]
       },
       "wow.command.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -4246,7 +4230,7 @@
         }
       },
       "wow.command.429" : {
-        "description" : "`wow.request.rate-limited`: CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.\n`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
+        "description" : "`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4259,7 +4243,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.rate-limited", "wow.command.busy" ]
+        "x-wow-error-codes" : [ "wow.command.busy" ]
       },
       "wow.command.431" : {
         "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
@@ -4272,7 +4256,7 @@
         }
       },
       "wow.command.500" : {
-        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.",
+        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4283,7 +4267,7 @@
         "x-wow-error-codes" : [ "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
       },
       "wow.command.503" : {
-        "description" : "`wow.auth.unavailable`: CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.\n`wow.command.unknown`: Whether the command committed is unknown; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.schedule.not-due`: A scheduled command arrived too long before its due time on this node's clock; it is sent again later.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
+        "description" : "`wow.command.unknown`: Whether the command committed is unknown; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4296,7 +4280,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.auth.unavailable", "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.schedule.not-due", "wow.peer.unavailable" ]
+        "x-wow-error-codes" : [ "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.peer.unavailable" ]
       },
       "wow.command.504" : {
         "description" : "`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
@@ -4420,6 +4404,16 @@
           }
         }
       },
+      "wow.state.500" : {
+        "description" : "Internal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
       "wow.state.503" : {
         "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",
         "headers" : {
@@ -4490,6 +4484,17 @@
           }
         }
       },
+      "wow.query.409" : {
+        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        },
+        "x-wow-error-codes" : [ "wow.query.dataset-unavailable" ]
+      },
       "wow.query.413" : {
         "description" : "Content Too Large: the body is larger than this server takes.",
         "content" : {
@@ -4547,7 +4552,7 @@
         }
       },
       "wow.query.500" : {
-        "description" : "`wow.query.failed`: The query backend failed to run the query.",
+        "description" : "`wow.query.failed`: The query backend failed to run the query.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4558,7 +4563,7 @@
         "x-wow-error-codes" : [ "wow.query.failed" ]
       },
       "wow.query.503" : {
-        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",
+        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.node.closing`: The node is shutting down; retry on another node.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4571,7 +4576,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.storage.unavailable" ]
+        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.node.closing" ]
       },
       "wow.query.504" : {
         "description" : "`wow.query.timeout`: The query ran longer than its budget allows; narrow it rather than run it again.",
@@ -4648,7 +4653,7 @@
         }
       },
       "wow.descriptor.500" : {
-        "description" : "`wow.query.failed`: The query backend failed to run the query.",
+        "description" : "`wow.query.failed`: The query backend failed to run the query.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4680,9 +4685,21 @@
         "name" : "id",
         "in" : "path",
         "required" : true,
-        "description" : "The aggregate's id.",
+        "description" : "The aggregate's id: at most 256 characters (UTF-16 units), by the id rule.",
         "schema" : {
-          "type" : "string"
+          "type" : "string",
+          "minLength" : 1,
+          "maxLength" : 256
+        }
+      },
+      "readId" : {
+        "name" : "id",
+        "in" : "path",
+        "required" : true,
+        "description" : "The aggregate's id; a blank one is refused.",
+        "schema" : {
+          "type" : "string",
+          "minLength" : 1
         }
       },
       "context" : {
@@ -4798,7 +4815,9 @@
         "description" : "Reads the state at this version.",
         "schema" : {
           "type" : "integer",
-          "minimum" : 1
+          "format" : "int32",
+          "minimum" : 1,
+          "maximum" : 2147483647
         }
       },
       "at" : {
@@ -4816,7 +4835,9 @@
         "description" : "Reads the latest state at this version or later, a command result's version, so a client reads its own writes; not with version or at.",
         "schema" : {
           "type" : "integer",
-          "minimum" : 1
+          "format" : "int32",
+          "minimum" : 1,
+          "maximum" : 2147483647
         }
       },
       "from" : {
@@ -4825,7 +4846,9 @@
         "description" : "The first version of the trace; 1 by default.",
         "schema" : {
           "type" : "integer",
-          "minimum" : 1
+          "format" : "int32",
+          "minimum" : 1,
+          "maximum" : 2147483647
         }
       },
       "to" : {
@@ -4834,7 +4857,9 @@
         "description" : "The last version of the trace; the last by default.",
         "schema" : {
           "type" : "integer",
-          "minimum" : 1
+          "format" : "int32",
+          "minimum" : 1,
+          "maximum" : 2147483647
         }
       },
       "limit" : {

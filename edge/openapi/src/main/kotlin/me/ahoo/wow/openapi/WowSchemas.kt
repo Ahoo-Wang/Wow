@@ -284,7 +284,7 @@ internal object WowSchemas {
             "ref" to schemaRef(AGGREGATE_REF),
             "hop" to schemaRef(HOP),
             "function" to schemaRef(FUNCTION_INFO),
-            "status" to obj("type" to "string", "enum" to listOf("succeeded", "rejected", "failed")),
+            "status" to open(listOf("succeeded", "rejected", "failed"), "How the command ended at its hop."),
             "version" to type("integer", nullable = true),
             "duplicate" to BOOLEAN,
             "error" to nullable(schemaRef(ERROR_INFO)),
@@ -316,18 +316,34 @@ internal object WowSchemas {
 
     private fun hop(): Map<String, Any?> = objectSchema(
         mapOf(
-            "stage" to obj("type" to "string", "enum" to listOf("accepted", "committed", "handled")),
+            "stage" to open(listOf("accepted", "committed", "handled"), "How far the command has come."),
             "context" to NULLABLE_STRING,
             "subscription" to NULLABLE_STRING,
         ),
         listOf("stage"),
     )
 
+    /**
+     * A value its Kotlin type keeps open, whose cases a minor may add to (#7317): a string with its known [values], so
+     * that a client a generator builds reads a later minor's value. Written as a plain `string`, which every generator
+     * reads as open, with the values in `examples` (JSON Schema 2020-12, OpenAPI 3.1's) and in the description: an
+     * `enum` would close it, and an `anyOf` of an `enum` and a `string` is read unevenly.
+     */
+    private fun open(values: List<String>, what: String): Map<String, Any?> = obj(
+        "type" to "string",
+        "description" to "$what Known values: ${values.joinToString { "`$it`" }}. $OPEN_VALUE",
+        "examples" to values,
+    )
+
+    /** The sentence every open value's description ends with ([open]). */
+    private const val OPEN_VALUE =
+        "A later minor may add a value, which a client reads leniently, as one it does not know."
+
     private fun functionInfo(): Map<String, Any?> = objectSchema(
         mapOf(
-            "kind" to obj(
-                "type" to "string",
-                "enum" to listOf("command", "project", "react", "saga", "system"),
+            "kind" to open(
+                listOf("command", "project", "react", "saga", "system"),
+                "The kind of function that produced the result.",
             ),
             "context" to STRING,
             "processor" to STRING,
@@ -343,11 +359,10 @@ internal object WowSchemas {
             "status" to INTEGER,
             "detail" to STRING,
             "code" to STRING,
-            "retry" to obj(
-                "type" to "string",
-                "enum" to WireNames.namesOf<RetryAdvice>(),
-                "description" to "What a retry may do, as the error catalog declares it for the code; with " +
-                    "`Retry-After` when a retry may get past the problem.",
+            "retry" to open(
+                WireNames.namesOf<RetryAdvice>(),
+                "What a retry may do, as the error catalog declares it for the code; with `Retry-After` when a " +
+                    "retry may get past the problem.",
             ),
             "violations" to array(schemaRef(VIOLATION)),
             "result" to schemaRef(COMMAND_RESULT),
