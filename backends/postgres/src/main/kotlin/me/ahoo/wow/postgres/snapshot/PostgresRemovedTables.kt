@@ -52,9 +52,13 @@ internal class PostgresRemovedTables(
 
     /**
      * Whether [aggregateName]'s table, which a statement missed, was removed under its record: its record says so from
-     * now on. One with no record is not, and its statement's failure stands.
+     * now on. One with no record is not, and its statement's failure stands. A query that missed the table may come
+     * before this node's first use of it, so the registry is made sure of first, with the columns the check reads.
      */
-    fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { missed(it, aggregateName) }
+    fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { connection ->
+        PostgresSnapshotTables(context, aggregateName).registry(connection, ddl)
+        missed(connection, aggregateName)
+    }
 
     /**
      * [missed] on [connection], which a failed transaction or statement left usable. It creates nothing: a type with no

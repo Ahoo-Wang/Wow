@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.access
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -28,11 +29,13 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -159,6 +162,51 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
     }
+
+    @Test
+    fun `a run the store refuses is an error naming it, once a run, and one the store was down for a warning`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1"), "sales")
+            val refusal = "This store's account may not update the registry wow_log_aggregate, where the access " +
+                "walks of [office.document] record their claim and their progress."
+            var failure: Exception = IllegalStateException(refusal)
+            val claims = AtomicInteger()
+            val refusing = object : EventLog by log, AccessWalks by log {
+                override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
+                    claims.incrementAndGet()
+                    throw failure
+                }
+            }
+            val logger = LoggerFactory.getLogger(AccessWalking::class.java) as Logger
+            val logged = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(logged)
+            val walking = AccessWalking(
+                "office",
+                "service/office",
+                "n-1",
+                listOf(model),
+                Kernel(log),
+                { refusing },
+                InMemoryLeaseStore(),
+                AccessStampOptions(walkRate = 1_000_000, interval = 50.milliseconds),
+                observer = observer,
+            )
+            val scope = CoroutineScope(Dispatchers.Default)
+            walking.start(scope)
+            fun events(level: Level) = synchronized(logged) { logged.list.filter { it.level == level }.toList() }
+            eventually { events(Level.ERROR).size >= 2 }
+            failure = StorageUnavailableException("MongoDB is unavailable; retry later.")
+            eventually { events(Level.WARN).isNotEmpty() }
+            scope.cancel()
+            logger.detachAppender(logged)
+            val errors = events(Level.ERROR)
+            errors.forEach { it.formattedMessage.assert().endsWith("they run again: $refusal") }
+            // One line a run, each run claiming once.
+            (errors.size + events(Level.WARN).size).assert().isLessThanOrEqualTo(claims.get())
+            events(Level.WARN).first().formattedMessage.assert()
+                .isEqualTo("The access walks of office failed; they run again.")
+        }
 
     @Test
     fun `a walk past its run's deadline is left for the next run, which goes on from its cursor`(): Unit = runBlocking {

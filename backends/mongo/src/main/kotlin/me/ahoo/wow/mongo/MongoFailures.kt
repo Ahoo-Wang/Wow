@@ -43,6 +43,9 @@ internal object MongoFailures {
     /** The server's error code of a document beyond the BSON size limit. */
     const val BSON_OBJECT_TOO_LARGE = 10334
 
+    /** The server's refusal of an action the account is not granted. */
+    const val UNAUTHORIZED = 13
+
     private val TRANSIENT_LABELS = listOf(
         MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL,
         "RetryableWriteError",

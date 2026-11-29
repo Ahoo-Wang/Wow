@@ -57,6 +57,8 @@ override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
 }
 ```
 
+`StorageSupport.of` 声明存储的每一项能力，除数据集的访问限制外默认都是原生的：分页与聚合（`PagingSupport.of`、`AggregationSupport.of`）、按两个相互独立的数组排序（`parallelArraySort`）、存在性操作符如何看待存储的 `null` 和空数组（`absentValues`）、数组的精确相等（`arrayEquality`）、绑定到聚合的数据集的访问限制（`datasetAccess`，存储声明为 `NATIVE` 之前都是 `NONE`），以及按可能含 `null` 元素的数组排序（`nullElementSort`：不索引 `null` 元素的存储声明为 `NONE`，准入会拒绝这样的排序，而不是让它按别的顺序排）。Wow 自己的后端也用它声明。
+
 聚合的 `x-wow-index` 索引以 `QueryIndexPlan` 的形式交给快照查询：核心按模型的 schema 对声明统一规划一次，拒绝模型不认识的键、以及存储既不能匹配、也不能范围查询或排序的键，并给出每个键的物理字段、存储类型和基数。后端在此之上再施加自己的规则，比如 PostgreSQL 要求单值键、MongoDB 只允许一个多值键，并按 `ddl` 创建或报告索引：
 
 <!-- sample: test/spi-consumer/src/main/kotlin/me/ahoo/wow/consumer/AcmeQueries.kt#indexes -->

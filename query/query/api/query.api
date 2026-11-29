@@ -2063,6 +2063,8 @@ public final class me/ahoo/wow/query/schema/StorageSupport {
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -2073,7 +2075,9 @@ public final class me/ahoo/wow/query/schema/StorageSupport$Companion {
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/StorageSupport$Companion;Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;ILjava/lang/Object;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/StorageSupport$Companion;Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;ILjava/lang/Object;)Lme/ahoo/wow/query/schema/StorageSupport;
 }
 
 public final class me/ahoo/wow/query/schema/SupportMode : java/lang/Enum {

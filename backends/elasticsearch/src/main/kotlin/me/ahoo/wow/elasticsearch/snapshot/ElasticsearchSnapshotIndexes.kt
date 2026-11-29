@@ -71,6 +71,9 @@ internal class ElasticsearchSnapshotIndexes(
         return index
     }
 
+    /** Whether [aggregate]'s snapshot index is made sure of: its next use asks nothing. */
+    fun ensured(aggregate: String): Boolean = names.snapshots(context, aggregate) in ensured
+
     /** [aggregate]'s table is recorded removed: its index is served no more, whatever is behind its alias now. */
     fun removed(aggregate: String) {
         removed += aggregate

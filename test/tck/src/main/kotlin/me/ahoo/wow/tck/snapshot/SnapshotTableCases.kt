@@ -216,8 +216,8 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             } finally {
                 gate.release()
             }
-            // Its mark lands on no record: the renewed one is not removed, and both nodes serve it.
-            check.await()!!.removed.assert().isFalse()
+            // Its mark lands on no record: it answers the renewed one, not removed, and both nodes serve it.
+            check.await().assert().isEqualTo(renewed)
             store.rebuild.table(type).assert().isEqualTo(renewed)
             checking.rebuild.table(type).assert().isEqualTo(renewed)
             checking.save(snapshot("a", 2)).assert().isTrue()

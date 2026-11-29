@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -131,6 +132,39 @@ class MongoLogRegistryGrantTest {
             account.append(ORDER, "o-3").assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
 
+    @Test
+    fun `an account without update on the registry is refused at the start of a log whose node walks types`(): Unit =
+        withAccount(listOf("insert", "find")) { database, account ->
+            val before = registry(database).countDocuments()
+            assertThrownBy<IllegalStateException> { account.open(walking = true) }
+                .hasMessageContaining("This store's account may not update the registry wow_log_aggregate")
+                .hasMessageContaining("where the access walks of [$CONTEXT.$ORDER, $CONTEXT.$CART] record their claim")
+                .hasMessageContaining("Grant the store's account update on wow_log_aggregate.")
+            registry(database).countDocuments().assert().isEqualTo(before)
+            // A log no node told what it walks, an importer's or a tool's, verifies nothing, and writes as before.
+            account.append(ORDER, "o-2").assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+
+    @Test
+    fun `an account granted update starts a log whose node walks types, and the check writes nothing`(): Unit =
+        withAccount(listOf("insert", "update", "find")) { database, account ->
+            val before = registry(database).find().toList()
+            account.open(walking = true)
+            registry(database).find().toList().assert().isEqualTo(before)
+        }
+
+    @Test
+    fun `a claim or an advance of a walk the account may not update is refused by name`(): Unit =
+        withAccount(listOf("insert", "find")) { _, account ->
+            val log = account.open(walking = false)
+            val type = AggregateType(CONTEXT, ORDER)
+            val refused = "This store's account may not update the registry wow_log_aggregate"
+            assertThrownBy<IllegalStateException> { runBlocking { log.claim(type, AccessWalk("s", emptyMap()), null) } }
+                .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
+            assertThrownBy<IllegalStateException> { runBlocking { log.advance(type, "s", null, 1, false) } }
+                .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
+        }
+
     /** An account of a database of its own, taking [actions] on the registry: [block] gets the database's name. */
     private fun withAccount(actions: List<String>, block: (database: String, account: Account) -> Unit) {
         val name = "wow_log_grant_${databases.incrementAndGet()}"
@@ -165,6 +199,17 @@ class MongoLogRegistryGrantTest {
     private inner class Account(private val client: MongoClient, private val database: String) {
         fun append(aggregate: String, id: String): AppendOutcome =
             runBlocking { log(client, database, Ddl.VALIDATE).append(stream(aggregate, id)) }
+
+        /**
+         * Opens the log under `ddl: validate` as a node starts it: its schema created, after the node told it the types
+         * it walks when [walking] ([MongoEventLog.serve]).
+         */
+        fun open(walking: Boolean): MongoEventLog =
+            MongoEventLog(client, database, CONTEXT, PARTITIONS, options = MongoEventLogOptions(ddl = Ddl.VALIDATE))
+                .also { log ->
+                    if (walking) log.serve(listOf(ORDER, CART).associate { AggregateType(CONTEXT, it) to "" })
+                    log.createSchema()
+                }
     }
 
     private fun privilege(database: String, collection: String, actions: List<String>) =
@@ -200,6 +245,7 @@ class MongoLogRegistryGrantTest {
         const val WRITER = "log_writer"
         const val CONTEXT = "grant"
         const val ORDER = "order"
+        const val CART = "cart"
         const val PARTITIONS = 1
         const val UNAUTHORIZED = 13
     }

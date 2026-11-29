@@ -152,6 +152,27 @@ class PostgresFormatChecksTest {
         }
     }
 
+    @Test
+    fun `a query that missed a table before its first use should make sure of the registry before the removed check`() {
+        isolated().use { dataSource ->
+            val context = PostgresFixture.newContext("formats")
+            val type = AggregateType(context, "order")
+            runBlocking { PostgresSnapshotStore(dataSource, context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false) }
+            // A registry as beta 22 made it, and the type's table dropped under its record.
+            dataSource.connection.use { connection ->
+                val registry = PostgresSnapshotTables.TABLES
+                connection.createStatement().use {
+                    it.execute("ALTER TABLE $registry DROP COLUMN removed, DROP COLUMN generation")
+                    it.execute("DROP TABLE ${PostgresSnapshotTables(context, type.name).snapshot}")
+                }
+            }
+            // A node that has not used the type yet, whose query missed the table (PostgresQueries.refuseRemoved).
+            val store = PostgresSnapshotStore(dataSource, context)
+            store.missed(type.name).assert().isTrue()
+            runBlocking { store.table(type) }!!.removed.assert().isTrue()
+        }
+    }
+
     private companion object {
         const val SCHEMA_SUFFIX = 12
         const val VERSION = "10.0.0-test"

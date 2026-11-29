@@ -194,12 +194,19 @@ abstract class DatasetQueryFixtures internal constructor() {
 internal fun DatasetColumn.holds(value: JsonNode): Boolean =
     type != DatasetColumn.Type.STRING_ARRAY || value.none { it.isNull }
 
-private fun AggregationSupport.withResidualWindows() = AggregationSupport(
+private fun AggregationSupport.withResidualWindows() = AggregationSupport.of(
     having, topN, denseFill, percentile, distinctCount, firstLast, AggregationSupport.RESIDUAL_WINDOWS, rootGroups, termsTopN,
 )
 
-private fun StorageSupport.withAggregation(aggregation: AggregationSupport) =
-    StorageSupport(paging, aggregation, parallelArraySort, absentValues, arrayEquality, datasetAccess)
+private fun StorageSupport.withAggregation(aggregation: AggregationSupport) = StorageSupport.of(
+    paging,
+    aggregation,
+    parallelArraySort,
+    absentValues,
+    arrayEquality,
+    datasetAccess,
+    nullElementSort,
+)
 
 /** This schema with every window computed by the core, so a spec can hold the storage's native windows to it. */
 internal fun QueryModelSchema.withResidualWindows() = QueryModelSchema(

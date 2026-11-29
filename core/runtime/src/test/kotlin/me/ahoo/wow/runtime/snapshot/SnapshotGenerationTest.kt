@@ -113,6 +113,28 @@ class SnapshotGenerationTest {
         }
     }
 
+    /** A store that renews, its records in memory, and keeps the SPI's default mark: none above generation 1. */
+    private class DefaultMark(private val memory: InMemorySnapshotStore) :
+        SnapshotStore by memory,
+        SnapshotRebuildStore by memory {
+        override val rebuilds: SnapshotRebuildStore get() = this
+
+        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+            super<SnapshotRebuildStore>.markBackfilled(type, revision, generation)
+    }
+
+    /** A store that keeps the default mark, whose table another node claims at revision 2 just before each mark. */
+    private class ClaimedBeforeMark(private val memory: InMemorySnapshotStore) :
+        SnapshotStore by memory,
+        SnapshotRebuildStore by memory {
+        override val rebuilds: SnapshotRebuildStore get() = this
+
+        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? {
+            memory.claim(type, 2, SnapshotFill.SUBSCRIPTION)
+            return super<SnapshotRebuildStore>.markBackfilled(type, revision, generation)
+        }
+    }
+
     /** A store that keeps its records in memory and cannot renew them, as the SPI's default. */
     private class Unrenewable(private val memory: InMemorySnapshotStore) :
         SnapshotStore by memory,
@@ -283,14 +305,50 @@ class SnapshotGenerationTest {
         }
 
     @Test
+    fun `a store that renews and keeps the default mark should be told once, its table staying rebuilding`(): Unit =
+        runBlocking {
+            commit("a")
+            caughtUp(maintenance("one", 1))
+            val raised = maintenance("two", 2, DefaultMark(memory))
+            val warnings = warned {
+                raised.prepare()
+                atHeads("$primary#counter@2")
+                repeat(ROUNDS) { raised.maintain() }
+            }
+            checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+            raised.rebuilding(type).assert().isTrue()
+            warnings.filter { REFUSED in it }.single().assert().contains(
+                "The snapshots of shop.counter in default caught up with the log at generation 2",
+                "A store that renews overrides markBackfilled",
+            )
+        }
+
+    @Test
+    fun `a mark refused because the table was claimed at another revision meanwhile should not be told as refused`():
+        Unit = runBlocking {
+        commit("a")
+        caughtUp(maintenance("one", 1))
+        val raised = maintenance("two", 2, ClaimedBeforeMark(memory))
+        warned {
+            raised.prepare()
+            atHeads("$primary#counter@2")
+            repeat(ROUNDS) { raised.maintain() }
+        }.none { REFUSED in it }.assert().isTrue()
+        checkNotNull(memory.table(type)).revision.assert().isEqualTo(2)
+    }
+
+    @Test
     fun `a mark checked at one generation should not mark the table renewed meanwhile`(): Unit = runBlocking {
         commit("a")
         caughtUp(maintenance("one", 1))
         val raised = maintenance("two", 2, RenewedBeforeMark(memory))
         raised.prepare()
         atHeads("$primary#counter@2")
-        raised.maintain()
-        raised.maintain()
+        // A renewal moved the generation: the store refused nothing, and nothing says it did.
+        warned {
+            raised.maintain()
+            raised.maintain()
+        }.none { REFUSED in it }.assert().isTrue()
         // Its backfill at 2 reached the heads, but the table was renewed to 3 before the mark: it stays not backfilled.
         checkNotNull(memory.table(type)).assert().isEqualTo(
             SnapshotTable.of(
@@ -335,6 +393,10 @@ class SnapshotGenerationTest {
     }
 
     private companion object {
+        /** The words of the warning that a store marked nothing at the generation checked. */
+        const val REFUSED = "but the store marked nothing"
+        const val ROUNDS = 6
+
         const val RACED = 3
         const val CONTEXT = "shop"
         const val GROUP = "service/shop"

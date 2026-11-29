@@ -146,8 +146,8 @@ internal class ClickHouseQuerySchemaAdapter(
          * dataset bound to an aggregate reads its rows by the aggregate's current access records
          * ([ClickHouseDatasetAccess]).
          */
-        val STORAGE_SUPPORT = StorageSupport(
-            aggregation = AggregationSupport(
+        val STORAGE_SUPPORT = StorageSupport.of(
+            aggregation = AggregationSupport.of(
                 denseFill = SupportMode.RESIDUAL,
                 rootGroups = SupportMode.NONE,
             ),
