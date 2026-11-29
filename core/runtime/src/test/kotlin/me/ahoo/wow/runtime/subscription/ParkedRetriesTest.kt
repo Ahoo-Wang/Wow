@@ -239,6 +239,9 @@ class ParkedRetriesTest {
     fun `the owner runs an operator's requests once, without counting a retry`(): Unit = runBlocking {
         val runtime = runtime(spec.copyWith(maxRetries = 0))
         parkX(runtime)
+        // An operator's retry comes later than the failure it retries: failing again, it parks the aggregate anew at
+        // its own failure time, another parking, which clears the request.
+        clock.advance(1.seconds)
         ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.RETRY))
         eventually { attempts.get() == 2 && parked()?.request == null }
         parked()!!.retries.assert().isEqualTo(0)

@@ -448,7 +448,8 @@ enum class Recoverable {
 
 /**
  * An operator's request on a parked entry, left in the ledger by a node that does not own the entry's partition:
- * the owner takes it (the ledger's `ParkedAmendment.TakeRequest`) and runs it.
+ * the owner claims it for a while (the ledger's `ParkedAmendment.ClaimRequest`) and runs it, and the request stays on
+ * the entry until what it asks is done.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */

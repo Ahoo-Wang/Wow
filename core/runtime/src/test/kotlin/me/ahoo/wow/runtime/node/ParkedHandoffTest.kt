@@ -22,6 +22,7 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -39,8 +40,11 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -65,13 +69,17 @@ class ParkedHandoffTest {
     }
 
     /** A runtime of the subscription over the shared log and checkpoints and [ledger], scanning its parked each [scan]. */
-    private fun runtime(ledger: FailureLedger, scan: Duration = 1.hours): SubscriptionRuntime {
+    private fun runtime(
+        ledger: FailureLedger,
+        scan: Duration = 1.hours,
+        clock: Clock = Clock.systemUTC(),
+    ): SubscriptionRuntime {
         val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
             if (entry.ref.id.startsWith("x") && failing.get()) error("${entry.ref.id} is broken")
             handled += "${entry.ref.id}@${entry.version}"
         }
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = scan))
-        return SubscriptionRuntime("group", log, checkpoints, ledger, listOf(subscription), options)
+        return SubscriptionRuntime("group", log, checkpoints, ledger, listOf(subscription), options, clock)
             .also { started += it }
     }
 
@@ -206,56 +214,110 @@ class ParkedHandoffTest {
         }
 
     /**
-     * The owner's scan takes [request] of `x1` from the ledger, and the partition stops before its worker acts on it:
-     * the request is left again, for the partition's next owner.
+     * The owner's scan claims [request] of `x1`, and [stops] the owner before its worker acts on it, with the partition
+     * the entry is parked in: the request stays on the entry, claimed, and the next owner passes it over while the
+     * claim holds and does it once the claim has lapsed, on the clock the test moves.
      */
-    private suspend fun leftAgainWhenStopped(request: LedgerRequest) {
+    private suspend fun doneByTheNextOwner(request: LedgerRequest, stops: suspend (SubscriptionRuntime, Int) -> Unit) {
+        val now = AtomicLong(START)
+        val clock = clockOf { now.get() }
         val inner = InMemoryFailureLedger()
-        val taken = CompletableDeferred<Unit>()
+        val claimed = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
-        val resumed = CompletableDeferred<Unit>()
+        val dueReads = AtomicInteger()
         val ledger = object : FailureLedger by inner {
             override suspend fun amend(
                 subscription: SubscriptionId,
                 ref: AggregateRef,
                 amendment: ParkedAmendment,
             ): ParkedAggregate? = inner.amend(subscription, ref, amendment).also {
-                if (amendment is ParkedAmendment.TakeRequest && it != null && taken.complete(Unit)) {
+                // Picked up by the owner, however it picks a request up: the gate holds it right after.
+                val picksUp = amendment is ParkedAmendment.ClaimRequest || amendment is ParkedAmendment.TakeRequest
+                if (picksUp && it != null && claimed.complete(Unit)) {
                     proceed.await()
-                    resumed.complete(Unit)
                 }
             }
+
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: AggregateRef?,
+                limit: Int,
+            ): List<ParkedAggregate> = inner.due(subscription, partitions, now, after, limit).also {
+                dueReads.incrementAndGet()
+            }
         }
-        val owner = runtime(ledger, scan = 10.milliseconds)
+        val owner = runtime(ledger, scan = 10.milliseconds, clock = clock)
         parkedOn(owner, ledger)
+        failing.set(false)
         inner.amend(ID, cart("x1"), ParkedAmendment.Request(request))
 
-        taken.await()
-        val partition = Partitioner.partitionOf(cart("x1"), PARTITIONS)
-        owner.stopPartition(partition)
-        // The other one too: the scan then reads nothing, and nothing else waits for the ledger.
-        owner.stopPartition(PARTITIONS - 1 - partition)
+        claimed.await()
+        stops(owner, Partitioner.partitionOf(cart("x1"), PARTITIONS))
         proceed.complete(Unit)
-        resumed.await()
-        // Past its only wait: the run's rest takes the ledger uncontended and ends before the stop's join does.
+        // Its run, if it outlived the stop, ends here: what it did after the claim is done.
         owner.stop()
 
-        inner.parked(ID, cart("x1"))?.request.assert().isEqualTo(request)
+        // Claimed, not cleared: the request waits for an owner once the claim lapses.
+        val left = checkNotNull(inner.parked(ID, cart("x1")))
+        left.request.assert().isEqualTo(request)
+        left.nextAttemptAt.assert().isEqualTo(START + SPEC.claimTtl.inWholeMilliseconds)
+        val next = runtime(ledger, scan = 10.milliseconds, clock = clock)
+        next.start(setOf(0, 1))
+        // Two of the next owner's scans read what is due while the claim holds: neither runs the request.
+        val reads = dueReads.get()
+        eventually { dueReads.get() >= reads + 2 * NAMES }
+        inner.parked(ID, cart("x1")).assert().isEqualTo(left)
+
+        now.addAndGet(SPEC.claimTtl.inWholeMilliseconds)
+        eventually { inner.parked(ID, cart("x1")) == null }
+        if (request == LedgerRequest.RETRY) {
+            handled.assert().containsExactly("x1@1")
+        } else {
+            handled.assert().isEmpty()
+        }
+    }
+
+    /** Stops [owner] whole, as a node that stops does: the run of a request it claimed is cancelled. */
+    private val wholeStop: suspend (SubscriptionRuntime, Int) -> Unit = { owner, _ -> owner.stop() }
+
+    /** Stops the partition only, as a hand-off does: its worker answers that the action is no longer its own. */
+    private val partitionStop: suspend (SubscriptionRuntime, Int) -> Unit = { owner, partition ->
+        owner.stopPartition(partition)
     }
 
     @Test
-    fun `a retry the owner took when its partition stopped is left again for the next owner`(): Unit = runBlocking {
-        leftAgainWhenStopped(LedgerRequest.RETRY)
-    }
+    fun `a retry the owner claimed when it stopped is done by the next owner once the claim lapses`(): Unit =
+        runBlocking {
+            doneByTheNextOwner(LedgerRequest.RETRY, wholeStop)
+        }
 
     @Test
-    fun `a skip the owner took when its partition stopped is left again for the next owner`(): Unit = runBlocking {
-        leftAgainWhenStopped(LedgerRequest.SKIP)
-    }
+    fun `a skip the owner claimed when it stopped is done by the next owner once the claim lapses`(): Unit =
+        runBlocking {
+            doneByTheNextOwner(LedgerRequest.SKIP, wholeStop)
+        }
+
+    @Test
+    fun `a retry the owner claimed when its partition stopped is done by the next owner once the claim lapses`(): Unit =
+        runBlocking {
+            doneByTheNextOwner(LedgerRequest.RETRY, partitionStop)
+        }
+
+    @Test
+    fun `a skip the owner claimed when its partition stopped is done by the next owner once the claim lapses`(): Unit =
+        runBlocking {
+            doneByTheNextOwner(LedgerRequest.SKIP, partitionStop)
+        }
 
     private companion object {
         const val NAME = "ops"
         const val PARTITIONS = 2
+        const val START = 1_700_000_000_000L
+
+        /** The subscriptions a scan reads the due entries of, one read each. */
+        const val NAMES = 1
         val ID = SubscriptionId("shop", NAME)
         val SPEC = ParkedRetrySpec(maxRetries = 2, initialBackoff = 1.hours, claimTtl = 1.seconds)
     }

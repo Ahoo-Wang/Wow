@@ -275,6 +275,9 @@ class MongoFailureLedger(
             is ParkedAmendment.Request -> ofParking(key, amendment.failedAt) to
                 Updates.combine(Updates.set(REQUEST, WireNames.of(amendment.request)), UNSCHEDULED)
             is ParkedAmendment.Schedule -> at(key, amendment.revision) to Updates.set(NEXT_ATTEMPT_AT, amendment.at)
+            // A claim schedules the entry for when it ends: the request stays, for what it asks to settle.
+            is ParkedAmendment.ClaimRequest -> at(key, amendment.revision) to
+                Updates.set(NEXT_ATTEMPT_AT, amendment.until)
             is ParkedAmendment.TakeRequest -> at(key, amendment.revision) to Updates.set(REQUEST, null)
             // The caller's statement of the entry's new state: its mark written as given, as a MarkRecoverable's.
             is ParkedAmendment.Restate -> at(key, amendment.revision) to Updates.combine(

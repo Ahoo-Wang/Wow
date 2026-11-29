@@ -64,6 +64,7 @@ class ParkedRetryTest {
         assertThrownBy<IllegalArgumentException> { ParkedAmendment.ClaimRetry(-1, 0) }
         assertThrownBy<IllegalArgumentException> { ParkedAmendment.Schedule(-1, 0) }
         assertThrownBy<IllegalArgumentException> { ParkedAmendment.TakeRequest(-1) }
+        assertThrownBy<IllegalArgumentException> { ParkedAmendment.ClaimRequest(-1, 0) }
         assertThrownBy<IllegalArgumentException> {
             ParkedAmendment.Restate(-1, "r", 0, 0, null, null, Recoverable.UNKNOWN)
         }
@@ -118,6 +119,10 @@ class ParkedRetryTest {
         requested.amended(ParkedAmendment.Schedule(1, ParkedAggregate.NEVER)).assert().isNull()
         requested.amended(ParkedAmendment.TakeRequest(1)).assert().isNull()
         requested.amended(ParkedAmendment.TakeRequest(2)).assert().isEqualTo(entry.copyWith(revision = 3))
+        // Claimed: the request stays, and the entry is scheduled for when the claim ends.
+        requested.amended(ParkedAmendment.ClaimRequest(1, 7)).assert().isNull()
+        requested.amended(ParkedAmendment.ClaimRequest(2, 7))
+            .assert().isEqualTo(entry.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = 7, revision = 3))
     }
 
     @Test

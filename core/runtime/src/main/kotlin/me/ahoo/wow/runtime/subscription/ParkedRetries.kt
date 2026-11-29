@@ -35,8 +35,12 @@ import java.util.concurrent.ConcurrentHashMap
  * Each [scan] reads, for each of the runtime's subscriptions, only the entries due in the partitions it runs here
  * ([FailureLedger.due]): those the ledger holds no next attempt for, and those whose next attempt has come. For each:
  *
- * - an operator's request is taken from the ledger ([ParkedAmendment.TakeRequest]) and run: a skip,
- *   or a retry, which runs whatever the retry spec says and spends none of its retries;
+ * - an operator's request is claimed in the ledger for the entry's claim TTL ([ParkedAmendment.ClaimRequest]) and
+ *   run: a skip, or a retry, which runs whatever the retry spec says and spends none of its retries. The request stays
+ *   on the entry until what it asks settles it (a skip resolves the entry, a retry resolves it or parks it anew), so a
+ *   run that a stop cancels, a node that dies, or a partition that stops before it acts leaves it to the next owner,
+ *   which runs it once the claim has lapsed; a retry of an entry that can only be skipped is refused, its request taken
+ *   off ([ParkedAmendment.TakeRequest]);
  * - otherwise, once its next retry is due ([ParkedAggregate.nextRetryAt]), the retry is claimed in the ledger
  *   ([ParkedAmendment.ClaimRetry]) and the aggregate retried. A retry that fails again leaves the entry parked from
  *   where it failed; when that was the last retry the spec allows, the entry is exhausted, and the notifier hears it;
@@ -164,26 +168,35 @@ internal class ParkedRetries(
     }
 
     private suspend fun skip(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        if (take(entry) && !worker.skip(entry.ref)) {
-            // A retry of it runs, or the partition stopped here: the skip waits for the next scan, of its owner.
-            ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Request(LedgerRequest.SKIP))
+        // Its resolve settles the request. A retry of it running here, or the partition stopped here, leaves the skip
+        // to a scan once the claim lapses: of this owner, or of the next.
+        if (claim(entry)) {
+            worker.skip(entry.ref)
         }
     }
 
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        if (take(entry)) {
+        if (entry.skipOnly) {
+            // What it asks can never run: the request is refused, taken off as read.
+            ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision))
+            return
+        }
+        if (claim(entry)) {
             logger.info { "Subscription ${entry.subscription} retries ${entry.ref} as an operator asked." }
-            // An operator's retry, asked of this owner through the ledger: it accepts a gap. The partition stopped here
-            // since the scan: the request is left again, for its next owner.
-            if (worker.retry(entry.ref, acceptGaps = true) == null) {
-                ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Request(LedgerRequest.RETRY))
-            }
+            // An operator's retry, asked of this owner through the ledger: it accepts a gap. Its resolve or repark
+            // settles the request; the partition stopped here leaves it to the next owner once the claim lapses.
+            worker.retry(entry.ref, acceptGaps = true)
         }
     }
 
-    /** Takes the request of [entry], as read: false when the entry changed since. */
-    private suspend fun take(entry: ParkedAggregate): Boolean =
-        ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision)) != null
+    /**
+     * Claims the request of [entry], as read, for the entry's claim TTL: false when the entry changed since, or another
+     * owner's scan claimed it first.
+     */
+    private suspend fun claim(entry: ParkedAggregate): Boolean {
+        val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
+        return ledger.amend(entry.subscription, entry.ref, ParkedAmendment.ClaimRequest(entry.revision, until)) != null
+    }
 
     private suspend fun retry(worker: SubscriptionWorker, entry: ParkedAggregate) {
         val spec = options.specOf(entry)

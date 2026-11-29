@@ -588,7 +588,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | `wow.schedules.<name>.cron` | `String` |  | The job's cron, six fields, over its annotation's. |
 | `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them at startup. |
 | `wow.schedules.<name>.misfire` | `Misfire` |  | What a firing missed while no node ran it does, over its annotation's. |
-| `wow.schedules.<name>.parked.claim-ttl` | `Duration` |  | How long a retry's claim on the entry holds, over `wow.subscription.parked`'s. |
+| `wow.schedules.<name>.parked.claim-ttl` | `Duration` |  | How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.parked.initial-backoff` | `Duration` |  | The wait before the first automatic retry, over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.parked.max-retries` | `Integer` |  | How many automatic retries a parked entry of the subscription gets, over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.retry.initial-backoff` | `Duration` |  | The wait after the first failure. |
@@ -695,7 +695,7 @@ How the parked entries are retried automatically, over minutes and hours.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.subscription.parked.claim-ttl` | `Duration` | `PT2M` | How long a retry's claim on the entry holds before another retry may start, such as on the partition's next owner: it cancels nothing. |
+| `wow.subscription.parked.claim-ttl` | `Duration` | `PT2M` | How long a claim on the entry holds before another owner may act on it, such as the partition's next owner: a retry's, before another retry may start, and that of an operator's request the owner took, before it is run again. It cancels nothing. |
 | `wow.subscription.parked.initial-backoff` | `Duration` | `PT3M` | The wait before the first retry after the failure; each next one waits twice as long after the previous one started. |
 | `wow.subscription.parked.max-retries` | `Integer` | `10` | The most automatic retries of a parked entry; 0 turns them off. |
 | `wow.subscription.parked.scan-interval` | `Duration` | `PT10S` | How often each node scans its subscriptions' parked entries for retries that are due. |
@@ -740,7 +740,7 @@ Per subscription, by its context and name, `<context>.<name>`, bracketed in a pr
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.subscriptions.[<context>.<name>].parked.claim-ttl` | `Duration` |  | How long a retry's claim on the entry holds, over `wow.subscription.parked`'s. |
+| `wow.subscriptions.[<context>.<name>].parked.claim-ttl` | `Duration` |  | How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. |
 | `wow.subscriptions.[<context>.<name>].parked.initial-backoff` | `Duration` |  | The wait before the first automatic retry, over `wow.subscription.parked`'s. |
 | `wow.subscriptions.[<context>.<name>].parked.max-retries` | `Integer` |  | How many automatic retries a parked entry of the subscription gets, over `wow.subscription.parked`'s. |
 | `wow.subscriptions.[<context>.<name>].retry.initial-backoff` | `Duration` |  | The wait after the first failure. |

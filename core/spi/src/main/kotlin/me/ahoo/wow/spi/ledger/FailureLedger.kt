@@ -49,10 +49,11 @@ import kotlin.time.Duration.Companion.minutes
  *
  * Every stored change of an entry gives it the next [ParkedAggregate.revision], the ledger's concurrency token: a new
  * entry is at 0, and a [repark], a [park] that replaces an entry, and every amendment add one. An amendment that acts
- * on what its caller read ([ParkedAmendment.ClaimRetry], [ParkedAmendment.Schedule], [ParkedAmendment.TakeRequest],
- * [ParkedAmendment.Restate]) names the revision read and applies only at it, so nothing written since, an operator's change or a repark among
- * them, is ever covered by a decision made before it. Every change but a schedule and a take also clears
- * [ParkedAggregate.nextAttemptAt], so an owner's write that loses to one finds the entry due on its next scan.
+ * on what its caller read ([ParkedAmendment.ClaimRetry], [ParkedAmendment.Schedule], [ParkedAmendment.ClaimRequest],
+ * [ParkedAmendment.TakeRequest], [ParkedAmendment.Restate]) names the revision read and applies only at it, so nothing
+ * written since, an operator's change or a repark among them, is ever covered by a decision made before it. Every
+ * change but a schedule, a request's claim and a take also clears [ParkedAggregate.nextAttemptAt], so an owner's write
+ * that loses to one finds the entry due on its next scan.
  *
  * The owner of a partition reads only what is due there ([due]), and the gauges count the entries without reading
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
@@ -161,10 +162,10 @@ interface FailureLedger {
     /**
      * Changes the retry state of the entry parking [ref] for [subscription] as [amendment] says, in one write, giving
      * it the next revision; a restate ([ParkedAmendment.Restate]) also changes why it is parked. A claim of an
-     * automatic retry ([ParkedAmendment.ClaimRetry]), a schedule ([ParkedAmendment.Schedule]), the take of a request
-     * ([ParkedAmendment.TakeRequest]) or a restate applies only at the revision its caller read, so of two nodes that
-     * both read it (an owner handing its partition off and the next one) only one claims or takes it, and nothing
-     * written since the read is covered.
+     * automatic retry ([ParkedAmendment.ClaimRetry]), a schedule ([ParkedAmendment.Schedule]), the claim or the take of
+     * a request ([ParkedAmendment.ClaimRequest], [ParkedAmendment.TakeRequest]) or a restate applies only at the
+     * revision its caller read, so of two nodes that both read it (an owner handing its partition off and the next one)
+     * only one claims or takes it, and nothing written since the read is covered.
      *
      * An operator's amendment ([ParkedAmendment.MarkRecoverable], [ParkedAmendment.ApplyRetrySpec],
      * [ParkedAmendment.Request]) that names its parking (its `failedAt`) applies only while the entry is that parking,
@@ -398,8 +399,10 @@ class ParkedAggregate @InternalWowApi constructor(
 /**
  * How a parked entry is retried over the long horizon (9.x `RetrySpec`): at most [maxRetries] automatic
  * retries, the first [initialBackoff] after the failure and each next one twice as long after the previous one started;
- * [claimTtl] is how long a retry's claim on the entry holds before another retry may start, such as on the
- * partition's next owner: it cancels nothing, the retry runs on. A [maxRetries] of 0 turns automatic retries off.
+ * [claimTtl] is how long a claim on the entry holds before another owner may act on it, such as the partition's next
+ * owner: a retry's claim, before another retry may start, and the claim of an operator's request the owner took
+ * ([ParkedAmendment.ClaimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
+ * turns automatic retries off.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -467,8 +470,10 @@ class ParkedRetrySpec @InternalWowApi constructor(
 /**
  * This entry with [amendment] applied at the next revision, or null when the amendment names a revision read that the
  * entry is no longer at, or an operator's parking ([ParkedAmendment.MarkRecoverable.failedAt] and the like) that is not
- * this entry's: the reference semantics of [FailureLedger.amend], for a backend that changes the entry in memory. Every amendment but a [ParkedAmendment.Schedule] and a [ParkedAmendment.TakeRequest] clears
- * [ParkedAggregate.nextAttemptAt], so the owner looks at the entry again on its next scan.
+ * this entry's: the reference semantics of [FailureLedger.amend], for a backend that changes the entry in memory. Every
+ * amendment but a [ParkedAmendment.Schedule] and a [ParkedAmendment.ClaimRequest], which set it, and a
+ * [ParkedAmendment.TakeRequest] clears [ParkedAggregate.nextAttemptAt], so the owner looks at the entry again on its
+ * next scan.
  */
 @WowSpi
 fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
@@ -488,6 +493,7 @@ fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
         is ParkedAmendment.Request -> copyWith(request = amendment.request, nextAttemptAt = null, revision = next)
         is ParkedAmendment.Schedule -> copyWith(nextAttemptAt = amendment.at, revision = next)
         is ParkedAmendment.TakeRequest -> copyWith(request = null, revision = next)
+        is ParkedAmendment.ClaimRequest -> copyWith(nextAttemptAt = amendment.until, revision = next)
         is ParkedAmendment.Restate -> copyWith(
             reason = amendment.reason,
             failedAt = amendment.failedAt,
@@ -506,6 +512,7 @@ private fun ParkedAggregate.readOf(amendment: ParkedAmendment): Long = when (ame
     is ParkedAmendment.ClaimRetry -> amendment.revision
     is ParkedAmendment.Schedule -> amendment.revision
     is ParkedAmendment.TakeRequest -> amendment.revision
+    is ParkedAmendment.ClaimRequest -> amendment.revision
     is ParkedAmendment.Restate -> amendment.revision
     is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> revision
 }

@@ -128,7 +128,7 @@ internal class PostgresFailureLedgerTables(val name: String) {
     /** Leaves a request: the request, the key, then the parking's failure time, or null for whichever is there. */
     val request = "UPDATE $table SET request = ?, $UNSCHEDULED, $NEXT_REVISION WHERE $MATCH AND $OF_PARKING RETURNING *"
 
-    /** Schedules the next attempt: the time, then the key, then the revision read. */
+    /** Schedules the next attempt, or the end of a request's claim: the time, then the key, then the revision read. */
     val schedule = "UPDATE $table SET next_attempt_at = ?, $NEXT_REVISION WHERE $MATCH AND revision = ? RETURNING *"
 
     /**

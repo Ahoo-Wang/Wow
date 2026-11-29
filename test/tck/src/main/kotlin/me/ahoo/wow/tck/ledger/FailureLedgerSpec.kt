@@ -542,6 +542,7 @@ abstract class FailureLedgerSpec {
         ParkedAmendment.ClaimRetry(revision, FAILED_AT + 1),
         ParkedAmendment.Schedule(revision, FAILED_AT + 2),
         ParkedAmendment.TakeRequest(revision),
+        ParkedAmendment.ClaimRequest(revision, FAILED_AT + 3),
         restate(revision),
     )
 
@@ -587,7 +588,7 @@ abstract class FailureLedgerSpec {
     /** Whether [amendment] applies only at the revision its caller read: over the sealed type, so none is forgotten. */
     private fun classified(amendment: ParkedAmendment): Boolean = when (amendment) {
         is ParkedAmendment.ClaimRetry, is ParkedAmendment.Schedule, is ParkedAmendment.TakeRequest,
-        is ParkedAmendment.Restate,
+        is ParkedAmendment.ClaimRequest, is ParkedAmendment.Restate,
         -> true
 
         is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> false
