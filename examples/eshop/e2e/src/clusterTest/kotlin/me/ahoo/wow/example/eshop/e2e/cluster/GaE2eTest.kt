@@ -312,11 +312,13 @@ class GaE2eTest {
         ) { flows.orderStatus(number) == "CANCELLED" }
         val cancelled = System.currentTimeMillis() - started
         ops.outage(false)
-        // The charge the gateway never made is skipped: the order it was for is cancelled.
+        // The charge the gateway never made is skipped: the order it was for is cancelled. The skip names the parking
+        // the operator reads, as a skip must.
+        val failedAt = checkNotNull(ops.entry(id)) { "the ops view of $id" }["failedAt"].asLong()
         with(flows) {
             command(
                 "/ops/parked/$id/skip",
-                """{"reason":"Its order was cancelled."}""",
+                """{"reason":"Its order was cancelled.","failedAt":$failedAt}""",
                 Who.OPERATOR
             ).committed("skip $id")
         }

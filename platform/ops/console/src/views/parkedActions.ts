@@ -56,6 +56,7 @@ export const PARKED_ACTION_WORDS = {
     initialBackoff: "Initial backoff",
     claimTtl: "Claim TTL",
     resolved: "This entry is resolved: nothing is parked to act on.",
+    noParking: "This entry shows no parking to skip: read it again.",
     alreadyMarked: "Already marked so.",
     sent: "{count} sent to the owning service",
     "sent-one": "{record} sent to the owning service",
@@ -87,6 +88,7 @@ export const PARKED_ACTION_WORDS = {
     initialBackoff: "初始退避",
     claimTtl: "认领租期",
     resolved: "此条目已解决，没有可操作的停放内容。",
+    noParking: "此条目没有显示可跳过的停放，请重新读取。",
     alreadyMarked: "已经是这个标记。",
     sent: "{count} 项已发送给所属服务",
     "sent-one": "{record} 已发送给所属服务",
@@ -140,6 +142,23 @@ function textOf(input: ActionInput, name: string): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed === "" ? undefined : trimmed;
+}
+
+/**
+ * A skip discards what was parked, so it names the parking the row shows
+ * (`Skip.failedAt` is required): a row that shows none offers no skip.
+ */
+function skippable(row: RecordRow): true | string {
+  const open = parked(row);
+  if (open !== true) return open;
+  return failedAtOf(row) === undefined ? t.noParking : true;
+}
+
+/** The parking a skip names: the row's, which [skippable] made sure of. */
+function parkingOf(row: RecordRow): string {
+  const failedAt = failedAtOf(row);
+  if (failedAt === undefined) throw new Error(t.noParking);
+  return failedAt;
 }
 
 /** The retry spec the form asks for: what was left blank is left out. */
@@ -222,13 +241,13 @@ export function parkedActions(commands: ParkedCommands): RecordActions {
       id: "skip",
       label: t.skip,
       tone: "danger",
-      available: parked,
+      available: skippable,
       form: { reason: { label: t.reason, required: false } },
       confirm: { title: t.skipConfirm, body: t.skipBody },
       done: t.sent,
       run: (row, input) =>
         said(
-          commands.skip(idOf(row), textOf(input, "reason"), failedAtOf(row)),
+          commands.skip(idOf(row), textOf(input, "reason"), parkingOf(row)),
         ),
     },
     {

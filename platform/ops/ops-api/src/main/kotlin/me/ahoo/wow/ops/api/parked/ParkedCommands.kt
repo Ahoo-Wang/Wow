@@ -60,11 +60,12 @@ data class RecordActionRefused(val action: String, val code: String, val reason:
 data class Retry(val reason: String? = null, val failedAt: Long? = null)
 
 /**
- * Resolves the entry without handling what was parked (`wow.ledger.SkipParked`): the parking at [failedAt], as for
- * [Retry].
+ * Resolves the entry without handling what was parked (`wow.ledger.SkipParked`): the parking at [failedAt], the entry's
+ * `failedAt` as the console showed it, which a skip must name, since it discards what was parked; another parking
+ * refuses it as stale.
  */
 @Summary("Skip a parked entry")
-data class Skip(val reason: String? = null, val failedAt: Long? = null)
+data class Skip(val reason: String? = null, val failedAt: Long)
 
 /**
  * Marks the entry [recoverable] (`wow.ledger.MarkParkedRecoverable`, 9.x `MarkRecoverable`): `recoverable`, `unrecoverable`

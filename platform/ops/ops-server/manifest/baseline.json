@@ -486,7 +486,7 @@
           "type" : [ "string", "null" ]
         },
         "failedAt" : {
-          "type" : [ "integer", "null" ],
+          "type" : "integer",
           "format" : "int64"
         },
         "initialBackoff" : {
@@ -497,6 +497,7 @@
           "format" : "int32"
         }
       },
+      "required" : [ "failedAt" ],
       "title" : "A retry spec was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested"
     },
@@ -558,14 +559,14 @@
       "type" : "object",
       "properties" : {
         "failedAt" : {
-          "type" : [ "integer", "null" ],
+          "type" : "integer",
           "format" : "int64"
         },
         "recoverable" : {
           "type" : "string"
         }
       },
-      "required" : [ "recoverable" ],
+      "required" : [ "failedAt", "recoverable" ],
       "title" : "A recoverable mark was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.MarkRecoverableRequested"
     },
@@ -748,13 +749,14 @@
       "type" : "object",
       "properties" : {
         "failedAt" : {
-          "type" : [ "integer", "null" ],
+          "type" : "integer",
           "format" : "int64"
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
+      "required" : [ "failedAt" ],
       "title" : "A retry was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.RetryRequested"
     },
@@ -762,13 +764,14 @@
       "type" : "object",
       "properties" : {
         "failedAt" : {
-          "type" : [ "integer", "null" ],
+          "type" : "integer",
           "format" : "int64"
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
+      "required" : [ "failedAt" ],
       "title" : "Skip a parked entry",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.Skip"
     },
@@ -776,13 +779,14 @@
       "type" : "object",
       "properties" : {
         "failedAt" : {
-          "type" : [ "integer", "null" ],
+          "type" : "integer",
           "format" : "int64"
         },
         "reason" : {
           "type" : [ "string", "null" ]
         }
       },
+      "required" : [ "failedAt" ],
       "title" : "A skip was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.SkipRequested"
     },

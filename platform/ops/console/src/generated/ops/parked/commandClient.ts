@@ -69,12 +69,12 @@ export class ParkedCommandClient {
    * `Skip`: `POST /ops/parked/{id}/skip`.
    * Produces `SkipRequested`.
    */
-  skip(id: string, body: Skip = {}, options?: CommandOptions): Promise<CommandResult> {
+  skip(id: string, body: Skip, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'ops.parked.Skip', body, aggregateId: id });
   }
 
   /** `Skip`, answered as one result per hop of its wait (`text/event-stream`). */
-  skipStream(id: string, body: Skip = {}, options?: CommandOptions): Promise<CommandResultStream> {
+  skipStream(id: string, body: Skip, options?: CommandOptions): Promise<CommandResultStream> {
     return this.commands.stream({ ...options, command: 'ops.parked.Skip', body, aggregateId: id });
   }
 }

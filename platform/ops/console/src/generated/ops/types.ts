@@ -30,7 +30,7 @@ export interface ApplyRetrySpec {
  */
 export interface ApplyRetrySpecRequested {
   claimTtl?: string | null;
-  failedAt?: string | null;
+  failedAt: string;
   initialBackoff?: string | null;
   maxRetries?: number | null;
 }
@@ -69,7 +69,7 @@ export interface MarkRecoverable {
  * - key: `me.ahoo.wow.ops.api.parked.MarkRecoverableRequested`
  */
 export interface MarkRecoverableRequested {
-  failedAt?: string | null;
+  failedAt: string;
   recoverable: string;
 }
 
@@ -161,7 +161,7 @@ export interface Retry {
  * - key: `me.ahoo.wow.ops.api.parked.RetryRequested`
  */
 export interface RetryRequested {
-  failedAt?: string | null;
+  failedAt: string;
   reason?: string | null;
 }
 
@@ -171,7 +171,7 @@ export interface RetryRequested {
  * - key: `me.ahoo.wow.ops.api.parked.Skip`
  */
 export interface Skip {
-  failedAt?: string | null;
+  failedAt: string;
   reason?: string | null;
 }
 
@@ -181,6 +181,6 @@ export interface Skip {
  * - key: `me.ahoo.wow.ops.api.parked.SkipRequested`
  */
 export interface SkipRequested {
-  failedAt?: string | null;
+  failedAt: string;
   reason?: string | null;
 }

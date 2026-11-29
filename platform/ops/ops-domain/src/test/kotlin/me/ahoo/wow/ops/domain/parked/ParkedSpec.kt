@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.ops.api.parked.ActionRefused
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested
@@ -37,6 +38,7 @@ import me.ahoo.wow.ops.api.parked.RetryRequested
 import me.ahoo.wow.ops.api.parked.Skip
 import me.ahoo.wow.ops.api.parked.SkipRequested
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -350,9 +352,45 @@ class ParkedSpec {
     }
 
     @Test
+    fun `a retry, a mark and a retry spec that name no parking act on the one the entry holds now`() {
+        parkedSpec {
+            // Parked again: the entry holds the parking at 200 now.
+            given(ParkedRecorded(ENTRY), ParkedRecorded(entry("failedAt" to 200, "recordedAt" to 210)))
+            whenCommand(Retry()) { expectEvents(RetryRequested(failedAt = 200)) }
+            whenCommand(MarkRecoverable("unrecoverable")) {
+                expectEvents(MarkRecoverableRequested("unrecoverable", 200))
+            }
+            whenCommand(ApplyRetrySpec(maxRetries = 1)) {
+                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, failedAt = 200))
+            }
+        }
+    }
+
+    @OptIn(InternalWowApi::class) // the records as the pre-releases wrote them
+    @Test
+    fun `a history recorded before the requests named their parking no longer loads`() {
+        // A skip request as v10.0.0-alpha.1 to alpha.5 recorded it, a mark as alpha.1 to beta.1 did: no parking.
+        val unnamed = listOf(
+            EventRecord("ops.parked.SkipRequested", 1, """{"reason":"not needed"}"""),
+            EventRecord("ops.parked.MarkRecoverableRequested", 1, """{"recoverable":"unrecoverable"}"""),
+        )
+        unnamed.forEach { requested ->
+            parkedSpec {
+                given(ParkedRecorded(ENTRY))
+                givenRecords(requested)
+                whenCommand(RecordParked(entry("recordedAt" to 300))) {
+                    expectError<UnreadableEventException> {
+                        message.assert().contains("${requested.name}@1 does not read", "failedAt")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a refusal of the owning service is recorded on the entry until the next request (D226)`() {
         parkedSpec {
-            given(ParkedRecorded(ENTRY), RetryRequested("fixed"))
+            given(ParkedRecorded(ENTRY), RetryRequested("fixed", 100))
             whenCommand(RecordActionRefused(Ledger.RETRY_PARKED, "wow.auth.forbidden", "Not from the ops saga.")) {
                 expectEvents(ActionRefused(Ledger.RETRY_PARKED, "wow.auth.forbidden", "Not from the ops saga."))
                 expectState {
@@ -367,7 +405,7 @@ class ParkedSpec {
                 expectState { refusedAction.assert().isEqualTo(Ledger.RETRY_PARKED) }
             }
             // A new request clears it.
-            whenCommand(Skip()) {
+            whenCommand(Skip(failedAt = 100)) {
                 expectState {
                     requested.assert().isEqualTo(ParkedState.SKIP)
                     refusedAction.assert().isNull()

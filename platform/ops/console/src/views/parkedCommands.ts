@@ -30,7 +30,8 @@ import { OpsClient, OpsContract, type ApplyRetrySpec } from "@/generated/index.t
  */
 export interface ParkedCommands {
   retry(id: string, reason?: string, failedAt?: string): Promise<unknown>;
-  skip(id: string, reason?: string, failedAt?: string): Promise<unknown>;
+  /** A skip discards what was parked: it names the parking the operator saw, the row's `failedAt`. */
+  skip(id: string, reason: string | undefined, failedAt: string): Promise<unknown>;
   markRecoverable(
     id: string,
     recoverable: string,
@@ -61,7 +62,7 @@ function parkingOf(failedAt: string | undefined): { failedAt?: string } {
   return failedAt === undefined ? {} : { failedAt };
 }
 
-/** The retry or skip of the parking the operator saw. */
+/** The retry of the parking the operator saw, or of the one the entry holds. */
 function actionOf(
   reason: string | undefined,
   failedAt: string | undefined,
@@ -76,7 +77,7 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
     retry: (id, reason, failedAt) =>
       client.retry(id, actionOf(reason, failedAt), OPTIONS),
     skip: (id, reason, failedAt) =>
-      client.skip(id, actionOf(reason, failedAt), OPTIONS),
+      client.skip(id, { ...reasonOf(reason), failedAt }, OPTIONS),
     markRecoverable: (id, recoverable, failedAt) =>
       client.markRecoverable(
         id,

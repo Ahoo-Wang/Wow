@@ -77,6 +77,30 @@ describe("the operator's actions", () => {
     ]);
   });
 
+  it("skip only a parking the row shows, which the skip names", async () => {
+    const unnamed = {
+      key: "unnamed",
+      data: { aggregateId: "unnamed", state: { status: "exhausted" } },
+    } as RecordRow;
+    const sent = commands();
+    const harness = actionHarness(parkedActions(sent), [...ROWS, unnamed]);
+    expect(harness.state("skip", "unnamed")).toMatchObject({
+      available: false,
+      reason: text("parkedActions.noParking"),
+    });
+    // The other actions act on the parking the entry holds.
+    expect(harness.state("retry", "unnamed").available).toBe(true);
+    expect(harness.bulk("skip", ["exhausted", "unnamed"]).able).toEqual([
+      "exhausted",
+    ]);
+    await harness.run("skip", "exhausted", { reason: "by hand" });
+    expect(sent.skip).toHaveBeenCalledWith(
+      "exhausted",
+      "by hand",
+      "1760000000000",
+    );
+  });
+
   it("do not mark an entry as it is marked already", () => {
     const harness = actionHarness(parkedActions(commands()), ROWS);
     expect(
