@@ -183,7 +183,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `type` | 命令类型；接收方按它、依据自己的 Manifest 解码 `body`。 |
 | `id`、`requestId` | 命令的 ID 和幂等键。Saga 的命令的请求 ID 由它处理的那次提交推出。 |
 | `ref` | 它寻址的聚合。 |
-| `body` | 命令的业务数据。 |
+| `body` | 命令的业务数据，按请求体的规则读取：给出命令类型没有的属性会被拒绝（`wow.command.malformed`，`unknown-property`）。重复给出的属性不会被拒绝：信封先被整体读取，保留最后一个值，命令主题的写入方被信任不会写出这种属性，Wow 自己的写入方从不会写出。 |
 | `expectedVersion` | 发送方期望聚合所处的版本，或 null。 |
 | `scope`、`operator`、`headers`、`causation` | 准入为根命令确定的值；Saga 的命令继承它们。 |
 | `replyTo` | 只出现在 Saga 发往另一个上下文的命令上：`{context, subscription, ref, version, committed}`，即要为之发回执的那次 Saga 提交；`committed` 要求成功时也发回执。 |
@@ -203,7 +203,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
   "payload": {
     "type": "bank.account.Withdraw",
     "id": "c-3",
-    "requestId": "tr-9@1#0",
+    "requestId": "wow:b3281c3c-75c1-38a4-8549-5990c7fa0812",
     "ref": {
       "type": {
         "context": "bank",
