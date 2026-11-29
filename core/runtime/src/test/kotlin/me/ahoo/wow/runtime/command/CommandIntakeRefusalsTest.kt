@@ -14,19 +14,24 @@
 package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What the intake refuses or parks: a technical failure parked at the command's offset, command and aggregate types the
@@ -61,6 +66,33 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             val later = reserve("c-later", 1, item = "i-b")
             eventually { later.id in stock.decided }
         }
+
+    @Test
+    fun `a command held behind a parked one should have its wait told at once, and run once that one is retried`():
+        Unit = runBlocking {
+        // #7324: only the parked command's wait was told; a command held behind it waited out its timeout.
+        val node = stockNode().also { it.start() }
+        val broken = reserve("c-park", BREAKING, item = "i-h")
+        val ledger = stockBackends.backends(STOCK).ledger
+        eventually { ledger.isParked(INTAKE, broken.ref) }
+        val held = Command("c-held", "r-c-held", broken.ref, Reserve(1))
+        val hops = listOf(Hop.committed(STOCK))
+        val waiting = node.waits.register("w-held", hops, held.id)!!
+        val origin = node.context(STOCK).coordinator.origin
+        val wait = WaitContext("w-held", origin, hops, System.currentTimeMillis() + 30_000)
+        val partition = Partitioner.partitionOf(held.ref, PARTITIONS)
+        topics.send(COMMANDS, CommandMessages.command(ClusterCodec.wire(stock.model, held), partition, wait))
+
+        val told = withTimeout(10.seconds) { waiting.results.receive() }
+        told.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        told.error!!.code.assert().isEqualTo(ResultCodes.SUBSCRIPTION_PARKED)
+        told.error!!.message.assert().contains("held behind")
+        stock.decided.assert().doesNotContain(held.id)
+        // It runs once the parked command is retried, as the answer said.
+        stock.broken = false
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isTrue()
+        stock.decided.assert().contains(broken.id, held.id)
+    }
 
     @Test
     fun `a command type the context does not know should be rejected, not park its aggregate`(): Unit =

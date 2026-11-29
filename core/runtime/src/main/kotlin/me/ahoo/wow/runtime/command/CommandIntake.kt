@@ -87,6 +87,7 @@ import kotlin.time.Duration.Companion.seconds
  *    a receipt the broker does not acknowledge. The subscription retries them, then parks the aggregate in the
  *    context's failure ledger under [NAME], at the command's offset
  *    ([me.ahoo.wow.spi.ledger.ParkedAggregate.fromPosition]); its later commands wait until it is retried or skipped.
+ *    The wait of the command it parked, and of each command held behind it, ends FAILED parked ([parked], [held]).
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
@@ -145,7 +146,7 @@ class CommandIntake internal constructor(
             execute(entry.message as CommandWire, entry.transport?.wait)
         }
     } else {
-        Subscription.messages(NAME, context, parked = ::parked) { entry ->
+        Subscription.messages(NAME, context, parked = ::parked, held = ::held) { entry ->
             execute(entry.message as CommandWire, entry.transport?.wait)
         }
     }
@@ -223,12 +224,39 @@ class CommandIntake internal constructor(
      */
     private suspend fun parked(entry: SourcedEntry, failure: Throwable) {
         val wire = entry.message as? CommandWire ?: return
-        val wait = entry.transport?.wait?.takeUnless { it.expiredAt(clock.millis()) } ?: return
+        val wait = waitOf(entry) ?: return
         logger.debug(failure) { "Wait ${wait.waitId} fails: $NAME parked the command ${wire.id} on ${wire.ref}." }
-        val error = ErrorInfo(
-            ResultCodes.SUBSCRIPTION_PARKED,
+        failParked(
+            wire,
+            wait,
             "The command ${wire.id} on ${wire.ref} is parked by $NAME after its retries; the failure ledger has the cause.",
         )
+    }
+
+    /**
+     * [entry]'s command is held behind an earlier command of its aggregate that the intake parked: it was not executed,
+     * and runs once that one is retried or skipped. Its wait, while it lasts, ends as the parked command's does (#7324):
+     * nothing else would tell it, its own hops coming only once it runs.
+     */
+    private suspend fun held(entry: SourcedEntry) {
+        val wire = entry.message as? CommandWire ?: return
+        val wait = waitOf(entry) ?: return
+        failParked(
+            wire,
+            wait,
+            "The command ${wire.id} on ${wire.ref} was not executed: it is held behind an earlier command of its " +
+                "aggregate that $NAME parked, and runs once that one is retried or skipped. Retrying it with the same " +
+                "request id is safe.",
+        )
+    }
+
+    /** The wait [entry]'s command carries, while it lasts. */
+    private fun waitOf(entry: SourcedEntry): WaitContext? =
+        entry.transport?.wait?.takeUnless { it.expiredAt(clock.millis()) }
+
+    /** Ends [wait], of [wire]'s command, FAILED [ResultCodes.SUBSCRIPTION_PARKED] at its COMMITTED hop with [message]. */
+    private suspend fun failParked(wire: CommandWire, wait: WaitContext, message: String) {
+        val error = ErrorInfo(ResultCodes.SUBSCRIPTION_PARKED, message)
         coordinator.signal(wait, unhandledResult(wire, wait, error).copyWith(status = CommandResult.Status.FAILED))
     }
 

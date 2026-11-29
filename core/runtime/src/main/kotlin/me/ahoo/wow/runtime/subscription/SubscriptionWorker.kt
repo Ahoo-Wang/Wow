@@ -267,7 +267,7 @@ internal class SubscriptionWorker(
         val passed = !subscription.takes(stream) || skippedOnAdmit(entry) || passesOverLive(entry)
         if (gap == null && passed) {
             complete(slot)
-            if (hops.waitsHere(entry)) {
+            if (hops.waitsHere(entry) || hops.toldOfHeld && parkedAt(entry)) {
                 val parked = parkedAt(entry)
                 lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), parked) }
             }

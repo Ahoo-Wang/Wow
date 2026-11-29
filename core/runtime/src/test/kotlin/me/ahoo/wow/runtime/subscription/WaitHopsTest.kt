@@ -186,6 +186,35 @@ class WaitHopsTest {
             told.assert().hasSize(1)
         }
 
+    @Test
+    fun `an entry its park holds is told to a subscription that asks, whatever hop its wait names, best effort`(): Unit =
+        runBlocking {
+            // #7324: the command intake's waits name the hops after it, never its own.
+            val told = CopyOnWriteArrayList<String>()
+            var fails: Throwable? = null
+            val intake = Subscription.messages("wow.commands", "shop", held = { entry ->
+                fails?.let { throw it }
+                told += "${entry.stream.ref}"
+            }) { }
+            val asking = WaitHops(intake, signals, clock)
+            asking.toldOfHeld.assert().isTrue()
+            hops.toldOfHeld.assert().isFalse()
+            asking.signal(entry(Hop.committed()), Result.success(HandledEntry.NOTHING), parked = true)
+            // Not held, or a subscription that does not ask: nothing is told.
+            asking.signal(entry(Hop.committed()), Result.success(HandledEntry.NOTHING))
+            hops.signal(entry(Hop.committed()), Result.success(HandledEntry.NOTHING), parked = true)
+            told.assert().containsExactly("${cart("x")}")
+            sent.assert().isEmpty()
+            fails = IllegalStateException("The origin is gone.")
+            asking.signal(entry(Hop.committed()), Result.success(HandledEntry.NOTHING), parked = true)
+            fails = CancellationException("The lane stopped.")
+            val held = entry(Hop.committed())
+            assertThrows<CancellationException> {
+                runBlocking { asking.signal(held, Result.success(HandledEntry.NOTHING), parked = true) }
+            }
+            told.assert().hasSize(1)
+        }
+
     private companion object {
         const val NOW = 1_700_000_000_000L
         const val NAME = "Board.onCart"
