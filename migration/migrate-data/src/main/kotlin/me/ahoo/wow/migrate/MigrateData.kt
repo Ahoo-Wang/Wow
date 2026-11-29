@@ -75,9 +75,9 @@ import kotlin.system.exitProcess
  *   and execution that differs, and exits with [DIFFERS] when one does.
  * - `snapshot` writes the V10 snapshot of every imported instance at its last version ([SnapshotWriter]), resuming
  *   from its checkpoint; once a walk has completed, it catches up instead: it writes the snapshots of the instances
- *   the V10 log changed since, so a walk during the dual-run leaves the cut-over only those. `--restart` walks every
- *   instance again (the snapshots already written are skipped). Each instance whose snapshot it cannot write is
- *   printed, and it fails once it has walked every aggregate.
+ *   an earlier run could not write, then those the V10 log changed since, so a walk during the dual-run leaves the
+ *   cut-over only those. `--restart` walks every instance again (the snapshots already written are skipped). Each
+ *   instance whose snapshot it cannot write is printed, and it fails once it has walked every aggregate, naming them.
  *
  * - `export` writes back to the 9.x store what V10 wrote after the cut-over, for a rollback after V10 has written
  *   ([EventStreamExporter]): it scans each V10 context's log first and refuses, writing nothing, when a
@@ -406,9 +406,9 @@ internal class MigrateData(
         if (failed.isNotEmpty()) {
             out.println(
                 "FAILED ${failed.sumOf { it.failed }} instances of ${failed.map { it.aggregate }} have no V10 " +
-                    "snapshot, each printed above: fix them, then run snapshot again, which walks every instance of " +
-                    "those aggregates again, or reads again what the log changed when it was catching up, and " +
-                    "passes over the snapshots written.",
+                    "snapshot, each printed above: fix them, then run snapshot again, which writes those instances " +
+                    "first and then catches up on what the V10 log changed since (past ${SnapshotWriter.MAX_FAILED} " +
+                    "of an aggregate, it walks every instance again), and passes over the snapshots written.",
             )
             return FAILED
         }

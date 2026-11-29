@@ -187,10 +187,12 @@ class MongoNineXEventSourceTest {
         source.aggregateIds(order, null, 10).filter { it.id == "o-2" }
             .assert().containsExactly(NineXAggregateId("o-2", ""))
         source.tenantsOf(order, "o-1").assert().containsExactly("", " ")
-        // The walk reads them as streams does: no stream of the absent tenant, the blank ones by their own tenant.
+        // The walk reads them as streams does: the absent tenant's as the empty one's, the blank ones by their own
+        // tenant (#7319: it passes over none).
         source.instances(order, null, 10, 100).filter { it.id.id.startsWith("o-") }
             .map { "${it.id}:${it.streams.map { stream -> stream.id }}" }.assert()
-            .containsExactly("/o-1:[]", " /o-1:[blank]", "/o-2:[other]")
+            .containsExactly("/o-1:[absent]", " /o-1:[blank]", "/o-2:[other]")
+        source.streams(order, NineXAggregateId("o-1", ""), 1, 10).map { it.id }.assert().containsExactly("absent")
     }
 
     @Test

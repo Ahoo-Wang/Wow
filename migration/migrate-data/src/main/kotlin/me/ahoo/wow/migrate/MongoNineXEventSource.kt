@@ -94,9 +94,12 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
 
     /**
      * A page of the walk in one scan ([walk]): an id's streams arrive together, version 1 first, so each id ends
-     * where the next begins. A stream whose tenant has no version-1 stream of the id is not read, nor one without a
-     * tenant, as [streams] reads neither. A stream that does not parse leaves its instance incomplete: the import
-     * reads the rest with [streams], which fails on it as it always has.
+     * where the next begins. Every stream the scan reads is its instance's, by its tenant: one that records none is
+     * the empty tenant's, as [streams] reads it, and an instance with no version-1 stream is read from its first
+     * stream, which the import refuses as a gap. So no stream is passed over: the check names such an instance
+     * ([MongoNineXInventory]), and the map excludes it or the store is mended before the import. A stream that does
+     * not parse leaves its instance incomplete: the import reads the rest with [streams], which fails on it as it
+     * always has.
      */
     override fun instances(
         aggregate: NineXAggregate,
@@ -145,12 +148,13 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
                 run = Run(id)
             }
             val current = checkNotNull(run)
-            val tenant = document.getString(TENANT_ID)
+            val tenant = document.getString(TENANT_ID).orEmpty()
             val first = (document.get(VERSION) as? Number)?.toDouble() == 1.0
-            if (first && !after.precedes(id, tenant.orEmpty())) {
-                current.tenants.putIfAbsent(tenant.orEmpty(), ArrayList())
+            if (!after.precedes(id, tenant)) {
+                current.tenants.putIfAbsent(tenant, ArrayList())
             }
-            val held = tenant?.let { current.tenants[it] } ?: return true
+            // A tenant up to [after]'s, of its id, an earlier page read.
+            val held = current.tenants[tenant] ?: return true
             if (!first && read >= maxStreams) {
                 current.truncated = true
                 return false
@@ -178,7 +182,7 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
         }
     }
 
-    /** The streams of one id a page of [instances] read, by tenant: the tenants of its version-1 streams. */
+    /** The streams of one id a page of [instances] read, by tenant. */
     private class Run(val id: String) {
         val tenants = TreeMap<String, MutableList<NineXStream>>(BINARY)
         val stalled = HashSet<String>()
@@ -340,7 +344,8 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
         aggregate,
         Filters.and(
             Filters.eq(AGGREGATE_ID, id.id),
-            Filters.eq(TENANT_ID, id.tenantId),
+            // A stream that records no tenant is the empty tenant's, as the walk reads it.
+            if (id.tenantId.isEmpty()) Filters.`in`(TENANT_ID, "", null) else Filters.eq(TENANT_ID, id.tenantId),
             Filters.eq(CONTEXT_NAME, aggregate.context),
             Filters.gte(VERSION, fromVersion),
         ),

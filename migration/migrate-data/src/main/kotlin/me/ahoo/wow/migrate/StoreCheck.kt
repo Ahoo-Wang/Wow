@@ -23,8 +23,9 @@ internal data class NineXEventType(val name: String, val revision: String) {
  * [commands] of each name (the number of streams each produced), how many streams record no command name,
  * [streamEventTypes]: the number of streams by the set of event types each holds, which tells the streams a mapping
  * would leave empty, [refusedIds]: the number of streams of each instance whose id V10 refuses ([RefusedIds]),
- * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too, and
- * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams.
+ * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too,
+ * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams, and [headless]: the number of
+ * streams of each instance that has streams but none at version 1, where a V10 log starts every aggregate.
  */
 internal data class NineXInventory(
     val aggregate: NineXAggregate,
@@ -36,11 +37,12 @@ internal data class NineXInventory(
     val refusedIds: Map<NineXAggregateId, Long> = emptyMap(),
     val tenantless: Map<String, Long> = emptyMap(),
     val instancesByTenant: Map<String, Long> = emptyMap(),
+    val headless: Map<NineXAggregateId, Long> = emptyMap(),
 )
 
 /**
  * The problems and warnings of one mapped aggregate against what the 9.x store holds of it ([MappingCheck]): its
- * events, commands and streams, and its instances V10 refuses.
+ * events, commands and streams, its instances V10 refuses, and those with no version-1 stream.
  */
 internal class StoreCheck(private val plan: MigrationPlan) {
     fun storeProblems(
@@ -70,14 +72,7 @@ internal class StoreCheck(private val plan: MigrationPlan) {
                     "${types.map { it.toString() }.sorted()}, so their versions would be empty: map them with " +
                     "retire to a name in the aggregate's retiredEvents"
             }
-        val refused = inventory.refusedIds.filterKeys { !plan.excludes(subject, it.id) }
-        if (refused.isNotEmpty()) {
-            problems += refusedProblem(subject, refused)
-        }
-        val tenantless = inventory.tenantless.filterKeys { !plan.excludes(subject, it) }
-        if (tenantless.isNotEmpty()) {
-            problems += tenantlessProblem(subject, tenantless)
-        }
+        problems += instanceProblems(subject, inventory)
         if (inventory.streamsWithoutCommand > 0 && aggregate.commandTypeOf(null) == null) {
             problems += "$subject: ${inventory.streamsWithoutCommand} streams record no command and there is no " +
                 "defaultCommand"
@@ -89,6 +84,21 @@ internal class StoreCheck(private val plan: MigrationPlan) {
             .forEach { warnings += "$subject: no stream holds the 9.x event ${it.from}@${it.fromRevision ?: "*"}" }
         aggregate.mapping.commands.filter { it.from !in inventory.commands }
             .forEach { warnings += "$subject: no stream records the 9.x command ${it.from}" }
+    }
+
+    /**
+     * The problems of [aggregate]'s instances V10 cannot take, which the map does not exclude: those whose id it
+     * refuses, those whose streams record no tenant, and those with no version-1 stream.
+     */
+    private fun instanceProblems(aggregate: NineXAggregate, inventory: NineXInventory): List<String> {
+        val refused = inventory.refusedIds.filterKeys { !plan.excludes(aggregate, it.id) }
+        val tenantless = inventory.tenantless.filterKeys { !plan.excludes(aggregate, it) }
+        val headless = inventory.headless.filterKeys { !plan.excludes(aggregate, it.id) }
+        return listOfNotNull(
+            refused.takeIf { it.isNotEmpty() }?.let { refusedProblem(aggregate, it) },
+            tenantless.takeIf { it.isNotEmpty() }?.let { tenantlessProblem(aggregate, it) },
+            headless.takeIf { it.isNotEmpty() }?.let { headlessProblem(aggregate, it) },
+        )
     }
 
     /**
@@ -117,6 +127,23 @@ internal class StoreCheck(private val plan: MigrationPlan) {
         }
         return "$aggregate: streams of these 9.x aggregate ids record no tenant, which V10 refuses, so they cannot be " +
             "imported; exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
+            "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
+    }
+
+    /**
+     * The problem of the instances of [aggregate] with streams but none at version 1, with the number of streams of
+     * each, which the map does not exclude: a V10 log starts every aggregate at version 1, so none of their streams can
+     * be imported. Each id by the name the map excludes it by, with its streams and its tenants.
+     */
+    private fun headlessProblem(aggregate: NineXAggregate, headless: Map<NineXAggregateId, Long>): String {
+        val listed = headless.entries.groupBy { it.key.id }.toSortedMap().map { (id, instances) ->
+            val tenants = RefusedIds.tenantsText(instances.map { it.key.tenantId })
+            val streams = instances.sumOf { it.value }
+            "${RefusedIds.quoted(RefusedIds.nameOf(id))} ($streams streams of the tenants $tenants)"
+        }
+        return "$aggregate: these ${headless.size} 9.x instances have streams but none at version 1, where a V10 " +
+            "log starts every aggregate, so their streams cannot be imported; restore the missing streams in the 9.x " +
+            "store, or exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
             "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
     }
 }

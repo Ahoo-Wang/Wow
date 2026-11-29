@@ -1,0 +1,75 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.migrate
+
+import java.io.Closeable
+import java.io.IOException
+import java.io.Writer
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+
+/**
+ * Replaces the tool's own files so that a crash leaves the old content or the new one whole, never an empty or a
+ * partial file ([replacing]): the new content goes to a temporary file of its own beside the file, which is forced to
+ * the disk before it is moved over the file atomically, and the directory is forced after the move, where the platform
+ * opens one. [force] forces a channel opened on the path it is given to the disk.
+ */
+internal class DurableFiles(
+    private val force: (Path, FileChannel) -> Unit = { _, channel -> channel.force(true) },
+) {
+    /** A replacement of [file]: write the new content to its [Replacement.writer], then [Replacement.commit]. */
+    fun replacing(file: Path): Replacement {
+        val temporary = Files.createTempFile(file.parent, "${file.fileName}.", ".tmp")
+        return Replacement(file, temporary, FileChannel.open(temporary, StandardOpenOption.WRITE))
+    }
+
+    /**
+     * The new content of [file], written to [temporary] through [writer]; [commit] puts it in the file's place, and
+     * [close] deletes what a replacement left uncommitted.
+     */
+    inner class Replacement internal constructor(
+        private val file: Path,
+        private val temporary: Path,
+        private val channel: FileChannel,
+    ) : Closeable {
+        val writer: Writer = Channels.newWriter(channel, Charsets.UTF_8)
+
+        /** Forces the new content to the disk, moves it over the file, then forces the move. */
+        fun commit() {
+            writer.flush()
+            force(temporary, channel)
+            channel.close()
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            forceDirectory(file.parent)
+        }
+
+        override fun close() {
+            channel.close()
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    /** Forces [directory]'s entries, a move into it included, to the disk; not every platform opens a directory. */
+    private fun forceDirectory(directory: Path) {
+        try {
+            FileChannel.open(directory, StandardOpenOption.READ).use { force(directory, it) }
+        } catch (_: IOException) {
+            // Windows does not open a directory as a channel; the move is as durable as the platform makes it.
+        }
+    }
+}

@@ -1,0 +1,109 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.migrate
+
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.reservation.ReservationScope
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+
+/**
+ * #7319: the tool's own files replaced so that a machine stopped at any point leaves the old content or the new one
+ * whole ([DurableFiles]): the new content forced to the disk before it moves over the file, the move forced after it.
+ * The record of the imported keys ([FileImportedKeys.retain]) moved its rewrite over the file unforced.
+ */
+class DurableFilesTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val owner = AggregateType("example", "order").ref("(0)", "o-1")
+    private val scope = ReservationScope.of(owner.type, ReservationScope.SYSTEM_TENANT, "order.no")
+
+    private fun key(name: String, key: String) = ImportedKey.of(name, key, scope, owner)
+
+    /** What a force saw: the path it forced, what that path held then if a file, and what [file] held then. */
+    private data class Forced(val at: Path, val held: String?, val file: String)
+
+    /** [DurableFiles] that records each force of [file]'s replacement before it forces. */
+    private fun recording(file: Path, forced: MutableList<Forced>) = DurableFiles { at, channel ->
+        forced += Forced(at, at.takeIf { Files.isRegularFile(it) }?.let(Files::readString), Files.readString(file))
+        channel.force(true)
+    }
+
+    private fun keysIn(text: String?): List<String> = text.orEmpty().lines().filter { it.isNotEmpty() }
+        .map { WowJson.mapper.readValue(it, ImportedKey::class.java).key }
+
+    @Test
+    fun `retain forces the kept keys to the disk before they replace the record, and the move after`(): Unit = runTest {
+        val path = directory.resolve("checkpoint.json.reservations.jsonl")
+        val forced = mutableListOf<Forced>()
+        val keys = FileImportedKeys(path, recording(path, forced))
+        keys.add(listOf(key("order_no", "NO-1"), key("order_code", "C-1"), key("order_no", "NO-2")))
+
+        keys.retain("order_no") { it.key == "NO-2" }
+
+        forced.size.assert().isEqualTo(2)
+        // The kept keys, forced in a file beside the record while the record still holds every key.
+        forced[0].at.parent.assert().isEqualTo(directory)
+        forced[0].at.assert().isNotEqualTo(path)
+        keysIn(forced[0].held).assert().containsExactly("C-1", "NO-2")
+        keysIn(forced[0].file).assert().containsExactly("NO-1", "C-1", "NO-2")
+        // Then the directory, once the record holds the kept keys.
+        forced[1].at.assert().isEqualTo(directory)
+        keysIn(forced[1].file).assert().containsExactly("C-1", "NO-2")
+        leftovers().assert().isEmpty()
+    }
+
+    @Test
+    fun `a retain that fails midway leaves the record as it was, and no file beside it`(): Unit = runTest {
+        val path = directory.resolve("keys.jsonl")
+        val keys = FileImportedKeys(path)
+        keys.add(listOf(key("order_no", "NO-1"), key("order_no", "NO-2")))
+        assertThrows<IllegalStateException> {
+            keys.retain("order_no") { key ->
+                check(key.key == "NO-1") { "stopped" }
+                true
+            }
+        }
+        keysIn(Files.readString(path)).assert().containsExactly("NO-1", "NO-2")
+        leftovers().assert().isEmpty()
+    }
+
+    @Test
+    fun `the checkpoints file is replaced the same way`() {
+        val path = directory.resolve("checkpoint.json")
+        val aggregate = NineXAggregate("example-service", "order")
+        val forced = mutableListOf<Forced>()
+        Files.writeString(path, WowJson.mapper.writeValueAsString(ImportCheckpoints()))
+        FileCheckpointRepository(path, recording(path, forced)).update {
+            it.with(aggregate, AggregateCheckpoint(startedAt = 1))
+        }
+        forced.map { it.at.parent }.assert().containsExactly(directory, directory.parent)
+        forced[0].held!!.assert().contains("example-service.order")
+        forced[0].file.assert().doesNotContain("example-service.order")
+        forced[1].file.assert().contains("example-service.order")
+        leftovers().assert().isEmpty()
+    }
+
+    private fun leftovers(): List<String> =
+        directory.listDirectoryEntries().map { it.name }.filter { it.endsWith(".tmp") }
+}

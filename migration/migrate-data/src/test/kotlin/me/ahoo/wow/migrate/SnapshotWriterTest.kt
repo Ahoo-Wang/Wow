@@ -264,7 +264,7 @@ class SnapshotWriterTest {
     }
 
     @Test
-    fun `a catch-up whose instance does not rebuild reads the same entries again on the next run`() = runTest {
+    fun `a catch-up whose instance does not rebuild records it, and the next run writes it first`() = runTest {
         imported()
         writer().writeAll(cart)
         val walked = checkpoints.load().snapshotsOf(cart)!!.heads
@@ -272,13 +272,23 @@ class SnapshotWriterTest {
         val unreadable = InMemoryNineXEventSource(streams + NineXExample.cartRemoving("cart-null", "[null]"))
         EventStreamImporter(unreadable, NineXExample.plan, { log }, checkpoints, ImportOptions(restart = true))
             .importAll(cart)
-        repeat(2) {
-            writer().writeAll(cart).also {
-                it.caughtUp.assert().isTrue()
-                it.failed.assert().isEqualTo(1)
-            }
-            checkpoints.load().snapshotsOf(cart)!!.heads.assert().isEqualTo(walked)
+        val failing = NineXAggregateId("cart-null", "(0)")
+        val caughtUp = writer().writeAll(cart).also {
+            it.caughtUp.assert().isTrue()
+            it.failed.assert().isEqualTo(1)
+            it.failedInstances.assert().containsExactly(failing)
         }
+        // The catch-up moved on, the instance recorded: the next run writes it first, and reads no entry again.
+        val heads = checkpoints.load().snapshotsOf(cart)!!.heads.also { it.assert().isNotEqualTo(walked) }
+        writer().writeAll(cart).also {
+            it.retried.assert().isEqualTo(1)
+            it.failedInstances.assert().containsExactly(failing)
+        }
+        checkpoints.load().snapshotsOf(cart)!!.also {
+            it.heads.assert().isEqualTo(heads)
+            it.failedInstances.assert().containsExactly(failing)
+        }
+        caughtUp.render().assert().endsWith(", 1 failed: (0)/cart-null")
         printed.last().assert().startsWith("FAILED example.cart/(0)/cart-null, the 9.x instance ")
     }
 
@@ -326,11 +336,11 @@ class SnapshotWriterTest {
             writer.writeAll(order).also {
                 it.written.assert().isEqualTo(1)
                 it.failed.assert().isEqualTo(2)
-                it.done.assert().isFalse()
-                it.render().assert()
-                    .isEqualTo(
-                        "example-service.order snapshots: 3 instances, 1 V10 snapshots written, 0 already there, 2 failed"
-                    )
+                it.done.assert().isTrue()
+                it.render().assert().isEqualTo(
+                    "example-service.order snapshots done: 3 instances, 1 V10 snapshots written, 0 already there, " +
+                        "2 failed: (0)/later-1, (0)/later-2",
+                )
             }
             writer.writeAll(cart).failed.assert().isEqualTo(1)
         }
@@ -346,11 +356,11 @@ class SnapshotWriterTest {
             "FAILED example.cart/(0)/cart-null, the 9.x instance example-service.cart/(0)/cart-null: " +
                 "example.cart/(0)/cart-null v4: the event example.cart.CartItemRemoved@1 does not read: ",
         ).contains("productIds")
-        // The walk starts again from the first instance, and passes over the snapshot it wrote.
-        checkpoints.load().snapshotsOf(order).assert().isEqualTo(SnapshotCheckpoint())
-        writer(events).writeAll(order).also {
-            it.skipped.assert().isEqualTo(1)
-            it.done.assert().isTrue()
+        // The walk completed, keeping where it started and the instances it could not write (SnapshotFailuresTest).
+        checkpoints.load().snapshotsOf(order)!!.also {
+            it.completed.assert().isTrue()
+            it.heads.assert().isNotNull()
+            it.failedInstances!!.map { id -> id.id }.assert().containsExactly("later-1", "later-2")
         }
     }
 }

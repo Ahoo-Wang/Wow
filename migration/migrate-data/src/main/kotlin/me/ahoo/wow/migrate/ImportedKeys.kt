@@ -22,7 +22,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
@@ -102,10 +101,13 @@ internal class InMemoryImportedKeys : ImportedKeys {
  * JSON lines at [path], one key a line, each ended by a line break: a line without one is the last, cut short by a run
  * that stopped while appending it, and its keys were never confirmed. [add] first cuts that line off, then appends and
  * syncs before the keys are confirmed; a read passes over it; any other line that is not a key fails the read. [retain]
- * writes the kept keys to a sibling file and replaces this one atomically, so a run stopped mid-write leaves the last
- * one whole.
+ * replaces the file with the kept keys through [files] ([DurableFiles]), forced to the disk before and after the
+ * move, so a run or a machine stopped mid-write leaves the last one whole.
  */
-internal class FileImportedKeys(private val path: Path) : ImportedKeys {
+internal class FileImportedKeys(
+    private val path: Path,
+    private val files: DurableFiles = DurableFiles(),
+) : ImportedKeys {
     override suspend fun add(keys: List<ImportedKey>) {
         if (keys.isEmpty()) {
             return
@@ -138,17 +140,14 @@ internal class FileImportedKeys(private val path: Path) : ImportedKeys {
         if (!Files.exists(path)) {
             return
         }
-        val temporary = path.resolveSibling("${path.fileName}.tmp")
-        blocking { Files.newBufferedWriter(temporary) }.use { writer ->
+        blocking { files.replacing(path) }.use { replacement ->
             read { key ->
                 if (key.name != name || keep(key)) {
-                    writer.write(WowJson.mapper.writeValueAsString(key))
-                    writer.write(LINE_BREAK)
+                    replacement.writer.write(WowJson.mapper.writeValueAsString(key))
+                    replacement.writer.write(LINE_BREAK)
                 }
             }
-        }
-        blocking {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            blocking { replacement.commit() }
         }
     }
 

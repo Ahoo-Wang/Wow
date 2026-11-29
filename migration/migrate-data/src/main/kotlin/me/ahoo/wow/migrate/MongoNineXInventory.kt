@@ -33,7 +33,8 @@ import org.bson.conversions.Bson
 /**
  * What the mapping check and `draft-map` count of a 9.x MongoDB event store ([MongoNineXEventSource.inventory]), one
  * collection of [database] at a time: events by type, commands, streams without a command, the sets of event types
- * streams hold, the instances whose id V10 refuses, those that record no tenant, and the instances in each tenant.
+ * streams hold, the instances whose id V10 refuses, those that record no tenant, the instances in each tenant, and
+ * those with streams but none at version 1.
  */
 internal class MongoNineXInventory(private val database: MongoDatabase) {
     fun inventoryOf(collectionName: String): List<NineXInventory> {
@@ -67,6 +68,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         val refused = refusedIdsOf(collection)
         val tenantless = tenantlessOf(collection)
         val tenants = instancesByTenantOf(collection)
+        val headless = headlessOf(collection)
         return (events.map { it.first.aggregate() } + commands.map { it.first.aggregate() }).distinct().map { aggregate ->
             val ofAggregate = commands.filter { it.first.aggregate() == aggregate }
             NineXInventory(
@@ -87,6 +89,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 refusedIds = refused[aggregate].orEmpty(),
                 tenantless = tenantless[aggregate].orEmpty(),
                 instancesByTenant = tenants[aggregate].orEmpty(),
+                headless = headless[aggregate].orEmpty(),
             )
         }
     }
@@ -201,11 +204,41 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .groupBy({ it.first.aggregate() }) { (id, count) -> id.getString("tenant") to count }
             .mapValues { (_, tenants) -> tenants.toMap() }
 
+    /**
+     * The number of streams of each instance with streams but none at version 1, per aggregate, those that record no
+     * tenant or a blank one left out ([tenantlessOf] counts them): every stream, grouped by its instance on its lowest
+     * version, as no index of 9.x tells them apart. The groups may outgrow the memory a stage has, so they may spill to
+     * the disk.
+     */
+    private fun headlessOf(collection: MongoCollection<Document>): Map<NineXAggregate, Map<NineXAggregateId, Long>> =
+        collection.aggregate(
+            listOf(
+                Aggregates.match(Filters.regex(TENANT_ID, "\\S")),
+                Document(
+                    "\$group",
+                    Document(
+                        "_id",
+                        Document("context", "\$$CONTEXT_NAME").append("aggregate", "\$$AGGREGATE_NAME")
+                            .append("id", Document("\$ifNull", listOf("\$$AGGREGATE_ID", "")))
+                            .append("tenant", "\$$TENANT_ID"),
+                    ).append(FIRST, Document("\$min", "\$$VERSION")).append("count", Document("\$sum", 1)),
+                ),
+                Aggregates.match(Filters.ne(FIRST, 1)),
+            ),
+        ).allowDiskUse(true).map { it.get("_id", Document::class.java) to it.count() }.toList()
+            .groupBy({ it.first.aggregate() }) { (id, count) ->
+                NineXAggregateId(id.getString("id"), id.getString("tenant")) to count
+            }
+            .mapValues { (_, instances) -> instances.toMap() }
+
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 
     private fun Document.count(): Long = (get("count") as Number).toLong()
 
     internal companion object {
+        /** The lowest version of an instance's streams, as [headlessOf] groups them. */
+        private const val FIRST = "first"
+
         /**
          * The characters an id V10 refuses may begin or end with, more than it refuses: every control character and
          * every Unicode white space (`Zs`, `Zl`, `Zp`, and their neighbours), and the `.` of `.` and `..`.
