@@ -183,7 +183,7 @@ A command sent to a context's command topic, and a command forwarded between the
 | `type` | The command type; the receiver decodes `body` by it, from its Manifest. |
 | `id`, `requestId` | The command's id and idempotency key. A saga's command has a request id derived from the commit it handled. |
 | `ref` | The aggregate it addresses. |
-| `body` | The command's business data. |
+| `body` | The command's business data, read as a request's body is: a property its command type does not have is refused (`wow.command.malformed`, `unknown-property`). A property given twice is not: the envelope is read whole first, which keeps the last value, and the topic's writers are trusted to write none, as Wow's never do. |
 | `expectedVersion` | The version the sender expects the aggregate to be at, or null. |
 | `scope`, `operator`, `headers`, `causation` | As admission established them for the root command; a saga's command inherits them. |
 | `replyTo` | Only on a command a saga sent to another context: `{context, subscription, ref, version, committed}`, the saga's commit to send the receipt for; `committed` asks for a receipt on success too. |
@@ -203,7 +203,7 @@ The topic's partition is the one the target context's log assigns to `ref`, so t
   "payload": {
     "type": "bank.account.Withdraw",
     "id": "c-3",
-    "requestId": "tr-9@1#0",
+    "requestId": "wow:b3281c3c-75c1-38a4-8549-5990c7fa0812",
     "ref": {
       "type": {
         "context": "bank",

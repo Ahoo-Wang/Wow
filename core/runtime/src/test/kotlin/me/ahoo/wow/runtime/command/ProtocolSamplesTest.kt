@@ -92,7 +92,7 @@ class ProtocolSamplesTest {
             "bank.account.Withdraw",
             Command(
                 "c-3",
-                "tr-9@1#0",
+                "wow:b3281c3c-75c1-38a4-8549-5990c7fa0812",
                 ref,
                 mapOf("amount" to 30),
                 causation = Causation("c-1", "bank.transfer/t1/tr-9@1"),
@@ -111,7 +111,7 @@ class ProtocolSamplesTest {
         val set = SetSchedule.of("expire", ScheduleRule.After(60_000), "bank.account.Close", command)
         val wire = ClusterCodec.wire(
             Schedules.SET_SCHEDULE,
-            Command("c-4", "tr-9@1#1", ref, set, operator = operator),
+            Command("c-4", "wow:9fd7e051-be7d-3cc1-a1df-16ac100c3306", ref, set, operator = operator),
             ReplyTo.of("bank", execution),
         )
         val sent = String(CommandMessages.command(wire, 5, wait).value)
