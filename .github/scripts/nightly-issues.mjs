@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 
 // A failed nightly workflow opens an issue, and its next green run closes it
 // (decision D375). nightly.yml dispatches soak.yml, mongo-cluster.yml,
-// ga-e2e.yml and a full ci.yml on main every night main moved;
+// ga-e2e.yml, typescript-storybook-browsers.yml (the Storybook interactions in
+// Firefox and WebKit) and a full ci.yml on main every night main moved;
 // nightly-issues.yml runs this script when one of those dispatch runs on main
 // completes:
 //
@@ -44,6 +45,7 @@ export const WORKFLOWS = [
   'soak.yml',
   'mongo-cluster.yml',
   'ga-e2e.yml',
+  'typescript-storybook-browsers.yml',
   'ci.yml',
 ];
 

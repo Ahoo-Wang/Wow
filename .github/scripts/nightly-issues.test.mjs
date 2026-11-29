@@ -470,8 +470,18 @@ test('the workflow reports every workflow nightly.yml dispatches, with the write
     'Soak',
     'MongoDB cluster',
     'GA end-to-end',
+    'TypeScript Storybook Browsers',
     'CI',
   ]);
+  // A workflow the nightly dispatches runs on no schedule of its own, which
+  // the sweep would not see (it reads dispatch runs only).
+  for (const [, file] of nightly.matchAll(
+    /gh workflow run (\S+\.yml) --ref main/g,
+  ))
+    assert.ok(
+      !/^ {2}schedule:/m.test(read(file)),
+      `${file} runs on a schedule of its own`,
+    );
 
   assert.deepEqual(
     [...nightly.matchAll(/gh workflow run (\S+\.yml) --ref main/g)].map(
@@ -570,6 +580,9 @@ test('the sweep opens an issue for a new failure and leaves the green workflows 
       'soak.yml': green('Soak'),
       'mongo-cluster.yml': green('MongoDB cluster'),
       'ga-e2e.yml': GA,
+      'typescript-storybook-browsers.yml': green(
+        'TypeScript Storybook Browsers',
+      ),
       'ci.yml': green('CI'),
     },
   });
@@ -587,8 +600,13 @@ test('the sweep opens an issue for a new failure and leaves the green workflows 
   assert.equal(steps['ga-e2e.yml'].action, 'open');
   assert.equal(steps['ga-e2e.yml'].title, 'Nightly: GA end-to-end failed');
   assert.deepEqual(
-    ['soak.yml', 'mongo-cluster.yml', 'ci.yml'].map(file => steps[file].action),
-    ['none', 'none', 'none'],
+    [
+      'soak.yml',
+      'mongo-cluster.yml',
+      'typescript-storybook-browsers.yml',
+      'ci.yml',
+    ].map(file => steps[file].action),
+    ['none', 'none', 'none', 'none'],
   );
   assert.deepEqual(
     writes(client).map(([name]) => name),
@@ -596,6 +614,57 @@ test('the sweep opens an issue for a new failure and leaves the green workflows 
   );
   assert.ok(
     lines.includes('GA end-to-end run 41356177755 failed; opening an issue'),
+  );
+});
+
+test('the sweep opens the Storybook browsers issue for a failed night of it, dispatched by nightly.yml', async () => {
+  // Dispatched with the GITHUB_TOKEN, as the nightly's every run is: no
+  // workflow_run event, so the sweep is what reports it.
+  const browsers = run({
+    id: 46174131057,
+    name: 'TypeScript Storybook Browsers',
+    run_number: 80,
+    html_url: 'https://github.com/Ahoo-Wang/Wow/actions/runs/46174131057',
+  });
+  const client = fakeClient({
+    latest: {
+      'soak.yml': green('Soak'),
+      'mongo-cluster.yml': green('MongoDB cluster'),
+      'ga-e2e.yml': green('GA end-to-end'),
+      'typescript-storybook-browsers.yml': browsers,
+      'ci.yml': green('CI'),
+    },
+    jobs: [
+      {
+        name: 'Storybook interactions (firefox, 2/2)',
+        conclusion: 'failure',
+        html_url:
+          'https://github.com/Ahoo-Wang/Wow/actions/runs/46174131057/job/141068884492',
+      },
+      {
+        name: 'Storybook interactions (webkit, 2/4)',
+        conclusion: 'success',
+        html_url: 'https://example/webkit-2',
+      },
+    ],
+  });
+  const lines = [];
+  const steps = await sweep({
+    client,
+    repository: REPOSITORY,
+    since: SINCE,
+    log: line => lines.push(line),
+  });
+  const step = steps['typescript-storybook-browsers.yml'];
+  assert.equal(step.action, 'open');
+  assert.equal(step.title, 'Nightly: TypeScript Storybook Browsers failed');
+  const [, created] = writes(client).find(([name]) => name === 'createIssue');
+  assert.match(created.body, /Storybook interactions \(firefox, 2\/2\)/);
+  assert.doesNotMatch(created.body, /webkit, 2\/4/);
+  assert.ok(
+    lines.includes(
+      'TypeScript Storybook Browsers run 46174131057 failed; opening an issue',
+    ),
   );
 });
 
