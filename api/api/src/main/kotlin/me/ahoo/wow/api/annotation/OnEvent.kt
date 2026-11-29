@@ -18,8 +18,9 @@ package me.ahoo.wow.api.annotation
  * [me.ahoo.wow.api.subscribe.StateEvent] and, optionally, the processor's context: a projection's or a reactor's
  * `SubscriptionContext`, a saga's `SagaContext` or the `SubscriptionContext` it extends. A saga's handler declares
  * what it sends with [Sends]. Each handler is its own
- * subscription, named `processor.function`, or `processor.name` with its [Name]. Only this annotation declares a
- * handler, whatever the function's name.
+ * subscription, named `processor.function`, or `processor.name` with its [Name], with its own checkpoint: the handlers
+ * of one processor are independent consumers, not ordered relative to each other, for one aggregate either ([Saga]
+ * says what follows for a saga's commands). Only this annotation declares a handler, whatever the function's name.
  *
  * @param aggregates the aggregates the handler reads, each `context.aggregate`, all of one context.
  *   Empty, the default, reads the aggregates of the module's context whose state is the handler's state type. An

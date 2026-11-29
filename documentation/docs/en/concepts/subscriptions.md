@@ -13,6 +13,8 @@ A subscription is a name, a filter and **one** handler function. A processor cla
 
 The reason is replay. If one checkpoint covered several functions and one of them failed, replaying would run the others again, and their effects would happen twice. One checkpoint per function means a replay repeats only the function that needs it. Because subscriptions share their reads of the log (below), an extra subscription costs almost nothing.
 
+What follows from it: the handlers of one processor are independent consumers, and nothing orders two of them, for one aggregate either. The order below, one aggregate's entries in version order, holds within one subscription. After a backlog (a restart, a deployment, a handler that is slow, retries or has parked the aggregate) two handlers catch up each at its own pace, so when two handlers of a saga send commands to one target, the command derived from a later event may arrive before the one derived from an earlier event. Steps that depend on each other are derived by one handler ([Order between handlers](../guide/sagas#order-between-handlers)).
+
 Subscriptions come only from the processors the compiler builds: `@Projection`, `@Reactor` and `@Saga` classes. There is no subscription to declare at run time.
 
 A handler sees each commit as a **state event**: the event stream of the commit and the state of the aggregate after it. A handler can take the whole stream, or one event type, in which case it is called once for each event of that type in the stream and is not called for streams that have none.
@@ -33,7 +35,7 @@ flowchart LR
 - **State with every event.** The state a handler gets is the view the kernel serialized when the version committed. When there is no such view, after a hand-over or during a replay, the runtime rebuilds it from the snapshot and the log. So a service that subscribes to a context's log must include that context's domain model. The handler gets a copy: changing it affects nobody.
 - **Parallel across aggregates.** Within a partition, one aggregate's entries are handled in version order, and different aggregates are handled in parallel. The checkpoint is the lowest position up to which every entry is done, kept per partition, so its size does not grow with the number of aggregates. The entries in flight per partition are bounded, which also bounds how much is replayed after a crash.
 
-The only ordering guarantee is per aggregate. A projection that combines several aggregates must tolerate entries of different aggregates arriving in any order, for example by keeping the version of each aggregate it has applied.
+The only ordering guarantee is per aggregate, within one subscription. A projection that combines several aggregates must tolerate entries of different aggregates arriving in any order, for example by keeping the version of each aggregate it has applied.
 
 ## At least once, and idempotent
 

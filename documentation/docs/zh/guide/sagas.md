@@ -25,7 +25,7 @@ fun onOrderSubmitted(
 - **它的代价。** 接收 `StateEvent<S>` 的处理函数接收其聚合的每一次提交：每次提交都先解码、读取状态，再交给处理函数。写明事件的处理函数（`E`，需要状态时用 `StateTypedEvent<S, E>`）在提交不含该事件时被跳过，省去这些工作：它的位置照常前进，在它这一跳上的等待立即得到回答。所以处理函数只针对某个事件时，就写明这个事件。运维看到的是：处理函数不接收的提交，没有 `handle <subscription>` span，也没有 `wow.subscription.lag` 样本。
 - **它返回什么。** 一个 `CommandRequest`、多个（`List`、任意 `Iterable`、`Sequence`、`Flow`，或 Reactor 的 `Mono`、`Flux`），或者 `null`、空列表或 `Unit` 表示没有命令。运行时把每个请求转成一条确定的命令（见下文）。
 - **哪些命令。** 返回类型指明了命令类时（`CommandRequest<ReserveStock>`、它们的列表、一个密封类型），编译器就知道它们。没有指明时，例如 `List<CommandRequest<*>>`，要在 `@Sends(derives = [...])` 里声明它们，这样 Manifest 才会列出它们，等待也才能跟随 Saga 进入它们的上下文；两者都没有的处理函数无法编译。运行时要求处理函数遵守它们：发送一个没有声明的类会使这次处理永久失败，聚合立即停放。
-- **它的名字。** 每个处理函数都是一个独立的订阅，名为 `<processor>.<function>`：`OrderProcessSaga.onOrderAwaitingValidation`。函数上的 `@Name("…")` 改用它命名，所以给改名后的函数加上 `@Name("<原来的名字>")`，订阅、它的检查点和执行都保持不变。处理器的名字与处理函数的名字各自须合乎[每个名字共守的规则](./aggregates)（`[A-Za-z][A-Za-z0-9_-]*`）。
+- **它的名字。** 每个处理函数都是一个独立的订阅，名为 `<processor>.<function>`，有自己的检查点，与 Saga 的其他处理函数之间没有任何顺序（[处理函数之间的顺序](#order-between-handlers)）：`OrderProcessSaga.onOrderAwaitingValidation`。函数上的 `@Name("…")` 改用它命名，所以给改名后的函数加上 `@Name("<原来的名字>")`，订阅、它的检查点和执行都保持不变。处理器的名字与处理函数的名字各自须合乎[每个名字共守的规则](./aggregates)（`[A-Za-z][A-Za-z0-9_-]*`）。
 - **它的依赖。** Saga 的构造函数参数，从应用的 Bean 绑定。
 
 ## 构建命令 {#build-the-commands}
@@ -73,6 +73,48 @@ fun onOrderPlaced(event: StateTypedEvent<OrderState, OrderPlaced>): List<Command
 
 执行其他上下文的命令的服务要设置 `wow.kafka.command-intake.enabled: true`。Saga 发出其他上下文命令的节点需要命令传输，生产环境中是 Kafka（`wow.kafka.bootstrap-servers`），没有它就不会启动。主题见 [Kafka](../operate/kafka)。
 
+## 处理函数之间的顺序 {#order-between-handlers}
+
+每个处理函数都是一个独立的订阅，有自己的检查点，所以同一个 Saga 的两个处理函数之间没有任何顺序，对同一个聚合也是如此。一个处理函数按版本顺序接收一个聚合的提交，只有当它从前一次提交派生的命令完成之后（如上表所说），才接收下一次；命令主题按发送的顺序保留同一个聚合的命令（[Kafka](../operate/kafka#partitions)）。两个处理函数之间互不等待。积压之后（重启、部署、处理函数变慢、在重试或已停放该聚合），两者同时追赶，一个处理函数从较晚的事件派生的命令，可能先于另一个处理函数从较早的事件派生的命令到达目标。
+
+两个发往同一目标的处理函数可以说明这一点。一个拣货单先在客户的订单上记下出库单的创建，再记下它的完成，而订单拒绝它没有记录的发货：
+
+<!-- sample: fragment -->
+
+```kotlin
+@OnEvent
+fun onOutboundCreated(event: StateTypedEvent<PickupState, OutboundCreated>): CommandRequest<RecordOutboundCreated> =
+    RecordOutboundCreated(event.event.outboundId).toCommandRequest(event.state.orderId)
+
+@OnEvent
+fun onOutboundCompleted(event: StateTypedEvent<PickupState, OutboundCompleted>): CommandRequest<RecordOutboundShipped> =
+    RecordOutboundShipped(event.event.outboundId).toCommandRequest(event.state.orderId)
+```
+
+在平静的系统里，两次提交相隔几秒，命令按顺序到达。积压之后，`RecordOutboundShipped` 可能先到达订单，订单拒绝它；接受所有错误码的 `@OnRejected` 处理函数随即丢掉这次发货，唯一的痕迹是一行 INFO 日志（[处理拒绝](#handle-a-rejection)）。今天成立的做法：
+
+- **彼此依赖的步骤由一个处理函数派生。** 它的订阅保持顺序。处理整次提交的处理函数（`StateEvent<S>`）按每个事件的类型分派。处理某类每个事件的处理函数接收这些事件共同的密封或接口超类型，即 `E` 为该超类型的 `StateTypedEvent<S, E>`，对一次提交中每个这样的事件按顺序各调用一次：
+
+  <!-- sample: fragment -->
+
+  ```kotlin
+  sealed interface OutboundEvent
+
+  @OnEvent
+  @Sends(derives = [RecordOutboundCreated::class, RecordOutboundShipped::class])
+  fun onOutbound(event: StateTypedEvent<PickupState, OutboundEvent>): CommandRequest<*> =
+      when (val outbound = event.event) {
+          is OutboundCreated -> RecordOutboundCreated(outbound.outboundId).toCommandRequest(event.state.orderId)
+          is OutboundCompleted -> RecordOutboundShipped(outbound.outboundId).toCommandRequest(event.state.orderId)
+      }
+  ```
+
+  它的订阅在 Manifest 中列出 `E` 的每个事件，没有这类事件的提交仍会在读取状态之前被略过。对另一个上下文的流，`E` 是那个上下文 api 的某个事件类，或它们的密封类型：普通接口会被拒绝，而订阅方无法给对方的 api 加上密封父类型，所以当 api 中没有覆盖这些事件的密封类型时，这一个处理函数接收 `StateEvent<S>`，按每个事件分派。
+
+  合并已在运行的处理函数，会保留一个名字（`@Name`）的检查点，留下其他名字的检查点（[改名与回卷](../concepts/subscriptions#renaming-and-rewinding)），而合并后的处理函数在保留的名字下派生每个步骤，所以被去掉的处理函数的步骤会得到新的请求 ID：位于某个被去掉的处理函数的检查点与保留的检查点之间的提交，要么被再次处理、其命令作为新请求再次发出，要么永远得不到那个处理函数的步骤。所以要在它们之间没有任何提交的时候合并：停止对源聚合类型的写入（在它上面提交的命令，包括 Saga 派生的和到期的命令），让每个要合并的处理函数都达到 `wow.subscription.backlog` 为 0，且没有停放的聚合（`wow.subscription.parked.aggregates` 为 0），部署合并后的处理函数，然后再恢复写入。被去掉的处理函数的检查点会留下，每个节点在首次启动时会列出它们；它们的设置也要一并去掉：节点遇到它没有的订阅的 `wow.subscriptions.[<context>.<processor.function>].*` 设置时会拒绝启动。
+- **依赖的步骤从其前提提交的事件派生**（Saga 读取目标的流时），或在 `@OnCommitted` 处理函数里从前提的回执派生（[选择接收回执](#act-on-a-command-s-success)）：这样无论哪个处理函数跑在前面，它都跟在前提之后，与一个处理函数的命令一样（[处理拒绝](#handle-a-rejection)）。
+- **对发往 Saga 自身上下文的命令，不接受表示“前提尚未就绪”的拒绝。** 处理函数用 `rejected.accept(code, …)` 写明它接受的错误码，并把这个错误码排除在外：源聚合会停放在派生这条命令的处理函数的订阅下，并被自动重试（`wow.subscription.parked.*`：首次在三分钟后，此后加倍，共十次，可用 `wow.subscriptions.[<context>.<processor.function>].parked.*` 按订阅设置）。重试会再次运行这个处理函数，它派生出同一条命令，目标会重新决定它，因为不带事件的拒绝不提交任何东西：一旦前提已提交，这条命令就会提交。发往另一个上下文的命令不是这样：它的拒绝把聚合停放在 `wow.receipts.<context>` 下，重试只会再次交出同一份回执并再次停放，命令不会被重新派生，这个条目还会挡住该聚合之后的回执，直到部署了接受这个错误码的处理函数的版本，或运维跳过它。对另一个上下文，请用上面两种做法之一。
+
 ## 得知命令已成功 {#learn-that-a-command-succeeded}
 
 派生的命令默认不给 Saga 任何回答：命令在自己的上下文中提交后，或者发往另一个上下文的命令被 broker 收下后，Saga 这一跳就结束了。它的成功本来就有自己的事实，即目标提交的事件，所以 Saga 得知成功的方式与得知任何事情相同：
@@ -90,7 +132,7 @@ fun onOrderPlaced(event: StateTypedEvent<OrderState, OrderPlaced>): List<Command
 
   另一个上下文的目标通过它发布的事件流跟随：处理函数接收那个上下文的事件类，由其契约指明所属聚合（[发布与消费事件流](./published-streams)）。
 
-- **设置截止时间。** 成功可能永远不会到来时，定时发出用于补偿的命令，并在成功到来时取消它：
+- **设置截止时间。** 成功可能永远不会到来时，定时发出用于补偿的命令，并在成功到来时取消它。两者都是在订单上的步骤，取消依赖于定时，所以由一个处理函数通过这两个事件的密封超类型 `StockValidation`（在 api 里与它们声明在一起）接收它们：
 
   <!-- sample: fragment -->
 
@@ -101,24 +143,25 @@ fun onOrderPlaced(event: StateTypedEvent<OrderState, OrderPlaced>): List<Command
   private const val STOCK_DEADLINE = "stock-deadline"
 
   @OnEvent
-  @Sends(schedules = [CancelOrder::class])
-  fun onOrderAwaitingValidation(
-      event: StateTypedEvent<OrderState, OrderAwaitingValidation>,
+  @Sends(derives = [ReserveStock::class], schedules = [CancelOrder::class])
+  fun onStockValidation(
+      event: StateTypedEvent<OrderState, StockValidation>,
       context: SagaContext,
-  ): List<CommandRequest<ReserveStock>> {
-      context.schedule(STOCK_DEADLINE, ScheduleRule.after(10.minutes), CancelOrder("No stock in time."), event.ref.id)
-      return event.state.quantities().map { (productId, quantity) ->
-          ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+  ): List<CommandRequest<ReserveStock>> = when (event.event) {
+      OrderAwaitingValidation -> {
+          context.schedule(STOCK_DEADLINE, ScheduleRule.after(10.minutes), CancelOrder("No stock in time."), event.ref.id)
+          event.state.quantities().map { (productId, quantity) ->
+              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+          }
       }
-  }
-
-  @OnEvent
-  fun onOrderStockConfirmed(event: StateTypedEvent<OrderState, OrderStockConfirmed>, context: SagaContext) {
-      context.cancelSchedule(STOCK_DEADLINE, event.ref)
+      OrderStockConfirmed -> {
+          context.cancelSchedule(STOCK_DEADLINE, event.ref)
+          emptyList()
+      }
   }
   ```
 
-  目标为自己定时这条命令，所以它必须能决定这条命令。到期时被目标拒绝的定时命令只会记日志，不会重试，也不会交给任何 `@OnRejected`：像上面那样在成功时取消定时，或者给目标一条它在成功之后会按状态拒绝的命令。Saga 的任何处理函数都能定时和取消定时，包括 `@OnRejected` 和 `@OnCommitted` 处理函数。
+  如果拆成每个事件一个处理函数，积压之后取消可能先于定时到达订单，什么也没取消，截止时间仍然留着（[处理函数之间的顺序](#order-between-handlers)）；它随后会取消一个库存已确认的订单，因为 eShop 的 `Order` 在付款之前都接受 `CancelOrder`。目标为自己定时这条命令，所以它必须能决定这条命令。到期时被目标拒绝的定时命令只会记日志，不会重试，也不会交给任何 `@OnRejected`：像上面那样在成功时取消定时，或者给目标一条它在成功之后会按状态拒绝的命令。Saga 的任何处理函数都能定时和取消定时，包括 `@OnRejected` 和 `@OnCommitted` 处理函数。
 
 - **不写入任何东西的成功**不产生事件，所以 Saga 什么也看不到：以 `Decision.NoOp` 接受命令的目标什么也不提交。需要让别人知道时，让目标改为决定一个业务事件。
 
@@ -172,7 +215,7 @@ fun onReleaseRejected(rejected: CommandReceipt.Rejected<ReleaseReservation>) =
     rejected.accept(FrameworkCodes.AGGREGATE_NOT_FOUND)
 ```
 
-补偿一种错误码而接受另一种的处理函数返回可空的请求：`if (rejected.error.code == …) CancelOrder(…).toCommandRequest(rejected.source.id) else { rejected.accept(…); null }`，声明为 `CommandRequest<CancelOrder>?`。返回 `Unit` 而不调用 `accept` 的处理函数接受所有错误码，就像 9.x Saga 在任何派生命令失败后照常继续。处理函数接受、未派生任何命令的每个拒绝，都会在 Saga 所在服务里以 INFO 级别记在日志器 `wow.saga.rejection` 下，写明处理函数、命令、命令的目标和错误码（[可观测性](../operate/observability)）：被接受的拒绝绝不会被悄悄丢掉。
+补偿一种错误码而接受另一种的处理函数返回可空的请求：`if (rejected.error.code == …) CancelOrder(…).toCommandRequest(rejected.source.id) else { rejected.accept(…); null }`，声明为 `CommandRequest<CancelOrder>?`。返回 `Unit` 而不调用 `accept` 的处理函数接受所有错误码，就像 9.x Saga 在任何派生命令失败后照常继续。它也会接受只因 Saga 的处理函数之间没有顺序才产生的拒绝，即一个步骤先于它所依赖的步骤到达了目标（[处理函数之间的顺序](#order-between-handlers)）：检查点继续前进，这个步骤就丢失了。所以要写明处理函数预期的错误码。处理函数接受、未派生任何命令的每个拒绝，都会在 Saga 所在服务里以 INFO 级别记在日志器 `wow.saga.rejection` 下，写明处理函数、命令、命令的目标和错误码（[可观测性](../operate/observability)）：被接受的拒绝绝不会被悄悄丢掉。
 
 `CommandReceipt.Rejected<*>` 和 `CommandReceipt.Committed<*>` 接收 Saga 派生的每一条命令，`Rejected<*>` 还接收它调用的命令。
 
