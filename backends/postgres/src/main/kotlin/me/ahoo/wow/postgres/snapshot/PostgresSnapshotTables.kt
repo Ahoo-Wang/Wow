@@ -275,12 +275,40 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         RETURNING $RECORD
     """.trimIndent()
 
+    /** Marks the table backfilled while it is claimed at a revision and a generation. */
+    private val backfilledMark = """
+        UPDATE $TABLES SET backfilled = true WHERE structure = ? AND revision = ? AND generation = ?
+        RETURNING $RECORD
+    """.trimIndent()
+
+    /** Marks the table backfilled on [connection] while it is at [revision] and [generation]; its record, or null. */
+    fun markBackfilled(connection: Connection, revision: Int, generation: Int): SnapshotTable? =
+        connection.prepareStatement(backfilledMark).use { mark ->
+            mark.setString(1, base)
+            mark.setInt(2, revision)
+            mark.setInt(3, generation)
+            mark.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
+        }
+
+    /**
+     * Resets the table's record on [connection] while its generation is below [generation] ([renew]); the record
+     * written, or null when none was.
+     */
+    fun renewed(connection: Connection, generation: Int): SnapshotTable? =
+        connection.prepareStatement(renew).use { statement ->
+            statement.setString(1, WireNames.of(SnapshotFill.BACKFILL))
+            statement.setInt(2, generation)
+            statement.setString(3, base)
+            statement.setInt(4, generation)
+            statement.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
+        }
+
     /**
      * A renewal: while the table's generation is below the given one (the fourth parameter), resets its record to be
      * filled again by a backfill at it, not removed; its revision and rebuilding stay. Returns the record when it was
      * written, no row otherwise.
      */
-    val renew = """
+    private val renew = """
         UPDATE $TABLES SET backfilled = false, fill = ?, removed = false, generation = ?
         WHERE structure = ? AND generation < ?
         RETURNING $RECORD

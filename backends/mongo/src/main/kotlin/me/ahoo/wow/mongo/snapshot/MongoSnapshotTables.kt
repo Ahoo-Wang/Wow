@@ -117,6 +117,13 @@ internal class MongoSnapshotTables(
         return tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf)
     }
 
+    /** Marks [structure]'s table backfilled while it is at [revision] and [generation]; its record after, or null. */
+    fun markBackfilled(structure: String, revision: Int, generation: Int): SnapshotTable? = tables.findOneAndUpdate(
+        Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision), Filters.eq(GENERATION, generation)),
+        Updates.set(BACKFILLED, true),
+        FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+    )?.let(::tableOf)
+
     /** Marks [structure]'s table as [MongoSnapshotStore.mark] says; its record after, or null. */
     fun mark(structure: String, revision: Int, rebuilding: Boolean?, backfilled: Boolean?): SnapshotTable? {
         val filter = Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision))

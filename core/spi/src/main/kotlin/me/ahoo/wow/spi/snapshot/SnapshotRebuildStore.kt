@@ -86,6 +86,17 @@ interface SnapshotRebuildStore {
     ): SnapshotTable?
 
     /**
+     * Marks [type]'s table [SnapshotTable.backfilled] while it is claimed at [revision] and at [generation], the one
+     * whose backfill the caller checked; returns the record after, or null when it is claimed at another revision or
+     * generation, or not at all. A renewal between the check and the mark so leaves the renewed table unmarked.
+     *
+     * The default marks at [revision] alone ([mark]), which holds for a store that does not [renew]: its tables stay
+     * at generation 1. A store that renews overrides it, with [generation] in its write's condition.
+     */
+    suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        mark(type, revision, backfilled = true)
+
+    /**
      * Fills [type]'s table again from the log's beginning at [generation], the operator's step for a table removed under
      * its record (or emptied in place): a claim whose configured generation is above its record's renews it. While the
      * record's [SnapshotTable.generation] is lower, the store makes the table's structure (its index, table or

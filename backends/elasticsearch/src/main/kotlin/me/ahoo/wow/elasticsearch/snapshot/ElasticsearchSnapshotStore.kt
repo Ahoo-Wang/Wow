@@ -462,6 +462,24 @@ class ElasticsearchSnapshotStore internal constructor(
         return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
     }
 
+    /** Marks [type]'s table backfilled while its record is at [revision] and [generation], guarded by the read. */
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? {
+        require(type.context == context) { "$type is not in context $context." }
+        val index = indexes.tables()
+        val id = names.snapshots(context, type.name)
+        var marked: SnapshotTable? = null
+        documents.decide(index, id) { stored ->
+            val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            marked = claimed?.takeIf { it.revision == revision && it.generation == generation }?.copyWith(backfilled = true)
+            when {
+                marked == null -> Decision.Keep(false)
+                marked == claimed -> Decision.Keep(true)
+                else -> Decision.Write(ElasticsearchSnapshotTables.document(checkNotNull(marked)), true)
+            }
+        }
+        return marked
+    }
+
     override suspend fun mark(
         type: AggregateType,
         revision: Int,

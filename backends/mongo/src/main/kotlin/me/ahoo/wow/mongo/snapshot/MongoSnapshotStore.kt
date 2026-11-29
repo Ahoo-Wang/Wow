@@ -413,6 +413,12 @@ class MongoSnapshotStore(
             ?.also { if (!it.removed) removed -= type.name }
     }
 
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        dispatcher.mongo {
+            require(type.context == context) { "$type is not in context $context." }
+            tables.markBackfilled(collectionName(context, type.name), revision, generation)
+        }
+
     override suspend fun mark(
         type: AggregateType,
         revision: Int,

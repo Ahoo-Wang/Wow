@@ -165,4 +165,22 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             // A table with no record is claimed first.
             store.rebuild.renew(AggregateType(context, "unclaimed"), 2).assert().isNull()
         }
+
+    @Test
+    fun `a backfill's mark should hold only at the generation it was checked at`(): Unit = runBlocking {
+        assumeTrue(renews, "The store does not renew a table.")
+        val store = createStore()
+        store.rebuild.claim(type, 1, SUBSCRIPTION)
+        store.rebuild.markBackfilled(type, 1, 1)!!.backfilled.assert().isTrue()
+        store.rebuild.renew(type, 2)
+        store.rebuild.renew(type, 3)
+        // Checked at 2 while another node renewed it to 3: nothing is marked, nor at another revision.
+        store.rebuild.markBackfilled(type, 1, 2).assert().isNull()
+        store.rebuild.markBackfilled(type, 2, 3).assert().isNull()
+        store.rebuild.table(type)!!.backfilled.assert().isFalse()
+        val marked = SnapshotTable(1, fill = BACKFILL, generation = 3)
+        store.rebuild.markBackfilled(type, 1, 3).assert().isEqualTo(marked)
+        store.rebuild.markBackfilled(type, 1, 3).assert().isEqualTo(marked)
+        store.rebuild.markBackfilled(AggregateType(context, "unclaimed"), 1, 1).assert().isNull()
+    }
 }

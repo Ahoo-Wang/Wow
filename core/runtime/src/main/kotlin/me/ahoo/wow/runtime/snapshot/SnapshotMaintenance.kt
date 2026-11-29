@@ -513,9 +513,12 @@ class SnapshotMaintenance(
         return absent
     }
 
-    /** Marks [type]'s [table] in [store] backfilled, and keeps the record after; null when it is claimed elsewhere now. */
+    /**
+     * Marks [type]'s [table] in [store] backfilled at the revision and generation checked, and keeps the record after;
+     * null when it is claimed elsewhere or renewed since.
+     */
     private suspend fun marked(store: String, type: AggregateType, table: SnapshotTable): SnapshotTable? =
-        rebuildsOf(store).mark(type, table.revision, backfilled = true)?.also { tables[store to type] = it }
+        rebuildsOf(store).markBackfilled(type, table.revision, table.generation)?.also { tables[store to type] = it }
 
     /** The head of each partition of each log group, the empty ones left out: one read of each group's log. */
     private suspend fun heads(): Map<Pair<String, Int>, Long> = buildMap {

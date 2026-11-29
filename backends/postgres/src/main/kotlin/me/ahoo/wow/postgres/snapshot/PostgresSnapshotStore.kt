@@ -475,15 +475,16 @@ class PostgresSnapshotStore(
             if (recorded.generation >= generation) return@autoCommitted recorded
             // The table before the record: a reset record never stands over a missing table.
             tables.schema(connection, ddl)
-            connection.prepareStatement(tables.renew).use { renew ->
-                renew.setString(1, WireNames.of(SnapshotFill.BACKFILL))
-                renew.setInt(2, generation)
-                renew.setString(3, tables.base)
-                renew.setInt(4, generation)
-                renew.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
-            } ?: tables.recorded(connection)
+            tables.renewed(connection, generation) ?: tables.recorded(connection)
         }?.also { table -> if (!table.removed) removed.served(type.name) }
     }
+
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        dispatcher.jdbc {
+            require(type.context == context) { "$type is not in context $context." }
+            val tables = tables(type.name)
+            dataSource.autoCommitted { tables.markBackfilled(it, revision, generation) }
+        }
 
     override suspend fun mark(
         type: AggregateType,

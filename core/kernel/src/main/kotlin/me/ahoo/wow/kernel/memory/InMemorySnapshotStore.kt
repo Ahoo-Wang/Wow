@@ -120,6 +120,17 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         }
     }?.takeIf { it.revision == revision }
 
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        tables.computeIfPresent(type) { _, table ->
+            if (table.revision == revision && table.generation == generation) {
+                table.copyWith(
+                    backfilled = true
+                )
+            } else {
+                table
+            }
+        }?.takeIf { it.revision == revision && it.generation == generation }
+
     /** Resets [type]'s record at [generation] while it is lower; nothing to make, its snapshots being in memory. */
     override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? =
         tables.computeIfPresent(type) { _, table ->

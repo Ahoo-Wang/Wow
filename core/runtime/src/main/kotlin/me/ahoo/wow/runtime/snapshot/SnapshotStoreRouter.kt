@@ -82,6 +82,9 @@ class SnapshotStoreRouter(
             backfilled: Boolean?,
         ): SnapshotTable? = of(type).mark(type, revision, rebuilding, backfilled)
 
+        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+            of(type).markBackfilled(type, revision, generation)
+
         override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? =
             of(type).renew(type, generation)
     }
