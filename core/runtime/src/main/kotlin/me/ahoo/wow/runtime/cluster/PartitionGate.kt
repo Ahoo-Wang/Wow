@@ -36,6 +36,14 @@ internal class PartitionGate(@Volatile var renewedAt: TimeMark, private val unre
     var lost = false
 
     /**
+     * Whether this node released the lease, or is releasing it: a hand-off or a failed start gives the partition up, and
+     * the gate stays until it ends. The renewals pass such a gate over ([LeaseRenewals]): the lease is neither renewed
+     * nor reported lost. It ends released, or, when the release fails, expires by its TTL; the gate is removed either way.
+     */
+    @Volatile
+    var released = false
+
+    /**
      * Whether this node has held the lease current: it came back before `leaseTtl − renewInterval` passed, or a renewal
      * has extended it since. Such a lease gone overdue means renewals stopped succeeding; one overdue from the start came
      * from a slow acquisition that the store did answer.

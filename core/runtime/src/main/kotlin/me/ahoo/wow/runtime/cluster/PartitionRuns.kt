@@ -140,7 +140,7 @@ internal class PartitionRuns(
         stopTimers(partition)
         stopIntake(partition)
         stopSubscriptions(partition)
-        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group.name, partition, node) }
+        release(partition, gate)
         gates.remove(partition, gate)
     }
 
@@ -162,9 +162,7 @@ internal class PartitionRuns(
                 }
                 quietly("close the log's sequences of partition $partition", LOG_RESOLVES) { drained(partition) }
                 stopSubscriptions(partition)
-                quietly("release partition $partition", LEASE_EXPIRES) {
-                    leaseCalls.bounded { leases.release(group.name, partition, node) }
-                }
+                leaseCalls.bounded { release(partition, gate) }
                 quietly(
                     "drop the cached states of partition $partition",
                     STATES_DROPPED_AGAIN
@@ -202,6 +200,15 @@ internal class PartitionRuns(
         quietly("drop the cached states of partition $partition", STATES_DROPPED_AGAIN) { partitionChanged(partition) }
         gates.remove(partition, gate)
         progressed()
+    }
+
+    /**
+     * Releases [partition]'s lease, [gate] marked released first: until the gate is removed, a renewal round that finds
+     * the lease gone takes it for no loss.
+     */
+    private suspend fun release(partition: Int, gate: PartitionGate) {
+        gate.released = true
+        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group.name, partition, node) }
     }
 
     private suspend fun stopTimers(partition: Int) = timers.forEach { runner ->

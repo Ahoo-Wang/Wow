@@ -113,6 +113,23 @@ class LeaseRenewalsTest {
     }
 
     @Test
+    fun `a partition released while its renewal runs, its gate not yet removed, is not lost`(): Unit = runBlocking {
+        val gate = held(0)
+        val leases = mockk<LeaseStore> {
+            coEvery { renew(any(), any(), any(), any()) } answers {
+                // Asked before its hand-off released it, answered after: the store no longer gives its lease back, and
+                // its gate is still there (#7352).
+                gate.released = true
+                emptyList()
+            }
+        }
+        renewals(leases).renew()
+        gate.lost.assert().isFalse()
+        rounds.single().lost.assert().isEqualTo(0)
+        woken.assert().isEqualTo(0)
+    }
+
+    @Test
     fun `a round's hook cancelled is not taken for a failure of the hook`(): Unit = runBlocking {
         held(0)
         val leases = mockk<LeaseStore> { coEvery { renew(any(), any(), any(), any()) } returns emptyList() }
