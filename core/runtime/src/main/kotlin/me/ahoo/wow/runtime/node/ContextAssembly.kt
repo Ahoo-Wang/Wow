@@ -270,7 +270,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         skips: MaintenanceSkips,
     ): AccessStamping {
         val logs = parts.flatMap { part -> part.types.map { it to part.log } }.toMap()
-        val snapshots = maintenance?.let { AccessSnapshots(it::rebuild) } ?: AccessSnapshots.NONE
+        val snapshots = maintenance?.let(::MaintainedSnapshots) ?: AccessSnapshots.NONE
         val walking = AccessWalking(
             context, group, node, models, kernel, logs::get, backends.leases, options.access, snapshots, { address },
             observer, wiring.replayGate, skips = skips,

@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -26,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import org.junit.jupiter.api.Test
@@ -63,6 +65,37 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             observed.filterIsInstance<ObservedEvent.AccessWalked>().assert().hasSize(3)
         }
+
+    @Test
+    fun `a walk should rewrite each page's snapshots through one page of its snapshots`(): Unit = runBlocking {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+        val pages = ArrayList<List<String>>()
+        val snapshots = object : AccessSnapshots {
+            override suspend fun rewrite(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) =
+                error("A walk rewrites the snapshot of ${ref.id} through its page")
+
+            override suspend fun page(type: AggregateType, walk: suspend (AccessSnapshots) -> Unit) {
+                val page = ArrayList<String>()
+                walk(AccessSnapshots { ref, _, _ -> page += ref.id })
+                pages += page
+            }
+        }
+        val walking = AccessWalking(
+            "office",
+            "service/office",
+            "n-1",
+            listOf(model),
+            Kernel(log),
+            { log },
+            InMemoryLeaseStore(),
+            options,
+            snapshots,
+        )
+        walking.maintain().assert().isFalse()
+        // The page of one to learn the pace from, the page of two, then the empty page after a full one.
+        pages.assert().containsExactly(listOf("d-1"), listOf("d-2", "d-3"), emptyList())
+    }
 
     @Test
     fun `a walk resumes after the page its log records`(): Unit = runBlocking {
