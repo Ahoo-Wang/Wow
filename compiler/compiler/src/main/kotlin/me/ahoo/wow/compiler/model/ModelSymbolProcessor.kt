@@ -201,13 +201,13 @@ internal class ModelSymbolProcessor(
         }
         AggregateIdResolver.reportMisplaced(resolver, logger)
         val unread = contexts.collect(resolver)
+        unbound.collect(resolver)
         // The contexts' files in the order read: sources keeps its order, so a new one lands where collecting put it.
         sources += contexts.files
         if (unread.isNotEmpty()) {
             // Named after the module's context, nothing is generated while its name is unread: this round's symbols wait.
             return unread + ROUND_ANNOTATIONS.flatMap { resolver.getSymbolsWithAnnotation(it) }.distinct()
         }
-        unbound.collect(resolver)
         queryApi = queryApi ?: QueryPropertiesSource.available(resolver)
         reactor = reactor ?: reactorAvailable(resolver)
         resolver.getSymbolsWithAnnotation(UpgradeResolver.UPGRADE).filterIsInstance<KSFunctionDeclaration>().forEach {

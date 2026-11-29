@@ -13,8 +13,15 @@
 
 package me.ahoo.wow.compiler.model
 
+import com.google.devtools.ksp.processing.Dependencies
+import com.google.devtools.ksp.processing.Resolver
+import com.google.devtools.ksp.processing.SymbolProcessor
+import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
+import com.google.devtools.ksp.processing.SymbolProcessorProvider
+import com.google.devtools.ksp.symbol.KSAnnotated
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
+import com.tschuchort.compiletesting.configureKsp
 import me.ahoo.test.asserts.assert
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
@@ -175,5 +182,60 @@ class UnboundHandlersTest {
             ),
         )
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+    }
+
+    @Test
+    fun `a handler in a round that waits for its context's name should still be reported`() {
+        // The context's name is a constant another processor generates in the first round: that round cannot read it,
+        // and the model processor waits for the next, which gives none of the first round's files again.
+        val source = SourceFile.kotlin(
+            "Shop.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.BoundedContext
+            import me.ahoo.wow.api.annotation.OnCommand
+
+            @BoundedContext(name = GeneratedNames.CONTEXT)
+            object Shop
+
+            data class Add(val item: String)
+            data class Added(val item: String)
+
+            @OnCommand fun onAdd(command: Add): Added = Added(command.item)
+            """.trimIndent(),
+        )
+        val compilation = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(source) + NineXStubs.SOURCES
+            configureKsp {
+                symbolProcessorProviders += GeneratedNamesProvider()
+                symbolProcessorProviders += ModelSymbolProcessorProvider()
+                processorOptions[ModelSymbolProcessorProvider.OPTION] = "generate"
+            }
+            jvmTarget = "21"
+        }
+        val result = compilation.compile()
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(unbound("sample.onAdd", "OnCommand", "its @AggregateRoot class, or the aggregate's state"))
+    }
+
+    /** Generates `sample.GeneratedNames` in its first round, a constant of the context's name. */
+    private class GeneratedNamesProvider : SymbolProcessorProvider {
+        override fun create(environment: SymbolProcessorEnvironment): SymbolProcessor = object : SymbolProcessor {
+            private var generated = false
+
+            override fun process(resolver: Resolver): List<KSAnnotated> {
+                if (!generated) {
+                    generated = true
+                    val text = "package sample\n\nobject GeneratedNames { const val CONTEXT = \"shop\" }\n"
+                    environment.codeGenerator.createNewFile(Dependencies(false), "sample", "GeneratedNames").use {
+                        it.write(text.toByteArray())
+                    }
+                }
+                return emptyList()
+            }
+        }
     }
 }

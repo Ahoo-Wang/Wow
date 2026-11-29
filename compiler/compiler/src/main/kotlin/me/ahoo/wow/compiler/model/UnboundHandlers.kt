@@ -49,7 +49,12 @@ internal class UnboundHandlers {
     private val found = LinkedHashMap<String, Found>()
     private val bound = HashSet<String>()
 
-    /** Collects this round's functions that carry a handler annotation, but those a subclass may bind. */
+    /**
+     * Collects this round's functions that carry a handler annotation, but those a subclass may bind. Called every
+     * round, a round that waits for its context's name included: a round gives a function once, and the annotations
+     * a waiting round defers do not include those read through their root (`@OnCommand`, `@AfterCommand`,
+     * `@OnSourcing`).
+     */
     fun collect(resolver: Resolver) {
         (AGGREGATE + PROCESSOR).forEach { (annotation, owner) ->
             resolver.getSymbolsWithAnnotation(annotation.java.name, inDepth = true)
