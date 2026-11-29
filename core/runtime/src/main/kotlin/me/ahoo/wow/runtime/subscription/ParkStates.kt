@@ -81,6 +81,14 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
         return due
     }
 
+    /** [ref], when it is parked here: the entry of its parking and the state it is in now, as [heldBack] gives them. */
+    fun heldOf(ref: AggregateRef): Held? = (states[ref] as? State.Parked)?.let { Held(ref, it.entry, it) }
+
+    /** [ref], held back while parked, is due at the next [heldBack] again: its check could not read the ledger. */
+    fun dueAgain(ref: AggregateRef) {
+        held.computeIfPresent(ref) { _, _ -> checks }
+    }
+
     /** Marks [held]'s aggregate retrying, with the replay's [result], only while its state is still the one read. */
     fun replaying(held: Held, result: CompletableDeferred<Boolean>): Boolean {
         if (states[held.ref] !== held.state) return false
