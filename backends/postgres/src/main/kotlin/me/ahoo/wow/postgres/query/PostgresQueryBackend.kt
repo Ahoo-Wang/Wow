@@ -74,6 +74,11 @@ class PostgresQueryBackend internal constructor(
     private val options: PostgresQueryOptions,
     private val dispatcher: CoroutineDispatcher,
     private val layout: PostgresQueryLayout = PostgresQueryLayout.SNAPSHOT,
+    /**
+     * Asked when a read finds the table missing, before it is answered as empty: it throws the refusal of a table that
+     * was removed, and returns for one that does not exist yet.
+     */
+    private val missed: () -> Unit = {},
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.EXACT
 
@@ -188,7 +193,8 @@ class PostgresQueryBackend internal constructor(
     /**
      * Runs [block] in a read-only transaction of its own under [timeout], set with the transaction's other bounds in
      * one round trip ([inTransaction]): a failure is the query's ([queryFailure]). It commits when [block] returns and
-     * rolls back when it throws. A table that does not exist yet is empty: the answer is [missing]'s.
+     * rolls back when it throws. A table that does not exist yet is empty: the answer is [missing]'s, unless [missed]
+     * refuses it.
      */
     private inline fun <T> transaction(timeout: Duration?, missing: () -> T, block: (Connection) -> T): T = try {
         dataSource.autoCommitted { connection ->
@@ -197,7 +203,9 @@ class PostgresQueryBackend internal constructor(
             }
         }
     } catch (error: SQLException) {
-        if (error.sqlState == UNDEFINED_TABLE) missing() else throw queryFailure(error, timeout)
+        if (error.sqlState != UNDEFINED_TABLE) throw queryFailure(error, timeout)
+        missed()
+        missing()
     }
 
     private fun <T> read(connection: Connection, statement: SqlStatement, map: (ResultSet) -> T): List<T> =

@@ -277,7 +277,8 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
             409,
-            "The dataset is served but cannot be queried now, for the reason the problem names (it needs revision).",
+            "The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or " +
+                "its snapshots were removed from their store.",
         ),
         ErrorManifest(
             FrameworkCodes.CALL_COMMAND_FORBIDDEN,

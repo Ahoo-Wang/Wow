@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -38,6 +39,58 @@ import org.junit.jupiter.api.Test
 
 class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = store(context)
+
+    override suspend fun removeTable(aggregate: AggregateType): Boolean {
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(MongoSnapshotStore.collectionName(aggregate.context, aggregate.name)).drop()
+        return true
+    }
+
+    @Test
+    fun `a collection dropped under a running store's record should be found removed by the next round`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val type = AggregateType(context, "aggregate")
+            store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            removeTable(type)
+            // Until the round, an insert recreates the collection, without its index: MongoDB creates one for any write.
+            store.save(snapshot("b", 1, aggregate = type)).assert().isTrue()
+            store.table(type)!!.removed.assert().isTrue()
+            store.save(snapshot("b", 2, aggregate = type)).assert().isFalse()
+            store.saveAll(listOf(snapshot("c", 1, aggregate = type))).assert()
+                .containsExactly(SnapshotSaveOutcome.Refused)
+            store.load(type.ref("tenant", "b")).assert().isNull()
+            // Read at a start, the index tells it although the collection is there again.
+            store(context).table(type)!!.removed.assert().isTrue()
+        }
+
+    @Test
+    fun `a collection whose owner index alone was dropped should be taken as removed, its documents kept`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val type = AggregateType(context, "aggregate")
+            store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(MongoSnapshotStore.collectionName(context, type.name))
+            collection.dropIndex(MongoSnapshotStore.OWNER_INDEX)
+            // The index is the store's mark of its collection (Operate > MongoDB): without it, the round reads removal.
+            store.table(type)!!.removed.assert().isTrue()
+            store.load(type.ref("tenant", "a")).assert().isNull()
+            store.save(snapshot("a", 2, aggregate = type)).assert().isFalse()
+            collection.countDocuments().assert().isEqualTo(1L)
+            // Under ddl none the store cannot tell: a record found removed stays so, but none is concluded.
+            val other = AggregateType(context, "other")
+            store.claim(other, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(MongoSnapshotStore.collectionName(context, other.name))
+                .dropIndex(MongoSnapshotStore.OWNER_INDEX)
+            MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.NONE)
+                .table(other)!!.removed.assert().isFalse()
+        }
 
     private fun store(context: String = MongoLogFixture.newContext()) =
         MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context)

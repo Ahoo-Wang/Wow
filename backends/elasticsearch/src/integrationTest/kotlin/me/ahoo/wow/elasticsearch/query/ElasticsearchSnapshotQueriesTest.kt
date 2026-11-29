@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.query
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -31,6 +32,8 @@ import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
@@ -38,6 +41,7 @@ import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
@@ -50,6 +54,7 @@ import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Test
@@ -82,6 +87,60 @@ class ElasticsearchSnapshotQueriesTest {
     )
 
     private val store get() = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
+
+    @Test
+    fun `a query of an index deleted under its table's record is refused by name, never answered as empty`(): Unit =
+        runBlocking {
+            val queries =
+                ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, store = "es")
+            // The claim makes the index, then records its table.
+            store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            val backend = queries.binding(type).backend
+            val schema = schema(queries)
+            val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema)
+            backend.countBounded(counted).count.assert().isEqualTo(0L)
+            ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
+            val refused = runCatching { backend.countBounded(counted) }.exceptionOrNull()
+            refused.assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+            refused!!.message.assert().contains("[$type]").contains("removed from the store es")
+            runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList() }
+                .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+            // A schema read since is the provisional one of a missing index: its query is refused alike.
+            val since =
+                ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, store = "es")
+            val provisional = schema(since)
+            provisional.provisional.assert().isTrue()
+            val again = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), provisional)
+            runCatching { since.binding(type).backend.countBounded(again) }.exceptionOrNull()
+                .assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+        }
+
+    @Test
+    fun `a query of a store that does not manage its indices answers a missing index as empty, its record kept`():
+        Unit = runBlocking {
+        store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
+        val none = ElasticsearchSnapshotQueries(
+            ElasticsearchFixture.client,
+            ElasticsearchFixture.names,
+            store = "es",
+            storeDdl = Ddl.NONE,
+        )
+        val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(none))
+        none.binding(type).backend.countBounded(counted).count.assert().isEqualTo(0L)
+        // Nothing was recorded: a store under none reads the record as it was.
+        ElasticsearchFixture.store(Ddl.NONE).snapshots(type.context).rebuilds!!.table(type)!!.removed
+            .assert().isFalse()
+    }
+
+    @Test
+    fun `a missing index of a store with no table registry yet is empty, removed under no record`(): Unit = runBlocking {
+        // Under a prefix nothing was written with: neither the index nor the registry of the tables exists.
+        val names = ElasticsearchNames("q" + System.nanoTime().toString(RADIX))
+        val fresh = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, names)
+        val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(fresh))
+        fresh.binding(type).backend.countBounded(counted).count.assert().isEqualTo(0L)
+    }
 
     @Test
     fun `a missing index answers nothing against the schema it will be created with`(): Unit = runBlocking {
@@ -202,5 +261,6 @@ class ElasticsearchSnapshotQueriesTest {
     private companion object {
         const val REINDEX_ATTEMPTS = 50
         const val REINDEX_WAIT = 100L
+        const val RADIX = 36
     }
 }

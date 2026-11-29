@@ -88,6 +88,11 @@ internal class ElasticsearchQueryBackend(
     private val documents: ElasticsearchQueryDocuments,
     private val batchSize: Int = DEFAULT_SEARCH_BATCH_SIZE,
     keepAlive: Duration = DEFAULT_PIT_KEEP_ALIVE,
+    /**
+     * Asked when a read finds the index missing, before it is answered as empty: it throws the refusal of an index
+     * that was removed, and returns for one that does not exist yet.
+     */
+    private val missed: suspend () -> Unit = {},
 ) : QueryBackend {
     private val queryPager = ElasticsearchQueryPager(client, indexName, batchSize, keepAlive)
     private val aggregationPager = ElasticsearchAggregationPager(client, indexName, batchSize, keepAlive)
@@ -249,8 +254,9 @@ internal class ElasticsearchQueryBackend(
         val result = try {
             block()
         } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) return missing()
-            throw failure
+            if (!ElasticsearchFailures.isIndexNotFound(failure)) throw failure
+            missed()
+            return missing()
         }
         if (query.provisional) throw createdSinceAdmission()
         return result
@@ -266,6 +272,7 @@ internal class ElasticsearchQueryBackend(
         emitAll(
             catch { failure ->
                 if (failure !is ElasticsearchException || !ElasticsearchFailures.isIndexNotFound(failure)) throw failure
+                missed()
                 missing = true
             },
         )

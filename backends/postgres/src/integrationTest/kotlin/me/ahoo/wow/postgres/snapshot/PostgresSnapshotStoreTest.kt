@@ -35,9 +35,71 @@ import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
+import java.sql.SQLException
 
 class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = PostgresFixture.snapshotStore(context)
+
+    override suspend fun removeTable(aggregate: AggregateType): Boolean {
+        val table = PostgresSnapshotTables(aggregate.context, aggregate.name).snapshot
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { it.execute("DROP TABLE $table") }
+        }
+        return true
+    }
+
+    @Test
+    fun `a table dropped under a running store should fail no write or load, the statement that misses it finding it`():
+        Unit = runBlocking {
+        val context = PostgresFixture.newContext()
+        val type = AggregateType(context, "aggregate")
+        val other = AggregateType(context, "other")
+        fun of(aggregate: AggregateType, id: String, version: Int) =
+            snapshot(id, version).copyWith(ref = aggregate.ref("tenant", id))
+        listOf("save", "batch", "load", "rewrite", "stale", "pending").forEach { first ->
+            val store = PostgresFixture.snapshotStore(context)
+            listOf(type, other).forEach { store.claim(it, 1, SnapshotFill.SUBSCRIPTION, lower = false) }
+            store.save(of(type, "a", 1))
+            removeTable(type)
+            // Whichever statement misses the table first finds it removed, and answers as of a removed table.
+            when (first) {
+                "save" -> store.save(of(type, "a", 2)).assert().isFalse()
+                "batch" -> store.saveAll(listOf(of(type, "a", 2), of(other, first, 1))).map { it.written }
+                    .assert().containsExactly(false, true)
+                "load" -> store.load(type.ref("tenant", "a")).assert().isNull()
+                "rewrite" -> store.rewrite(of(type, "a", 2)).assert().isFalse()
+                "stale" -> store.markStale(type.ref("tenant", "a")).assert().isFalse()
+                else -> store.pending(type, 2, limit = 10).assert().isEmpty()
+            }
+            store.table(type)!!.removed.assert().isTrue()
+            store.table(other)!!.removed.assert().isFalse()
+            store.save(of(type, "a", 3)).assert().isFalse()
+            // The next case starts from a table recorded and there: the record and what is left of it go.
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.prepareStatement(
+                    "DELETE FROM ${PostgresSnapshotTables.TABLES} WHERE structure = ?"
+                ).use {
+                    it.setString(1, PostgresSnapshotTables(context, type.name).base)
+                    it.executeUpdate().assert().isEqualTo(1)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a table missing with no record should fail its write as before, removed by nothing the store knows`(): Unit =
+        runBlocking {
+            val context = PostgresFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            val store = PostgresFixture.snapshotStore(context)
+            store.createTable(type.name)
+            removeTable(type)
+            val failure = runCatching { store.save(snapshot("a", 1).copyWith(ref = type.ref("tenant", "a"))) }
+                .exceptionOrNull()
+            generateSequence(failure) { it.cause }.filterIsInstance<SQLException>().firstOrNull()?.sqlState
+                .assert().isEqualTo("42P01")
+            store.table(type).assert().isNull()
+        }
 
     @Test
     fun `a clocked save should mark each instant only the store sees, in order, its driver reporting nothing`(): Unit =

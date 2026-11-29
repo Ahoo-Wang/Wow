@@ -263,6 +263,7 @@ class QueryAutoConfiguration {
         ): QueryEngine = QueryEngine.Builder(manifest)
             .contexts(node.contexts.keys)
             .snapshots(backend.bindings, backend::serves)
+            .snapshotsRemoved(node.snapshotStatus::removedFrom)
             .events(events.bindings)
             .datasets(datasets, beans.datasetBindings.bindings)
             .datasetVisibility(beans.datasetVisibility.ifAvailable)
@@ -572,20 +573,6 @@ class QueryAutoConfiguration {
         const val DATASET_BINDINGS: String = "wowDatasetBindings"
     }
 }
-
-/** The application's beans a [QueryEngine] is built of: each it may give, or not. */
-@InternalWowApi
-class QueryBeans internal constructor(
-    internal val datasetBindings: HostDatasetBindings,
-    internal val datasetVisibility: ObjectProvider<DatasetVisibility>,
-    internal val strategies: ObjectProvider<MaskStrategyResolver>,
-    internal val sources: ObjectProvider<QuerySchemaSource>,
-    internal val filters: ObjectProvider<QueryFilter>,
-    internal val observers: ObjectProvider<QueryObserver>,
-    internal val access: ObjectProvider<AccessPolicy<*>>,
-    /** Who may read each model at all: every bean asked, in its order, before each read. */
-    internal val readers: ObjectProvider<ReadAuthorizer>,
-)
 
 /** A class of wow-query, present only when the application has the module. */
 internal const val QUERY_MODULE = "me.ahoo.wow.query.QueryModule"

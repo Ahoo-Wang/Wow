@@ -82,7 +82,14 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
     private val storages = ConcurrentHashMap<String, MongoSnapshotQueryStorage>()
 
     private fun storage(context: String) = storages.computeIfAbsent(context) {
-        MongoSnapshotQueryStorage(store.client, store.database, it, queryOptions, readPreference = readPreference)
+        MongoSnapshotQueryStorage(
+            store.client,
+            store.database,
+            it,
+            queryOptions,
+            readPreference = readPreference,
+            storeDdl = store.config.ddl,
+        )
     }
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)

@@ -35,6 +35,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasetScope
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.query.filter.QueryFilter
@@ -144,6 +145,7 @@ class QueryEngine private constructor(
         private var contexts: Set<String> = manifest.contexts.map { it.name }.toSet()
         private var snapshotBackend: QueryBindings<AggregateType>? = null
         private var servesSnapshots: (AggregateType) -> Boolean = { snapshotBackend != null }
+        private var snapshotsRemoved: (AggregateType) -> String? = { null }
         private var eventBackend: QueryBindings<AggregateType>? = null
         private var datasets: QueryDatasets = QueryDatasets.NONE
         private var datasetBackend: QueryBindings<QueryDataset>? = null
@@ -178,6 +180,13 @@ class QueryEngine private constructor(
                 snapshotBackend = backend
                 servesSnapshots = serves ?: { backend != null }
             }
+
+        /**
+         * The store the table a type's snapshot queries read was removed from under its record, by name, or null while
+         * it is there: asked of each admitted snapshot query, which is then answered `wow.query.dataset-unavailable`
+         * ([QueryDatasetUnavailableException.snapshotsRemoved]). None is removed by default.
+         */
+        fun snapshotsRemoved(removedFrom: (AggregateType) -> String?) = apply { snapshotsRemoved = removedFrom }
 
         /** The `events` query backend of each aggregate type, none for a type it does not serve. */
         fun events(backend: QueryBindings<AggregateType>?) = apply { eventBackend = backend }
@@ -427,6 +436,9 @@ class QueryEngine private constructor(
                     entryPolicy = entryPolicy,
                     counts = snapshotCounts,
                     authorizer = readAuthorizer,
+                    unavailable = {
+                        snapshotsRemoved(type)?.let { QueryDatasetUnavailableException.snapshotsRemoved(type, it) }
+                    },
                 )
             }
         }

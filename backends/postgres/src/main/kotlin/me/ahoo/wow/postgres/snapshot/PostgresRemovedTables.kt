@@ -1,0 +1,76 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres.snapshot
+
+import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
+import me.ahoo.wow.postgres.autoCommitted
+import me.ahoo.wow.spi.Ddl
+import java.sql.Connection
+import java.sql.SQLException
+import java.util.concurrent.ConcurrentHashMap
+import javax.sql.DataSource
+
+/**
+ * The tables of a [PostgresSnapshotStore] removed under their records (`SnapshotRebuildStore`'s **A table removed under
+ * its record**), by aggregate name: served no more. One is found so at the store's first use of it, by its record read
+ * ([found]), or under a running node by the statement that misses it ([missed]: `42P01`, which ran nothing), so a table
+ * dropped then fails no write and no load. A store under `ddl: none` cannot tell, and finds none.
+ */
+internal class PostgresRemovedTables(
+    private val dataSource: DataSource,
+    private val context: String,
+    private val ddl: Ddl,
+    /** The store's configured name, which its warning names. */
+    private val store: String,
+    /** The tables of an aggregate name, made sure of. */
+    private val tables: (String) -> PostgresSnapshotTables,
+) {
+    private val removed = ConcurrentHashMap.newKeySet<String>()
+
+    operator fun contains(aggregateName: String): Boolean = aggregateName in removed
+
+    /** [aggregateName]'s table is recorded removed. */
+    fun found(aggregateName: String) {
+        removed += aggregateName
+    }
+
+    /**
+     * Whether [aggregateName]'s table, which a statement missed, was removed under its record: its record says so from
+     * now on. One with no record is not, and its statement's failure stands.
+     */
+    fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { missed(it, aggregateName) }
+
+    /**
+     * [missed] on [connection], which a failed transaction or statement left usable. It creates nothing: a type with no
+     * record, its table not made yet, is not removed, and nothing is made for it here.
+     */
+    fun missed(connection: Connection, aggregateName: String): Boolean =
+        (ddl.checks && PostgresSnapshotTables(context, aggregateName).removedUnder(connection, store))
+            .also { if (it) removed += aggregateName }
+
+    /**
+     * [block] on [aggregateName]'s tables, or [served] when its table was removed under its record: found so before,
+     * or now, by a statement of [block] that missed it.
+     */
+    inline fun <T> unless(aggregateName: String, served: T, block: (PostgresSnapshotTables) -> T): T {
+        val made = tables(aggregateName)
+        if (aggregateName in removed) return served
+        return try {
+            block(made)
+        } catch (failure: SQLException) {
+            if (failure.sqlState != UNDEFINED_TABLE || !missed(aggregateName)) throw failure
+            served
+        }
+    }
+}

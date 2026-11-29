@@ -19,12 +19,15 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
+import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.maxConnectionsPerRoute
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotTables
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.store.EventStoreQueries
@@ -45,7 +48,14 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ElasticsearchQueries(private val store: ElasticsearchStore) : StoreQueries {
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries =
-        ElasticsearchSnapshotQueries(store.queryClient, store.names, options.indexDdl, store.rewriteRate)
+        ElasticsearchSnapshotQueries(
+            store.queryClient,
+            store.names,
+            options.indexDdl,
+            store.rewriteRate,
+            store.name,
+            store.config.ddl,
+        )
 
     /**
      * The `events` queries of the store: over the events indices its event search Sink writes, for the aggregate types
@@ -83,6 +93,13 @@ internal class ElasticsearchSnapshotQueries(
     private val indexDdl: Ddl = Ddl.AUTO,
     /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchStateMappings.rewrite]). */
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
+    /** The store's name, which the refusal of a removed index names; its type's when none is given. */
+    private val store: String = ElasticsearchStoreProvider.TYPE,
+    /**
+     * How the store manages its snapshot indices: one that does not (`none`) cannot tell a removed index from one not
+     * made yet, so its missing index is answered as empty, as before.
+     */
+    private val storeDdl: Ddl = Ddl.AUTO,
 ) : SnapshotStoreQueries {
     private val mappingResolver = ElasticsearchIndexMappingResolver(client) { ElasticsearchSnapshotIndex.typeMapping() }
     private val stateMappings =
@@ -99,7 +116,13 @@ internal class ElasticsearchSnapshotQueries(
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.snapshots(type.context, type.name)
         return QueryBackendBinding(
-            ElasticsearchQueryBackend(type, client, index, SnapshotDocuments),
+            ElasticsearchQueryBackend(type, client, index, SnapshotDocuments) {
+                // An index missing under its table's record was removed: refused, never answered as empty. One with no
+                // record does not exist yet.
+                if (storeDdl.checks && ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name)) {
+                    throw QueryDatasetUnavailableException.snapshotsRemoved(type, store)
+                }
+            },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.SNAPSHOT) { logical ->
                 if (indexDdl.creates) stateMappings.manage(index, logical)
             },
@@ -111,13 +134,14 @@ internal class ElasticsearchSnapshotQueries(
     override fun prepare(type: AggregateType) {
         if (!indexDdl.creates) return
         runBlocking {
+            // One missing under its table's record was removed: it is not created again (the store finds it so).
             ElasticsearchIndices(client).ensure(
                 names.snapshots(type.context, type.name),
                 ElasticsearchSnapshotIndex.KIND,
                 ElasticsearchSnapshotIndex.FORMAT,
                 ElasticsearchSnapshotIndex.DEFINITION,
                 indexDdl,
-            )
+            ) { ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name) }
         }
     }
 

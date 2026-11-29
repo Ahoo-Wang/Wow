@@ -25,6 +25,8 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresBatches
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
+import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
+import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
@@ -77,6 +79,8 @@ class PostgresSnapshotStore(
      * ([me.ahoo.wow.postgres.PostgresBatches.ARRAYS_ABOVE]); 0 binds every batch so.
      */
     private val arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
+    /** The store's configured name, which its warnings name. */
+    private val store: String = PostgresStoreProvider.TYPE,
 ) : SnapshotStore, SnapshotRebuildStore {
     private val failedBinds = AtomicLong()
 
@@ -95,6 +99,9 @@ class PostgresSnapshotStore(
     override val rebuilds: SnapshotRebuildStore get() = this
 
     private val created = EnsuredOnce<String, PostgresSnapshotTables>()
+
+    /** The aggregate types whose table was removed under its record: served no more ([SnapshotTable.removed]). */
+    private val removed = PostgresRemovedTables(dataSource, context, ddl, store, ::tables)
 
     /**
      * Nothing to create up front: each aggregate type's table is created on its first use ([createTable]), since the
@@ -117,6 +124,11 @@ class PostgresSnapshotStore(
     private fun tables(aggregateName: String): PostgresSnapshotTables = created.get(aggregateName) {
         PostgresSnapshotTables(context, aggregateName).also { tables ->
             dataSource.autoCommitted { connection ->
+                // A table missing under its record was removed, and is not created again.
+                if (ddl.checks && tables.removedUnder(connection, store)) {
+                    removed.found(aggregateName)
+                    return@autoCommitted
+                }
                 PostgresFormat.schema(
                     connection,
                     ddl,
@@ -132,10 +144,21 @@ class PostgresSnapshotStore(
         }
     }
 
+    /** Whether [aggregateName]'s table was removed under its record ([SnapshotTable.removed]): it is not indexed. */
+    internal fun removed(aggregateName: String): Boolean = tables(aggregateName).let { aggregateName in removed }
+
+    /**
+     * Whether [aggregateName]'s table, which a query or a read with its tail missed, was removed under its record
+     * ([PostgresRemovedTables.missed]), asked on [connection] when the read holds one; it creates nothing.
+     */
+    internal fun missed(aggregateName: String, connection: Connection? = null): Boolean =
+        if (connection == null) removed.missed(aggregateName) else removed.missed(connection, aggregateName)
+
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        val tables = tables(snapshot.ref.type.name)
-        dataSource.autoCommitted { connection -> saveIn(connection, tables, snapshot) }
+        removed.unless(snapshot.ref.type.name, false) { tables ->
+            dataSource.autoCommitted { connection -> saveIn(connection, tables, snapshot) }
+        }
     }
 
     /** The version-guarded save of [snapshot] on [connection]; a refused one marks a higher state revision stale. */
@@ -155,7 +178,9 @@ class PostgresSnapshotStore(
 
     override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        dataSource.autoCommitted { upsert(it, tables(snapshot.ref.type.name).rewrite, snapshot) }
+        removed.unless(snapshot.ref.type.name, false) { tables ->
+            dataSource.autoCommitted { upsert(it, tables.rewrite, snapshot) }
+        }
     }
 
     /**
@@ -205,7 +230,11 @@ class PostgresSnapshotStore(
                             saveRounds(bound, tablesOf, snapshots, alone = false, marks)
                         }
                     } catch (failure: SQLException) {
-                        PostgresFailures.refusedOrThrow(failure)
+                        // A table dropped under a running node, its record kept, was removed: the rounds run again,
+                        // which write nothing to it. Any failure but that and a refused value is thrown.
+                        val missed = failure.sqlState == UNDEFINED_TABLE &&
+                            tablesOf.keys.count { removed.missed(connection, it) } > 0
+                        if (!missed) PostgresFailures.refusedOrThrow(failure)
                         saveRounds(connection, tablesOf, snapshots, alone = true, marks)
                     }
                 }.also { marks?.released() }
@@ -227,6 +256,10 @@ class PostgresSnapshotStore(
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
             round.groupBy { snapshots[it].ref.type.name }.toSortedMap().forEach { (aggregate, indexes) ->
+                if (aggregate in removed) {
+                    indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
+                    return@forEach
+                }
                 // In key order, so concurrent statements lock their common rows in the same order.
                 val ordered = indexes.sortedWith(compareBy(KEY_ORDER) { snapshots[it] })
                 ordered.chunked(PostgresSnapshotTables.MAX_ROWS).forEach { chunk ->
@@ -362,11 +395,13 @@ class PostgresSnapshotStore(
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        dataSource.autoCommitted { connection ->
-            connection.prepareStatement(tables(ref.type.name).markStale).use { mark ->
-                mark.setString(1, ref.tenantId)
-                mark.setString(2, ref.id)
-                mark.executeUpdate() > 0
+        removed.unless(ref.type.name, false) { tables ->
+            dataSource.autoCommitted { connection ->
+                connection.prepareStatement(tables.markStale).use { mark ->
+                    mark.setString(1, ref.tenantId)
+                    mark.setString(2, ref.id)
+                    mark.executeUpdate() > 0
+                }
             }
         }
     }
@@ -379,22 +414,29 @@ class PostgresSnapshotStore(
     ): List<AggregateRef> = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         require(limit >= 1) { "A page holds at least one ref." }
-        val tables = tables(type.name)
-        dataSource.autoCommitted { connection ->
-            connection.prepareStatement(if (after == null) tables.pendingFirst else tables.pendingAfter).use { query ->
-                query.setInt(1, revision)
-                if (after == null) {
-                    query.setInt(2, limit)
-                } else {
-                    query.setString(2, after.tenantId)
-                    query.setString(3, after.id)
-                    query.setInt(4, limit)
-                }
-                query.executeQuery().use { rows ->
-                    buildList {
-                        while (rows.next()) {
-                            add(type.ref(rows.getString(1), rows.getString(2)))
-                        }
+        removed.unless(type.name, emptyList()) { tables -> pendingIn(tables, type, revision, after, limit) }
+    }
+
+    private fun pendingIn(
+        tables: PostgresSnapshotTables,
+        type: AggregateType,
+        revision: Int,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<AggregateRef> = dataSource.autoCommitted { connection ->
+        connection.prepareStatement(if (after == null) tables.pendingFirst else tables.pendingAfter).use { query ->
+            query.setInt(1, revision)
+            if (after == null) {
+                query.setInt(2, limit)
+            } else {
+                query.setString(2, after.tenantId)
+                query.setString(3, after.id)
+                query.setInt(4, limit)
+            }
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        add(type.ref(rows.getString(1), rows.getString(2)))
                     }
                 }
             }
@@ -404,7 +446,10 @@ class PostgresSnapshotStore(
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         val tables = tables(type.name)
-        dataSource.autoCommitted { connection -> recorded(connection, tables) }
+        dataSource.autoCommitted { connection -> recorded(connection, tables) }?.also { table ->
+            // A record says removed whatever is there now: a table put back is not served.
+            if (table.removed) removed.found(type.name)
+        }
     }
 
     override suspend fun claim(
@@ -462,16 +507,19 @@ class PostgresSnapshotStore(
             // refused, naming it.
             "A snapshot table's fill ${row.getString("fill")} is not one this version of Wow reads."
         },
+        removed = row.getBoolean("removed"),
     )
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        dataSource.autoCommitted { connection ->
-            connection.prepareStatement(tables(ref.type.name).load).use { query ->
-                query.setString(1, ref.tenantId)
-                query.setString(2, ref.id)
-                query.executeQuery().use { rows -> if (rows.next()) snapshotOf(ref.type, rows) else null }
+        removed.unless(ref.type.name, null) { tables ->
+            dataSource.autoCommitted { connection ->
+                connection.prepareStatement(tables.load).use { query ->
+                    query.setString(1, ref.tenantId)
+                    query.setString(2, ref.id)
+                    query.executeQuery().use { rows -> if (rows.next()) snapshotOf(ref.type, rows) else null }
+                }
             }
         }
     }
