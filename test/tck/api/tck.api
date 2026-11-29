@@ -330,6 +330,7 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/t
 }
 
 public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
+	public final fun a backfill's mark should hold only at the generation it was checked at ()V
 	public final fun a claim raises the revision, and lowers it only for a rollback, keeping who fills the table ()V
 	public final fun a renewal should reset a table's record while its generation is lower, a removed table served again ()V
 	public final fun a table removed under its record should be served no more, its record saying removed from then on ()V
