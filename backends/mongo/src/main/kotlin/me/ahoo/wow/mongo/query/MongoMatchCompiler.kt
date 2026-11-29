@@ -196,8 +196,8 @@ internal object MongoMatchCompiler {
         )
         is ContainsAllFilter -> Filters.all(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is IsEmptyFilter -> Filters.size(filter.field.resolve(admitted, scope), 0)
-        is IsNullFilter -> Filters.eq(filter.field.resolve(admitted, scope), null)
-        is IsNotNullFilter -> Filters.ne(filter.field.resolve(admitted, scope), null)
+        is IsNullFilter -> isNull(filter.field, admitted, scope)
+        is IsNotNullFilter -> isNotNull(filter.field, admitted, scope)
         is ExistsFilter -> Filters.exists(filter.field.resolve(admitted, scope))
         is NotExistsFilter -> Filters.exists(filter.field.resolve(admitted, scope), false)
         is DeletionFilter -> when (filter.deletionState) {
@@ -298,6 +298,28 @@ internal object MongoMatchCompiler {
             ::requiredTenants
         ).reduceOrNull { left, right -> left intersect right }
         else -> null
+    }
+
+    /**
+     * `IS_NULL` of [field]: its value is `null` or missing. MongoDB's `null` equality also matches an array through a
+     * `null` element, which is present and not null to the query protocol, so a field that may hold such an array
+     * ([me.ahoo.wow.query.resolve.ResolvedField.mayHoldNullElement]) is also required to be no array; any other
+     * keeps the one comparison. A path through an array of objects (`lines.sku`) to a field that is no array matches,
+     * as before, when one of the objects has no value there.
+     */
+    private fun isNull(field: QueryField<*>, admitted: AdmittedQuery<*>, scope: String?): Bson {
+        val path = field.resolve(admitted, scope)
+        val isNull = Filters.eq(path, null)
+        if (!admitted.field(field).mayHoldNullElement) return isNull
+        return Filters.and(isNull, Filters.not(Filters.type(path, BsonType.ARRAY)))
+    }
+
+    /** `IS_NOT_NULL` of [field], the negation of [isNull]: an array is not null, whatever its elements. */
+    private fun isNotNull(field: QueryField<*>, admitted: AdmittedQuery<*>, scope: String?): Bson {
+        val path = field.resolve(admitted, scope)
+        val notNull = Filters.ne(path, null)
+        if (!admitted.field(field).mayHoldNullElement) return notNull
+        return Filters.or(notNull, Filters.type(path, BsonType.ARRAY))
     }
 
     private fun QueryField<*>.resolve(admitted: AdmittedQuery<*>, scope: String?): String {

@@ -82,27 +82,42 @@ abstract class DatasetQueryBackendSpec : DatasetDateBucketCases() {
             SemanticShape.STRING_ARRAY to "array_value",
         )
 
+        /** The columns of [SEMANTIC]: its id and tenant, and one column for each shape's probes. */
+        private val SEMANTIC_COLUMNS = listOf(
+            DatasetColumn(ID, DatasetColumn.Type.STRING),
+            DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+            DatasetColumn("string_value", DatasetColumn.Type.STRING, nullable = true),
+            DatasetColumn("number_value", DatasetColumn.Type.INTEGER, nullable = true),
+            DatasetColumn("array_value", DatasetColumn.Type.STRING_ARRAY, nullable = true),
+        )
+
         /**
          * One row per probe of each shape, keyed by [QueryBackendSpec.probeId]: a missing probe leaves its column out
          * of the row, a null probe stores `null`.
          */
         val SEMANTIC = DatasetTable(
             name = "semantic",
-            columns = listOf(
-                DatasetColumn(ID, DatasetColumn.Type.STRING),
-                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
-                DatasetColumn("string_value", DatasetColumn.Type.STRING, nullable = true),
-                DatasetColumn("number_value", DatasetColumn.Type.INTEGER, nullable = true),
-                DatasetColumn("array_value", DatasetColumn.Type.STRING_ARRAY, nullable = true),
-            ),
+            columns = SEMANTIC_COLUMNS,
             rows = SEMANTIC_FIELDS.flatMap { (shape, column) ->
-                checkNotNull(SemanticProbe.ALL[shape]).map { probe ->
+                storedProbes(shape).map { probe ->
                     val row = mapOf(ID to QueryBackendSpec.probeId(probe), TENANT_COLUMN.path to "t1")
                     val json = probe.json ?: return@map row
                     row + (column to probeValue(json))
                 }
             },
         )
+
+        /**
+         * The probes of [shape] the semantic table stores: those its column can hold as the dataset declares it
+         * ([holds]), a missing one included. The matrix says which it left out.
+         */
+        internal fun storedProbes(shape: SemanticShape): List<SemanticProbe> {
+            val column = SEMANTIC_COLUMNS.single { it.name == SEMANTIC_FIELDS.getValue(shape) }
+            return checkNotNull(SemanticProbe.ALL[shape]).filter { probe ->
+                val json = probe.json ?: return@filter true
+                column.holds(me.ahoo.wow.spi.json.WowJson.mapper.readTree(json))
+            }
+        }
 
         private fun probeValue(json: String): Any? {
             val node = me.ahoo.wow.spi.json.WowJson.mapper.readTree(json)

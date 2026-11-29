@@ -321,6 +321,7 @@ public final class me/ahoo/wow/query/tck/SemanticProbe {
 	public static final field MISSING Ljava/lang/String;
 	public static final field NON_ASCII Ljava/lang/String;
 	public static final field NULL Ljava/lang/String;
+	public static final field NULL_ELEMENT Ljava/lang/String;
 	public static final field ONE Ljava/lang/String;
 	public static final field OTHER Ljava/lang/String;
 	public static final field SIGMA_POSITIONS Ljava/lang/String;

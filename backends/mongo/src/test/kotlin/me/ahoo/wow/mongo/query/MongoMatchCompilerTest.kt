@@ -124,6 +124,24 @@ class MongoMatchCompilerTest {
     }
 
     @Test
+    fun `presence asks about the value, not an array's elements, where a field may hold a null element`() {
+        // #7321: MongoDB's null equality matches an array through a null element; such an array is present, not null.
+        val keywords = QueryField("state.keywords")
+        json(IsNullFilter(keywords)).assert().isEqualTo(
+            """{"${'$'}and": [{"state.keywords": null}, {"state.keywords": {"${'$'}not": {"${'$'}type": 4}}}]}""",
+        )
+        json(IsNotNullFilter(keywords)).assert().isEqualTo(
+            """{"${'$'}or": [{"state.keywords": {"${'$'}ne": null}}, {"state.keywords": {"${'$'}type": 4}}]}""",
+        )
+        // A field declared no array keeps the one comparison; one in an array of objects is read in its element.
+        val lines = QueryField("state.lines")
+        json(ElementMatchFilter(lines, IsNullFilter(QueryField("sku")))).assert()
+            .contains(""""state.lines": {"${'$'}elemMatch": {"sku": null}}""", """{"state.lines.sku": null}""")
+        json(ElementMatchFilter(lines, IsNotNullFilter(QueryField("sku")))).assert()
+            .contains(""""state.lines": {"${'$'}elemMatch": {"sku": {"${'$'}ne": null}}}""")
+    }
+
+    @Test
     fun `a decimal operand is the Decimal128 of its digits, an integer stays one`() {
         val amount = QueryField("state.amount")
         json(EqualFilter(amount, 0.1)).assert().isEqualTo("""{"state.amount": {"${'$'}numberDecimal": "0.1"}}""")

@@ -83,6 +83,9 @@ class SemanticProbe private constructor(
         const val THREE = "three"
         const val VALUE_AND_OTHER = "valueAndOther"
 
+        /** An array that holds a `null` element beside a value: present and not null, whatever its elements. */
+        const val NULL_ELEMENT = "nullElement"
+
         /** The value followed by a newline: an end anchor must not match before it. */
         const val TRAILING_NEWLINE = "trailingNewline"
 
@@ -156,6 +159,7 @@ class SemanticProbe private constructor(
                 SemanticProbe(SemanticShape.STRING_ARRAY, VALUE, "[\"Wow\"]"),
                 SemanticProbe(SemanticShape.STRING_ARRAY, VALUE_AND_OTHER, "[\"Wow\",\"Other\"]"),
                 SemanticProbe(SemanticShape.STRING_ARRAY, OTHER, "[\"Other\"]"),
+                SemanticProbe(SemanticShape.STRING_ARRAY, NULL_ELEMENT, "[null,\"Wow\"]"),
             ),
         )
     }
@@ -188,7 +192,9 @@ class SemanticCase(
 /**
  * The semantic specification of the field filter operators (ported from 9.x wow-tck): how each operator
  * treats a missing field, an explicit `null`, array elements and letter case. The expected matches are the MongoDB
- * behavior, which is canonical; every backend must reproduce them, and [QueryBackendSpec] runs every case.
+ * behavior, which is canonical, but for an array that holds a `null` element: `IS_NULL` and `IS_NOT_NULL` ask about
+ * the field's value, not its elements, so such an array is present and not null, as every store answers it (#7321).
+ * Every backend must reproduce them, and [QueryBackendSpec] runs every case.
  *
  * Operators with no case here are listed in [UNCOVERED] with the reason; a test keeps the two lists exhaustive.
  */
@@ -204,6 +210,7 @@ object FilterSemantics {
     private const val TWO = SemanticProbe.TWO
     private const val THREE = SemanticProbe.THREE
     private const val VALUE_AND_OTHER = SemanticProbe.VALUE_AND_OTHER
+    private const val NULL_ELEMENT = SemanticProbe.NULL_ELEMENT
     private const val TRAILING_NEWLINE = SemanticProbe.TRAILING_NEWLINE
     private const val NON_ASCII = SemanticProbe.NON_ASCII
     private const val DOTTED_CAPITAL_I = SemanticProbe.DOTTED_CAPITAL_I
@@ -337,18 +344,19 @@ object FilterSemantics {
         number("lte", ONE, TWO) { LessThanOrEqualFilter(it, 2) },
         number("between", TWO, THREE) { BetweenFilter(it, 2, 3) },
         // Arrays: a scalar operand matches any element; an array operand of EQ matches the whole array exactly.
-        array("eq", VALUE, VALUE_AND_OTHER) { EqualFilter(it, "Wow") },
+        array("eq", VALUE, VALUE_AND_OTHER, NULL_ELEMENT) { EqualFilter(it, "Wow") },
         array("eq-array", VALUE_AND_OTHER) { EqualFilter(it, listOf("Wow", "Other")) },
         array("ne", MISSING, NULL, EMPTY, OTHER) { NotEqualFilter(it, "Wow") },
         array("in", VALUE_AND_OTHER, OTHER) { InFilter(it, listOf("Other")) },
-        array("not-in", MISSING, NULL, EMPTY, VALUE) { NotInFilter(it, listOf("Other")) },
+        array("not-in", MISSING, NULL, EMPTY, VALUE, NULL_ELEMENT) { NotInFilter(it, listOf("Other")) },
         array("contains-all", VALUE_AND_OTHER) { ContainsAllFilter(it, listOf("Wow", "Other")) },
-        array("contains-all-single", VALUE, VALUE_AND_OTHER) { ContainsAllFilter(it, listOf("Wow")) },
-        // An empty array is present, not null, and the only empty collection.
+        array("contains-all-single", VALUE, VALUE_AND_OTHER, NULL_ELEMENT) { ContainsAllFilter(it, listOf("Wow")) },
+        // An empty array is present, not null, and the only empty collection. An array holding a null element is
+        // present and not null too: presence asks about the field's value, not its elements.
         array("is-empty", EMPTY) { IsEmptyFilter(it) },
         array("is-null", MISSING, NULL) { IsNullFilter(it) },
-        array("is-not-null", EMPTY, VALUE, VALUE_AND_OTHER, OTHER) { IsNotNullFilter(it) },
-        array("exists", NULL, EMPTY, VALUE, VALUE_AND_OTHER, OTHER) { ExistsFilter(it) },
+        array("is-not-null", EMPTY, VALUE, VALUE_AND_OTHER, OTHER, NULL_ELEMENT) { IsNotNullFilter(it) },
+        array("exists", NULL, EMPTY, VALUE, VALUE_AND_OTHER, OTHER, NULL_ELEMENT) { ExistsFilter(it) },
         array("not-exists", MISSING) { NotExistsFilter(it) },
     )
 

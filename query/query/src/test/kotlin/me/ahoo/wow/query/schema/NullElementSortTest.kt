@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
@@ -39,6 +40,7 @@ class NullElementSortTest {
                 "tags" to nullableItems,
                 "codes" to arrayFixture(scalarFixture()),
                 "name" to scalarFixture(),
+                "free" to QueryValueSchema(QueryValueKind.UNKNOWN),
             ),
         )
         return QueryModelSchema(bound.model, bound.capabilities, bound.definition, bound.bindings, storage = storage)
@@ -80,6 +82,19 @@ class NullElementSortTest {
         blindSorts.getValue("tags").indexed.assert().isNull()
         blindSorts.getValue("codes").paged.assert().isTrue()
         sort(schema(StorageSupport.NATIVE)).getValue("tags").paged.assert().isTrue()
+    }
+
+    @Test
+    fun `a resolved field says whether it may hold a null element, which presence tells from a null value`() {
+        // #7321: a backend whose null equality matches through an array's elements reads it.
+        fun mayHold(path: String): Boolean {
+            val admitted = QueryAdmission.Trusted.list(ListQuery(IsNullFilter(QueryField(path))), blind)
+            return admitted.field((admitted.query.filter as IsNullFilter).field).mayHoldNullElement
+        }
+        mayHold("tags").assert().isTrue()
+        mayHold("free").assert().describedAs("a value of a kind its schema does not know").isTrue()
+        mayHold("codes").assert().isFalse()
+        mayHold("name").assert().isFalse()
     }
 
     @Test
