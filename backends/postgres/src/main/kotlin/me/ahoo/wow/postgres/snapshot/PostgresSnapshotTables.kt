@@ -206,25 +206,30 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
 
     /**
      * Whether this table is missing under its record on [connection]: then it was removed, which its record says from
-     * now on ([me.ahoo.wow.spi.snapshot.SnapshotTable.removed]). Asked only of a store that manages its structures.
+     * now on ([me.ahoo.wow.spi.snapshot.SnapshotTable.removed]). The mark lands only on the record read first, while it
+     * is still at that generation and not removed, as on the other stores; when it lands nowhere, the record as it is
+     * then answers: renewed in between (the renewal made the table), it stays served; marked by another node, it is
+     * removed. Asked only of a store that manages its structures.
      */
     fun removedUnder(connection: Connection, store: String): Boolean {
         if (!PostgresFormat.tableExists(connection, TABLES)) return false
+        val checked = recorded(connection) ?: return false
+        if (checked.removed) return true
         val removed = connection.prepareStatement(markRemoved).use { update ->
             update.setString(1, base)
-            update.setString(2, snapshot)
+            update.setInt(2, checked.generation)
+            update.setString(3, snapshot)
             update.executeQuery().use { it.next() }
         }
-        if (removed) {
-            logger.warn(
-                "The table {} of the store {} is missing under its record in {}: the snapshots it held were removed, " +
-                    "and the store serves it no more.",
-                base,
-                store,
-                TABLES,
-            )
-        }
-        return removed
+        if (!removed) return recorded(connection)?.removed == true
+        logger.warn(
+            "The table {} of the store {} is missing under its record in {}: the snapshots it held were removed, " +
+                "and the store serves it no more.",
+            base,
+            store,
+            TABLES,
+        )
+        return true
     }
 
     /** The table's record. */
@@ -238,11 +243,13 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         }
 
     /**
-     * Records the table removed when it has a record and its own table is missing (the second parameter, its quoted
-     * name); returns a row when it has a record so.
+     * Records the table removed while its record is at the generation read (the second parameter) and not removed, and
+     * its own table is missing (the third, its quoted name); returns a row when it marked it.
      */
     private val markRemoved = """
-        UPDATE $TABLES SET removed = true WHERE structure = ? AND to_regclass(?) IS NULL RETURNING structure
+        UPDATE $TABLES SET removed = true
+        WHERE structure = ? AND generation = ? AND NOT removed AND to_regclass(?) IS NULL
+        RETURNING structure
     """.trimIndent()
 
     /**

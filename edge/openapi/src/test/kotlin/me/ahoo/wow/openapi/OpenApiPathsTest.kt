@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
@@ -222,8 +223,14 @@ class OpenApiPathsTest {
         (document["tags"] as List<Map<String, Any?>>).map { it["name"] }.assert().contains("shop.schedule")
         OpenApiChecks.validate(document, "wow.schedule.EnableJob", """{"job":"report","rule":{"misfire":"catch-up"}}""")
             .assert().isEmpty()
-        val invalid = response("wow.command.400")["x-wow-error-codes"] as List<*>
-        invalid.assert().contains(FrameworkCodes.SCHEDULE_JOB_INVALID)
+        // A job that is not one is a job command's alone (#7317): its 400 is its own, every other status a command's.
+        responses(enable).forEach { (status, response) ->
+            val name = if (status == "400") "wow.job-command.400" else "wow.command.$status"
+            if (!status.startsWith("2")) response.assert().describedAs(status).isEqualTo(ref("responses", name))
+        }
+        val command = response("wow.command.400")["x-wow-error-codes"] as List<*>
+        (document.components("responses")["wow.job-command.400"] as Map<*, *>)["x-wow-error-codes"].assert()
+            .isEqualTo(command + FrameworkCodes.SCHEDULE_JOB_INVALID)
         paths().keys.assert().noneMatch { it.contains("/wow.schedule.") }
     }
 
@@ -257,7 +264,7 @@ class OpenApiPathsTest {
         val state = operation("get", "/shop/cart/{id}/state")
         state["operationId"].assert().isEqualTo("shop.cart.state")
         parameters(state).assert()
-            .containsExactly("id", "version", "at", "minVersion", "Wow-Scope", "If-None-Match", "Wow-Space")
+            .containsExactly("readId", "version", "at", "minVersion", "Wow-Scope", "If-None-Match", "Wow-Space")
         @Suppress("UNCHECKED_CAST")
         val ok = responses(state)["200"] as Map<String, Any?>
         schema(ok).assert().isEqualTo(
@@ -272,11 +279,30 @@ class OpenApiPathsTest {
         responses(
             state
         ).keys.assert()
-            .containsExactly("200", "304", "400", "401", "403", "404", "406", "409", "414", "429", "431", "503")
+            .containsExactly("200", "304", "400", "401", "403", "404", "406", "409", "414", "429", "431", "500", "503")
         val trace = operation("get", "/shop/cart/{id}/state/trace")
-        parameters(trace).assert().containsExactly("id", "from", "to", "limit", "Wow-Scope", "Wow-Space")
+        parameters(trace).assert().containsExactly("readId", "from", "to", "limit", "Wow-Scope", "Wow-Space")
         // A read takes no body: neither 413 nor 415.
         responses(state).keys.assert().doesNotContain("413", "415")
+    }
+
+    @Test
+    fun `an id and a version should be bounded as their routes bound them`() {
+        val parameters = document.components("parameters").mapValues { (_, it) -> it as Map<*, *> }
+        // A command's id, as admission bounds it; a read's, which the read refuses only blank (#7317).
+        parameters.getValue(OpenApiParameters.ID)["schema"].assert()
+            .isEqualTo(mapOf("type" to "string", "minLength" to 1, "maxLength" to AggregateIdLimits.MAX_LENGTH))
+        parameters.getValue(OpenApiParameters.READ_ID).let {
+            it["name"].assert().isEqualTo("id")
+            it["schema"].assert().isEqualTo(mapOf("type" to "string", "minLength" to 1))
+        }
+        operation("post", "/shop/cart/{id}/put-item").let(::parameters).assert().contains(OpenApiParameters.ID)
+        // A version the read parses as an Int.
+        listOf("version", "minVersion", "from", "to").forEach { name ->
+            parameters.getValue(name)["schema"].assert().describedAs(name).isEqualTo(
+                mapOf("type" to "integer", "format" to "int32", "minimum" to 1, "maximum" to Int.MAX_VALUE),
+            )
+        }
     }
 
     @Test

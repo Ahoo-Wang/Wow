@@ -66,7 +66,7 @@ function engineOf(source: ViewSource, list: RecordViewConfig = recordConfig()) {
         definitionId: 'orders',
         title: 'Order list',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: list,
       },
       {
@@ -74,7 +74,7 @@ function engineOf(source: ViewSource, list: RecordViewConfig = recordConfig()) {
         definitionId: 'orders',
         title: 'By warehouse',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: analysisConfig({ layout: 'table' }),
       },
       {
@@ -82,7 +82,7 @@ function engineOf(source: ViewSource, list: RecordViewConfig = recordConfig()) {
         definitionId: 'overview',
         title: 'Operations',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: dashboardConfig({
           panels: [
             {

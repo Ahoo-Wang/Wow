@@ -153,7 +153,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Orders by day',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: trend(AggregationDateUnit.DAY),
   },
   {
@@ -161,7 +161,7 @@ const views: ViewInstance[] = [
     definitionId: 'shipments',
     title: 'Shipments by month',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: trend(AggregationDateUnit.MONTH),
   },
   {
@@ -169,7 +169,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Orders',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   },
 ];

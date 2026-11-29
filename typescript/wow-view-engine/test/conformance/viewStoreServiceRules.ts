@@ -16,8 +16,9 @@
  * Wow view store service (`platform/view-store`) refuses or records nothing
  * for, which `MemoryViewStore` answers as it does, so a test on the memory
  * sees what production gives (#7067, D482 ⑧), a call whose signal is
- * aborted, which reaches nothing, and the page bound of a list
- * across the system views (#7041). Run beside the port's suite
+ * aborted, which reaches nothing, the page bound of a list
+ * across the system views (#7041), and a revision no store issued, which
+ * `WowViewStore` refuses unsent (#7301). Run beside the port's suite
  * (`viewStoreConformance.ts`) by every subject that stands for the service:
  * `MemoryViewStore` here, **WowViewStore** on the store's fake service and
  * on the real one (`typescript/integration-test`).
@@ -39,6 +40,13 @@ import {
   type ViewStoreConformance,
   write,
 } from './viewStoreConformance.js';
+
+/**
+ * Revisions no store issues: not a count (`'0'`, `'1'`, …), a leading zero
+ * included, which a store that reads the version as a number would take
+ * for another revision's.
+ */
+const UNISSUED = ['not-a-revision', '01', '1.0', '+1', '-1', ''];
 
 /** Registers the service's rules for one subject, in one `describe`. */
 export function describeViewStoreServiceRules(
@@ -284,5 +292,67 @@ export function describeViewStoreServiceRules(
       );
       expect(listed).toEqual(made.map(view => view.id));
     });
+
+    it('refuses a write at a revision no store issues as INVALID, after NOT_FOUND, and leaves the view as it is', async () => {
+      // A personal or shared view's revision is a count, as WowViewStore's is
+      // the aggregate's version (D486 ④): any other string is malformed, not
+      // stale, and carries no view to merge with (#7301).
+      const { alice, create } = await setup();
+      const views = [await create('Mine'), await create('Ours', 'shared')];
+      for (const made of views)
+        for (const revision of UNISSUED) {
+          for (const unissued of [
+            () => alice.save(made.id, recordConfig(50), revision, write()),
+            () => alice.rename(made.id, 'Other', revision, write()),
+            () => alice.delete(made.id, revision, write()),
+          ]) {
+            const failure = await refusal(unissued(), 'INVALID');
+            expect(failure.instance, revision).toBeUndefined();
+          }
+          await refusal(
+            alice.rename(`${made.id}-gone`, 'Other', revision, write()),
+            'NOT_FOUND',
+          );
+        }
+      for (const made of views) expect(await alice.get(made.id)).toEqual(made);
+    });
+
+    it('refuses preferences at a revision no store issues as INVALID, and keeps the ones stored', async () => {
+      const { alice, definitionId } = await setup();
+      const stored = await alice.setPreferences(
+        definitionId,
+        { order: ['a'], defaultInstanceId: null, revision: '0' },
+        write(),
+      );
+      for (const revision of UNISSUED) {
+        const failure = await refusal(
+          alice.setPreferences(
+            definitionId,
+            { ...stored, order: ['b'], revision },
+            write(),
+          ),
+          'INVALID',
+        );
+        expect(failure.preferences, revision).toBeUndefined();
+      }
+      expect(await alice.getPreferences(definitionId)).toEqual(stored);
+    });
+
+    it.skipIf(!capabilities.storedSystemViews)(
+      "refuses a stored system view's write at another revision as CONFLICT, whatever the string",
+      async () => {
+        // Its revision is opaque, as the service's hash of its content is.
+        const { alice, create } = await setup();
+        const made = await create('Platform', 'system');
+        for (const revision of ['not-a-revision', '01']) {
+          const failure = await refusal(
+            alice.rename(made.id, 'Other', revision, write()),
+            'CONFLICT',
+          );
+          expect(failure.instance?.id).toBe(made.id);
+        }
+        expect(await alice.get(made.id)).toEqual(made);
+      },
+    );
   });
 }

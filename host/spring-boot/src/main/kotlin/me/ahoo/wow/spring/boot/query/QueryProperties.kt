@@ -28,7 +28,6 @@ import me.ahoo.wow.query.store.DatasetQueryLimits
 import me.ahoo.wow.query.store.QueryStoreLimits
 import me.ahoo.wow.query.store.QueryStoreSettings
 import me.ahoo.wow.query.store.StoreQueryOptions
-import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.StoreProperties
@@ -83,9 +82,6 @@ class QueryProperties {
      * `wow.aggregates.[<context>.<aggregate>].query.events.store` names.
      */
     var events: Events = Events()
-
-    /** The reads of an aggregate's state at a version or a point in time. */
-    var state: State = State()
 
     /**
      * How many snapshot and `events` queries each store runs at once, whichever entry asks; beyond it a query waits,
@@ -332,25 +328,6 @@ class QueryProperties {
          * `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` override it.
          */
         var unpinned: UnpinnedEvents = UnpinnedEvents.ALLOW
-    }
-
-    /** The reads of an aggregate's state at a version or a point in time. */
-    @InternalWowApi
-    class State {
-        /**
-         * The most commits a state read at a version or an instant, or a trace, replays from the aggregate's
-         * snapshot, or from version 1: the snapshot holds only the latest state, so an older one is replayed from the
-         * first version. A state further away is 400 `wow.query.invalid` (`replay-too-long`). It keeps one read from
-         * holding the node; raise it where states that far back are read. An aggregate's events are not bounded by
-         * it: the events query reads them page by page.
-         */
-        var maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY
-
-        /**
-         * How long a read of `?minVersion=` waits for the aggregate to reach that version; past it the read is 409
-         * `wow.query.min-version-not-reached` with the current `version`.
-         */
-        var minVersionWait: Duration = KernelStateReads.DEFAULT_MIN_VERSION_WAIT.toJavaDuration()
     }
 
     /** The datasets, and the bound of their queries. */

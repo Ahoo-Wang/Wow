@@ -231,7 +231,7 @@ describe('a dashboard’s cards asked again when their period ends', () => {
           definitionId: 'orders',
           title: 'Orders a day',
           scope: 'shared',
-          revision: 'r1',
+          revision: '1',
           config: card(),
         },
       ],

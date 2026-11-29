@@ -62,7 +62,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'By warehouse',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: analysisConfig({ layout: 'table' }),
   },
   {
@@ -70,7 +70,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Order list',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   },
 ];
@@ -112,7 +112,7 @@ function setUp() {
         definitionId: 'overview',
         title: 'Operations',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: dashboardConfig({
           tabs: [
             { id: 'one', title: 'Summary' },

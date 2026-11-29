@@ -135,7 +135,8 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             (admitted(orders, AccessFixtures.documents) as AndFilter).operands.assert().hasSize(2)
             // A dataset that cannot be queried answers no record: none is masked by a policy's rules.
             val record = WowJson.mapper.createObjectNode().put("city", "Hangzhou")
-            UnavailableDatasetQueryGateway(orders.withUnavailable("rebuilding")).maskRecord(record).assert()
+            UnavailableDatasetQueryGateway(orders.withUnavailable("rebuilding"))
+                .maskRecord(record, QueryCaller.IN_PROCESS).assert()
                 .isSameAs(record)
         }
 

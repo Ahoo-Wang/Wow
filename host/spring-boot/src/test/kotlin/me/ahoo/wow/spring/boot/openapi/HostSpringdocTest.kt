@@ -129,6 +129,24 @@ class HostSpringdocTest {
     }
 
     @Test
+    fun `GET wow openapi should declare the application's security schemes, with the bridge on or off`() {
+        // One document, the same schemes, whether or not springdoc is on the class path (#7317).
+        fun JsonNode.assertSecured() {
+            this["components"]["securitySchemes"]["user"]["in"].asString().assert().isEqualTo("header")
+            this["security"][0].has("user").assert().isTrue()
+        }
+        springdocHost(sources = listOf(SecuredBank::class.java)).use { host ->
+            host.get("/wow/openapi").body!!.assertSecured()
+        }
+        // The bridge off: its configuration, where the schemes came from, is not applied, as without springdoc's jar;
+        // the node's own bean names no springdoc type.
+        startHost(sources = listOf(HostTestApp::class.java, SecuredBank::class.java)).use { host ->
+            host.context.containsBean("wowOpenApiCustomizer").assert().isFalse()
+            host.get("/wow/openapi").body!!.assertSecured()
+        }
+    }
+
+    @Test
     fun `the development callers' headers should be one security requirement, and the document declare no dialect`() {
         springdocHost("spring.profiles.active" to "dev").use { host ->
             val springdoc = listOf(

@@ -215,7 +215,7 @@ describe('the query queue makes room for a board (host-integration.md 4)', () =>
       definitionId: 'orders',
       title: 'Pending',
       scope: 'shared',
-      revision: 'r1',
+      revision: '1',
       config: recordConfig(),
     };
     const store = new MemoryViewStore({ instances: [pending] });
@@ -351,7 +351,7 @@ describe('a stored board that cannot hold room (review of #3761, 6)', () => {
           definitionId: 'overview',
           title: 'Broken',
           scope: 'personal',
-          revision: 'r1',
+          revision: '1',
           config: config as DashboardViewConfig,
         },
       ],
@@ -410,7 +410,7 @@ describe('a data resource registered without a source (review of #3761, 10)', ()
           definitionId: 'orders',
           title: 'Pending',
           scope: 'shared',
-          revision: 'r1',
+          revision: '1',
           config: recordConfig(),
         },
         {
@@ -418,7 +418,7 @@ describe('a data resource registered without a source (review of #3761, 10)', ()
           definitionId: 'shipments',
           title: 'Shipped',
           scope: 'shared',
-          revision: 'r1',
+          revision: '1',
           config: recordConfig(),
         },
         {
@@ -426,7 +426,7 @@ describe('a data resource registered without a source (review of #3761, 10)', ()
           definitionId: 'overview',
           title: 'Board',
           scope: 'shared',
-          revision: 'r1',
+          revision: '1',
           config: dashboardConfig({
             panels: ['pending', 'shipped'].map((instanceId, at) => ({
               id: instanceId,

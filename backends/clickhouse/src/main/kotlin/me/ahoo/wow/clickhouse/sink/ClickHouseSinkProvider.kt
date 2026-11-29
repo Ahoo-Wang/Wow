@@ -27,7 +27,6 @@ import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The ClickHouse Sink, type `clickhouse`: switched on by `sink.enabled: true` alone, since writing every event to a
@@ -163,6 +162,10 @@ class ClickHouseSinkProvider : SinkProvider {
 
         private const val HISTORY = ".history."
 
+        /** An aggregate type's history TTL, read as every provider duration is ([ProviderOption.duration], #7318). */
+        private val HISTORY_TTL: ProviderOption<Duration> =
+            ProviderOption.duration("history.ttl", "how long an aggregate type's history keeps a row.")
+
         /** The Sink's `ddl` when neither it nor the host (`wow.ddl`) sets one. */
         private val DEFAULT_DDL: Ddl = Ddl.AUTO
 
@@ -202,10 +205,13 @@ class ClickHouseSinkProvider : SinkProvider {
 
         /** Each aggregate type's history settings, `aggregates.<context>.<aggregate>.history.*`. */
         private fun aggregates(config: SinkConfig): Map<AggregateType, AggregateSinkOptions> =
-            histories(config, config.settings.options(AGGREGATES)).mapValues { (_, history) ->
+            histories(config, config.settings.options(AGGREGATES)).mapValues { (type, history) ->
                 AggregateSinkOptions(
                     history = history["enabled"]?.toBooleanStrict() ?: true,
-                    historyTtl = history["ttl"]?.let(::duration),
+                    historyTtl = history["ttl"]?.let {
+                        val key = "${config.key}.${AGGREGATES.key}.${type.context}.${type.name}.history.ttl"
+                        HISTORY_TTL.parse(it, key)
+                    },
                 )
             }
 
@@ -225,8 +231,5 @@ class ClickHouseSinkProvider : SinkProvider {
                 AggregateType(context, aggregate)
             }
             .mapValues { (_, values) -> values.toMap() }
-
-        /** A duration setting: `7d`, `10s`, ISO-8601 (`P7D`), or a number of milliseconds. */
-        private fun duration(text: String): Duration = text.trim().toLongOrNull()?.milliseconds ?: Duration.parse(text)
     }
 }

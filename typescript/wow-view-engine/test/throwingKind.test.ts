@@ -64,7 +64,7 @@ function view(id: string, config = recordConfig()): ViewInstance {
     definitionId: 'orders',
     title: id,
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config,
   };
 }

@@ -12,6 +12,7 @@
  */
 
 import { expect, waitFor } from 'storybook/test';
+import { isHarnessSource } from './strictCspHarness.js';
 
 /*
  * The strict Content Security Policy of the view engine's README
@@ -50,21 +51,6 @@ export interface Violation {
   source: string;
 }
 
-/**
- * What the test harness itself does to the page, and not the engine: the
- * accessibility addon's vision simulator puts its SVG filters into `<body>`
- * as markup carrying a `style` attribute, once per story; and since
- * Storybook 10.6.2 the highlight overlay of `storybook/internal/csf` draws its
- * menu with a `<style>` of its own as a story starts (`sb-vitest/deps/csf-*`
- * under the test runner). Named by the file that reports it, so nothing the
- * engine or its libraries do can hide here.
- */
-const HARNESS = [
-  /\/@storybook\/addon-a11y\//,
-  /\/sb-vitest\/deps\/csf-[\w-]+\.js$/,
-  /\/node_modules\/storybook\/dist\/csf\//,
-];
-
 const seen: Violation[] = [];
 let installed = false;
 
@@ -78,7 +64,7 @@ export async function underStrictPolicy(): Promise<void> {
   if (!installed) {
     installed = true;
     document.addEventListener('securitypolicyviolation', event => {
-      if (HARNESS.some(file => file.test(event.sourceFile))) return;
+      if (isHarnessSource(event.sourceFile)) return;
       seen.push({
         directive: event.effectiveDirective || event.violatedDirective,
         blocked: event.blockedURI,

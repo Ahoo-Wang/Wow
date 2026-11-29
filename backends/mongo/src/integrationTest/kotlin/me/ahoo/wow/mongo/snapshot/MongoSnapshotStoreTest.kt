@@ -71,6 +71,34 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     @Test
+    fun `a check whose mark keeps losing to a renewal and a drop should end, marking the record it last read`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            val first = store(context)
+            first.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            first.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            removeTable(type)
+            var races = 0
+            // Before each of the checking node's marks, another node renews the table and the operator drops it again.
+            val checking = createGatedStore(context) {
+                if (races < RACES) {
+                    races++
+                    val renewing = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
+                    runBlocking {
+                        renewing.renew(type, races + 1)
+                        removeTable(type)
+                    }
+                }
+            }
+            val table = checkNotNull(checking.rebuilds!!.table(type))
+            // Each lost mark checked again: the last one lands, on the generation the last renewal left.
+            races.assert().isEqualTo(RACES)
+            table.removed.assert().isTrue()
+            table.generation.assert().isEqualTo(RACES + 1)
+        }
+
+    @Test
     fun `a collection dropped under a running store's record should be found removed by the next round`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
@@ -485,6 +513,8 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         }
 
         val RECORD_WRITES = setOf("insert", "update", "findAndModify")
+
+        const val RACES = 3
 
         /** A state beyond MongoDB's 16 MiB document size limit. */
         val TOO_LARGE: String = """{"blob":"${"x".repeat(17 * 1024 * 1024)}"}"""

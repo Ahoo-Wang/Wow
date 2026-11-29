@@ -45,6 +45,7 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.node.RoutesScope
 import me.ahoo.wow.spring.boot.node.WowModels
+import me.ahoo.wow.spring.boot.openapi.WowOpenApiSecurity
 import me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
@@ -205,6 +206,22 @@ internal class NodePublicPort {
     )
 
     /**
+     * The security schemes the caller resolver accepts ([WowOpenApiSecurity.of]), which `GET /wow/openapi` declares,
+     * and springdoc's documents with it when the bridge is on: one document, the same schemes, with or without
+     * springdoc (#7317). An application that authenticates otherwise gives its own bean.
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    fun wowOpenApiSecurity(callers: CallerResolver): WowOpenApiSecurity = WowOpenApiSecurity.of(callers).also {
+        if (it.schemes.isEmpty()) {
+            logger.info {
+                "The OpenAPI documents declare no security scheme for the caller resolver " +
+                    "${callers.javaClass.name}: give a WowOpenApiSecurity bean to have a client send an identity."
+            }
+        }
+    }
+
+    /**
      * The public routes, served by the application's WebFlux server; the query routes when [QueryAutoConfiguration]
      * gives them; the service routes the modules' model providers bind, each handler's instance its
      * bean, every call asked of the application's [ServiceRouteAuthorizer]s, and the handlers' commands sent through
@@ -227,6 +244,7 @@ internal class NodePublicPort {
         commands: ObjectProvider<CommandClient>,
         queryApi: ObjectProvider<NodeQueryApi>,
         mappers: ObjectProvider<ProblemMapper>,
+        security: WowOpenApiSecurity,
     ): RouterFunction<ServerResponse> {
         manifest.refusedWithoutAuthorizer(node.gateway.decidesOperational)?.let { notice -> logger.info { notice } }
         return wowRoutes(
@@ -245,6 +263,7 @@ internal class NodePublicPort {
                 queries = queryApi.getIfAvailable(),
             ),
             mappers.orderedStream().toList(),
+            security.schemes,
         )
     }
 

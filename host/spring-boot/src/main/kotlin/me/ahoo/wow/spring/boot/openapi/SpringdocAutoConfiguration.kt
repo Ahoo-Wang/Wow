@@ -37,7 +37,6 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.core.env.Environment
@@ -56,10 +55,11 @@ import java.util.Locale
  *   alone, none of the application's. Swagger UI lists the default document first ([wowSwaggerUiDefaultDocument]),
  *   then the groups.
  * - The document's security schemes and global `security` are the [WowOpenApiSecurity] bean's: the host's from its
- *   [CallerResolver] (CoSec's bearer token), unless the application gives its own.
+ *   [CallerResolver] (CoSec's bearer token), unless the application gives its own; `GET /wow/openapi` declares the
+ *   same, with or without the bridge.
  * - The document has the public port's routes alone: the internal port's call routes, cluster channel and signals are
  *   never in it. `/v3/api-docs` and Swagger UI are springdoc's, guarded by the application's security
- *   configuration; `GET /wow/openapi` is unchanged.
+ *   configuration; `GET /wow/openapi` is served as it is.
  *
  * `wow.http.openapi.springdoc.enabled=false` turns the bridge off.
  */
@@ -72,17 +72,6 @@ import java.util.Locale
     matchIfMissing = true,
 )
 class SpringdocAutoConfiguration {
-    @Bean
-    @ConditionalOnMissingBean
-    fun wowOpenApiSecurity(callers: CallerResolver): WowOpenApiSecurity = WowOpenApiSecurity.of(callers).also {
-        if (it.schemes.isEmpty()) {
-            logger.info {
-                "The springdoc document declares no security scheme for the caller resolver " +
-                    "${callers.javaClass.name}: give a WowOpenApiSecurity bean to have Swagger UI send an identity."
-            }
-        }
-    }
-
     /** The Wow document, rendered once at startup; each springdoc document reads a copy of it. */
     @Bean
     @InternalWowApi
@@ -165,7 +154,6 @@ class SpringdocAutoConfiguration {
         private const val DEFAULT_API_DOCS = "springdoc.enable-default-api-docs"
         private const val API_DOCS_PATH = "springdoc.api-docs.path"
         private const val DEFAULT_API_DOCS_PATH = "/v3/api-docs"
-        private val logger = KotlinLogging.logger {}
     }
 }
 

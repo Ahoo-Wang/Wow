@@ -64,7 +64,7 @@ fun analyticsCatalogClickHouseClient(environment: Environment): Client {
 | `<ctx>_<agg>_events` | 每个事件一行，由物化视图填充 |
 | `<ctx>_<agg>_state_flat` | 当前状态的一个视图，带它的展平列：状态的每个顶层标量都是一个有类型的列，供分析工具使用 |
 
-`wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled: false` 只保留当前状态：Sink 随后直接写 `_state`，也就没有 `_state_events` 和 `_events`。`...history.ttl` 则让历史保留一段时间，而不是永久保留。
+`wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled: false` 只保留当前状态：Sink 随后直接写 `_state`，也就没有 `_state_events` 和 `_events`。`...history.ttl` 则让历史保留一段时间，而不是永久保留；它是一个时长，读法与每个存储选项相同：`7d`、`168h` 或 `P7D`。
 
 这些表按写入时的样子保存每个状态和事件，其中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值没有脱敏：经 Wow 的读取在返回时脱敏（数据集按[持有状态受保护值](../guide/datasets#protection)的列，以及其声明里标为 `sensitive` 的字段），但直接查询这些表的人读到的是原始值。数据库的授权就是边界。
 

@@ -205,9 +205,9 @@ class AccessQueryEngineTest {
         engine.reads.admitted(alice, hr).assert().isNull()
         engine.reads.admitted(caller("bob"), hr)!!["title"].stringValue().assert().isEqualTo("d-hr")
         // Its history is read as the aggregate is now: masked, and checked by no policy again.
-        engine.reads.history(hr)["title"].stringValue().assert().isEqualTo("d-hr")
-        ReadFacade.NONE.history(hr)["title"].stringValue().assert().isEqualTo("d-hr")
-        StateVisibility.masked(null, hr)["title"].stringValue().assert().isEqualTo("d-hr")
+        engine.reads.history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
+        ReadFacade.NONE.history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
+        StateVisibility.masked(null, alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
     }
 
     @Test
@@ -283,7 +283,7 @@ class AccessQueryEngineTest {
             val hr = state(record(DOCUMENT, "d-hr", mapOf("department" to "hr")))
             engine.reads.admitted(alice, hr).assert().isNull()
             engine.reads.admitted(caller("dave", "departments" to listOf("hr")), hr).assert().isNotNull()
-            engine.reads.history(hr)["title"].stringValue().assert().isEqualTo("d-hr")
+            engine.reads.history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
         }
 
     @Test

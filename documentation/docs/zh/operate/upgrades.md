@@ -389,6 +389,8 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 - 重新生成生成的客户端。
 - 按 id 调用的方法的位置参数 `id`、状态读取的选项和发出的 HTTP 请求都不变。
 
+**TypeScript：日期字段按日过滤，精确的键按数字发送。** 视图引擎给存储以日期保存的 `date` 字段（`temporal: { type: 'date' }`）发送条件覆盖的日子，如 `2026-10-13`；过去它发送读者所在时区午夜的时刻，而服务按 UTC 读取日期，在 UTC 以西会当成另一天，在 UTC 以东则在边界附近出错。`@ahoo-wang/wow-client` 的查询客户端把读作精确文本的字段（`int64`、`bigint` 或 `decimal` 字段）上的过滤操作数按它表示的数字写出；过去发出的是字符串，服务以 `400 wow.query.value-mismatch` 拒绝：现在对超过 2^53 的键读取记录或下钻都能得到回答。无需改动。
+
 **TypeScript：续读用尽后丢失的查询流、`terms` 键与 `/testing` 的问题。** 被截断或连接丢失、续读次数用尽的流式查询，现在以 `WowProblemError` `wow.peer.unavailable` 拒绝（网络的错误是它的 `cause`），与 Kotlin 客户端一样，此前以 `TypeError` 或网络的错误拒绝。聚合查询中以生成类型声明为 `string` 的字段（`int64`、`bigint`、`decimal`）分组的 `terms` 键，以该字符串到达，于是超出 2^53 的两个分组不再合并。`@ahoo-wang/wow-client/testing` 的 `problemOf` 与 `problemResponse` 构造服务写出的问题：错误目录的 `retry` 与标题，以及 `Retry-After`。
 
 `@ahoo-wang/wow-client` 以命令声明的等待再加 5 秒为界约束它的整个应答，与 Kotlin 客户端一样；没有声明的命令以客户端选项的 `defaultWaitMs` 再加 5 秒为界，没有给出时是一分钟再加 5 秒（[命令](../typescript/commands#when-a-command-fails)）：服务默认等待超过一分钟的部署，设置 `defaultWaitMs`，或者让每条命令声明它的等待。超过这个界限，请求被中止，调用以 `wow.command.unknown` reject，过去一个沉默的节点会让调用一直挂着。应答或事件流在开始之后丢失或无法读取的命令也以同样的方式 reject，过去它以网络自己的错误 reject：只对 `retry` 允许重试的 `WowProblemError` 重试的调用方，现在也会以请求 ID 重试这些情况，这是安全的。对聚合 `.` 或 `..` 的命令或状态读取（以及空 id 的状态读取）在发送之前就以 `TypeError` 拒绝，过去 URL 会把它送到另一个路由；续读查询流时得到的 `Retry-After` 超过 `resume.maxDelayMs`（默认 5 秒）时，流立即以那个 problem 失败，而不是等它过去。
@@ -407,6 +409,8 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 - `WowDatasetWordings.set` 与 `clear` 收到 store 从未发出过的修订时，在发送之前就以 `INVALID` 拒绝。
 
 **TypeScript 视图存储：存储从未签发的内容为 `INVALID`、分页上限，以及与服务一致的替身。** `WowViewStore` 与 `MemoryViewStore` 以 `INVALID` 拒绝它们从未签发的 revision 或列表游标，此前 `WowViewStore` 应答 `CONFLICT`。`WowViewStore` 对系统视图分页，所以列表的任何一页都不超过 `pageSize`。`@ahoo-wang/wow-view-engine/testing` 的 `MemoryViewStore` 与 `memorySource` 像服务那样应答：`MemoryViewStore` 拒绝视图存储服务所拒绝的配置、定义 ID 与偏好，对什么也不改变的写入不耗费 revision；`memorySource` 拒绝它从未签发的游标（`wow.query.invalid`、`invalid-cursor`），对 `total: 'none'` 不给出总数。依赖替身宽松行为的测试需要随之调整。
+
+`MemoryViewStore` 像 `WowViewStore` 一样读取 revision：个人或共享视图的 revision 与偏好的 revision 都是计数（`'0'`、`'1'`……），所以以其他任何字符串（包括 `'01'`）写入都以 `INVALID` 拒绝，过去答以 `CONFLICT`；`WowViewStore` 拒绝 `'01'`，过去把它当作版本 1 发出。存储的系统视图的 revision 仍然不透明。以不是计数的 revision 预置个人或共享视图或偏好的 `MemoryViewStore` 抛出指明它的 `RangeError`：请以计数预置。`WowViewStore.setPreferences` 在写入之后的读取失败时，照写入的结果回答：冲突是不带偏好的 `CONFLICT`，过去是 `UNAVAILABLE`；没有给出版本而已经落地的写入，按它期望的版本加一回答。
 
 **视图存储：存储的系统看板让它展示的视图保持共享。**
 - 存储的系统仪表盘展示着某个共享视图时，认领它（设为个人）会被拒绝，与共享仪表盘展示时一样：`409 view-store.referenced-by-shared-dashboard`，`boards` 列出这些看板。

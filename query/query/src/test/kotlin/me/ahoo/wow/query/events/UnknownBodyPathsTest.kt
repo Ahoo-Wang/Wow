@@ -25,15 +25,19 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.NotInFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
@@ -60,6 +64,7 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
@@ -103,6 +108,7 @@ class UnknownBodyPathsTest {
             "Packed" to mapOf(
                 "type" to "object",
                 "properties" to mapOf(
+                    "note" to mapOf("type" to "string"),
                     "lines" to mapOf(
                         "type" to "array",
                         "items" to mapOf("type" to "object", "properties" to mapOf("sku" to mapOf("type" to "string"))),
@@ -262,9 +268,8 @@ class UnknownBodyPathsTest {
         ids(events("""{"op":"exists","field":"body"}""")).assert().hasSize(streams.size)
     }
 
-    @Test
-    fun `a search of body paths reads them only on the events that declare them`() {
-        // A store that searches text (Elasticsearch) is the one that admits it: here, a reference store granting it.
+    /** The `events` schema of a store that searches text (Elasticsearch): here, a reference store granting it. */
+    private fun searchingSchema(): QueryModelSchema {
         val binding = InMemoryEventQueryStorage({ streams }).binding(type)
         val searching = object : QueryStorageAdapter {
             override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
@@ -282,8 +287,13 @@ class UnknownBodyPathsTest {
                 )
             }
         }
-        val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
+        return QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
             .compile(QuerySchemaContext(type, QueryModel.EVENTS), searching).let { runBlocking { it.schema() } }
+    }
+
+    @Test
+    fun `a search of body paths reads them only on the events that declare them`() {
+        val schema = searchingSchema()
         val search = ElementMatchFilter(QueryField("events"), SearchFilter("mona", setOf(QueryField("body.owner"))))
         val admitted = QueryAdmission.Trusted.list(ListQuery(search, limit = 1), schema)
         val predicate = (admitted.query.filter as ElementMatchFilter).predicate
@@ -296,6 +306,57 @@ class UnknownBodyPathsTest {
         val unguarded = QueryAdmission.Trusted.list(ListQuery(named, limit = 1), schema).query.filter
         listOf((unguarded as ElementMatchFilter).predicate).walkFilterNodes().map { it.operator }.toList().assert()
             .doesNotContain(FilterOperator.IN, FilterOperator.LTE)
+    }
+
+    @Test
+    fun `a search of several body paths reads each only on the events that declare it`() {
+        // `note` is a path of `Packed`; a newer node's `Noted` at the same revision carries one, which a read prunes.
+        val schema = searchingSchema()
+        fun searched(query: String, vararg fields: String): List<String> {
+            val search = SearchFilter(query, fields.map(::QueryField).toSet())
+            val admitted = QueryAdmission.Trusted.list(
+                ListQuery(ElementMatchFilter(QueryField("events"), search), limit = 1),
+                schema,
+            )
+            val predicate = (admitted.query.filter as ElementMatchFilter).predicate
+            return events.filterValues { (name, revision, body) -> predicate.matches(name, revision, body) }.keys
+                .toList()
+        }
+        searched("mona", "body.owner", "body.note").assert()
+            .containsExactlyInAnyOrder("noted-by-mona", "packed-for-mona")
+        // A field of no body path, the event's own name, is searched on every event beside them.
+        searched("shop.cart.Packed", "body.owner", "name").assert()
+            .containsExactlyInAnyOrder("packed-for-mona", "packed")
+    }
+
+    /** Events a store that searches text holds, by name, revision and body: a newer node's `Noted` carries a `note`. */
+    private val events = mapOf(
+        "noted" to Triple("shop.cart.Noted", 1, mapOf("owner" to "max", "note" to "mona")),
+        "noted-by-mona" to Triple("shop.cart.Noted", 1, mapOf("owner" to "mona")),
+        "packed-for-mona" to Triple("shop.cart.Packed", 1, mapOf("note" to "for mona")),
+        "packed" to Triple("shop.cart.Packed", 1, mapOf("owner" to "mona", "note" to "pear")),
+    )
+
+    /**
+     * Whether an event [name] at [revision] with [body] matches this predicate of the `events` element, as a store that
+     * searches text reads it: a search matches when one of its fields holds one of its words.
+     */
+    private fun FilterExpression.matches(
+        name: String,
+        revision: Int,
+        body: Map<String, String>,
+    ): Boolean = when (this) {
+        is AndFilter -> operands.all { it.matches(name, revision, body) }
+        is OrFilter -> operands.any { it.matches(name, revision, body) }
+        is InFilter -> name in values
+        is NotInFilter -> name !in values
+        is LessThanOrEqualFilter -> revision <= (value as Number).toInt()
+        is SearchFilter -> fields.any { field ->
+            val value = if (field.path == "name") name else body[field.path.substringAfterLast('.')]
+            val words = value.orEmpty().split(' ')
+            query.split(' ').any { it in words }
+        }
+        else -> error("Not a node of a guarded search: $this")
     }
 
     @Test

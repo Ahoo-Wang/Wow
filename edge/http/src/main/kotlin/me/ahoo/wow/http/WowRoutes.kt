@@ -116,7 +116,8 @@ import reactor.core.publisher.Mono
  * routes under a context's path only by composing them before these.
  *
  * The streamed answers (`text/event-stream`) are produced in [scope], apart from their requests: the host passes one
- * it cancels as the node stops, so no producer outlives the node.
+ * it cancels as the node stops, so no producer outlives the node. `GET /wow/openapi` declares the [securitySchemes] the
+ * caller resolver accepts, the same as the document the host merges into springdoc's ([wowOpenApi]).
  */
 @InternalWowApi
 fun wowRoutes(
@@ -130,6 +131,7 @@ fun wowRoutes(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     routes: ServiceRoutes = ServiceRoutes.NONE,
     mappers: List<ProblemMapper> = emptyList(),
+    securitySchemes: Map<String, OpenApiSecurityScheme> = emptyMap(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
@@ -151,7 +153,8 @@ fun wowRoutes(
             document(WowPaths.MANIFEST, document, problems, authenticator)
         }
         if (options.openApiEndpoint) {
-            document(WowPaths.OPENAPI, HttpJson.write(openApiOf(manifest, options, queries)), problems, authenticator)
+            val openApi = openApiOf(manifest, options, queries, securitySchemes)
+            document(WowPaths.OPENAPI, HttpJson.write(openApi), problems, authenticator)
         }
         if (queries.datasets !== DatasetQueryGateways.NONE) {
             datasetRoutes(queryHandler)

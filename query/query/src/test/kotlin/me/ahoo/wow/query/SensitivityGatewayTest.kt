@@ -276,8 +276,13 @@ class SensitivityGatewayTest {
                 .path("state").path("email").stringValue().assert().isEqualTo("a@b.c")
             val (gateway, compiled) = gateway()
             gateway.recordSchema().assert().isSameAs(compiled)
-            gateway.maskRecord(order("o1", "13812345678").toQueryRecord())
+            gateway.maskRecord(order("o1", "13812345678").toQueryRecord(), QueryCaller.IN_PROCESS)
                 .path("state").path("phone").stringValue().assert().isEqualTo("138****5678")
+            // A state of the history is masked for its caller as its latest state is (#7300).
+            gateway.maskRecord(order("o1", "13812345678").toQueryRecord(), revealing).path("state").let {
+                it.path("phone").stringValue().assert().isEqualTo("13812345678")
+                it.path("password").stringValue().assert().isEqualTo("******")
+            }
         }
     }
 

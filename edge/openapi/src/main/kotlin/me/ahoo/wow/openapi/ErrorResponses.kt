@@ -62,7 +62,9 @@ internal class ErrorResponses(
      * The responses of a route of the [kind] (`command`, `state`, `query`, ...) that answers the framework [codes] and
      * the public port's ([PUBLIC], with 406); with [domain], also the domain rejections of its [context]; with
      * [ifMatch], `wow.aggregate.version-mismatch` as 412 for a request with `If-Match`; with [body], the statuses of a
-     * body it cannot take, which carry no Wow code (413, 415).
+     * body it cannot take, which carry no Wow code (413, 415); with [unexpected], the 500 of an unexpected failure.
+     * With [like], the kind and codes of routes this one differs from at some statuses alone: a status whose list is the
+     * same as theirs is theirs, `<scope>.<like kind>.<status>`, and only the others are this [kind]'s.
      *
      * Each is a reference to a component response, `<scope>.<kind>.<status>`: the scope is the [context] for a route
      * with [domain] rejections, whose table is the context's, and `wow` otherwise.
@@ -74,7 +76,27 @@ internal class ErrorResponses(
         domain: Boolean = false,
         ifMatch: Boolean = false,
         body: Boolean = false,
+        unexpected: Boolean = false,
+        like: Pair<String, List<String>>? = null,
     ): Map<String, Any?> {
+        val listed = statuses(codes, context, domain, ifMatch, body, unexpected)
+        val alike = like?.let { (name, theirs) -> name to statuses(theirs, context, domain, ifMatch, body, unexpected) }
+        val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
+        return listed.entries.associateTo(LinkedHashMap()) { (status, entries) ->
+            val name = alike?.takeIf { (_, theirs) -> theirs[status] == entries }?.first ?: kind
+            status.toString() to register("$scope.$name.$status", response(entries))
+        }
+    }
+
+    /** What [of] lists, by status: the entries of each. */
+    private fun statuses(
+        codes: List<String>,
+        context: String?,
+        domain: Boolean,
+        ifMatch: Boolean,
+        body: Boolean,
+        unexpected: Boolean,
+    ): Map<Int, List<Entry>> {
         val entries = mutableListOf<Pair<Int, Entry>>()
         (codes + PUBLIC + filterCodes).distinct().map(framework::getValue)
             .forEach { entries += status(it) to Entry(it.code, it.description) }
@@ -90,12 +112,8 @@ internal class ErrorResponses(
             }
             entries += FrameworkErrors.DOMAIN_REJECTION_STATUS to Entry(null, DOMAIN_REJECTION)
         }
-        http(body, typed = false).forEach { (status, description) -> entries += status to Entry(null, description) }
-        val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
+        http(body, typed = false, unexpected).forEach { (status, text) -> entries += status to Entry(null, text) }
         return entries.groupBy({ it.first }, { it.second }).toSortedMap()
-            .entries.associateTo(LinkedHashMap()) { (status, listed) ->
-                status.toString() to register("$scope.$kind.$status", response(listed))
-            }
     }
 
     /**
@@ -116,7 +134,7 @@ internal class ErrorResponses(
         val table = byContext.getValue(context).associateBy { it.code }
         val answers = (ROUTE + PUBLIC + filterCodes).distinct().map(framework::getValue)
             .map { status(it) to Entry(it.code, routeWords(it)) } +
-            http(body, typed).map { (status, description) -> status to Entry(null, description) }
+            http(body, typed, unexpected = true).map { (status, description) -> status to Entry(null, description) }
         val own = errors.map { code ->
             val error = checkNotNull(table[code] ?: framework[code]) {
                 "Service route $context.$name refuses with $code, which neither its context nor the framework declares."
@@ -133,13 +151,14 @@ internal class ErrorResponses(
 
     /**
      * The statuses without a Wow code a route answers: 406, the server's own 414 and 431, met before any route reads
-     * the request, 413 and 415 when it reads a [body], and 415 when it is [typed], a `POST` taking `application/json`
-     * with no body too (#7331).
+     * the request, 413 and 415 when it reads a [body], 415 when it is [typed], a `POST` taking `application/json`
+     * with no body too (#7331), and the 500 of an [unexpected] failure, which says nothing of its cause (#7317).
      */
-    private fun http(body: Boolean, typed: Boolean): List<Pair<Int, String>> =
+    private fun http(body: Boolean, typed: Boolean, unexpected: Boolean): List<Pair<Int, String>> =
         listOf(NOT_ACCEPTABLE, URI_TOO_LONG, HEADERS_TOO_LARGE) +
             (if (body) listOf(CONTENT_TOO_LARGE) else emptyList()) +
-            (if (body || typed) listOf(UNSUPPORTED_MEDIA_TYPE) else emptyList())
+            (if (body || typed) listOf(UNSUPPORTED_MEDIA_TYPE) else emptyList()) +
+            (if (unexpected) listOf(UNEXPECTED) else emptyList())
 
     /** What a framework code means for a service route, which sends no command. */
     private fun routeWords(error: ErrorManifest): String? = ROUTE_WORDS[error.code] ?: error.description
@@ -187,16 +206,35 @@ internal class ErrorResponses(
             FrameworkCodes.CALL_COMMAND_FORBIDDEN,
             FrameworkCodes.LEDGER_STALE,
             FrameworkCodes.REQUEST_INVALID,
+            FrameworkCodes.SCHEDULE_NOT_DUE,
+        )
+
+        /**
+         * The framework codes a command route does not answer though another route does (#7317): a service route's
+         * parameter that does not read ([ROUTE]), a job command's job that is not one ([JOB_COMMAND]), and the codes a
+         * filter answers before any route, on every route alike once the host has the filter
+         * ([OpenApiOptions.filterCodes]: CoSec's rate limit and its unavailable store).
+         */
+        private val NOT_A_COMMAND_ROUTE = setOf(
+            FrameworkCodes.ROUTE_MALFORMED,
+            FrameworkCodes.SCHEDULE_JOB_INVALID,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+            FrameworkCodes.AUTH_UNAVAILABLE,
         )
 
         /**
          * The codes a command route answers: every framework code but the query ones, the internal port's call code
          * ([FrameworkCodes.CALL_COMMAND_FORBIDDEN]), the ledger's stale action ([FrameworkCodes.LEDGER_STALE],
-         * answered to a ledger command, which arrives on the command topic) and an application route's failed
-         * validation ([FrameworkCodes.REQUEST_INVALID]), which no documented route answers.
+         * answered to a ledger command, which arrives on the command topic), an application route's failed
+         * validation ([FrameworkCodes.REQUEST_INVALID]) and a timer's command delivered early
+         * ([FrameworkCodes.SCHEDULE_NOT_DUE], inside the node), which no documented route answers; and but the codes
+         * of another route or of a filter ([NOT_A_COMMAND_ROUTE]).
          */
         val COMMAND: List<String> = FrameworkErrors.ALL.map { it.code }
-            .filterNot { it.startsWith(QUERY_PREFIX) || it in NOT_ROUTED }
+            .filterNot { it.startsWith(QUERY_PREFIX) || it in NOT_ROUTED || it in NOT_A_COMMAND_ROUTE }
+
+        /** The codes a job command route answers: a command route's, and a job that its body does not make one. */
+        val JOB_COMMAND: List<String> = COMMAND + FrameworkCodes.SCHEDULE_JOB_INVALID
 
         /**
          * The codes a state read or a trace answers: a parameter it cannot read, or a replay longer than
@@ -232,7 +270,15 @@ internal class ErrorResponses(
             FrameworkErrors.ALL.map { it.code }.filter {
                 it.startsWith(QUERY_PREFIX) && it !in DATASET_ONLY && it != FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED
             } +
-            FrameworkCodes.STORAGE_UNAVAILABLE
+            FrameworkCodes.STORAGE_UNAVAILABLE +
+            // A streamed `list` while the node stops (QueryHandler's stream, #7317): one operation takes every kind.
+            FrameworkCodes.NODE_CLOSING
+
+        /**
+         * The codes a snapshot model's query answers: a query's, and `wow.query.dataset-unavailable` while its
+         * snapshot table is removed (the snapshot gateway's `unavailable`, #7317).
+         */
+        val SNAPSHOT_QUERY: List<String> = QUERY + FrameworkCodes.QUERY_DATASET_UNAVAILABLE
 
         /**
          * The codes a dataset query answers: a query's, `wow.query.busy` among them (the host runs a dataset's queries
@@ -307,6 +353,10 @@ internal class ErrorResponses(
 
         private const val HEADERS_TOO_LARGE_TEXT =
             "Request Header Fields Too Large: the request's headers are larger than this server takes."
+
+        /** An unexpected failure: a 500 that says nothing of its cause, which the route logs (#7317). */
+        val UNEXPECTED: Pair<Int, String> =
+            500 to "Internal Server Error: an unexpected failure, which the answer says nothing of; it is logged."
 
         /** A body larger than the server takes in memory (`spring.http.codecs.max-in-memory-size`). */
         val CONTENT_TOO_LARGE: Pair<Int, String> = 413 to "Content Too Large: the body is larger than this server takes."

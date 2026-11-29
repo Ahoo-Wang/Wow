@@ -190,7 +190,8 @@ internal class OpenApiPaths(
             val description = "Sends the job command `${command.name}` to the job the path's id names, in the " +
                 "caller's tenant: $jobs."
             command.routes.forEach { route ->
-                add(route.method, route.path, commandOperations.system(context.name, tag, command, route, description))
+                val operation = commandOperations.system(context.name, tag, command, route, description, job = true)
+                add(route.method, route.path, operation)
             }
         }
     }
@@ -211,7 +212,7 @@ internal class OpenApiPaths(
         val suffix = if (byId) "" else ".$WITHOUT_ID"
         val own = if (byId) "" else " $OWN_READ"
         val readParameters = listOfNotNull(
-            OpenApiParameters.ID.takeIf { byId },
+            OpenApiParameters.READ_ID.takeIf { byId },
             Http.VERSION_PARAMETER,
             Http.AT_PARAMETER,
             Http.MIN_VERSION_PARAMETER,
@@ -236,12 +237,12 @@ internal class OpenApiPaths(
                         "content" to json(view),
                     ),
                     "304" to notModified("Not Modified: the state is still the one If-None-Match names."),
-                ) + errors.of("state", ErrorResponses.STATE_READ),
+                ) + errors.of("state", ErrorResponses.STATE_READ, unexpected = true),
             ),
         )
         val traceParameters =
             listOfNotNull(
-                OpenApiParameters.ID.takeIf { byId },
+                OpenApiParameters.READ_ID.takeIf { byId },
                 Http.FROM_PARAMETER,
                 Http.TO_PARAMETER,
                 Http.LIMIT_PARAMETER,
@@ -259,7 +260,7 @@ internal class OpenApiPaths(
                 "operationId" to "$tag.state.trace$suffix",
                 "parameters" to traceParameters.map(OpenApiParameters::ref),
                 "responses" to ok(json(trace)) +
-                    errors.of("state", ErrorResponses.STATE),
+                    errors.of("state", ErrorResponses.STATE, unexpected = true),
             ),
         )
     }
@@ -340,8 +341,14 @@ internal class OpenApiPaths(
                 ),
             ) + errors.of(
                 if (dataset) "dataset-query" else "query",
-                if (dataset) ErrorResponses.DATASET_QUERY else ErrorResponses.QUERY,
+                when {
+                    dataset -> ErrorResponses.DATASET_QUERY
+                    // Only the snapshot model is rebuilt, and only its table may be removed meanwhile.
+                    rebuilt -> ErrorResponses.SNAPSHOT_QUERY
+                    else -> ErrorResponses.QUERY
+                },
                 body = true,
+                unexpected = true,
             ),
         )
     }
@@ -372,6 +379,7 @@ internal class OpenApiPaths(
         ) + errors.of(
             if (dataset) "dataset-descriptor" else "descriptor",
             if (dataset) ErrorResponses.DATASET_DESCRIPTOR else ErrorResponses.DESCRIPTOR,
+            unexpected = true,
         ),
     )
 

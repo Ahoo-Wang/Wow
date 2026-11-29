@@ -257,7 +257,9 @@ function ownedAt(ownerId: string | null | undefined): Place {
  */
 export function versionOf(revision: string): number {
   const version = Number(revision);
-  if (!/^\d+$/.test(revision) || !Number.isSafeInteger(version))
+  // A version as the store writes one: no sign, no leading zero (`'01'` is
+  // no revision it issued), a safe integer.
+  if (!/^(0|[1-9]\d*)$/.test(revision) || !Number.isSafeInteger(version))
     throw new ViewStoreError(
       'INVALID',
       `Not a revision of this store: ${revision}`,

@@ -118,13 +118,9 @@ class OpenApiAgreementTest {
     @Volatile
     private var rebuilding = false
 
-    /** While set, what the query models' and the dataset's gateways fail with: a backend's failures, one at a time. */
+    /** While set, what the query models', the dataset's gateways and the log's replays fail with, one at a time. */
     @Volatile
     private var failure: (() -> Throwable)? = null
-
-    /** While set, the log's replays find its bulkhead full, as a state read's are refused. */
-    @Volatile
-    private var replaysBusy = false
 
     private val node = HttpNode(
         manifest = MANIFEST,
@@ -137,7 +133,7 @@ class OpenApiAgreementTest {
         inFlight = InFlightLimit(max = 1),
         replayGate = object : ReplayGate {
             override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
-                if (replaysBusy) throw QueryBusyException("log", 1) else read()
+                failure?.let { throw it() } ?: read()
         },
         serviceRoutes = ServiceRoutes(listOf(handler(SUMMARY), handler(ADD_NOTE))),
     ) { log ->
@@ -350,7 +346,8 @@ class OpenApiAgreementTest {
             .send("a single that matches nothing", body = """{"kind":"single","filter":{"op":"id","value":"none"}}""")
         operation("POST $dataset").send("a dataset not served", uri = "/wow/dataset/$CONTEXT/none/query")
         operation("GET $dataset").send("a dataset not served", uri = "/wow/dataset/$CONTEXT/none/query")
-        operation("GET /$CONTEXT/summaries/{day}").send("the route's refusal", uri = "/$CONTEXT/summaries/closed")
+        val summary = operation("GET /$CONTEXT/summaries/{day}")
+        listOf("closed", "failing").forEach { summary.send("a $it day", uri = "/$CONTEXT/summaries/$it") }
         val gate = CompletableDeferred<Unit>()
         node.appendGate = gate
         try {
@@ -484,14 +481,6 @@ class OpenApiAgreementTest {
                 operation.send("the request id of another command", headers = reused)
             }
         }
-        if ("/${WowPaths.STATE}" in operation.path) {
-            replaysBusy = true
-            try {
-                operation.send("a replay its bulkhead has no permit for")
-            } finally {
-                replaysBusy = false
-            }
-        }
         if (operation.streamedQuery) {
             operation.send("a query that does not read", body = "{\"kind\":\"nope\"}")
         }
@@ -533,9 +522,14 @@ class OpenApiAgreementTest {
 
     /**
      * What a query or a descriptor of [operation] may fail with in its backend: a failure (500), a storage that is
-     * down (503); a query also its timeout (504) and its store's bulkhead (429); a dataset's, also not queryable now.
+     * down (503); a query also its timeout (504) and its store's bulkhead (429); a dataset's, and a snapshot model's
+     * query, also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
      */
     private fun failuresOf(operation: Operation): List<Pair<String, () -> Throwable>> {
+        if ("/${WowPaths.STATE}" in operation.path) {
+            return listOf("a replay its bulkhead has no permit for" to { QueryBusyException("log", 1) }) +
+                ("a replay that fails" to { IllegalStateException("The replay failed.") })
+        }
         if (!operation.path.endsWith("/${QueryRoutes.SEGMENT}")) return emptyList()
         val described = listOf<Pair<String, () -> Throwable>>(
             "a backend that fails" to { QueryExecutionException("The backend failed.") },
@@ -545,9 +539,12 @@ class OpenApiAgreementTest {
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
         )
+        // A snapshot model's query is refused so too while its table is removed (#7317).
+        val removable = operation.path.startsWith(WowPaths.DATASETS) ||
+            operation.streamedQuery && "/snapshot/" in operation.path
         val dataset = listOf<Pair<String, () -> Throwable>>(
             "a dataset not queryable now" to { QueryDatasetUnavailableException(SALES, "needs revision") },
-        ).takeIf { operation.path.startsWith(WowPaths.DATASETS) }.orEmpty()
+        ).takeIf { removable }.orEmpty()
         return (if (operation.streamedQuery) queried else described) + dataset
     }
 
@@ -693,6 +690,7 @@ class OpenApiAgreementTest {
         override suspend fun handle(call: RouteCall, request: RouteRequest): Any? = when (name) {
             SUMMARY -> when (val day = request.path("day", String::class)) {
                 "closed" -> throw RouteRefusal("shop.closed", "The day is closed.")
+                "failing" -> error("The route failed.")
                 else -> mapOf("day" to day, "requestId" to call.requestId)
             }
             else -> request.body<Note>(typeOf<Note>()).let { Unit }

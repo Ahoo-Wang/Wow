@@ -101,7 +101,7 @@ const analysisView: ViewInstance = {
 };
 
 function storedPreferences(autoRun: boolean): ViewPreferences {
-  return { order: [], defaultInstanceId: null, autoRun, revision: 'p1' };
+  return { order: [], defaultInstanceId: null, autoRun, revision: '1' };
 }
 
 interface Opened {

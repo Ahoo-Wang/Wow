@@ -13,13 +13,7 @@
 
 package me.ahoo.wow.mongo.query
 
-import com.mongodb.ConnectionString
-import com.mongodb.MongoClientSettings
 import com.mongodb.ReadPreference
-import com.mongodb.WriteConcern
-import com.mongodb.client.MongoClients
-import com.mongodb.event.CommandListener
-import com.mongodb.event.CommandStartedEvent
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -32,11 +26,8 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.store.StoreConfig
-import me.ahoo.wow.tck.containers.WowContainers
-import org.bson.BsonArray
 import org.junit.jupiter.api.Test
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -45,45 +36,12 @@ import kotlin.time.Duration.Companion.seconds
  * concern, each call within the store's operation timeout.
  */
 class MongoSnapshotQueryIndexHandleTest {
-    /** One command a client sent: its name, the collection it names, its read preference, write concern and bound. */
-    private data class Sent(
-        val name: String,
-        val collection: String?,
-        val readPreference: String?,
-        val w: String?,
-        val maxTimeMs: Long?,
-        val indexes: List<String>,
-    )
-
     @Test
     fun `a store's query indexes should be managed from the primary at majority, within its operation timeout`():
         Unit = runBlocking {
-        val sent = ConcurrentLinkedQueue<Sent>()
-        val settings = MongoClientSettings.builder()
-            .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
-            // The client a host may be given: reads from secondaries, writes acknowledged by one member.
-            .readPreference(ReadPreference.secondaryPreferred())
-            .writeConcern(WriteConcern.W1)
-            .addCommandListener(
-                object : CommandListener {
-                    override fun commandStarted(event: CommandStartedEvent) {
-                        val command = event.command
-                        val target = command[event.commandName]
-                        sent += Sent(
-                            event.commandName,
-                            target?.takeIf { it.isString }?.asString()?.value,
-                            command.getDocument("\$readPreference", null)?.getString("mode")?.value,
-                            command.getDocument("writeConcern", null)?.get("w")?.let { w ->
-                                if (w.isString) w.asString().value else w.asNumber().intValue().toString()
-                            },
-                            command["maxTimeMS"]?.asNumber()?.longValue(),
-                            command.getArray("indexes", BsonArray()).map { it.asDocument().getString("name").value },
-                        )
-                    }
-                },
-            )
-            .build()
-        MongoClients.create(settings).use { client ->
+        RecordingClient().use { recording ->
+            val client = recording.client
+            val sent = recording.sent
             val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
             // The table is claimed, by a node of the store: its record and its collection exist.
             MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
