@@ -30,6 +30,8 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
@@ -194,12 +196,26 @@ class AccessWalking(
                 @Suppress("TooGenericExceptionCaught") // A run that fails is logged; the next one tries again.
                 failure: Exception,
             ) {
-                logger.warn(failure) { "The access walks of $context failed; they run again." }
+                logFailure(failure)
                 false
             }
             if (!walking) {
                 delay(options.interval)
             }
+        }
+    }
+
+    /**
+     * Logs a run that failed, once a run: a store that was down, busy or slow ([StorageUnavailableException],
+     * [StorageTimeoutException]) as a warning; any other failure, which the next run meets again (a store that refuses
+     * the walk's writes, its grant taken away under a running node), as an error with its message: the walk does not
+     * complete while it lasts, and `wow.access.walk.pending` reads 1 for its type.
+     */
+    private fun logFailure(failure: Exception) {
+        if (failure is StorageUnavailableException || failure is StorageTimeoutException) {
+            logger.warn(failure) { "The access walks of $context failed; they run again." }
+        } else {
+            logger.error(failure) { "The access walks of $context failed; they run again: ${failure.message}" }
         }
     }
 

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoException
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
@@ -24,6 +25,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoAccess
+import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_VERSION
@@ -32,7 +34,9 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMPLETED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CURSOR
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.HEADS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REGISTRY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SCHEMA
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
@@ -49,6 +53,10 @@ import org.bson.conversions.Bson
  * The access attributes of a context's log on MongoDB and the walks that stamp them ([AccessWalks]): the guarded
  * stamps of a range of an aggregate's streams, a type's aggregates paged partition by partition, and each aggregate
  * type's walk, claimed and advanced in its registry document with majority writes and reads ([walks]).
+ *
+ * Claiming and advancing a walk needs `update` on the registry. A store whose account lacks it is refused at its start
+ * ([verifyWalkGrant]), and a claim or an advance refused later, the grant taken away under a running node, fails naming
+ * the registry, the grant and the type ([granted]).
  */
 internal class MongoLogAccess(
     private val dispatcher: CoroutineDispatcher,
@@ -161,15 +169,32 @@ internal class MongoLogAccess(
     }
 
     /**
+     * Verifies, writing nothing, that this store's account may record the walks of [aggregates], the types of
+     * [context] the node walks: one update of the registry whose filter matches no document, which MongoDB authorizes
+     * as any update and refuses as `Unauthorized` when the account lacks `update` on the registry. Refused, it fails
+     * naming the registry, the grant and the types ([refusal]); a node that walks none of the context's types verifies
+     * nothing.
+     */
+    fun verifyWalkGrant(context: String, aggregates: Collection<String>) {
+        if (aggregates.isNotEmpty()) {
+            granted(aggregates.map { AggregateType(context, it) }) {
+                walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
+            }
+        }
+    }
+
+    /**
      * One conditional update of the registry document, majority written: concurrent claims serialize on it. A type
      * whose collection does not exist has no registry document, and the update matches none.
      */
     suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = dispatcher.mongo {
         val recorded = if (expected == null) Filters.eq(ACCESS_WALK, null) else Filters.eq(WALK_SCHEMA, expected)
-        walks.updateOne(
-            Filters.and(collections.registryOf(type), recorded),
-            Updates.set(ACCESS_WALK, documentOf(walk)),
-        ).matchedCount == 1L
+        granted(listOf(type)) {
+            walks.updateOne(
+                Filters.and(collections.registryOf(type), recorded),
+                Updates.set(ACCESS_WALK, documentOf(walk)),
+            )
+        }.matchedCount == 1L
     }
 
     suspend fun advance(
@@ -179,18 +204,40 @@ internal class MongoLogAccess(
         walked: Long,
         completed: Boolean,
     ): Boolean = dispatcher.mongo {
-        walks.updateOne(
-            Filters.and(collections.registryOf(type), Filters.eq(WALK_SCHEMA, schema)),
-            Updates.combine(
-                Updates.set("$ACCESS_WALK.$CURSOR", cursor),
-                Updates.set("$ACCESS_WALK.$WALKED", walked),
-                Updates.set("$ACCESS_WALK.$COMPLETED", completed),
-            ),
-        ).matchedCount == 1L
+        granted(listOf(type)) {
+            walks.updateOne(
+                Filters.and(collections.registryOf(type), Filters.eq(WALK_SCHEMA, schema)),
+                Updates.combine(
+                    Updates.set("$ACCESS_WALK.$CURSOR", cursor),
+                    Updates.set("$ACCESS_WALK.$WALKED", walked),
+                    Updates.set("$ACCESS_WALK.$COMPLETED", completed),
+                ),
+            )
+        }.matchedCount == 1L
+    }
+
+    /** [write], an update of the walks of [types], its `Unauthorized` refusal thrown as the [refusal] naming them. */
+    private fun <T> granted(types: List<AggregateType>, write: () -> T): T = try {
+        write()
+    } catch (failure: MongoException) {
+        if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
+        throw refusal(types, failure)
     }
 
     internal companion object {
         private const val WALK_SCHEMA = "$ACCESS_WALK.$SCHEMA"
+
+        /** The registry document [verifyWalkGrant]'s update names: no collection, marker or record has this id. */
+        private const val GRANT_PROBE = "#access-walk-grant"
+
+        /** The refusal of an update of the walks of [types] the store's account is not granted. */
+        fun refusal(types: List<AggregateType>, cause: MongoException): IllegalStateException = IllegalStateException(
+            "This store's account may not update the registry $REGISTRY (${cause.message}), where the access walks " +
+                "of $types record their claim and their progress: they could never complete, and the streams they " +
+                "have to stamp would keep the access attributes they were written with. Grant the store's account " +
+                "update on $REGISTRY.",
+            cause,
+        )
 
         /** Ends the partition of an [aggregates] cursor. */
         private const val CURSOR_PARTITION = "/"
