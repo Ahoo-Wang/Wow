@@ -44,7 +44,7 @@ outline: deep
 | `wow.call.command-forbidden`（403） | 某个服务调用了它在 `wow.callers` 下的那一项没有列出的命令 | 在目标服务上为这个服务列出这条命令 |
 | `wow.storage.unavailable`（503） | 访问不到某个存储 | 检查数据库；用同一个请求 ID 重试 |
 | `wow.node.standby`（503） | 节点正为迁移切换处于待机 | 在切换时激活它（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
-| `wow.node.starting`（503） | 节点还没有启动：主机先打开它的内部端口，在启动之前它拒绝命令 | 无需处理：Wow 的客户端会把命令发给另一个节点，节点启动后即接受命令 |
+| `wow.node.starting`（503） | 节点还没有完成启动：主机先打开它的内部端口，在启动成功之前节点拒绝命令 | 无需处理：调用方会再次发送，Wow 的客户端会发给另一个节点。如果一直如此，说明节点的启动卡住了：查看它的日志 |
 
 ## 订阅停放聚合 {#a-subscription-parks-aggregates}
 

@@ -44,7 +44,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 | `wow.call.command-forbidden` (403) | A service called a command its entry under `wow.callers` does not list | List the command for that service, on the target |
 | `wow.storage.unavailable` (503) | A store could not be reached | Check the database; retry with the same request id |
 | `wow.node.standby` (503) | The node is on standby for a migration's cut-over | Activate it at the cut-over ([Deployment Model](./topology#standby-for-a-migrations-cut-over)) |
-| `wow.node.starting` (503) | The node has not started: the host opens its internal port first, and it refuses commands until its start | Nothing: Wow's clients send the command to another node, and the node admits commands once it has started |
+| `wow.node.starting` (503) | The node has not finished starting: the host opens its internal port first, and the node refuses commands until its start succeeds | None: the caller sends it again, Wow's clients to another node. If it persists, the node's start is stuck: read its log |
 
 ## A subscription parks aggregates
 
