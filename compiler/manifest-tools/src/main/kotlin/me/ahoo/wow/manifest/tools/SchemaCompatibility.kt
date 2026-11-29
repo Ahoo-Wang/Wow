@@ -109,8 +109,8 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
 enum class SchemaDirection { INPUT, OUTPUT, STORED }
 
 internal class SchemaCompatibility(
-    private val baselineDefs: Map<String, Any?>,
-    private val currentDefs: Map<String, Any?>,
+    val baselineDefs: Map<String, Any?>,
+    val currentDefs: Map<String, Any?>,
 ) {
     /**
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],

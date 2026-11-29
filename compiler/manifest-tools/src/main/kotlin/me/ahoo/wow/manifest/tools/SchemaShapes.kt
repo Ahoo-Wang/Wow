@@ -62,7 +62,8 @@ internal object SchemaShapes {
     /** The schema that accepts nothing, `false`. */
     val FALSE: Map<String, Any?> = mapOf("not" to emptyMap<String, Any?>())
 
-    private fun refKey(schema: Any?): String? =
+    /** The key in `$defs` of the definition [schema] refers to by its `$ref`; null when it refers to none. */
+    fun refKey(schema: Any?): String? =
         ((schema as? Map<*, *>)?.get(REF) as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 
     /** Whether [schema] refers to a definition: by its `$ref`, or as the value of a nullable one ([nullableValue]). */

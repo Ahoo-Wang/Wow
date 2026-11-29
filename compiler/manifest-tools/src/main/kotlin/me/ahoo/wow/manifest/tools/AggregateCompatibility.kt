@@ -317,6 +317,39 @@ private fun Changes.compareEvent(path: String, baseline: EventManifest, current:
         }
     }
     readerBreaks("$path.schema", baseline.schema, current.schema, schemaChanges, exposure.events)
+    if (current.revision == baseline.revision) {
+        sensitiveAdded(path, baseline, current, exposure.topics)
+    }
+}
+
+/**
+ * A `@Sensitive` value an event of a published stream holds that its baseline did not, at the same revision
+ * ([SensitiveLeaves]): breaking, each by its path. The stream is written by whichever node owns the aggregate's
+ * partition, and during a rolling upgrade that is a node of the baseline's code as often as of the current's: it reads
+ * the newer event at the revision it knows, ignores the property it does not declare, and publishes the body as
+ * stored, the value raw, since its schema marks nothing there to mask. A raised revision is the way out: a node does
+ * not publish an event of a revision it does not know, it retries the entry and parks the aggregate. A stream in the
+ * baseline counts as much as one in the current Manifest: the older nodes are the baseline's code.
+ */
+private fun Changes.sensitiveAdded(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    topics: List<String>,
+) {
+    if (topics.isEmpty()) return
+    val added = SensitiveLeaves(schemas.currentDefs).of(current.schema) -
+        SensitiveLeaves(schemas.baselineDefs).of(baseline.schema)
+    added.forEach { leaf ->
+        breaking(
+            if (leaf.isEmpty()) "$path.schema" else "$path.schema.$leaf",
+            "a @Sensitive value added to the event ${current.name} (${leaf.ifEmpty { "its body" }}) at revision " +
+                "${current.revision}, which the published stream ${topics.joinToString(", ")} carries: during a " +
+                "rolling upgrade a node of the older code publishes this event with the value raw, as it does not " +
+                "know to mask it. Raise the event's @Revision, with its @Upgrade from revision ${baseline.revision}: " +
+                "an older node does not publish an event of a revision it does not know",
+        )
+    }
 }
 
 /**
@@ -347,9 +380,9 @@ private fun Changes.compareQuery(path: String, baseline: QueryManifest, current:
 /**
  * Who besides the service reads an aggregate's state and events, in the baseline or now: the
  * clients of its snapshot and events query models, and the subscribers of its published stream,
- * which carries its events and, unless it leaves it out, its state.
+ * which carries its events and, unless it leaves it out, its state, on [topics].
  */
-internal class Exposure(val state: List<String>, val events: List<String>) {
+internal class Exposure(val state: List<String>, val events: List<String>, val topics: List<String>) {
     companion object {
         fun of(aggregate: String, baseline: ContextManifest, current: ContextManifest): Exposure {
             val manifests = listOf(baseline, current)
@@ -368,6 +401,7 @@ internal class Exposure(val state: List<String>, val events: List<String>) {
                     "the events query's clients".takeIf { QueryRoutes.EVENTS in queries },
                     stream,
                 ),
+                topics = published.map { it.topic }.distinct(),
             )
         }
     }

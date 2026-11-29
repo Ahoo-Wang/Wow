@@ -206,9 +206,9 @@ sms.send(customer.state.phone, text)
 
 直接读这些地方的人，无论用 SQL 还是存储的客户端，读到的都是原始值。
 
-读取只应答节点的 schema 声明的内容。封闭对象（类，或列出了属性的对象 schema，见 [Manifest 格式](../reference/manifest)）中节点的 schema 没有声明的属性，不会出现在状态读取、快照查询的记录、本节点所知修订号下的事件体以及定时的命令中，无论这个值从哪里来，比如滚动升级期间服务的新版本写下的快照。映射的条目和自由对象的属性按存储的样子应答。它堵不住的是：新版本新标为 `@Sensitive`、而旧版本的 schema 已经声明的字段，在旧节点全部下线之前，旧节点仍按它们的 schema 应答，若 schema 什么都没说就是原值。Wow 发布的是节点自己的序列化结果，只脱敏，不裁剪。
+读取只应答节点的 schema 声明的内容。封闭对象（类，或列出了属性的对象 schema，见 [Manifest 格式](../reference/manifest)）中节点的 schema 没有声明的属性，不会出现在状态读取、快照查询的记录、本节点所知修订号下的事件体以及定时的命令中，无论这个值从哪里来，比如滚动升级期间服务的新版本写下的快照。映射的条目和自由对象的属性按存储的样子应答。它堵不住的是：新版本新标为 `@Sensitive`、而旧版本的 schema 已经声明的字段，在旧节点全部下线之前，旧节点仍按它们的 schema 应答，若 schema 什么都没说就是原值。Wow 发布的内容只脱敏，不裁剪：事件体按存储的样子发出，所以节点发布新节点的事件时，会带上它自己的 schema 没有声明的属性（[发布的事件流](./published-streams#during-a-rolling-upgrade)）。
 
-[发布的事件流](./published-streams#sensitive-values) `wow.<context>.<aggregate>.state` 在写入时脱敏：状态和每个事件体里的每个 `@Sensitive` 值都按读取时的方式换成掩码，主题里不保存它。属主可以声明一个事件流揭示它的 `DISPLAY` 值（`@AggregateRoot(revealsDisplay = true)`）；它的 `CONFIDENTIAL` 值仍然脱敏。这样的事件流与揭示读取有三点不同：
+[发布的事件流](./published-streams#sensitive-values) `wow.<context>.<aggregate>.state` 在写入时脱敏：状态和每个事件体里的每个 `@Sensitive` 值都按读取时的方式换成掩码，主题里不保存它。滚动升级期间旧代码的节点仍在写这个事件流，这一点同样成立，前提是没有为它记录 Manifest [兼容性检查](./manifest#the-compatibility-check)的破坏性改变：新版本给事件增加的 `@Sensitive` 值带着新的修订号，旧节点不发布它不认识的修订号（[事件演进](./event-evolution#changes-that-need-nothing)），而把字段新标为 `@Sensitive` 本身就是破坏性改变。属主可以声明一个事件流揭示它的 `DISPLAY` 值（`@AggregateRoot(revealsDisplay = true)`）；它的 `CONFIDENTIAL` 值仍然脱敏。这样的事件流与揭示读取有三点不同：
 
 - **说出这个词的是属主，不是读方。** 一条记录只写一次，给所有读者，所以由属主在契约里决定。Manifest 的 `published` 和对端契约都带着这个声明，消费者由此知道它拿到的是不是原值。
 - **它对主题的每个读者都成立。** 别的上下文、别的服务和外部消费者拿到的都是原值。边界是主题的 ACL（[Kafka](../operate/kafka#topics)），对主题的读取也没有审计。
