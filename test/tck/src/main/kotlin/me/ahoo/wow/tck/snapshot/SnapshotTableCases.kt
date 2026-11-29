@@ -167,6 +167,88 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         }
 
     @Test
+    fun `a removal found before a renewal should mark only the record it checked, the renewed table served`(): Unit =
+        runBlocking {
+            assumeTrue(renews, "The store does not renew a table.")
+            val gate = RecordWriteGate()
+            val checking = gatedStore(gate)
+            val store = createStore()
+            store.rebuild.claim(type, 1, SUBSCRIPTION)
+            store.rebuild.mark(type, 1, backfilled = true)
+            store.save(snapshot("a", 1)).assert().isTrue()
+            assumeTrue(removeTable(type), "The store cannot remove a table.")
+            // A node of generation 1 starts and finds the structure missing; its mark waits while a node of generation
+            // 2 renews the table, as the operator's rolling restart has them.
+            val renewed = SnapshotTable(1, backfilled = false, fill = BACKFILL, generation = 2)
+            gate.arm()
+            val check = async(Dispatchers.Default) { checking.rebuild.table(type) }
+            try {
+                gate.held(check).assert().isTrue()
+                createStore().rebuild.renew(type, 2).assert().isEqualTo(renewed)
+            } finally {
+                gate.release()
+            }
+            // Its mark lands on no record: the renewed one is not removed, and both nodes serve it.
+            check.await()!!.removed.assert().isFalse()
+            store.rebuild.table(type).assert().isEqualTo(renewed)
+            checking.rebuild.table(type).assert().isEqualTo(renewed)
+            checking.save(snapshot("a", 2)).assert().isTrue()
+        }
+
+    @Test
+    fun `two nodes that find a table removed at once should both serve it no more, a node after them writing nothing`():
+        Unit = runBlocking {
+        val gate = RecordWriteGate()
+        val late = gatedStore(gate)
+        val store = createStore()
+        store.rebuild.claim(type, 1, SUBSCRIPTION)
+        store.save(snapshot("a", 1)).assert().isTrue()
+        assumeTrue(removeTable(type), "The store cannot remove a table.")
+        // Both nodes find the structure missing; the late one's mark waits while the other's lands.
+        gate.arm()
+        val check = async(Dispatchers.Default) { late.rebuild.table(type) }
+        try {
+            gate.held(check).assert().isTrue()
+            createStore().rebuild.table(type)!!.removed.assert().isTrue()
+        } finally {
+            gate.release()
+        }
+        // The late mark lands on a record already removed: it answers removed all the same.
+        check.await()!!.removed.assert().isTrue()
+        late.save(snapshot("a", 2)).assert().isFalse()
+        // A node that starts after them, its first call a write, finds it removed by its record and writes nothing.
+        createStore().save(snapshot("a", 3)).assert().isFalse()
+        store.rebuild.table(type).assert()
+            .isEqualTo(SnapshotTable(1, backfilled = false, fill = SUBSCRIPTION, removed = true))
+    }
+
+    @Test
+    fun `two renewals at once should reset the record once, the later write changing nothing`(): Unit = runBlocking {
+        assumeTrue(renews, "The store does not renew a table.")
+        val gate = RecordWriteGate()
+        val late = gatedStore(gate)
+        val store = createStore()
+        store.rebuild.claim(type, 1, SUBSCRIPTION)
+        // The late node has used the table, as a running node has, so its renewal's first record write is its reset.
+        late.rebuild.table(type)!!.generation.assert().isEqualTo(1)
+        // Both nodes read generation 1; the late one's reset waits while the other renews and its backfill is marked.
+        gate.arm()
+        val renewal = async(Dispatchers.Default) { late.rebuild.renew(type, 2) }
+        val marked = SnapshotTable(1, fill = BACKFILL, generation = 2)
+        try {
+            gate.held(renewal).assert().isTrue()
+            store.rebuild.renew(type, 2).assert()
+                .isEqualTo(SnapshotTable(1, backfilled = false, fill = BACKFILL, generation = 2))
+            store.rebuild.markBackfilled(type, 1, 2).assert().isEqualTo(marked)
+        } finally {
+            gate.release()
+        }
+        // The late reset finds the record at its generation already: the mark stays.
+        renewal.await().assert().isEqualTo(marked)
+        store.rebuild.table(type).assert().isEqualTo(marked)
+    }
+
+    @Test
     fun `a backfill's mark should hold only at the generation it was checked at`(): Unit = runBlocking {
         assumeTrue(renews, "The store does not renew a table.")
         val store = createStore()

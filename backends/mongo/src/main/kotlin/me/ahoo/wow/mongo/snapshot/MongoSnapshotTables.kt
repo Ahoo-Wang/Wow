@@ -58,19 +58,38 @@ internal class MongoSnapshotTables(
 
     /**
      * The record of [structure]'s collection; one whose collection or owner index is missing, while this store manages
-     * its structures, is recorded removed first. One index listing a call, which the maintenance makes once a round.
+     * its structures, is recorded removed first ([markRemoved]). One index listing a call, which the maintenance makes
+     * once a round.
      */
     fun checked(structure: String): SnapshotTable? {
         val table = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
         if (table.removed || !ddl.checks || indexed(database, structure)) {
             return table
         }
-        tables.updateOne(Filters.eq(ID, structure), Updates.set(REMOVED, true))
+        return markRemoved(structure, table)
+    }
+
+    /**
+     * Records [structure]'s table removed, on the record [checked] read before it found the collection or its index
+     * missing: while it is still at that generation and not removed, so the mark lands only on that record. When it
+     * does not, the record changed since (a renewal, which makes the structure before it resets the record, or another
+     * node's mark), and it is checked again. The record after.
+     */
+    private fun markRemoved(structure: String, checked: SnapshotTable): SnapshotTable? {
+        val marked = tables.findOneAndUpdate(
+            Filters.and(
+                Filters.eq(ID, structure),
+                Filters.eq(GENERATION, checked.generation),
+                Filters.ne(REMOVED, true),
+            ),
+            Updates.set(REMOVED, true),
+            FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+        ) ?: return checked(structure)
         logger.warn {
             "The collection $structure of the store $store, or its index $OWNER_INDEX, is missing under its record in " +
                 "$TABLES: the snapshots it held are taken as removed, and the store serves it no more."
         }
-        return table.copyWith(removed = true)
+        return tableOf(marked)
     }
 
     /** Claims [structure]'s table as [MongoSnapshotStore.claim] says; its record after. */

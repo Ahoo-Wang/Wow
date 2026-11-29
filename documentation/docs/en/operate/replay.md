@@ -72,6 +72,7 @@ What it assumes and what it leaves:
 - **Loads are never affected:** a missing or older snapshot is completed from the log.
 - **The earlier generation's backfill checkpoints stay.** A start names them while the new backfill runs, as it names a sink's earlier generation.
 - **A lowered generation is not refused.** The record's stands and the table is not filled again; each such node warns once, at its start or at its next round after a renewal, naming both. Only raise it.
+- **A node that finds the table missing while another renews it** does not record it removed over the renewal: a store writes `removed` only on the record it checked, while that record is still at the same generation and not removed. The node serves the renewed table.
 - **A store that cannot renew a table** (`SnapshotRebuildStore.renew`) leaves its record as it is, and the node warns once that the key is not applied. Wow's stores renew.
 - **A table first claimed under a raised key**, after a store changed while the key stays raised, is claimed at 1, then renewed: one more pass of a backfill over the type's log, which writes what the store's subscription writes.
 - **A table emptied in place** (a delete by query, a `TRUNCATE`, a `deleteMany`) is filled again by the same step: the store cannot tell it from an empty one, so nothing tells you to.

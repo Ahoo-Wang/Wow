@@ -33,9 +33,11 @@ import me.ahoo.wow.api.annotation.WowSpi
  * (an operator deleted the index, dropped the table or the collection): it holds nothing the log committed before. The
  * store records it [SnapshotTable.removed] when it finds it so, at its first use of the table, or later on a path it
  * already takes (a statement that misses the structure, its maintenance round), never by the structure's identity, and
- * serves it no more: a save, a batch's snapshots and a [rewrite] of it write nothing and answer not written, [markStale]
- * answers false, [pending] lists none and a load answers null, so a load reads the log. The record keeps `removed`
- * through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) cannot tell, and a
+ * writes it on the record it checked alone, while that record is at the same [SnapshotTable.generation] and not
+ * removed: a [renew] between the check and the write made the structure and reset the record, which stays served. It
+ * serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and answer not
+ * written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log. The record
+ * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) cannot tell, and a
  * structure emptied in place is not missing.
  */
 @WowSpi
