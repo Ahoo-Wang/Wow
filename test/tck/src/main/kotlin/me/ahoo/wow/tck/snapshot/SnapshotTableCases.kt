@@ -155,13 +155,13 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             // The structure made, the record reset; its revision and rebuilding stay.
             val renewed = SnapshotTable(1, rebuilding = true, backfilled = false, fill = BACKFILL, generation = 2)
             other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
-            // The same generation again is one renewal, a lower one leaves the record.
-            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
-            store.rebuild.renew(type, 1).assert().isEqualTo(renewed)
             // The running store reads the record at its next round, and serves the table again.
             store.rebuild.table(type).assert().isEqualTo(renewed)
             store.save(snapshot("a", 3)).assert().isTrue()
             store.load(type.ref("tenant", "a")).assertSameAs(snapshot("a", 3))
+            // The same generation again is one renewal, a lower one leaves the record.
+            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
+            store.rebuild.renew(type, 1).assert().isEqualTo(renewed)
             // A table with no record is claimed first.
             store.rebuild.renew(AggregateType(context, "unclaimed"), 2).assert().isNull()
         }
