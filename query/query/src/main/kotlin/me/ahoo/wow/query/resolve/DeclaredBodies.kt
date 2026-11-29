@@ -59,7 +59,7 @@ internal class DeclaredBodies(
      * `is-null`, `not-exists`) holds on every other event as well, as on a body without the path. Either way it answers,
      * on any event, what it answers on the body a masked read shows of that event, which for an event the node does not
      * know is `null`. An element match on a body array is a condition on that array; its own predicate is in its own
-     * scope. A search reads its fields on the events that declare any of them.
+     * scope. A search reads each of its fields on the events that declare it.
      */
     fun filter(filter: FilterExpression): FilterExpression = when (filter) {
         is AndFilter -> AndFilter(filter.operands.map(::filter))
@@ -90,10 +90,22 @@ internal class DeclaredBodies(
         }
     }
 
-    /** [filter] read on the events that declare any body path it searches. */
+    /**
+     * [filter] reading each body path it searches only on the events that declare it: one search for each set of
+     * declarations, of the fields that share it, held to its events, and one of the fields of no body path, on every
+     * event; an event matches when one of them does. A search matches a record when one of its fields matches, so
+     * splitting its fields so changes no answer but on the events that do not declare a field. Nor does it change an
+     * order: no query of the `events` model is ordered by relevance (it declares no field a store binds to its score).
+     */
     private fun searched(filter: SearchFilter): FilterExpression {
-        val declarations = filter.fields.mapNotNull(::declaring).ifEmpty { return filter }
-        return and(normalizer.simplifyOr(declarations.map(::declared)), filter)
+        val searches = filter.fields.groupBy(::declaring)
+        if (searches.keys.all { it == null }) return filter
+        return normalizer.simplifyOr(
+            searches.map { (declaring, fields) ->
+                val search = filter.copy(fields = fields.toSet())
+                declaring?.let { and(declared(it), search) } ?: search
+            },
+        )
     }
 
     /**
