@@ -279,16 +279,18 @@ class SnapshotMaintenance(
                     // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
                     rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
                 }
-                if (!table.backfilled) {
-                    // Heads read before every node saw the table's generation may come before entries one passed over.
-                    previousHeads?.takeIf { (read, _) -> generations.checkable(store, type, read) }
-                        ?.let { (_, heads) -> backfills.check(store, type, table, heads) { marked(store, type, table) } }
-                } else {
-                    backfills.marked(store, type)
-                }
+                if (!table.backfilled) checkBackfill(store, type, table) else backfills.marked(store, type)
             }
         }
         previousHeads = heads?.let { round to it }
+    }
+
+    /** Checks [type]'s backfill in [store] against the last round's heads, read after every node saw its generation. */
+    private suspend fun checkBackfill(store: String, type: AggregateType, table: SnapshotTable) {
+        val (read, heads) = previousHeads ?: return
+        if (generations.checkable(store, type, read)) {
+            backfills.check(store, type, table, heads) { marked(store, type, table) }
+        }
     }
 
     /**

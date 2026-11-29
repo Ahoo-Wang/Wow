@@ -138,7 +138,13 @@ class SnapshotGenerationTest {
             val warnings = warned { backfills = raised.prepare() }
             backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
             checkNotNull(memory.table(type)).assert().isEqualTo(
-                SnapshotTable.of(1, rebuilding = false, backfilled = false, fill = SnapshotFill.BACKFILL, generation = 2),
+                SnapshotTable.of(
+                    1,
+                    rebuilding = false,
+                    backfilled = false,
+                    fill = SnapshotFill.BACKFILL,
+                    generation = 2
+                ),
             )
             raised.rebuilding(type).assert().isTrue()
             warnings.single().assert().contains(
@@ -178,7 +184,9 @@ class SnapshotGenerationTest {
             raised.maintain()
         }
         backfills.assert().isEmpty()
-        checkNotNull(memory.table(type)).assert().isEqualTo(SnapshotTable.of(1, rebuilding = false, fill = SnapshotFill.SUBSCRIPTION))
+        checkNotNull(
+            memory.table(type)
+        ).assert().isEqualTo(SnapshotTable.of(1, rebuilding = false, fill = SnapshotFill.SUBSCRIPTION))
         warnings.single().assert().contains(
             "The store default cannot fill the snapshot table of shop.counter again (SnapshotRebuildStore.renew)",
             "snapshot.generation = 2 is not applied",
