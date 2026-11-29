@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -135,12 +136,13 @@ class ParkedReplayTest {
         }
     }
 
-    private fun runtime(): SubscriptionRuntime {
+    /** A runtime whose scans run every [scan]: an hour for a test that no check may race. */
+    private fun runtime(scan: Duration = SCAN): SubscriptionRuntime {
         val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
             if (entry.ref.id in failingIds && entry.version == failingVersion && failing.get()) error("it is broken")
             handled.record(entry)
         }
-        val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = SCAN))
+        val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = scan))
         val told = ParkedNotifier { notices += it }
         return SubscriptionRuntime(
             "group",
@@ -339,10 +341,12 @@ class ParkedReplayTest {
     @Test
     fun `a retry that finds the entry of the parking it holds gone replays it, as the check does`(): Unit =
         runBlocking {
-            val runtime = runtime()
+            // No check runs: the operator's retry is what finds the entry gone.
+            val runtime = runtime(scan = 1.hours)
             parked(runtime)
+            // x2 held back: the worker holds the parking in memory, which it writes after the ledger's entry.
+            passed(runtime)
             failing.set(false)
-            // Resolved behind the worker; the operator's retry comes before any check.
             inner.resolveAnywhere(ID, cart("x"))
 
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -403,7 +407,8 @@ class ParkedReplayTest {
         // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
         appender.append("x")
         inner.park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
-        val runtime = runtime()
+        // No check runs: the operator's retry is what finds the entry gone.
+        val runtime = runtime(scan = 1.hours)
         runtime.start(setOf(0, 1))
         failing.set(false)
         passed(runtime)

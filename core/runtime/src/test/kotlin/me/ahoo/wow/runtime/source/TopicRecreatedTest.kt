@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
+import me.ahoo.wow.runtime.subscription.SubscriptionWorker
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -290,6 +291,69 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             handled.versionsOf("o-1").assert().containsExactly(1, 3, 4)
             ledger.parked(BOARD_ID, order("o-1"))!!.skipOnly.assert().isTrue()
         }
+
+    /**
+     * [parkedInA]; then the topic is created again, where `o-1` goes on at versions 3 and 4, and fails again at 5,
+     * which parks it in incarnation B, 6 held back (#7410).
+     */
+    private suspend fun parkedAgainInB(): TopicSubscriptions {
+        val subscriptions = parkedInA(refresh = 20.milliseconds)
+        source.recreate(B)
+        source.current.publish(orderRecord("o-1", 3), orderRecord("o-1", 4))
+        eventually { handled.versionsOf("o-1") == listOf(1, 3, 4) }
+        failing = "o-1" to 5
+        source.current.publish(orderRecord("o-1", 5), orderRecord("o-1", 6))
+        eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromIncarnation == B }
+        return subscriptions
+    }
+
+    @Test
+    fun `an aggregate failing again in the new incarnation parks there over the old entry, and its retry takes all`(): Unit =
+        runBlocking {
+            val warnings = warningsOf<SubscriptionWorker>()
+            val subscriptions = parkedAgainInB()
+
+            val entry = ledger.parked(BOARD_ID, order("o-1"))!!
+            entry.skipOnly.assert().isFalse()
+            entry.fromVersion.assert().isEqualTo(5)
+            entry.fromPosition.assert().isEqualTo(2L)
+            warnings.messages.single { "is replaced" in it }.assert()
+                .contains("incarnation $B of").contains("earlier incarnation $A, parked from version 2")
+            failing = null
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("o-1").assert().containsExactly(1, 3, 4, 5, 6)
+        }
+
+    @Test
+    fun `a restart after the new parking loses nothing of what it parked and held back`(): Unit = runBlocking {
+        parkedAgainInB().stop()
+
+        val restarted = reading().also {
+            it.start()
+            it.awaitStarted()
+        }
+        // The parking of this incarnation holds the aggregate back after the restart: 7 waits behind it.
+        source.current.publish(orderRecord("o-1", 7))
+        eventually { checkpoints.list(groupOf(restarted, B)).sumOf { it.position } == 5L }
+        handled.versionsOf("o-1").assert().containsExactly(1, 3, 4)
+        failing = null
+        restarted.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("o-1").assert().containsExactly(1, 3, 4, 5, 6, 7)
+    }
+
+    @Test
+    fun `a skip of the new parking discards what that parking names and held back, knowingly`(): Unit = runBlocking {
+        val subscriptions = parkedAgainInB()
+
+        // What the operator sees, and skips, is the parking that failed in this topic, from version 5.
+        val shown = ledger.parked(BOARD_ID, order("o-1"))!!
+        shown.fromIncarnation.assert().isEqualTo(B)
+        shown.fromVersion.assert().isEqualTo(5)
+        subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
+        failing = null
+        source.current.publish(orderRecord("o-1", 7))
+        eventually { handled.versionsOf("o-1") == listOf(1, 3, 4, 7) }
+    }
 
     @Test
     fun `a node that cannot read the earlier incarnations' checkpoints reads the topic all the same, and says so`(): Unit =
