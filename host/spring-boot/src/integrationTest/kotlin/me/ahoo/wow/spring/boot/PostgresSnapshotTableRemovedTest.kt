@@ -42,7 +42,8 @@ class RemovedTableDataSource {
  * `wow_snapshot_table` is kept (#7251): the table was removed, and holds nothing the log committed before. Under a
  * running node the first statement that misses it finds it so: its queries are refused by name
  * (`wow.query.dataset-unavailable`), never answered as of an empty table, the type's commands still run from the log,
- * and no aggregate is parked for a snapshot that cannot be written. A node that starts again finds the same.
+ * and no aggregate is parked for a snapshot that cannot be written. A node that starts again finds the same, until the
+ * table's generation is raised (`snapshot.generation`), which fills it again from the log.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresSnapshotTableRemovedTest {
@@ -86,6 +87,12 @@ class PostgresSnapshotTableRemovedTest {
             host.refused()
             host.count("SELECT count(*) FROM wow_failure_ledger").assert().isZero()
             host.count(TABLE_EXISTS).assert().isZero()
+        }
+        // The table's generation raised: made again and filled from the log's beginning, its queries answer.
+        startHost(*properties, GENERATION to 2, sources = sources).use { host ->
+            host.eventually { host.query().status == OK && host.listed() == listOf(id) }
+            host.node.snapshotStatus.removedFrom(ACCOUNT).assert().isNull()
+            host.count(TABLE_EXISTS).assert().isEqualTo(1L)
         }
     }
 
@@ -136,6 +143,7 @@ class PostgresSnapshotTableRemovedTest {
     private companion object {
         val ACCOUNT = AggregateType(BANK, "account")
         const val TABLE = "wow_snapshot__bank__account"
+        const val GENERATION = "wow.aggregates.[$BANK.account].snapshot.generation"
         const val TABLE_EXISTS =
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '$TABLE'"
         const val OK = 200
