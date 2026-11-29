@@ -59,6 +59,13 @@ class OverloadRoutesTest {
             )
             answer.body!!["result"]["status"].asString().assert().isEqualTo("failed")
         }
+        // A held request takes its permit at admission and is decided after: its decide is waited for, not inferred
+        // from the permits (#7438).
+        withTimeout(TIMEOUT_MS) {
+            while (node.commands.size < 2) {
+                delay(5)
+            }
+        }
         node.commands.map { it.ref.id }.assert().containsExactlyInAnyOrder("held-1", "held-2")
 
         gate.complete(Unit)
