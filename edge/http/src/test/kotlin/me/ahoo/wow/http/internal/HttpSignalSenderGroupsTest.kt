@@ -70,7 +70,7 @@ class HttpSignalSenderGroupsTest {
     }
 
     @Test
-    fun `a sendAll of nothing sends nothing, and a closed sender drops what a sendAll queued, each signal counted`():
+    fun `a sendAll of nothing sends nothing, of one a lone signal, and a closed sender drops what one queued, each counted`():
         Unit = runBlocking {
         val held = CompletableDeferred<Unit>()
         val requests = CopyOnWriteArrayList<List<String>>()
@@ -88,7 +88,8 @@ class HttpSignalSenderGroupsTest {
             val sender = HttpSignalSender(options = HttpSignalSenderOptions(concurrency = 1, maxBatch = 1))
             try {
                 sender.sendAll(origin, emptyList(), deadline())
-                sender.send(origin, signal(0), deadline())
+                // A group of one is a lone signal.
+                sender.sendAll(origin, listOf(signal(0)), deadline())
                 eventually { requests.size == 1 }
                 requests.assert().containsExactly(listOf("w-0"))
                 sender.send(origin, signal(1), deadline())
