@@ -140,8 +140,8 @@ class SnapshotMaintenance(
     /** The tables' generations: renewed as configured, and told of. */
     private val generations = SnapshotGenerations(targets)
 
-    /** Where each table's rebuild stopped, by store and aggregate type. */
-    private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
+    /** The in-place rebuild of the tables claimed at this node's revision, a run of a table at a time. */
+    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref -> recordOf(model, ref) }
 
     /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
@@ -264,7 +264,10 @@ class SnapshotMaintenance(
                 val revision = revisionOf(type)
                 if (table.revision == revision) {
                     if (table.rebuilding) {
-                        rebuild(store, type, revision)
+                        val lease = rebuildGroup(store, type)
+                        rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
+                            tables[store to type] = it
+                        }
                     }
                 } else if (!table.rebuilding) {
                     // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
@@ -417,104 +420,6 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Rewrites a run's pages of the pending snapshots of [type] in [store], under the table's rebuild lease, from where
-     * the last run stopped while this node has held the lease since: the snapshots before it are rewritten, so each run
-     * reads on instead of scanning them again. A lease taken again may follow another node's rewrites, so the scan then
-     * starts from the first. After each page the run goes on only while its renewal still answers the lease and the
-     * table is still claimed at [revision]: else another node may rebuild it now, maybe at a revision whose snapshots
-     * this node's model would rewrite back, since a rewrite writes whatever the stored revision.
-     * At the end of the table the scan starts over, for the snapshots marked stale behind it meanwhile; the table is
-     * rebuilt once a scan from the first finds none, or parks every one it finds (those left are the ones that cannot
-     * be rewritten: see the class), unless it was claimed at another revision meanwhile.
-     */
-    private suspend fun rebuild(store: String, type: AggregateType, revision: Int) {
-        val key = store to type
-        val lease = rebuildGroup(store, type)
-        val held = leases.acquire(lease, 0, node, options.leaseTtl)
-        if (held == null) {
-            cursors.remove(key)
-            return
-        }
-        val snapshots = rebuildsOf(store)
-        val model = models.getValue(type)
-        val cursor = cursors[key]?.takeIf { it.epoch == held.epoch }
-        var after = cursor?.after
-        // Whether the scan under way, from the first, parked every snapshot it found: then only those are left.
-        var parkedOnly = cursor?.parkedOnly ?: true
-        repeat(options.rebuildMaxPages) {
-            val pending = snapshots.pending(type, revision, after, options.rebuildPageSize)
-            if (pending.isEmpty()) {
-                if (after == null || parkedOnly) {
-                    cursors.remove(key)
-                    val marked = snapshots.mark(type, revision, rebuilding = false)
-                    leases.release(lease, 0, node)
-                    if (marked == null) {
-                        // Claimed at another revision meanwhile: the next run acts on that claim.
-                        logger.info { "The table of $type in $store was claimed at another revision than $revision." }
-                    } else {
-                        tables[key] = marked
-                        logger.info { "The snapshots of $type in $store are rebuilt at state revision $revision." }
-                    }
-                    return
-                }
-                after = null
-                parkedOnly = true
-                return@repeat
-            }
-            pending.forEach { ref ->
-                if (!parkedInstead(snapshots, store, model, ref)) {
-                    parkedOnly = false
-                }
-            }
-            after = pending.last()
-            if (leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty() ||
-                snapshots.table(type)?.revision != revision
-            ) {
-                cursors.remove(key)
-                // Its own, the node of the claimed revision may take it at once; another node's stays.
-                leases.release(lease, 0, node)
-                logger.info { "The rebuild of $type in $store stops: its lease was lost, or its table claimed at another revision." }
-                return
-            }
-        }
-        cursors[key] = RebuildCursor(held.epoch, after, parkedOnly)
-    }
-
-    /**
-     * Rewrites the snapshot of [ref] in [store] from the log, skipped as [skips] says; whether it is parked instead: its
-     * history does not replay, its read or rewrite failed in a way no retry changes, or its log holds no stream of it.
-     * False when it was rewritten, or left pending unparked: no stream of it, and no ledger takes it.
-     */
-    private suspend fun parkedInstead(
-        snapshots: SnapshotRebuildStore,
-        store: String,
-        model: AggregateModel<*>,
-        ref: AggregateRef,
-    ): Boolean {
-        var absent = false
-        val work: suspend () -> Unit = {
-            val record = recordOf(model, ref)
-            if (record == null) {
-                absent = true
-            } else {
-                snapshots.rewrite(record)
-            }
-        }
-        val done = skips?.attempt(ref, work) ?: run {
-            work()
-            true
-        }
-        if (!done) {
-            return true
-        }
-        if (absent && skips?.absent(ref) != true) {
-            logger.warn { "The log holds no stream of $ref: its snapshot in $store is left as it is." }
-            return false
-        }
-        return absent
-    }
-
-    /**
      * Marks [type]'s [table] in [store] backfilled at the revision and generation checked, and keeps the record after;
      * null when it is claimed elsewhere or renewed since.
      */
@@ -581,13 +486,6 @@ class SnapshotMaintenance(
     private fun memberGroup(type: AggregateType, revision: Int): String = "$group#snapshot/${type.name}@$revision"
 
     private fun rebuildGroup(store: String, type: AggregateType): String = "$group#snapshot-rebuild/$store/${type.name}"
-
-    /**
-     * Where a rebuild of a table stopped: under the rebuild lease of [epoch], after the snapshot [after] (null to start
-     * from the first), and whether the scan under way parked every snapshot it found ([parkedOnly]). The epoch alone
-     * keys it: a node rebuilds at its own revision for its life.
-     */
-    private class RebuildCursor(val epoch: Long, val after: AggregateRef?, val parkedOnly: Boolean)
 
     @InternalWowApi
     companion object {
