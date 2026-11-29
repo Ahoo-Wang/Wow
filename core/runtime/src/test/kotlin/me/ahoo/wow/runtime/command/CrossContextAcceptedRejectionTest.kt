@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.runtime.command
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.client.CommandRequest
@@ -24,12 +21,11 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.RejectionLog
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -40,18 +36,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
     private val handled = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
-    private val accepted = ListAppender<ILoggingEvent>()
-    private val acceptedLogger = LoggerFactory.getLogger(RejectionLog.ACCEPTED_CATEGORY) as Logger
-
-    @BeforeEach
-    fun listen() {
-        accepted.start()
-        acceptedLogger.addAppender(accepted)
-    }
+    private val accepted = LoggedEvents.of(RejectionLog.ACCEPTED_CATEGORY)
 
     @AfterEach
     fun unlisten() {
-        acceptedLogger.detachAppender(accepted)
+        accepted.close()
     }
 
     /** The order saga, whose handler of a rejected reservation accepts [code] alone. */
@@ -81,7 +70,7 @@ class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
         eventually { handled.size == 1 }
         receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
         val commandId = handled.single().commandId
-        accepted.list.map { "${it.level} ${it.formattedMessage}" }.assert().containsExactly(
+        accepted.events.map { "${it.level} ${it.formattedMessage}" }.assert().containsExactly(
             "INFO OrderSaga.onReserveRejected in sales accepted the rejection of stock.item.Reserve $commandId on " +
                 "${ITEM.ref(TENANT, "o-1")}: $INSUFFICIENT.",
         )
@@ -102,7 +91,7 @@ class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
         )
         // Parked at once: the receipt was handled once, and nothing was logged as accepted.
         handled.assert().hasSize(1)
-        accepted.list.assert().isEmpty()
+        accepted.events.assert().isEmpty()
     }
 
     private companion object {

@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.runtime.binding
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -32,6 +29,7 @@ import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.RejectionLog
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
@@ -41,9 +39,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -56,8 +52,7 @@ class SagaAcceptedRejectionTest {
     private val backends = InMemoryBackends(partitions = 4)
     private val decided = CopyOnWriteArrayList<String>()
     private val handled = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
-    private val accepted = ListAppender<ILoggingEvent>()
-    private val acceptedLogger = LoggerFactory.getLogger(RejectionLog.ACCEPTED_CATEGORY) as Logger
+    private val accepted = LoggedEvents.of(RejectionLog.ACCEPTED_CATEGORY)
 
     /** Accepts [codes] alone. */
     private fun accepting(vararg codes: String) =
@@ -118,15 +113,9 @@ class SagaAcceptedRejectionTest {
         }
     }
 
-    @BeforeEach
-    fun listen() {
-        accepted.start()
-        acceptedLogger.addAppender(accepted)
-    }
-
     @AfterEach
     fun stop(): Unit = runBlocking {
-        acceptedLogger.detachAppender(accepted)
+        accepted.close()
         node?.stop() ?: Unit
     }
 
@@ -153,7 +142,7 @@ class SagaAcceptedRejectionTest {
         RemoveItems::class.java,
     )
 
-    private fun lines() = accepted.list.map { "${it.level} ${it.formattedMessage}" }
+    private fun lines() = accepted.events.map { "${it.level} ${it.formattedMessage}" }
 
     @Test
     fun `an accepted code should derive nothing, park nothing and be logged once`(): Unit = runBlocking {

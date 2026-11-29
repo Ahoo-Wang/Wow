@@ -13,15 +13,13 @@
 
 package me.ahoo.wow.runtime.source
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.LogSource
@@ -42,7 +40,6 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
@@ -262,14 +259,9 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
 
     /** The lines the worker logs while [block] runs. */
     private suspend fun workerLines(block: suspend () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger(SubscriptionWorker::class.java.name) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
+        LoggedEvents.of<SubscriptionWorker>().use { logged ->
             block()
-            return appender.list.map { it.formattedMessage }
-        } finally {
-            logger.detachAppender(appender)
+            return logged.messages
         }
     }
 
