@@ -77,7 +77,7 @@ function instance(
     definitionId: 'orders',
     title,
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config,
   };
 }

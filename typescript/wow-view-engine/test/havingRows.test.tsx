@@ -603,7 +603,7 @@ describe("the result's reading says which groups were kept", () => {
                 order: [],
                 defaultInstanceId: null,
                 autoRun,
-                revision: 'p1',
+                revision: '1',
               },
             },
           }),

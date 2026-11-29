@@ -185,7 +185,7 @@ describe('nothing is said on the way out (review of #3761, 9)', () => {
           // What a reader typed: even a definition's own key is their words.
           title: text('orders.title'),
           scope: 'personal',
-          revision: 'r1',
+          revision: '1',
           config: mine,
         },
       ],
@@ -228,7 +228,7 @@ describe('nothing is said on the way out (review of #3761, 9)', () => {
           definitionId: 'orders',
           title: forged,
           scope: 'personal',
-          revision: 'r1',
+          revision: '1',
           config: recordConfig(),
         },
       ],

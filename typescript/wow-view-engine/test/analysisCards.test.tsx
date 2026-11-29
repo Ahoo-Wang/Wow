@@ -131,7 +131,7 @@ async function open(
               order: [],
               defaultInstanceId: null,
               autoRun,
-              revision: 'p1',
+              revision: '1',
             },
           },
         }),

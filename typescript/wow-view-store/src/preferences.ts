@@ -12,7 +12,7 @@
  */
 
 import { filter, singleQuery } from '@ahoo-wang/wow-client/dsl';
-import type { WowClientOptions } from '@ahoo-wang/wow-client';
+import type { CommandResult, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
   emptyPreferences,
   ViewStoreError,
@@ -70,6 +70,12 @@ export class Preferences {
    * Writes the preferences at the expected `revision` (`'0'` for ones never
    * written, which `If-Match: "0"` says). A retry under the same request id
    * is answered as the first attempt's duplicate, at its version.
+   *
+   * The answer is what the write did, whatever the read after it does: a
+   * conflict whose preferences cannot be read again is still `CONFLICT`,
+   * without them (the engine reads them itself), and a write that landed
+   * without saying its version, read back in vain, is answered at the
+   * version it expected moved on, as an instance write's is.
    */
   setPreferences(
     definitionId: string,
@@ -81,8 +87,9 @@ export class Preferences {
       // A revision this store never issues is refused before anything is
       // sent, as INVALID, as an instance write's is (#6918, #7022).
       const expectedVersion = versionOf(preferences.revision);
+      let result: CommandResult;
       try {
-        const result = await request(() =>
+        result = await request(() =>
           this.preferenceCommands.setViewPreferences(
             { definitionId, ...preferencesInput(preferences) },
             {
@@ -92,17 +99,33 @@ export class Preferences {
             },
           ),
         );
-        return typeof result.version === 'number'
-          ? preferencesAt(preferences, result.version)
-          : await this.getPreferences(definitionId, { signal });
       } catch (thrown) {
         if (!(thrown instanceof Failure) || thrown.code !== 'CONFLICT')
           throw thrown;
+        const held = await this.readAgain(definitionId, signal);
         throw new ViewStoreError('CONFLICT', thrown.message, {
           ...thrown.held(),
-          preferences: await this.getPreferences(definitionId, { signal }),
+          ...(held === undefined ? {} : { preferences: held }),
         });
       }
+      if (typeof result.version === 'number')
+        return preferencesAt(preferences, result.version);
+      return (
+        (await this.readAgain(definitionId, signal)) ??
+        preferencesAt(preferences, expectedVersion + 1)
+      );
     });
+  }
+
+  /** The preferences as they are now, or `undefined` when they cannot be read. */
+  private async readAgain(
+    definitionId: string,
+    signal: AbortSignal | undefined,
+  ): Promise<ViewPreferences | undefined> {
+    try {
+      return await this.getPreferences(definitionId, { signal });
+    } catch {
+      return undefined;
+    }
   }
 }

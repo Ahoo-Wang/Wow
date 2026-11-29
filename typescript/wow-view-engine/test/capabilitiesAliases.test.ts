@@ -445,7 +445,7 @@ describe('a board that names a panel field by an alias', () => {
       definitionId: 'orders',
       title: 'Orders',
       scope: 'shared',
-      revision: 'r1',
+      revision: '1',
       config: recordConfig({
         sort: [{ field: 'amount', direction: SortDirection.DESC }],
       }),

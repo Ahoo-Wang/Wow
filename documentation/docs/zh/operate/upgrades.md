@@ -406,6 +406,8 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 
 **TypeScript 视图存储：存储从未签发的内容为 `INVALID`、分页上限，以及与服务一致的替身。** `WowViewStore` 与 `MemoryViewStore` 以 `INVALID` 拒绝它们从未签发的 revision 或列表游标，此前 `WowViewStore` 应答 `CONFLICT`。`WowViewStore` 对系统视图分页，所以列表的任何一页都不超过 `pageSize`。`@ahoo-wang/wow-view-engine/testing` 的 `MemoryViewStore` 与 `memorySource` 像服务那样应答：`MemoryViewStore` 拒绝视图存储服务所拒绝的配置、定义 ID 与偏好，对什么也不改变的写入不耗费 revision；`memorySource` 拒绝它从未签发的游标（`wow.query.invalid`、`invalid-cursor`），对 `total: 'none'` 不给出总数。依赖替身宽松行为的测试需要随之调整。
 
+`MemoryViewStore` 像 `WowViewStore` 一样读取 revision：个人或共享视图的 revision 与偏好的 revision 都是计数（`'0'`、`'1'`……），所以以其他任何字符串（包括 `'01'`）写入都以 `INVALID` 拒绝，过去答以 `CONFLICT`；`WowViewStore` 拒绝 `'01'`，过去把它当作版本 1 发出。存储的系统视图的 revision 仍然不透明。以不是计数的 revision 预置个人或共享视图或偏好的 `MemoryViewStore` 抛出指明它的 `RangeError`：请以计数预置。`WowViewStore.setPreferences` 在写入之后的读取失败时，照写入的结果回答：冲突是不带偏好的 `CONFLICT`，过去是 `UNAVAILABLE`；没有给出版本而已经落地的写入，按它期望的版本加一回答。
+
 **视图存储：存储的系统看板让它展示的视图保持共享。**
 - 存储的系统仪表盘展示着某个共享视图时，认领它（设为个人）会被拒绝，与共享仪表盘展示时一样：`409 view-store.referenced-by-shared-dashboard`，`boards` 列出这些看板。
 - `MemoryViewStore` 同样拒绝；配置的系统看板展示着的视图则不再拒绝，服务从来不查它。

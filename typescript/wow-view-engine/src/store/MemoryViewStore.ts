@@ -25,12 +25,15 @@ import {
 import {
   abortRefusal,
   AUDIENCE_RANK,
+  checkSeeds,
   configRefusal,
   definitionRefusal,
   nextRevision,
   preferencesRefusal,
+  preferencesRevisionRefusal,
   readCursor,
   reasonOf,
+  revisionRefusal,
   samePreferences,
   shows,
   titleRefusal,
@@ -108,15 +111,19 @@ export interface MemoryState {
  * first outcome instead of writing twice, so code written against it behaves
  * the same against a real backend — as do the port's list order, the
  * server's checks of a definition id, a title, a config and preferences,
- * and a list cursor it did not issue, which it refuses as the server does
- * (`INVALID`), and a write that changes nothing (a rename to the title the
+ * a list cursor it did not issue, which it refuses as the server does
+ * (`INVALID`), a revision it did not issue (`INVALID`: a personal or shared
+ * view's and a preferences revision are counts, `'0'`, `'1'`, …, and a
+ * seed at another is refused with a `RangeError`; a stored system view's
+ * is opaque, as the service's hash is), and a write that changes nothing (a rename to the title the
  * view has, preferences as they are stored), which it answers as it is,
  * no revision spent, as the server records no event for it. A call whose
  * signal is already aborted does nothing, a replayed request id included,
  * and is refused as `UNAVAILABLE`, as `WowViewStore` refuses one its fetch
  * never sent. What `WowViewStore` refuses before it sends comes first, as
- * it does: a list cursor it did not issue (`INVALID`), and an id the
- * service never serves (`NOT_FOUND`: `system:…`, empty, `.` or `..`).
+ * it does: a list cursor or a preferences revision it did not issue
+ * (`INVALID`), and an id the service never serves (`NOT_FOUND`: `system:…`,
+ * empty, `.` or `..`).
  *
  * System views come two ways (D81). One seeded with `scope: 'system'` and
  * no `stored` is a configured one, as the backend's configuration serves
@@ -167,6 +174,7 @@ export class MemoryViewStore implements ViewStore {
     if (options.local) this.local = true;
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.snapshot = options.snapshot;
+    checkSeeds(options.instances ?? [], options.preferences ?? {});
 
     const restored = options.snapshot?.load();
     this.restore({
@@ -367,7 +375,7 @@ export class MemoryViewStore implements ViewStore {
       return Promise.reject(
         new ViewStoreError('FORBIDDEN', 'System views are read-only'),
       );
-    const conflict = this.expect(current, revision);
+    const conflict = revisionRefusal(current, revision);
     if (conflict) return Promise.reject(conflict);
 
     this.instances.delete(id);
@@ -396,7 +404,10 @@ export class MemoryViewStore implements ViewStore {
     // A replay answers with the outcome the first attempt produced, as every
     // other write does: a retry after a lost answer is the same logical
     // write, and reporting a conflict for it would be a lie. An aborted
-    // call was never sent, a replay included.
+    // call was never sent, a replay included. A revision it never issues
+    // is refused before anything, as `WowViewStore` refuses it unsent.
+    const unissued = preferencesRevisionRefusal(preferences.revision);
+    if (unissued) return Promise.reject(unissued);
     const aborted = abortRefusal(context.signal);
     if (aborted) return Promise.reject(aborted);
     const replayed = this.preferenceOutcomes.get(context.requestId);
@@ -474,7 +485,7 @@ export class MemoryViewStore implements ViewStore {
       return Promise.reject(
         new ViewStoreError('FORBIDDEN', 'System views are read-only'),
       );
-    const conflict = this.expect(current, revision);
+    const conflict = revisionRefusal(current, revision);
     if (conflict) return Promise.reject(conflict);
 
     const changed = change(current);
@@ -515,19 +526,6 @@ export class MemoryViewStore implements ViewStore {
         boards.push(instance.title);
     }
     return boards;
-  }
-
-  private expect(
-    current: ViewInstance,
-    revision: string,
-  ): ViewStoreError | undefined {
-    return current.revision === revision
-      ? undefined
-      : new ViewStoreError(
-          'CONFLICT',
-          `View ${current.id} moved to revision ${current.revision}`,
-          { instance: current },
-        );
   }
 
   private commit(

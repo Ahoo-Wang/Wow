@@ -56,7 +56,7 @@ function engineFailing(error: unknown) {
         definitionId: 'orders',
         title: 'Order list',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: recordConfig(),
       },
       {
@@ -64,7 +64,7 @@ function engineFailing(error: unknown) {
         definitionId: 'overview',
         title: 'Operations',
         scope: 'shared',
-        revision: 'r1',
+        revision: '1',
         config: dashboardConfig({ panels: [list] }),
       },
     ],

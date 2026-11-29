@@ -180,7 +180,7 @@ describe('a source with a descriptor', () => {
           definitionId: 'overview',
           title: 'Board',
           scope: 'shared',
-          revision: 'r1',
+          revision: '1',
           config: dashboardConfig({
             panels: [
               panel({ id: 'a' }),
@@ -250,7 +250,7 @@ describe('a source with a descriptor', () => {
       definitionId: 'orders',
       title: 'Big',
       scope: 'personal',
-      revision: 'r1',
+      revision: '1',
       config: analysisConfig({ limit: 2_000 }),
     };
     const described = harness({
@@ -283,7 +283,7 @@ describe('a source with a descriptor', () => {
       definitionId: 'orders',
       title: 'By amount',
       scope: 'personal',
-      revision: 'r1',
+      revision: '1',
       config: recordConfig({
         sort: [{ field: 'amount', direction: SortDirection.DESC }],
       }),
