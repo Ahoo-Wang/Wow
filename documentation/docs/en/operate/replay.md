@@ -63,7 +63,7 @@ Each snapshot table has a generation in its record, 1 from its first claim. Rais
 1. **Delete the table, or leave it deleted.** One kept is written over. One restored from a backup is not a way out on its own: the nodes passed the type's entries over while it was refused ([Backup and restore](./backup#what-to-back-up)).
 2. **Raise its key** above the generation in the error: `wow.aggregates.[<context>.<aggregate>].snapshot.generation` for the type's own table, `.query.snapshot.generation` for its query copy. Both are 1 by default, so the first time it is 2.
 3. **Restart the nodes one by one.** The first node that starts at the raised generation makes the table again, as a first claim does, then resets its record: not removed, filled by a backfill, at the new generation. The revision, and whether it is rebuilding, stay as they were. Until the backfill catches up, the type's queries answer `rebuilding`.
-4. **It is finished** when every node runs at the raised generation and the type's queries answer again. A node started at a lower generation warns once that the record's stands, naming both: those warnings name the nodes not restarted yet.
+4. **It is finished** when every node runs at the raised generation. A node still configured lower says so in its own log at its start: it warns once that the record's generation stands, naming both.
 
 What it assumes and what it leaves:
 
