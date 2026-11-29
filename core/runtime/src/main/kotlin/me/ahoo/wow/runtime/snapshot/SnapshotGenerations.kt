@@ -26,9 +26,28 @@ import java.util.concurrent.ConcurrentHashMap
  * ([SnapshotRebuildStore.renew]), so filled again from the log's beginning by a backfill of that generation; one below
  * leaves the record's, as a sink's lowered generation does. What it tells, it tells once a node: a renewal, a lowered
  * or a store that cannot renew, and a table found removed, with the step that fills it again.
+ *
+ * It keeps the round in which this node first saw each table's generation ([seen]): a table's backfill is checked only
+ * against heads read in a later round ([checkable]). A node not yet restarted when another renewed the table passed
+ * the type's entries over until its next round, so heads read before then may come before entries no backfill wrote;
+ * with the nodes on one maintenance interval, every node has seen the generation by the round after.
  */
 internal class SnapshotGenerations(private val targets: SnapshotTargets) {
     private val told: MutableSet<Any> = ConcurrentHashMap.newKeySet()
+
+    /** The generation of each table this node last saw, and the round in which it first saw it, by store and type. */
+    private val sightings = ConcurrentHashMap<Pair<String, AggregateType>, Sighting>()
+
+    /** Keeps [round] as the one in which this node first saw [table]'s generation, unless it saw that one before. */
+    fun seen(store: String, type: AggregateType, table: SnapshotTable, round: Long) {
+        sightings.compute(store to type) { _, sighting ->
+            sighting?.takeIf { it.generation == table.generation } ?: Sighting(table.generation, round)
+        }
+    }
+
+    /** Whether [type]'s table in [store] may be checked against heads read in [headsRound]: a round after its sight. */
+    fun checkable(store: String, type: AggregateType, headsRound: Long): Boolean =
+        sightings[store to type]?.let { headsRound > it.round } ?: false
 
     /** [table], [type]'s record in [store] after its claim, renewed when its configured generation is above it. */
     suspend fun claimed(
@@ -85,6 +104,8 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
         if (!told.add(key)) return
         if (error) logger.error(message) else logger.warn(message)
     }
+
+    private data class Sighting(val generation: Int, val round: Long)
 
     private data class Lowered(val store: String, val type: AggregateType, val configured: Int, val recorded: Int)
 

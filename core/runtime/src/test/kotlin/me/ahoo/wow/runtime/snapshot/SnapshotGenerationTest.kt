@@ -1,0 +1,237 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.snapshot
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.hours
+
+/**
+ * A table's generation ([SnapshotTable.generation], #7251): a claim above the record's renews the table, filled again
+ * by a backfill named after the record's generation; a lowered one or a store that cannot renew leaves the record, told
+ * once; and a node that first sees a generation in round n marks its table no earlier than round n + 2.
+ */
+class SnapshotGenerationTest {
+    data class Add(val amount: Int)
+    data class Added(val amount: Int)
+
+    class Counter {
+        var total = 0
+    }
+
+    private val model: AggregateModel<Counter> = aggregate<Counter>(CONTEXT, "counter") {
+        initial { Counter() }
+        decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
+        evolve<Added> { total += it.amount }
+    }
+
+    private val log = InMemoryEventLog(PARTITIONS)
+    private val codec = EventCodec()
+    private val kernel = Kernel(log, codec)
+    private val leases = InMemoryLeaseStore()
+    private val checkpoints = InMemoryCheckpointStore()
+    private val memory = InMemorySnapshotStore()
+    private val type = AggregateType(CONTEXT, "counter")
+    private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
+
+    /** A store that keeps its records in memory and cannot renew them, as the SPI's default. */
+    private class Unrenewable(private val memory: InMemorySnapshotStore) :
+        SnapshotStore by memory,
+        SnapshotRebuildStore by memory {
+        override val rebuilds: SnapshotRebuildStore get() = this
+
+        override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = null
+    }
+
+    private fun maintenance(node: String, generation: Int, store: SnapshotStore = memory) = SnapshotMaintenance(
+        CONTEXT,
+        GROUP,
+        node,
+        listOf(model),
+        SnapshotTargets(
+            SnapshotTargets.DEFAULT_STORE,
+            mapOf(SnapshotTargets.DEFAULT_STORE to store),
+            fallback = SnapshotPlacement(SnapshotTargets.DEFAULT_STORE, generation = generation),
+        ),
+        kernel,
+        codec,
+        log,
+        leases,
+        listOf(LogProgress(GROUP, log, checkpoints, InMemoryFailureLedger())),
+        SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+    )
+
+    private suspend fun commit(id: String): AggregateRef {
+        val ref = type.ref("tenant", id)
+        kernel.execute(model, Command("c-$id", "r-$id", ref, Add(1)))
+        return ref
+    }
+
+    /** [subscription]'s checkpoint in every partition at the log's head now. */
+    private suspend fun atHeads(subscription: String) {
+        (0 until PARTITIONS).forEach { checkpoints.save(GROUP, subscription, it, log.head(it) ?: 0L) }
+    }
+
+    /** A table at generation 1, filled by the store's subscription and marked caught up by [node]. */
+    private suspend fun caughtUp(node: SnapshotMaintenance): SnapshotTable {
+        node.prepare().assert().isEmpty()
+        atHeads(primary)
+        node.maintain()
+        node.maintain()
+        return checkNotNull(memory.table(type)).also { it.backfilled.assert().isTrue() }
+    }
+
+    private suspend fun warned(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java.name) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    @Test
+    fun `a claim above the record's generation renews the table, filled by a backfill of that generation`(): Unit =
+        runBlocking {
+            commit("a")
+            caughtUp(maintenance("one", 1))
+            val raised = maintenance("two", 2)
+            lateinit var backfills: List<SnapshotSubscription>
+            val warnings = warned { backfills = raised.prepare() }
+            backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
+            checkNotNull(memory.table(type)).assert().isEqualTo(
+                SnapshotTable.of(1, rebuilding = false, backfilled = false, fill = SnapshotFill.BACKFILL, generation = 2),
+            )
+            raised.rebuilding(type).assert().isTrue()
+            warnings.single().assert().contains(
+                "is at generation 2 (wow.aggregates.[shop.counter].snapshot.generation)",
+                "filled again from the log's beginning",
+            )
+        }
+
+    @Test
+    fun `a lowered generation leaves the record's, its backfill named after it, and is told once`(): Unit =
+        runBlocking {
+            commit("a")
+            caughtUp(maintenance("one", 1))
+            maintenance("two", 2).prepare()
+            val lowered = maintenance("three", 1)
+            lateinit var backfills: List<SnapshotSubscription>
+            val warnings = warned {
+                backfills = lowered.prepare()
+                lowered.maintain()
+            }
+            backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
+            checkNotNull(memory.table(type)).generation.assert().isEqualTo(2)
+            warnings.single().assert().contains(
+                "wow.aggregates.[shop.counter].snapshot.generation is 1, below the generation 2",
+                "the record's stands",
+            )
+        }
+
+    @Test
+    fun `a store that cannot renew leaves the record as it is, told once`(): Unit = runBlocking {
+        commit("a")
+        caughtUp(maintenance("one", 1))
+        val raised = maintenance("two", 2, Unrenewable(memory))
+        lateinit var backfills: List<SnapshotSubscription>
+        val warnings = warned {
+            backfills = raised.prepare()
+            raised.maintain()
+        }
+        backfills.assert().isEmpty()
+        checkNotNull(memory.table(type)).assert().isEqualTo(SnapshotTable.of(1, rebuilding = false, fill = SnapshotFill.SUBSCRIPTION))
+        warnings.single().assert().contains(
+            "The store default cannot fill the snapshot table of shop.counter again (SnapshotRebuildStore.renew)",
+            "snapshot.generation = 2 is not applied",
+        )
+    }
+
+    @Test
+    fun `a node that first sees a generation in round n marks its table no earlier than n + 2, by heads of n + 1`():
+        Unit = runBlocking {
+        commit("a")
+        // The running node: its table at generation 1 is still catching up, so each of its rounds reads the heads.
+        val running = maintenance("running", 1)
+        running.prepare().assert().isEmpty()
+        running.maintain()
+        // Another node renews it; its backfill reaches the head at once.
+        maintenance("renewing", 2).prepare()
+        val backfill = "$primary#counter@2"
+        atHeads(backfill)
+        // Round n: the running node sees generation 2; heads read before it are not checked against.
+        running.maintain()
+        checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+        // An entry the running node might have passed over before round n, committed before its heads of n + 1.
+        commit("b")
+        // Round n + 1: the heads of round n are not checked against either.
+        running.maintain()
+        checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+        // Round n + 2: the heads of round n + 1 hold the later entry, which the backfill has not reached.
+        running.maintain()
+        checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+        atHeads(backfill)
+        running.maintain()
+        checkNotNull(memory.table(type)).assert().isEqualTo(
+            SnapshotTable.of(1, rebuilding = false, backfilled = true, fill = SnapshotFill.BACKFILL, generation = 2),
+        )
+    }
+
+    @Test
+    fun `the renewing node counts its prepare as round 0, so marks no earlier than its second round`(): Unit =
+        runBlocking {
+            commit("a")
+            caughtUp(maintenance("one", 1))
+            val raised = maintenance("two", 2)
+            raised.prepare()
+            atHeads("$primary#counter@2")
+            raised.maintain()
+            checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+            raised.maintain()
+            checkNotNull(memory.table(type)).backfilled.assert().isTrue()
+        }
+
+    private companion object {
+        const val CONTEXT = "shop"
+        const val GROUP = "service/shop"
+        const val PARTITIONS = 2
+    }
+}

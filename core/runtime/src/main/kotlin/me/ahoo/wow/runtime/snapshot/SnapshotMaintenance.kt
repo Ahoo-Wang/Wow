@@ -105,8 +105,10 @@ class LogProgress(val group: String, val log: EventLog, val checkpoints: Checkpo
  *   the type, the store and what restores it, and queries of it are refused.
  * - **A table's generation** ([SnapshotGenerations]): a claim whose configured generation is above the record's renews
  *   the table, which a backfill named after the record's generation then fills from the log's beginning; a lowered one
- *   leaves the record's. A round does not check a table whose generation changed since the node's last round against
- *   heads read before it saw it, so no entry a node passed over before it saw the renewal is marked caught up.
+ *   leaves the record's. A node that first sees a table's generation in round n (its [prepare] is round 0) checks its
+ *   backfill only against heads read in round n + 1 or later, so it marks it no earlier than round n + 2: every node,
+ *   on one maintenance interval, has seen the renewal by then, and no entry one passed over before it is marked
+ *   caught up.
  *
  * The claims, rebuilds and backfill checks need a target store's rebuild control plane ([SnapshotStore.rebuilds]): a
  * store without one is left out of them, with a warning when the node prepares and a count of the fallback (the
@@ -150,8 +152,13 @@ class SnapshotMaintenance(
     /** Where each table's rebuild stopped, by store and aggregate type. */
     private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
 
+    /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
-    private var previousHeads: Map<Pair<String, Int>, Long>? = null
+    private var round = 0L
+
+    /** The heads the last round read, with that round; null when it read none. */
+    @Volatile
+    private var previousHeads: Pair<Long, Map<Pair<String, Int>, Long>>? = null
 
     @Volatile
     private var loop: Job? = null
@@ -248,6 +255,7 @@ class SnapshotMaintenance(
 
     /** One run: claims, rebuilds, backfill checks; see the class. */
     suspend fun maintain() {
+        round++
         heartbeat()
         skips?.refresh()
         // The heads serve the backfill checks alone: read while a target has not caught up, or before its table is known
@@ -258,7 +266,6 @@ class SnapshotMaintenance(
         val heads = if (catchingUp) heads() else null
         placed.forEach { (store, types) ->
             types.forEach { type ->
-                val seen = tables[store to type]
                 val table = claim(store, type)
                 if (table.removed) {
                     return@forEach
@@ -273,16 +280,15 @@ class SnapshotMaintenance(
                     rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
                 }
                 if (!table.backfilled) {
-                    // Heads read before this node saw the table's generation may predate entries it passed over: a
-                    // table renewed meanwhile is checked from the next run's heads on.
-                    previousHeads?.takeIf { seen == null || seen.generation == table.generation }
-                        ?.let { backfills.check(store, type, table, it) { marked(store, type, table) } }
+                    // Heads read before every node saw the table's generation may come before entries one passed over.
+                    previousHeads?.takeIf { (read, _) -> generations.checkable(store, type, read) }
+                        ?.let { (_, heads) -> backfills.check(store, type, table, heads) { marked(store, type, table) } }
                 } else {
                     backfills.marked(store, type)
                 }
             }
         }
-        previousHeads = heads
+        previousHeads = heads?.let { round to it }
     }
 
     /**
@@ -410,6 +416,7 @@ class SnapshotMaintenance(
         }
         val claimed = generations.claimed(store, type, snapshots, recorded)
         tables[store to type] = claimed
+        generations.seen(store, type, claimed, round)
         if (claimed.removed) {
             generations.removed(store, type, claimed)
         }
