@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -29,7 +28,6 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
-import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -153,8 +151,13 @@ class SnapshotMaintenance(
         address,
     )
 
+    /** The snapshots the rebuilds write, each from an aggregate's whole log. */
+    private val records = RebuiltSnapshots(kernel, codec, log)
+
     /** The in-place rebuild of the tables claimed at this node's revision, a run of a table at a time. */
-    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref -> recordOf(model, ref) }
+    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref ->
+        records.recordOf(model, ref)
+    }
 
     /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
@@ -322,7 +325,7 @@ class SnapshotMaintenance(
      */
     suspend fun rebuild(ref: AggregateRef) {
         val model = models[ref.type] ?: return
-        page(model) { it.rebuild(ref) { recordOf(model, ref) } }
+        page(model) { it.rebuild(ref) { records.recordOf(model, ref) } }
     }
 
     /**
@@ -331,7 +334,7 @@ class SnapshotMaintenance(
      */
     suspend fun rebuild(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) {
         val model = models[ref.type] ?: return
-        page(model) { it.rebuild(ref) { recordOf(model, ref, streams, state) } }
+        page(model) { it.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
     }
 
     /**
@@ -345,7 +348,7 @@ class SnapshotMaintenance(
     ) {
         val model = models[type] ?: return rewrites { _, _, _ -> }
         page(model) { page ->
-            rewrites { ref, streams, state -> page.rebuild(ref) { recordOf(model, ref, streams, state) } }
+            rewrites { ref, streams, state -> page.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
             true
         }
     }
@@ -359,7 +362,7 @@ class SnapshotMaintenance(
     suspend fun retry(ref: AggregateRef): Boolean {
         val model = models[ref.type] ?: return false
         val skips = skips ?: return false
-        return skips.retry(ref) { page(model) { it.rebuild(ref) { recordOf(model, ref) } } }
+        return skips.retry(ref) { page(model) { it.rebuild(ref) { records.recordOf(model, ref) } } }
     }
 
     /** Runs [rebuilds] in a page of [model]'s rebuilds ([RebuildPage]); whether they and the page kept every target. */
@@ -482,7 +485,7 @@ class SnapshotMaintenance(
         page(model) { page ->
             ids.forEach { id ->
                 val ref = type.ref(stream.ref.tenantId, id)
-                val rebuild: suspend () -> Unit = { page.rebuild(ref) { recordOf(model, ref) } }
+                val rebuild: suspend () -> Unit = { page.rebuild(ref) { records.recordOf(model, ref) } }
                 val skipping = skips
                 if (skipping == null) rebuild() else skipping.attempt(ref, rebuild)
             }
@@ -528,38 +531,6 @@ class SnapshotMaintenance(
                 head?.let { put(group.group to partition, it) }
             }
         }
-    }
-
-    /** The snapshot of [ref] rebuilt from its whole log, at [model]'s state revision; null when the log holds none. */
-    private suspend fun recordOf(model: AggregateModel<*>, ref: AggregateRef): SnapshotRecord? {
-        val streams = log.read(ref).toList()
-        val state = replaying(ref) { kernel.replayed(model, ref, streams) } ?: return null
-        return recordOf(model, ref, streams, state)
-    }
-
-    /** The snapshot of [ref] from [streams], its whole log, replayed as [state]; with no store, so a [replaying]. */
-    private fun recordOf(
-        model: AggregateModel<*>,
-        ref: AggregateRef,
-        streams: List<EventStreamRecord>,
-        state: CachedState,
-    ): SnapshotRecord = replaying(ref) {
-        val first = streams.first()
-        val last = streams.last()
-        codec.snapshotOf(
-            model,
-            ref,
-            codec.stateText(state.state),
-            last.version,
-            state.scope,
-            first.commitTime,
-            last.commitTime,
-            state.deleted,
-            last.operator,
-            first.operator,
-            state.schedules,
-            codec.accessOf(model, state.state),
-        )
     }
 
     private fun storeOf(name: String): SnapshotStore = targets.stores.getValue(name)
