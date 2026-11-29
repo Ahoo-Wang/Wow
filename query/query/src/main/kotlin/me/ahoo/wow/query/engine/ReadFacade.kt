@@ -22,6 +22,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.observe.QueryObserver
@@ -34,6 +35,9 @@ import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.query.state.StateVisibility
+import me.ahoo.wow.spi.json.query.EventFields
+import me.ahoo.wow.spi.json.query.EventStreamFields
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.observation.observe
 import tools.jackson.databind.JsonNode
 
@@ -143,7 +147,8 @@ class ReadFacade(
     /**
      * Runs [read], one state read of [type] for [caller] asking [what], observed as a query is:
      * [observer] starts it as a stage of work of [StateRead.queryType], is told how it ended, and audits it with the
-     * [rows] it returned (one state, or the commits of a trace). A read answered as not found throws
+     * [rows] it returned (one state, or the commits of a trace) and the fields it masks and reveals, named from the
+     * schemas it is masked by ([maskedFields]). A read answered as not found throws
      * [me.ahoo.wow.query.state.StateNotFoundException], whose reason only the audit records.
      *
      * The caller is first authorized to read the type's snapshot model by [what]'s operation ([ReadAuthorizer]),
@@ -169,9 +174,7 @@ class ReadFacade(
                     authorizer.authorizeOrThrow(caller) {
                         ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry)
                     }
-                    if (trail != null && queryType == QueryType.STATE) {
-                        visibility(type)?.recordSchema()?.let(trail::stateSchema)
-                    }
+                    trail?.read(maskedFields(type, queryType))
                     read().also { result ->
                         trail?.rows(rows(result))
                         observer.finished(type, queryType, trail, null)
@@ -181,6 +184,22 @@ class ReadFacade(
                     throw error
                 }
             }
+    }
+
+    /**
+     * The masked fields of a read of [type] by [queryType], named from the schemas it is masked by, as [admitted],
+     * [history] and [event] mask it: a state by the type's snapshot query or policy gateway's schema when it has one,
+     * else by [masks]'s, the Manifest's (`state.<path>`); a trace's events' bodies too, every event's of the type, each
+     * by its own schema in [masks], named as the `events` model names them (`events.body.<path>`).
+     */
+    private suspend fun maskedFields(type: AggregateType, queryType: QueryType): MaskedPaths {
+        val gateway = visibility(type)
+        val state = if (gateway == null) {
+            masks.stateFields(type).under(SnapshotFields.STATE)
+        } else {
+            gateway.recordSchema()?.let(MaskedPaths::of) ?: MaskedPaths.NONE
+        }
+        return if (queryType == QueryType.TRACE) state + masks.eventFields(type).under(EVENT_BODIES) else state
     }
 
     /**
@@ -197,3 +216,6 @@ class ReadFacade(
         val NONE: ReadFacade = ReadFacade({ null })
     }
 }
+
+/** Where a trace's events' bodies are, as the `events` model names them. */
+private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
