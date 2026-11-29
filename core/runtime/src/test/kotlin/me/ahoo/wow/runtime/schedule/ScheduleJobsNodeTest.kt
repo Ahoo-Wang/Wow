@@ -43,7 +43,9 @@ import me.ahoo.wow.kernel.schedule.JobState
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
@@ -103,6 +105,7 @@ class ScheduleJobsNodeTest {
         schedules: Map<String, JobOptions> = emptyMap(),
         handlers: List<ProcessorBinding<*>> = jobs.map { handler(it) },
         subscription: SubscriptionOptions = fastNodeOptions().subscription,
+        cluster: ClusterOptions = fastNodeOptions().cluster,
     ): ServiceNode = ServiceNode(
         SHOP_SERVICE,
         name,
@@ -112,6 +115,7 @@ class ScheduleJobsNodeTest {
         backends,
         channel,
         options = fastNodeOptions().copyWith(
+            cluster = cluster,
             timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 1.seconds),
             schedules = schedules,
             subscription = subscription,
@@ -430,9 +434,12 @@ class ScheduleJobsNodeTest {
         eventually { old.tickTimer(ref) != null }
         val timer = checkNotNull(old.tickTimer(ref))
         old.stop()
-        // Two nodes of the next version, which declares no job, share the partitions.
-        val one = node("one", backends, emptyList()).also { it.start() }
-        val two = node("two", backends, emptyList()).also { it.start() }
+        // Two nodes of the next version, which declares no job, share the partitions. A forward waits for the owner's
+        // reply until the command's own deadline, as a node's does by default: the owner loads the instance, decides
+        // and appends before it answers, which the fast options' one second does not bound on a loaded machine (#7408).
+        val forwards = fastOptions(forwardTimeout = WaitPlan.DEFAULT_TIMEOUT)
+        val one = node("one", backends, emptyList(), cluster = forwards).also { it.start() }
+        val two = node("two", backends, emptyList(), cluster = forwards).also { it.start() }
         val partition = Partitioner.partitionOf(ref, 2)
         eventually {
             val owned = one.context(SHOP).ownership.owned + two.context(SHOP).ownership.owned
