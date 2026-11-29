@@ -28,6 +28,7 @@ import {
 import type { FieldKindDescription, FilterSummaryValue } from '../describe.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import {
+  dayIn,
   isValidTimeZone,
   periodOf,
   resolveDateTimeBound,
@@ -457,7 +458,16 @@ function createDateKind(id: FieldKindId, withTime: boolean): FieldKind {
 
       const value = readValue<DateTimeFilterValue>(leaf.value);
       const temporal = temporalOf(field);
-      const stored = (instant: string) => storedInstant(instant, temporal);
+      // A field of days the store keeps as dates is sent the days the window
+      // covers in the zone it was resolved in (#7320): the server reads a
+      // date at UTC, so the viewer's midnight as an instant was another day
+      // west of UTC, and near its edges east of it.
+      const zone =
+        value.type === 'absolute' ? (value.timeZone ?? timeZone) : timeZone;
+      const stored =
+        !withTime && temporal.type === 'date'
+          ? (instant: string) => dayIn(instant, zone)
+          : (instant: string) => storedInstant(instant, temporal);
       // A condition's own zone is applied inside; what arrives here is the
       // runtime's, used for everything relative to the evaluation moment.
       // A single bound is asked for by edge, so "on or before the 31st"
