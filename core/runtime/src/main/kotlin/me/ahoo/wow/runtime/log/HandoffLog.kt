@@ -392,25 +392,33 @@ class HandoffLog(
             if (head > cursor) {
                 reads.incrementAndGet()
                 observer.observed(ObservedEvent.TailRead(context, partition, reason))
-                log.tail(partition, cursor.takeIf { it > 0 })
-                    .transformWhile {
-                        emit(it)
-                        it.position.sequence < head
-                    }
-                    .collect { entry ->
-                        if (entry.position.sequence > cursor) {
-                            readBack(entry)
-                            readBackCount++
+                try {
+                    log.tail(partition, cursor.takeIf { it > 0 })
+                        .transformWhile {
+                            emit(it)
+                            it.position.sequence < head
                         }
-                        deliver(entry)
+                        .collect { entry ->
+                            // One at or below the cursor delivers nothing ([deliver]), and is not read back.
+                            if (entry.position.sequence > cursor) {
+                                readBack(entry)
+                                deliver(entry)
+                                readBackCount++
+                            }
+                        }
+                } finally {
+                    // The entries read back and delivered, told however the read ends: a tail cancelled once it
+                    // delivered them, as a hand-off or a stop may end it then, ends at the read's next check of its
+                    // cancellation, before the read returns. One cancelled before it delivered any tells nothing.
+                    if (reason == Reason.BACKSTOP && readBackCount > 0) {
+                        logger.warn {
+                            "The backstop read $readBackCount entries of partition $partition of $context that the " +
+                                "probe did not name: a node wrote to a partition it no longer owned, after its " +
+                                "routes moved and the scheduled probes ended; another node's stream landed more than " +
+                                "a probe round after its block was named; or the probe's answer missed a case of " +
+                                "another node's appends."
+                        }
                     }
-            }
-            if (reason == Reason.BACKSTOP && readBackCount > 0) {
-                logger.warn {
-                    "The backstop read $readBackCount entries of partition $partition of $context that the probe did " +
-                        "not name: a node wrote to a partition it no longer owned, after its routes moved and the " +
-                        "scheduled probes ended; another node's stream landed more than a probe round after its block " +
-                        "was named; or the probe's answer missed a case of another node's appends."
                 }
             }
             pending.headMap(cursor, true).clear()

@@ -17,15 +17,21 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.retry
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.subscription.eventually
@@ -364,6 +370,67 @@ class HandoffProberTest : HandoffLogFixtures() {
             job.cancelAndJoin()
             warnings.list.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().singleElement()
                 .asString().contains("partition 0 of bank").contains("a node wrote to a partition it no longer owned")
+        } finally {
+            logger.detachAppender(warnings)
+        }
+    }
+
+    @Test
+    fun `a backstop read cancelled once it delivered what it read back still says so`(): Unit = runBlocking {
+        val warnings = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(HandoffLog::class.java) as Logger
+        logger.addAppender(warnings)
+        try {
+            val log = ProbedLog(store, named = { emptySet() })
+            val handoff = probed(log, backstop = 200.milliseconds)
+            val delivered = CompletableDeferred<LogEntry>()
+            // The tail is cancelled as the entry the backstop read back is delivered, as a hand-off may end it then:
+            // the read ends at its next check of the cancellation, before it returns.
+            val job = launch(Dispatchers.Default) {
+                handoff.tail(0).collect {
+                    delivered.complete(it)
+                    currentCoroutineContext().cancel()
+                }
+            }
+            eventually { log.asked.size >= 1 }
+            store.append(next(refs[0]))
+            withTimeout(10.seconds) { delivered.await() }.stream.ref.assert().isEqualTo(refs[0])
+            job.join()
+            reads.reasons.assert().containsExactly(Reason.BACKSTOP)
+            warnings.list.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().singleElement()
+                .asString().contains("read 1 entries of partition 0 of bank")
+        } finally {
+            logger.detachAppender(warnings)
+        }
+    }
+
+    @Test
+    fun `a backstop read cancelled before it delivered what it read back says nothing`(): Unit = runBlocking {
+        val warnings = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(HandoffLog::class.java) as Logger
+        logger.addAppender(warnings)
+        try {
+            val log = ProbedLog(store, named = { emptySet() })
+            val readBack = CompletableDeferred<LogEntry>()
+            lateinit var job: Job
+            // The tail is cancelled as the backstop reads the entry back, before it delivers it.
+            val options = HandoffOptions(probeInterval = PROBE, backstopInterval = 200.milliseconds)
+            val handoff = HandoffLog(log, "bank", options, reads, readBack = {
+                readBack.complete(it)
+                job.cancel()
+            })
+            val delivered = CompletableDeferred<LogEntry>()
+            job = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+                handoff.tail(0).collect { delivered.complete(it) }
+            }
+            job.start()
+            eventually { log.asked.size >= 1 }
+            store.append(next(refs[0]))
+            withTimeout(10.seconds) { readBack.await() }.stream.ref.assert().isEqualTo(refs[0])
+            job.join()
+            delivered.isCompleted.assert().isFalse()
+            reads.reasons.assert().containsExactly(Reason.BACKSTOP)
+            warnings.list.filter { it.level == Level.WARN }.assert().isEmpty()
         } finally {
             logger.detachAppender(warnings)
         }
