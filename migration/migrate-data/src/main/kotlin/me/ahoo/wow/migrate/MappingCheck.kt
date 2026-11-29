@@ -19,71 +19,6 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.manifest.AccessAttributeManifest
 
-/** A 9.x event type as streams record it: its name and 9.x revision. */
-internal data class NineXEventType(val name: String, val revision: String) {
-    override fun toString(): String = "$name@$revision"
-}
-
-/**
- * What the 9.x store holds of [aggregate], found by scanning it: how many [streams], the [events] of each type and the
- * [commands] of each name (the number of streams each produced), how many streams record no command name,
- * [streamEventTypes]: the number of streams by the set of event types each holds, which tells the streams a mapping
- * would leave empty, [refusedIds]: the number of streams of each instance whose id V10 refuses ([RefusedIds]),
- * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too, and
- * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams.
- */
-internal data class NineXInventory(
-    val aggregate: NineXAggregate,
-    val streams: Long,
-    val events: Map<NineXEventType, Long>,
-    val commands: Map<String, Long>,
-    val streamsWithoutCommand: Long = 0,
-    val streamEventTypes: Map<Set<NineXEventType>, Long> = emptyMap(),
-    val refusedIds: Map<NineXAggregateId, Long> = emptyMap(),
-    val tenantless: Map<String, Long> = emptyMap(),
-    val instancesByTenant: Map<String, Long> = emptyMap(),
-)
-
-/**
- * The outcome of [MappingCheck]: [problems] stop the import (principle 5: one missing entry and it does
- * not start); [warnings] do not.
- */
-internal data class MappingReport(
-    val problems: List<String>,
-    val warnings: List<String>,
-    val inventories: List<NineXInventory>,
-    val prepareKeys: Map<String, Long> = emptyMap(),
-    val compensation: NineXCompensationInventory? = null,
-) {
-    /** Whether the import may start. */
-    val passed: Boolean get() = problems.isEmpty()
-
-    /** The report as text, for the command line. */
-    fun render(): String = buildString {
-        appendLine("9.x store:")
-        if (inventories.isEmpty()) {
-            appendLine("  no event streams")
-        }
-        inventories.forEach { inventory ->
-            appendLine(
-                "  ${inventory.aggregate}: ${inventory.streams} streams, " +
-                    "${inventory.events.values.sum()} events of ${inventory.events.size} types",
-            )
-        }
-        prepareKeys.forEach { (name, keys) -> appendLine("  PrepareKey $name: $keys keys") }
-        compensation?.let { inventory ->
-            appendLine(
-                "  9.x compensation: ${inventory.unresolved.sumOf { it.executions }} unresolved executions of " +
-                    "${inventory.unresolved.map { it.function }.distinct().size} functions, ${inventory.resolved} " +
-                    "resolved (history, not imported)",
-            )
-        }
-        problems.forEach { appendLine("PROBLEM $it") }
-        warnings.forEach { appendLine("WARNING $it") }
-        append(if (passed) "Mapping check passed." else "Mapping check failed: ${problems.size} problems.")
-    }
-}
-
 /**
  * Checks `migration-map.json` against the event types the 9.x store actually holds and the V10 Manifest
  * (principle 5), before anything is imported:
@@ -132,6 +67,8 @@ internal data class MappingReport(
  * takes is asked of [NineXEventSource.tenantsOf] ([check]'s `tenantsOf`).
  */
 internal class MappingCheck(private val plan: MigrationPlan) {
+    private val store = StoreCheck(plan)
+
     fun check(
         inventories: List<NineXInventory>,
         prepareKeys: Map<String, Long> = emptyMap(),
@@ -165,7 +102,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             if (inventory == null) {
                 warnings += "the 9.x store holds no stream of ${aggregate.source}"
             } else {
-                storeProblems(aggregate, inventory, problems, warnings)
+                store.storeProblems(aggregate, inventory, problems, warnings)
                 ownerFindings(aggregate, ownersOf, idOwned, problems, warnings)
                 problems += listOfNotNull(tenantProblem(aggregate, outsideTenant))
                 warnings += listOfNotNull(tenantWarning(aggregate, inventory))
@@ -501,69 +438,6 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         return duplicates + (commands + events + missingOwner).map { "$subject: $it" }
     }
 
-    private fun storeProblems(
-        aggregate: AggregatePlan,
-        inventory: NineXInventory,
-        problems: MutableList<String>,
-        warnings: MutableList<String>,
-    ) {
-        val subject = aggregate.source
-        inventory.events.forEach { (type, count) ->
-            if (aggregate.eventOf(type.name, type.revision) == null) {
-                problems += "$subject: the 9.x event $type ($count events) has no mapping"
-            }
-        }
-        inventory.commands.forEach { (name, count) ->
-            if (aggregate.commandTypeOf(name) == null) {
-                problems += "$subject: the 9.x command $name ($count streams) has no mapping"
-            }
-        }
-        // A stream whose every event is dropped cannot be imported: its version would be empty.
-        inventory.streamEventTypes
-            .filterKeys { types ->
-                types.isNotEmpty() && types.all { aggregate.eventOf(it.name, it.revision)?.drop == true }
-            }
-            .forEach { (types, count) ->
-                problems += "$subject: $count streams hold only the dropped events " +
-                    "${types.map { it.toString() }.sorted()}, so their versions would be empty: map them with " +
-                    "retire to a name in the aggregate's retiredEvents"
-            }
-        val refused = inventory.refusedIds.filterKeys { !plan.excludes(subject, it.id) }
-        if (refused.isNotEmpty()) {
-            problems += refusedProblem(subject, refused)
-        }
-        val tenantless = inventory.tenantless.filterKeys { !plan.excludes(subject, it) }
-        if (tenantless.isNotEmpty()) {
-            problems += tenantlessProblem(subject, tenantless)
-        }
-        if (inventory.streamsWithoutCommand > 0 && aggregate.commandTypeOf(null) == null) {
-            problems += "$subject: ${inventory.streamsWithoutCommand} streams record no command and there is no " +
-                "defaultCommand"
-        }
-        aggregate.mapping.events
-            .filter { mapping ->
-                inventory.events.keys.none { aggregate.eventOf(it.name, it.revision) == mapping }
-            }
-            .forEach { warnings += "$subject: no stream holds the 9.x event ${it.from}@${it.fromRevision ?: "*"}" }
-        aggregate.mapping.commands.filter { it.from !in inventory.commands }
-            .forEach { warnings += "$subject: no stream records the 9.x command ${it.from}" }
-    }
-
-    /**
-     * The problem of the instances of [aggregate] whose id V10 refuses, with the number of streams of each, which the
-     * map does not exclude: each id by the name the map excludes it by, so a person can copy it.
-     */
-    private fun refusedProblem(aggregate: NineXAggregate, refused: Map<NineXAggregateId, Long>): String {
-        val listed = refused.entries.groupBy { it.key.id }.toSortedMap().map { (id, instances) ->
-            val tenants = RefusedIds.tenantsText(instances.map { it.key.tenantId })
-            "${RefusedIds.quoted(RefusedIds.nameOf(id))} (${RefusedIds.reasonOf(id)}: " +
-                "${instances.sumOf { it.value }} streams of the tenants $tenants)"
-        }
-        return "$aggregate: V10 refuses the aggregate ids of these ${refused.size} 9.x instances, so no command " +
-            "could reach them and their streams cannot be imported; exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
-            "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
-    }
-
     /**
      * The problem of the instances of [aggregate], whose id is its owner's in V10, with streams that record another
      * owner than their id, or none the map fills ([AggregatePlan.importedScope]), which the map does not exclude; and,
@@ -690,20 +564,6 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             "tenant ${RefusedIds.quoted(tenant)}, where V10 serves $target to that tenant's callers only, unless its " +
             "tenant is fixed: if 9.x fixed it (@StaticTenantId), fix it in the host " +
             "(wow.aggregates.[$target].tenant: $tenant) and in migrate-data.json (tenants)"
-    }
-
-    /**
-     * The problem of the 9.x aggregate ids of [aggregate] with streams that record no tenant, the number of streams of
-     * each, which the map does not exclude: each by the name the map excludes it by.
-     */
-    private fun tenantlessProblem(aggregate: NineXAggregate, tenantless: Map<String, Long>): String {
-        val listed = tenantless.toSortedMap().map { (id, streams) ->
-            val name = RefusedIds.quoted(RefusedIds.nameOf(id))
-            "$name ($streams streams)"
-        }
-        return "$aggregate: streams of these 9.x aggregate ids record no tenant, which V10 refuses, so they cannot be " +
-            "imported; exclude each with {\"aggregate\": \"$aggregate\", \"stream\": <the id as listed>, " +
-            "\"reason\": \"…\"}: ${listed.joinToString(", ")}"
     }
     private companion object {
         /** The instances a problem lists by name at most; it counts the others. */
