@@ -45,7 +45,7 @@ outline: deep
 
 **与契约成员同名的聚合。** 名称的帕斯卡命名形式为 `NAME`、`Errors` 或 `Wait` 的聚合，在其上下文生成的契约中是 `<Name>Aggregate`，Kotlin 与 TypeScript 一致：名为 `errors` 的聚合是 `ErrorsAggregate`，名为 `wait` 的聚合是 `WaitAggregate`。聚合 `wait` 的 TypeScript 客户端读取 `<Context>Contract.WaitAggregate`，此前读取 `<Context>Contract.Wait`；在没有共享错误码的上下文中，聚合 `errors` 的 Kotlin 对端读取 `<Context>Contract.ErrorsAggregate`，此前读取 `<Context>Contract.Errors`：重新生成客户端，或重新构建 api 模块，并按编译器报告的位置改名。
 
-**为命令新增属性时的发布顺序。** 服务会拒绝给出其命令没有的属性的请求体（`unknown-property`），因此服务的节点要先于发送新属性的客户端升级；调用另一个服务的服务，要在被调用的服务之后升级。同一服务的节点之间会忽略该属性：旧版本的节点读取新节点转发的或日志中的命令（包括其 saga 派生的命令）时不带它。
+**为命令新增属性时的发布顺序。** 无论命令从外部的哪里到达，服务都会拒绝给出其命令没有的属性的请求体（`unknown-property`）：它的端口、对等服务的调用、它的命令主题以及它自己节点之间的转发都一样。因此服务的节点要先于任何发送新属性的一方升级；调用另一个服务或写入其命令主题的服务，要在被调用的服务之后升级。同一服务内也是如此：旧版本的节点会拒绝新节点转发的、或来自主题的给出该属性的命令，以 `wow.command.malformed` 和 `unknown-property` violation 回答给命令的等待和它的 saga 的 `@OnRejected` 处理器，绝不会去掉该属性后提交。因此，新增属性并在同一服务内发送它的发布（saga 派生该命令），要到下一个发布、所有节点都能读取它之后才发送。调度是设置它的上下文自己存储的数据：针对本上下文命令的调度，在之后的发布移除了该命令的某个属性时，会去掉该属性后照常执行，就像读取它存储的事件一样；针对另一个上下文命令的调度，到期时被发送到那个上下文，如果那个上下文不再声明它的某个属性，就会被那个上下文的命令入口以 `wow.command.malformed` 拒绝。
 
 ## 发布期间的订阅 {#subscriptions-during-a-rollout}
 

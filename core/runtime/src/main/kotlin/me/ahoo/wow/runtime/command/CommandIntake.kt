@@ -28,8 +28,6 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.FunctionInfo
-import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.CommandReceipt
@@ -40,6 +38,7 @@ import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
@@ -92,7 +91,10 @@ import kotlin.time.Duration.Companion.seconds
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
  * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt as in 2
- * ([unhandled]). A command whose body the node's validators (the gateway's) find violations in is rejected as
+ * ([unhandled]). A command whose body is not of its command type, a property the type does not have among them, is
+ * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
+ * port reads one ([ClusterCodec.command]), never committed without what it gave. A command whose body the node's
+ * validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one.
  *
@@ -159,8 +161,13 @@ class CommandIntake internal constructor(
         }
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, "Context $context has no aggregate ${wire.ref.type}.")
-        val received = ClusterCodec.command(model, wire)
-            ?: return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
+        val received = when (val read = ClusterCodec.command(model, wire)) {
+            is WireCommand.Of -> read.command
+            WireCommand.UnknownType ->
+                return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
+            // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
+            is WireCommand.Malformed -> return refuse(wire, wait, read.error)
+        }
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
         admission.refusalOf(model, received, wire.actingTenant)?.let { return refuse(wire, wait, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
@@ -227,20 +234,9 @@ class CommandIntake internal constructor(
 
     /** The REJECTED result of [wire], refused with [error] before any decide function, at [wait]'s COMMITTED hop. */
     private fun unhandledResult(wire: CommandWire, wait: WaitContext, error: ErrorInfo): CommandResult {
-        val type = wire.ref.type
         val hop = wait.remaining.takeWhile { it.stage != Stage.HANDLED }.firstOrNull { it.stage == Stage.COMMITTED }
-            ?: Hop.committed(type.context)
-        return CommandResult(
-            commandId = wire.id,
-            requestId = wire.requestId,
-            correlationId = wire.causation?.correlationId ?: wire.id,
-            ref = wire.ref,
-            hop = hop,
-            function = FunctionInfo(FunctionKind.COMMAND, type.context, type.name, wire.type.substringAfterLast('.')),
-            status = CommandResult.Status.REJECTED,
-            error = error,
-            signalTime = clock.millis(),
-        )
+            ?: Hop.committed(wire.ref.type.context)
+        return wire.refused(hop, error, clock.millis())
     }
 
     /**

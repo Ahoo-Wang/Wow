@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.admission
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.json.JsonReadFailures
@@ -115,6 +116,13 @@ internal inline fun BodyRead.orElse(undecodable: (Undecodable) -> Nothing): Deco
     is Undecodable -> undecodable(this)
 }
 
+/**
+ * The error of a body that does not read as the command [name]: what admission refuses it with, on a port, and what the
+ * command intake and a forward's owner refuse it with ([me.ahoo.wow.runtime.cluster.ClusterCodec.command]).
+ */
+internal fun Undecodable.error(name: String): ErrorInfo =
+    ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, "The body is not a $name.", violations)
+
 /** The refusal of a body that does not read as the command [name]. */
 internal fun Facts.undecodable(body: Undecodable, name: String): Admission.Refused =
-    refuse(FrameworkCodes.COMMAND_MALFORMED, "The body is not a $name.", violations = body.violations)
+    body.error(name).let { refuse(it.code, it.message, violations = it.violations) }

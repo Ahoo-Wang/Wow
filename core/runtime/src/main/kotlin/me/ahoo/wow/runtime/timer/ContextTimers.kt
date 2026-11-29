@@ -129,7 +129,8 @@ internal class ContextTimerFirer(
             actingTenant = timer.owner.tenantId,
         )
         val model = models[timer.target.type] ?: return send(wire)
-        val received = checkNotNull(ClusterCodec.command(model, wire)) {
+        // The context's own stored data, read as its stored events are; another context's command meets its intake.
+        val received = checkNotNull(ClusterCodec.storedCommand(model, wire)) {
             "${model.type} has no command type ${timer.commandType}, which the timer ${timer.id} sends."
         }
         // The tenant its target names counts unless it is the scheduling aggregate's.

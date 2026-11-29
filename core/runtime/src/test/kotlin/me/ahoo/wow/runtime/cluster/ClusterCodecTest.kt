@@ -24,10 +24,12 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.json.WowEnums
@@ -56,6 +58,9 @@ class DiscoverableModule : SimpleModule("discoverable") {
 
 /** The wire form of the cluster channel's forward (design 08 §3, §9; decisions D26, D48). */
 class ClusterCodecTest {
+    /** The command this wire holds, read as [model]'s. */
+    private fun CommandWire.read(): Command<*> = (ClusterCodec.command(model, this) as WireCommand.Of).command
+
     data class Deposit(val amount: Int, val memo: String? = null)
     data class Deposited(val amount: Int)
     data class Pay(val amount: BigDecimal, val extra: Map<String, Any?> = emptyMap())
@@ -108,7 +113,7 @@ class ClusterCodecTest {
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(request))
         read.assert().isEqualTo(request)
         read.transport!!.wait.assert().isEqualTo(wait)
-        val decoded = ClusterCodec.command(model, read.command)!!
+        val decoded = read.command.read()
         decoded.assert().isEqualTo(command.copyWith())
     }
 
@@ -127,9 +132,9 @@ class ClusterCodecTest {
         json["command"]["caller"].propertyNames().toList().assert()
             .containsExactlyInAnyOrder("tenantId", "scope", "subject", "crossScope", "attributes", "service")
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
-        ClusterCodec.command(model, read.command)!!.caller.assert().isEqualTo(caller)
+        read.command.read().caller.assert().isEqualTo(caller)
         // A writer of the version before sends no caller: the command arrives without one.
-        ClusterCodec.command(model, wire.copyWith(caller = null))!!.caller.assert().isNull()
+        wire.copyWith(caller = null).read().caller.assert().isNull()
         // Read and written as a value, its claims left out of what is logged.
         read.command.caller.assert().isEqualTo(CallerWire.of(caller))
         read.command.caller.hashCode().assert().isEqualTo(CallerWire.of(caller).hashCode())
@@ -178,13 +183,13 @@ class ClusterCodecTest {
         val read = ClusterCodec.decodeCommand(bytes)
         read.command.body["amount"].decimalValue().assert().isEqualTo(BigDecimal("2.50"))
         // The untyped extra reads its decimal back as a BigDecimal of the same scale, never a Double.
-        ClusterCodec.command(model, read.command).assert().isEqualTo(pay)
+        read.command.read().assert().isEqualTo(pay)
     }
 
     @Test
     fun `a command whose type the model does not know is not read`() {
         val wire = ClusterCodec.wire(model, command).copyWith(type = "bank.account.Withdraw")
-        ClusterCodec.command(model, wire).assert().isNull()
+        ClusterCodec.command(model, wire).assert().isEqualTo(WireCommand.UnknownType)
     }
 
     @Test
@@ -219,9 +224,6 @@ class ClusterCodecTest {
         ClusterCodec.decodeSignal(newer.toByteArray()).assert().isEqualTo(signal)
     }
 
-    // The body's "currency" is a property of the command a node of the next version derives, a saga's in a rolling
-    // upgrade: its partition's owner, on the version before, reads the forward (and the command log) by this codec,
-    // which ignores it. A caller's body is what admission's CommandBodies refuses one in.
     @Test
     fun `a message of the next minor version is read, its unknown fields ignored`() {
         val json = """
@@ -230,7 +232,7 @@ class ClusterCodecTest {
               "command": {
                 "type": "bank.account.Deposit", "id": "c-1", "requestId": "r-1", "trace": {"a": 1},
                 "ref": {"type": {"context": "bank", "name": "account", "kind": "x"}, "tenantId": "t1", "id": "acc-1"},
-                "body": {"amount": 5, "memo": "salary", "currency": "EUR"}
+                "body": {"amount": 5, "memo": "salary"}
               },
               "transport": {
                 "wait": {
@@ -246,9 +248,7 @@ class ClusterCodecTest {
         val read = ClusterCodec.decodeCommand(json.encodeToByteArray())
         read.format.assert().isEqualTo(ForwardCommand.FORMAT)
         read.transport!!.wait.assert().isEqualTo(wait)
-        ClusterCodec.command(model, read.command).assert().isEqualTo(
-            Command("c-1", "r-1", ref, Deposit(5, "salary")),
-        )
+        read.command.read().assert().isEqualTo(Command("c-1", "r-1", ref, Deposit(5, "salary")))
         val reply = """
             {"format": 1, "extra": true, "result": {"format": 1, "commandId": "c-1", "requestId": "r-1",
              "correlationId": "root", "ref": {"type": {"context": "bank", "name": "account"}, "tenantId": "t1",
@@ -257,6 +257,24 @@ class ClusterCodecTest {
              "version": 4, "results": {"receipt": "x-1"}, "signalTime": 99, "latency": 3}}
         """.trimIndent()
         ClusterCodec.decodeReply(reply.encodeToByteArray()).result.assert().isEqualTo(result)
+    }
+
+    @Test
+    fun `a command's body is the domain's, read as a port reads one, refused for a property its type lacks`() {
+        // #7303: a node of the version before read a newer node's forward, or a command from the topic, without the
+        // property and committed it, where a port refuses the body. The message's own fields stay lenient.
+        val newer = ClusterCodec.wire(model, command).let {
+            it.copyWith(body = ClusterCodec.mapper.readTree("""{"amount": 5, "memo": "salary", "currency": "EUR"}"""))
+        }
+        val malformed = ClusterCodec.command(model, newer) as WireCommand.Malformed
+        malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        malformed.error.message.assert().isEqualTo("The body is not a bank.account.Deposit.")
+        malformed.error.violations.assert()
+            .containsExactly(Violation.of("currency", "unknown-property", "Not a property of its type."))
+        // A value of another kind is refused the same way, by the same reader.
+        val wrong = newer.copyWith(body = ClusterCodec.mapper.readTree("""{"amount": "five"}"""))
+        (ClusterCodec.command(model, wrong) as WireCommand.Malformed).error.violations.single().path
+            .assert().isEqualTo("amount")
     }
 
     @Test

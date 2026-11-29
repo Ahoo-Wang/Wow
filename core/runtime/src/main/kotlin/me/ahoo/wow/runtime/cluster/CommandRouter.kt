@@ -389,7 +389,9 @@ class PartitionedRouter(
  * It takes a command for a partition it accepts, counted for the partition's hand-off, or one it is about to own
  * ([PartitionOwnership.pending]); a command of a context without a group in [groups] runs as under `Local`. It
  * refuses a partition it neither holds nor is about to hold, a forward past its deadline, and a type it does not
- * know; the sender then runs the command itself. It never forwards again.
+ * know; the sender then runs the command itself. It never forwards again. A body that is not of its command type, a
+ * property the type does not have among them, is the sender's mistake, which running it elsewhere would not mend: it
+ * answers the command REJECTED at COMMITTED, as a port refuses such a body ([ClusterCodec.command]), and runs nothing.
  *
  * The command executes in the trace its forward's transport carries ([ForwardCommand.transport]), which [observer] resumes.
  */
@@ -414,7 +416,13 @@ class ForwardEndpoint(
             return ForwardReply.refused(Refusal.EXPIRED)
         }
         val model = models[request.command.ref.type] ?: return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
-        val command = ClusterCodec.command(model, request.command) ?: return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
+        val command = when (val read = ClusterCodec.command(model, request.command)) {
+            is WireCommand.Of -> read.command
+            WireCommand.UnknownType -> return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
+            is WireCommand.Malformed -> return ForwardReply(
+                result = request.command.refused(Hop.committed(model.type.context), read.error, clock.millis()),
+            )
+        }
         val wait = request.transport?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
         val ownership = groups[command.ref.type.context]
