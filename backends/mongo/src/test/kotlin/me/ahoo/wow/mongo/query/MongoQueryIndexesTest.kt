@@ -45,6 +45,16 @@ class MongoQueryIndexesTest {
     }
 
     @Test
+    fun `a type that declares access attributes indexes its snapshots' marker of declared nulls (#7425, measured)`() {
+        plan(QueryIndexDeclaration("access_region", listOf("access.region"))).last().toString().assert().isEqualTo(
+            """wow_snapshot__shop__order.access_null_marker {"tenant_id": 1, "accessNull": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false, "accessNull": {"${'$'}exists": true}}""",
+        )
+        plan(QueryIndexDeclaration("ix_region", listOf("access.region"))).map { it.name }
+            .assert().doesNotContain(MongoQueryIndexes.ACCESS_NULL_INDEX)
+    }
+
+    @Test
     fun `a log's index leads with the tenant over the streams, a multi-valued key alone`() {
         fun planLog(vararg declarations: QueryIndexDeclaration) =
             MongoQueryIndexes.planLog("shop", "order", QueryIndexPlan.of(schema, declarations.toList()))

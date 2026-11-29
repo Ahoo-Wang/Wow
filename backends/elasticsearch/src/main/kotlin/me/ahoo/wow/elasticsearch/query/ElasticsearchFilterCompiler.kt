@@ -35,11 +35,13 @@ import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.wildcard
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType
 import co.elastic.clients.json.JsonData
 import me.ahoo.wow.api.query.*
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.query.aggregation.RuntimeExpressionCompiler
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ignoreCase
 import me.ahoo.wow.query.resolve.requiredOperandValue
 import me.ahoo.wow.query.schema.QueryCapability
@@ -101,8 +103,19 @@ internal object ElasticsearchFilterCompiler {
         is SpaceIdFilter -> term {
             it.field(admitted.systemPath(filter)).value(filter.value)
         }
-        is AndFilter -> bool {
-            it.filter(filter.operands.map { operand -> compileNormalized(operand, admitted, nested) })
+        is AndFilter -> {
+            // #7425 (measured, DO NOT MERGE): a pair EXISTS f, IS_NULL f of a declared access attribute is one term.
+            val (nulls, rest) = if (nested) {
+                emptyList<QueryField<*>>() to filter.operands
+            } else {
+                AccessFilters.declaredNulls(filter.operands)
+            }
+            bool {
+                it.filter(
+                    nulls.map { field -> declaredNull(checkNotNull(AccessFilters.declaredOf(field))) } +
+                        rest.map { operand -> compileNormalized(operand, admitted, nested) },
+                )
+            }
         }
         is OrFilter -> bool {
             it.should(filter.operands.map { operand -> compileNormalized(operand, admitted, nested) })
@@ -182,8 +195,8 @@ internal object ElasticsearchFilterCompiler {
         }
         is IsNullFilter -> bool { it.mustNot(present(admitted.physicalPath(filter.field), nested)) }
         is IsNotNullFilter -> present(admitted.physicalPath(filter.field), nested)
-        is ExistsFilter -> present(declared(admitted.physicalPath(filter.field)), nested)
-        is NotExistsFilter -> bool { it.mustNot(present(declared(admitted.physicalPath(filter.field)), nested)) }
+        is ExistsFilter -> declaredPresent(admitted.physicalPath(filter.field), nested)
+        is NotExistsFilter -> bool { it.mustNot(declaredPresent(admitted.physicalPath(filter.field), nested)) }
         is ElementMatchFilter -> nested {
             val nestedPath = admitted.physicalPath(filter.field)
             it.path(nestedPath).query(compileNormalized(filter.predicate, admitted, nested = true))
@@ -232,11 +245,19 @@ internal object ElasticsearchFilterCompiler {
     }
 
     /**
-     * The field whose presence says a document holds [path]'s attribute, a null one included, for the presence marker
-     * of an access attribute ([ElasticsearchAccessPresence.declaredOf], #7370); [path] for any other field. Elsewhere
-     * a key is there or not, null or not, as on the other stores.
+     * Whether a document holds [path]'s attribute, a null one included, for the presence marker of a declared access
+     * attribute: a value marked, or its name in the declared nulls ([ElasticsearchAccessPresence.NULL_FIELD], #7425,
+     * measured); for any other field, its presence. Elsewhere a key is there or not, null or not, as on the other
+     * stores.
      */
-    private fun declared(path: String): String = ElasticsearchAccessPresence.declaredOf(path) ?: path
+    private fun declaredPresent(path: String, nested: Boolean): Query {
+        val name = ElasticsearchAccessPresence.declaredNameOf(path) ?: return present(path, nested)
+        return bool { it.should(present(path, nested), declaredNull(name)).minimumShouldMatch("1") }
+    }
+
+    /** Whether a document's stamp holds the declared access attribute [name] as an explicit null: one term. */
+    private fun declaredNull(name: String): Query =
+        term { it.field(ElasticsearchAccessPresence.NULL_FIELD).value(name) }
 
     private const val IGNORED_FIELD = "_ignored"
 

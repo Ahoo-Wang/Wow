@@ -37,6 +37,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.TENANT_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.VERSION
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.keyOf
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDocument
 import org.bson.BsonInt32
@@ -71,8 +72,29 @@ internal object MongoSnapshotWrites {
     fun unmarkedGuardOf(snapshot: SnapshotRecord): BsonDocument =
         guardOf(snapshot).append(STALE_VERSION, BsonDocument("\$exists", BsonBoolean.FALSE))
 
-    /** The update of [snapshot]'s save: every field set to its value. */
-    fun updateOf(snapshot: SnapshotRecord): BsonDocument = BsonDocument("\$set", fieldsOf(snapshot))
+    /**
+     * The update of [snapshot]'s save: every field set to its value; and, #7425 measured on the M5 Max (DO NOT
+     * MERGE), [ACCESS_NULL], the declared attributes the snapshot holds as null ([nullsOf]), set when there is one and
+     * unset otherwise, so that a save never leaves a marker of an attribute that has a value since.
+     */
+    fun updateOf(snapshot: SnapshotRecord): BsonDocument {
+        val nulls = nullsOf(snapshot.access)
+        val set = fieldsOf(snapshot)
+        if (nulls.isEmpty()) {
+            return BsonDocument("\$set", set).append("\$unset", BsonDocument(ACCESS_NULL, BsonString("")))
+        }
+        return BsonDocument("\$set", set.append(ACCESS_NULL, BsonArray(nulls.map(::BsonString))))
+    }
+
+    /**
+     * #7425 (measured): the field of a snapshot that names, sorted, each declared access attribute it holds as an
+     * explicit null; missing when there is none. The policy's `IS_NULL` of a declared attribute reads it, as one
+     * equality its multikey index answers alone ([me.ahoo.wow.mongo.query.MongoQueryIndexes]).
+     */
+    const val ACCESS_NULL = "accessNull"
+
+    /** The declared attributes [access] holds as null, sorted (a snapshot's access holds the declared ones alone). */
+    fun nullsOf(access: Map<String, Any?>): List<String> = access.filterValues { it == null }.keys.sorted()
 
     /**
      * The fields a save writes of [snapshot], as BSON: the driver writes them without rendering or looking a codec up

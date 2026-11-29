@@ -60,8 +60,10 @@ import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.query.pipeline.toMongoExpression
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ignoreCase
 import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.resolve.requiredOperandValue
@@ -152,7 +154,7 @@ internal object MongoMatchCompiler {
         is TenantIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is OwnerIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is SpaceIdFilter -> Filters.eq(system(admitted, filter), filter.value)
-        is AndFilter -> Filters.and(filter.operands.map { compile(it, admitted, scope, keyed) })
+        is AndFilter -> and(filter, admitted, scope, keyed)
         is OrFilter -> Filters.or(filter.operands.map { compile(it, admitted, scope, keyed) })
         // Beneath a negation a stream without its tenant-scoped key would match: the attribute itself decides.
         is NorFilter -> Filters.nor(filter.operands.map { compile(it, admitted, scope, keyed = false) })
@@ -298,6 +300,21 @@ internal object MongoMatchCompiler {
             ::requiredTenants
         ).reduceOrNull { left, right -> left intersect right }
         else -> null
+    }
+
+    /**
+     * An AND of [filter]'s operands. #7425, measured on the M5 Max (DO NOT MERGE): on the snapshots, each pair
+     * `EXISTS f` and `IS_NULL f` of a declared access attribute ([AccessFilters.declaredNulls]) is the equality of
+     * the snapshot's marker of declared nulls ([MongoSnapshotWrites.ACCESS_NULL]), which its index answers without a
+     * fetch; the log has no marker, and keeps the two.
+     */
+    private fun and(filter: AndFilter, admitted: AdmittedQuery<*>, scope: String?, keyed: Boolean): Bson {
+        if (scope != ROOT || admitted.model != QueryModel.SNAPSHOT) {
+            return Filters.and(filter.operands.map { compile(it, admitted, scope, keyed) })
+        }
+        val (nulls, rest) = AccessFilters.declaredNulls(filter.operands)
+        val markers = nulls.map { Filters.eq(MongoSnapshotWrites.ACCESS_NULL, AccessFilters.declaredOf(it)) }
+        return Filters.and(markers + rest.map { compile(it, admitted, scope, keyed) })
     }
 
     /**

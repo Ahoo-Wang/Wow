@@ -50,10 +50,16 @@ class ElasticsearchSnapshotAccessPresenceTest {
         val document = ElasticsearchFixture.client.get({ get ->
             get.index(index).id(ElasticsearchNames.documentId(ref))
         }, ObjectNode::class.java).await()
-        checkNotNull(document.source()).get(field)?.properties()?.map { it.key }?.toSet()
+        val node = checkNotNull(document.source()).get(field)
+        if (node?.isArray == true) {
+            node.mapTo(LinkedHashSet<String>()) { it.stringValue() }
+        } else {
+            node?.properties()?.mapTo(LinkedHashSet<String>()) { it.key }
+        }
     }
 
-    private fun declared() = presence(ElasticsearchAccessPresence.DECLARED_FIELD)
+    /** #7425 (measured): the declared attributes the document holds as null. */
+    private fun declared() = presence(ElasticsearchAccessPresence.NULL_FIELD)
 
     @Test
     fun `each write of a snapshot records the attributes it holds, an empty one among them`(): Unit = runBlocking {

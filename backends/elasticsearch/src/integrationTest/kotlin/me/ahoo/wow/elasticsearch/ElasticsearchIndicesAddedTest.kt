@@ -59,9 +59,9 @@ class ElasticsearchIndicesAddedTest {
         )
     }
 
-    /** The pair as the version before #7370 created it: the layout without `accessDeclared`. */
+    /** The pair as an earlier version created it: the layout without `accessNull`. */
     private suspend fun createOld(layout: Layout) {
-        val line = layout.definition.lines().single { it.trim().startsWith("\"accessDeclared\"") }
+        val line = layout.definition.lines().single { it.trim().startsWith("\"accessNull\"") }
         val old = layout.definition.replace("\n$line", "")
         ElasticsearchFixture.client.indices().create(
             CreateIndexRequest.of {
@@ -88,12 +88,12 @@ class ElasticsearchIndicesAddedTest {
             val concrete = ElasticsearchIndices.concreteOf(layout.index)
             assertThrownBy<IllegalStateException> { runBlocking { ensure(layout, Ddl.VALIDATE) } }
                 .hasMessage(
-                    "The Elasticsearch index [$concrete] lacks [accessDeclared], which this version maps within its " +
+                    "The Elasticsearch index [$concrete] lacks [accessNull], which this version maps within its " +
                         "format: start it once with ddl auto, from an account that may change mappings, or add them " +
                         "by hand: PUT /$concrete/_mapping " +
-                        """{ "properties": { "accessDeclared": { "type": "object", "dynamic": true } } }""",
+                        """{ "properties": { "accessNull": { "type": "keyword" } } }""",
                 )
-            properties(layout).assert().doesNotContain(ElasticsearchAccessPresence.DECLARED_FIELD)
+            properties(layout).assert().doesNotContain(ElasticsearchAccessPresence.NULL_FIELD)
         }
 
     @ParameterizedTest
@@ -106,7 +106,7 @@ class ElasticsearchIndicesAddedTest {
             createOld(layout)
             ensure(layout, Ddl.AUTO).assert().isTrue()
             val mapping = checkNotNull(ElasticsearchIndices(ElasticsearchFixture.client).mapping(layout.index))
-            mapping.properties()[ElasticsearchAccessPresence.DECLARED_FIELD]?.isObject.assert().isTrue()
+            mapping.properties()[ElasticsearchAccessPresence.NULL_FIELD]?.isKeyword.assert().isTrue()
             // Added: the index maps what a new one does, and validate passes now.
             properties(layout).assert().isEqualTo(layout.mapping.properties().keys)
             ensure(layout, Ddl.VALIDATE).assert().isTrue()

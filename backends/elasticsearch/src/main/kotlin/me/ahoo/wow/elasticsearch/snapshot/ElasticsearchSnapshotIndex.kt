@@ -37,7 +37,7 @@ internal object ElasticsearchSnapshotIndex {
      * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
      */
     val ADDED: Map<String, String> = mapOf(
-        ElasticsearchAccessPresence.DECLARED_FIELD to """{ "type": "object", "dynamic": true }""",
+        ElasticsearchAccessPresence.NULL_FIELD to """{ "type": "keyword" }""",
     )
 
     /** [MAPPINGS] as the client's mapping. */
@@ -77,7 +77,7 @@ internal object ElasticsearchSnapshotIndex {
               "deleted": { "type": "boolean" },
               "access": { "type": "object", "dynamic": true },
               "accessPresent": { "type": "object", "dynamic": true },
-              "accessDeclared": { "type": "object", "dynamic": true },
+              "accessNull": { "type": "keyword" },
               "firstEventTime": { "type": "long" },
               "lastEventTime": { "type": "long" },
               "operator": {

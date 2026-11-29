@@ -68,7 +68,7 @@ class ElasticsearchAccessFilterTest : AccessFilterSpec() {
             val record = AccessRecord("old", owner = "alice", values = mapOf("department" to null))
             store(type, listOf(record))
             // #7370: as a version before the marker wrote it, the attribute null and nothing declared.
-            val forget = "ctx._source.remove('${ElasticsearchAccessPresence.DECLARED_FIELD}')"
+            val forget = "ctx._source.remove('${ElasticsearchAccessPresence.NULL_FIELD}')"
             ElasticsearchFixture.client.updateByQuery { request ->
                 request.index(ElasticsearchFixture.names.snapshots(type.context, type.name)).refresh(true)
                     .script { script -> script.source { it.scriptString(forget) } }

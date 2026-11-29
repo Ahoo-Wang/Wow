@@ -39,9 +39,11 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
@@ -222,6 +224,29 @@ abstract class EventQueryBackendSpec : EventAnalyticsCases() {
         fixture.keys(stamped(NotExistsFilter(space))).assert()
             .containsExactly("o1@1", "o1@2", "o3@1", "o4@1", "o5@1", "o6@1")
         fixture.keys(stamped(NotExistsFilter(QueryField("access.owner")))).assert().containsExactly("o6@1")
+        Unit
+    }
+
+    @Test
+    fun `the pair of a policy's is null holds alone, under a NOR, inside an OR and beside other operands`() = blocking {
+        val fixture = given(stampedStreams())
+        fun stamped(filter: FilterExpression) = AndFilter(listOf(IsNotNullFilter(QueryField("access")), filter))
+        // #7425: EXISTS and IS_NULL of `region`, which a backend may answer as one predicate: o5 and o6 hold it null.
+        val region = QueryField("access.region")
+        val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
+        fixture.keys(stamped(pair)).assert().containsExactly("o5@1", "o6@1")
+        fixture.keys(stamped(NorFilter(listOf(pair)))).assert().containsExactly("o1@1", "o1@2", "o3@1", "o4@1")
+        fixture.keys(stamped(OrFilter(listOf(pair, EqualFilter(region, "east"))))).assert()
+            .containsExactly("o1@1", "o1@2", "o5@1", "o6@1")
+        val owned = AndFilter(
+            listOf(
+                IsNotNullFilter(QueryField("access")),
+                ExistsFilter(region),
+                IsNullFilter(region),
+                IsNotNullFilter(QueryField("access.owner")),
+            ),
+        )
+        fixture.keys(owned).assert().containsExactly("o5@1")
         Unit
     }
 
