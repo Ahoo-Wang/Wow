@@ -93,11 +93,11 @@ internal class ParkWrites(
                     "${backpressure.maxAttempts} attempts its downstream pushed back"
                 else -> "${retry.maxAttempts} attempts"
             }
-            "Subscription ${subscription.name} parks ${stream.ref} from version $fromVersion after $after."
+            "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after."
         }
         // The ledger may sit on what paused the partition: it is written once the partition runs again.
         pause.awaitRunning()
-        val changed = retryForever(readRetry, { "park ${stream.ref} for ${subscription.name}" }) {
+        val changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
             ledger.park(entry)
         }
         return entry to changed
