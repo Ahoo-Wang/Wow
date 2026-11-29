@@ -41,6 +41,9 @@ import java.util.concurrent.ConcurrentHashMap
  * - a table's columns are `system.columns`', in order;
  * - the `wow_catalog` rows of a table are those of format 1 in its database's `wow_catalog`, read
  *   with `FINAL`: a row of the same content written again is one row. A database without `wow_catalog` has none.
+ *   Its rows are read only from a table whose `writer` is `MATERIALIZED currentUser()` on a `ReplacingMergeTree`,
+ *   as the ClickHouse sink creates it: the column is what makes a row say who inserted it, which the trust rules
+ *   read. A `wow_catalog` of another shape is refused, naming it ([catalogRows]).
  *
  * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO].
  */
@@ -82,6 +85,7 @@ class ClickHouseWarehouseCatalog(
         if (!hasCatalog(database)) {
             return emptyList()
         }
+        requireTrustworthy(database)
         return rows(
             "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
                 "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
@@ -103,6 +107,36 @@ class ClickHouseWarehouseCatalog(
         ).associate { it.text("table") to it.text("written_at") }
     }
 
+    /**
+     * Refuses [database]'s `wow_catalog` unless its `writer` is `MATERIALIZED currentUser()` on a
+     * `ReplacingMergeTree` (a replicated or shared one included), as the ClickHouse sink creates it: with a plain
+     * column, a row says whatever writer its inserter wrote, and an account that may create a table there could name a
+     * trusted one.
+     */
+    private suspend fun requireTrustworthy(database: String) {
+        val engine = rows(
+            "SELECT engine FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
+            mapOf("database" to database),
+        ).single().text("engine")
+        val writer = rows(
+            "SELECT default_kind, default_expression FROM system.columns " +
+                "WHERE database = {database:String} AND table = '$CATALOG' AND name = '$WRITER'",
+            mapOf("database" to database),
+        ).singleOrNull()
+        val kind = writer?.text("default_kind").orEmpty()
+        val expression = writer?.text("default_expression").orEmpty()
+        check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
+            val found = when {
+                writer == null -> "no `$WRITER` column"
+                kind.isEmpty() -> "a plain `$WRITER` column"
+                else -> "`$WRITER` $kind $expression"
+            }
+            "${identifier(database)}.$CATALOG is not read: the analytics catalog reads one whose `$WRITER` is " +
+                "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
+                "this one has $found on $engine."
+        }
+    }
+
     private suspend fun hasCatalog(database: String): Boolean = rows(
         "SELECT name FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
         mapOf("database" to database),
@@ -121,6 +155,10 @@ class ClickHouseWarehouseCatalog(
         const val ENGINE: String = "clickhouse"
         const val CATALOG: String = "wow_catalog"
         const val FORMAT: Int = 1
+        private const val WRITER = "writer"
+        private const val MATERIALIZED = "MATERIALIZED"
+        private const val WRITER_EXPRESSION = "currentUser()"
+        private const val REPLACING_ENGINE = "ReplacingMergeTree"
         private const val SOURCE_TABLES =
             "engine != 'MaterializedView' AND name != '$CATALOG' AND NOT startsWith(name, '.inner')"
         private val json: JsonMapper = JsonMapper.builder().build()
