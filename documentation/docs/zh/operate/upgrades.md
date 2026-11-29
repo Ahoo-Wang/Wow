@@ -249,6 +249,8 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 **写成数组的密封类型会被脱敏，位于查询路径无法指明的名字下的敏感值会让构建停下。** 以 `include = WRAPPER_ARRAY` 写出的密封类型（`["Shape$Pin", {"code": "1234"}]`）中子类型的 `@Sensitive` 值，原先按存储的样子返回和发布：现在每次读取、发布流和状态视图缓存都会脱敏它，快照查询的描述符和审计会列出它，数据仓库的目录也会列出它，因此建立在持有它的文档列上的 `lineage: source` 数据集会被拒绝，与任何含受保护路径的列一样。位于查询路径无法指明的属性名下的 `@Sensitive` 值，包括嵌套类的 `WRAPPER_OBJECT` 类型标识（`Shape$Pin`）或 `use = CLASS` 的类型标识，原先能通过构建，却让其状态或事件的每次脱敏读取以及发布流失败：现在构建会在此停下，并指明所在的载荷和路径。请给属性取字母或 `_` 开头、后跟字母、数字、`_` 和 `-` 的名字，给每个子类型取这样的类型标识（`@JsonTypeName`），或者把类型标识写成属性（`include = PROPERTY`）（[Manifest](../guide/manifest)）。
 
+**调度的命令在数据仓库中受保护。** 调度事件（`wow.schedule.ScheduleSet`）完整地持有它将发送的命令，ClickHouse Sink 按原样存储它。对于状态和事件都不含敏感值的聚合，Sink 的 `wow_catalog` 行原先没有为它列出任何内容，所以建立在 `_events.body` 或 `_state_events.events` 上的 `lineage: source` 数据集会原样返回调度命令中的 `@Sensitive` 值，分析目录中取自 `body` 的数据集列也是如此。任何决策都可以调度任何命令，包括其他上下文的命令，因此现在每个聚合的行都把 `body.command`（`events.body.command`）标为 `confidential`。读取这些文档列之一的服务数据集会被拒绝，节点不会启动，并指明数据集和列；之后才加入的数据集在加入时被拒绝。分析目录把取自 `body` 或 `body.command` 下某个值的列按 `confidential` 保护。Sink 在升级后的第一次检查时重写它的行，这个标记也覆盖数据仓库中已有的行。要读取事件中的值，请在自己的视图中选出它们，并以 `"lineage": "none"` 在该视图上声明数据集（[数据集](../guide/datasets#protection)）。
+
 **脱敏读取只应答 schema 声明的内容。** 状态读取、快照查询、事件查询的事件体以及定时的命令，不再应答节点 schema 没有声明的类属性：
 - 滚动升级期间新版本新增的属性，旧节点现在不再应答；
 - 类已经删除、但早先的快照和事件里仍保留的属性。

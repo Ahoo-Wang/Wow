@@ -101,12 +101,14 @@ class ClickHouseCatalogTest {
         stateTable.computed.assert().isNotEmpty()
 
         val events = entries.getValue("events")
+        // A schedule's command, whole: any command may be scheduled, another context's too (#7433).
         events.sensitive.assert().containsExactly(
-            CatalogSensitive("body.phone", "display", "", "member_registered", 2)
+            CatalogSensitive("body.phone", "display", "", "member_registered", 2),
+            CatalogSensitive("body.command", "confidential", "", "wow.schedule.ScheduleSet", 1),
         )
         events.columnsHash.assert().isEqualTo(ClickHouseCatalog.columnsHash(ClickHouseSinkSchema.EVENT_COLUMNS))
         entries.getValue("state_events").sensitive.map { it.path }.assert()
-            .contains("state.phone", "events.body.phone")
+            .contains("state.phone", "events.body.phone", "events.body.command")
 
         // Only the top-level scalars are flat columns, by the column's name.
         val flat = entries.getValue("state_flat")

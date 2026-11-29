@@ -97,8 +97,10 @@ class ClickHouseDatasetSourcesTest {
         (state["state_numbers"] as Opaque).paths.assert().containsExactlyInAnyOrder("state.phone", "state.notes")
         val history = columnsOf("crm_member_state_events")
         history.keys.assert().containsExactlyInAnyOrder("state", "state_numbers", "events")
-        history["events"].assert().isEqualTo(Opaque.of(listOf("events.body.phone")))
-        columnsOf("crm_member_events").assert().isEqualTo(mapOf("body" to Opaque.of(listOf("body.phone"))))
+        // A schedule's command among the events, whole (#7433).
+        history["events"].assert().isEqualTo(Opaque.of(listOf("events.body.phone", "events.body.command")))
+        columnsOf("crm_member_events").assert()
+            .isEqualTo(mapOf("body" to Opaque.of(listOf("body.phone", "body.command"))))
         // Nothing protected in the state: no document column is opaque.
         columnsOf("crm_store_state").assert().isEmpty()
     }
