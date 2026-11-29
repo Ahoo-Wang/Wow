@@ -33,7 +33,8 @@ import kotlin.time.TimeSource
  * taking commands at once; each one's commands in flight end, or [ClusterOptions.drainTimeout] passes, and only then is
  * its gate marked lost, so its lease is left unrenewed, without a release, to expire within [ClusterOptions.leaseTtl];
  * and the partitions' [timers] are stopped, each stop bounded by the drain timeout. So there is never a holder here
- * and an acquirer elsewhere at once. A lease taken while [fenced] is the caller's to mark lost ([PartitionRuns]).
+ * and an acquirer elsewhere at once. A lease taken while [fenced] is the caller's to mark lost, and its partition's
+ * [timers] are not started ([PartitionRuns]).
  *
  * Once the reconcile finishes a step again, [check] recovers: the node is a member again, and the reconciler is woken
  * ([wake]), whose next round drops the partitions the fence gave up. Each fence and recovery is observed and logged at
