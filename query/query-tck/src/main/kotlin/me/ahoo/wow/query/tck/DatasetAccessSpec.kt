@@ -45,7 +45,6 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
-import me.ahoo.wow.query.dataset.QueryDatasetScope
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.policy.QueryPolicy
@@ -209,7 +208,7 @@ abstract class DatasetAccessSpec {
             aggregate,
             ATTRIBUTES,
             listOf(
-                AccessRecord(QueryDatasetScope.PLATFORM_TENANT, "d1", 1, mapOf("department" to "sales")),
+                AccessRecord(Caller.DEFAULT_TENANT, "d1", 1, mapOf("department" to "sales")),
                 AccessRecord(T1, "d2", 1, mapOf("department" to "sales")),
             ),
         )
@@ -220,7 +219,7 @@ abstract class DatasetAccessSpec {
             storage(storage)
             listOf(ID, DOCUMENT_ID).forEach { string(it) }
         }
-        gateway(dataset).ids(restrictionOf(SALES), QueryDatasetScope.PLATFORM_TENANT).assert().containsExactly("p1")
+        gateway(dataset).ids(restrictionOf(SALES), Caller.DEFAULT_TENANT).assert().containsExactly("p1")
         Unit
     }
 

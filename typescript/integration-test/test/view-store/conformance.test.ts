@@ -33,12 +33,15 @@ import {
 import { describeViewStoreServiceRules } from '../../../wow-view-engine/test/conformance/viewStoreServiceRules.js';
 import {
   actingAs,
+  PLATFORM_TENANT,
   SHARED_WRITER,
   SYSTEM_VIEW_DEFINITION,
   SYSTEM_WRITER,
 } from './viewStoreServer';
 
-const tenantId = `conformance-${Date.now()}`;
+// One caller writes every audience, the system views too: the system writer
+// counts in the platform's tenant alone.
+const tenantId = PLATFORM_TENANT;
 
 /** The views one list page answers: small, so a few views cross pages. */
 const PAGE = 3;

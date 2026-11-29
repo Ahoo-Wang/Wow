@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
@@ -34,7 +35,6 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetScope
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
@@ -52,7 +52,7 @@ import me.ahoo.wow.query.schema.QueryViolation
  * ```
  *
  * - The pair is the aggregate's key: an id is unique within its tenant. A platform-level dataset's rows are of the
- *   aggregates of its tenant ([QueryDatasetScope.PLATFORM_TENANT]), so it joins on the id alone. The tenants the query
+ *   aggregates of its tenant ([Caller.DEFAULT_TENANT]), so it joins on the id alone. The tenants the query
  *   restricts its rows to at its root (the caller's scope) also restrict the records read, which the table's key
  *   orders by; a query restricted to none reads every tenant's.
  * - The predicate is read on the newest record only: `FINAL` applies the `WHERE` after it merges the rows, so an
@@ -92,7 +92,7 @@ internal class ClickHouseDatasetAccess(
         val tenant = dataset.scope.tenant
         val conditions = buildList {
             if (tenant == null) {
-                add("tenant_id = ${parameters.bind(QueryDatasetScope.PLATFORM_TENANT, STRING)}")
+                add("tenant_id = ${parameters.bind(Caller.DEFAULT_TENANT, STRING)}")
             } else {
                 tenantsOf(admitted)?.let { tenants ->
                     add(tenants.joinToString(", ", "tenant_id IN (", ")") { parameters.bind(it, STRING) })

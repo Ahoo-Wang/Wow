@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.api
 
+import me.ahoo.wow.api.caller.Caller
+
 /**
  * The analytics catalog context: one service, centrally managed, holds the warehouse's data
  * sources and, built on them, the wide tables a dataset serves. Its `source` aggregate is one physical table or view of
@@ -24,8 +26,11 @@ package me.ahoo.wow.analytics.catalog.api
 object AnalyticsCatalogContext {
     const val NAME: String = "analytics-catalog"
 
-    /** The one tenant every source is in: the platform's (the aggregate type's fixed tenant). */
-    const val TENANT_ID: String = "(platform)"
+    /**
+     * The one tenant every source is in: the platform's ([Caller.PLATFORM_TENANT], the aggregate type's fixed tenant),
+     * which takes commands only from callers of that tenant.
+     */
+    const val TENANT_ID: String = Caller.PLATFORM_TENANT
 
     /** The id of the source of [database]'s [table] on the warehouse [connection]: `<connection>:<database>:<table>`. */
     fun sourceIdOf(connection: String, database: String, table: String): String = "$connection:$database:$table"

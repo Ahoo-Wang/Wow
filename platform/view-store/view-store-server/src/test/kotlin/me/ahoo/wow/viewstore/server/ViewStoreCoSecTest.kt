@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecIdentity
 import me.ahoo.wow.test.server.Answer
+import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -41,12 +42,16 @@ class ViewStoreCoSecTest {
     }
 
     /**
-     * [id] of CoSec's default tenant with [roles], decided by the gateway in [app], as the gateway forwards it: the
-     * service holds no secret and verifies nothing, it believes the header.
+     * [id] of [tenant], CoSec's default one unless named, with [roles], decided by the gateway in [app], as the gateway
+     * forwards it: the service holds no secret and verifies nothing, it believes the header.
      */
     @OptIn(ExperimentalWowApi::class) // wow-cosec is experimental in 10.0
-    private fun signedIn(id: String, vararg roles: String, app: String = APP): Who =
-        Who(CoSecIdentity(id, roles.toList(), app = app).headers())
+    private fun signedIn(
+        id: String,
+        vararg roles: String,
+        app: String = APP,
+        tenant: String = CoSecIdentity.DEFAULT_TENANT,
+    ): Who = Who(CoSecIdentity(id, roles.toList(), tenant, app = app).headers())
 
     private fun definition(): String = "orders-${UUID.randomUUID()}"
 
@@ -85,6 +90,22 @@ class ViewStoreCoSecTest {
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
         // Acting as another user is refused: only the reserved owners are open to Wow-Scope.
         list(alice.with(WowHeaders.SCOPE, "owner=bob"), definition).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+    }
+
+    @Test
+    fun `the system writer should count in the platform's tenant alone, and every tenant read the system views`() {
+        val definition = definition()
+        val admin =
+            signedIn("admin", USER_ROLE, ViewStoreRoles.SYSTEM_WRITER, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
+        val system = create(admin.system, definition).assertOk().id
+        list(signedIn("alice", USER_ROLE).system, definition).assertOk().ids.assert().containsExactly(system)
+        // Held in another tenant, it is refused on every request, naming the rule (#7346).
+        val elsewhere = signedIn("mallory", USER_ROLE, ViewStoreRoles.SYSTEM_WRITER)
+        create(elsewhere.system, definition).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
+            .assert().contains("holds ${ViewStoreRoles.SYSTEM_WRITER}, a platform role")
+        list(elsewhere, definition).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        // A tenant's caller without it, targeting the system views: the kernel's backstop refuses the write.
+        create(signedIn("alice", USER_ROLE).system, definition).assertProblem(FORBIDDEN, "wow.auth.forbidden")
     }
 
     @Test

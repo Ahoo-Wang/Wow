@@ -22,6 +22,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
 - The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
+- Only principals of the platform's tenant, `(platform)`, hold a platform role: the analytics catalog's roles, `view-store.system-writer` and the roles of `wow.cosec.cross-scope`. A deployment with one tenant moves its operators there ([Platform roles](#platform-roles)).
 
 ## Authenticate callers
 
@@ -38,7 +39,7 @@ With `wow-cosec` and CoSec's starter and WebFlux module (`me.ahoo.cosec:cosec-sp
 - **Space** is the space of CoSec's scope. The client names it in `CoSec-Space-Id`, and CoSec accepts it only when the principal has a role in that space; without it, the request is in CoSec's default space, which is no Wow space. A CoSec host takes no space from `Wow-Space`: a request whose `Wow-Space` names another space than CoSec's is answered 403 `wow.auth.forbidden`.
 - **Application.** The caller's application (`Caller.app`), recorded as the commit's request fact `app_id`, is the app of CoSec's scope: the host's own (`cosec.authorization.scope.app-id`), else the app the request's credential declares (a token's `aud`, an API key's `app`), else, behind a CoSec gateway, the app the gateway forwarded. A client declares no app of its own: CoSec reads no `CoSec-App-Id`. A scope without an app gives the caller none.
 - **Roles and attributes.** The caller's `roles` attribute lists the principal's roles in the scope's space, and each of its other principal attributes is a claim under its own name, which an access policy reads (`caller.claims("departments")`). CoSec tells an application no principal's policies, so `wow.cosec.tenant-level` and `wow.cosec.cross-scope` name roles alone. Behind a CoSec gateway the claims are those the gateway forwards (`cosec.gateway.identity.claims`).
-- **Acting elsewhere.** Only a principal with a role of `wow.cosec.cross-scope` may name another tenant or scope in `Wow-Scope`.
+- **Acting elsewhere.** Only a principal of the platform's tenant, `(platform)`, with a role of `wow.cosec.cross-scope` may name another tenant or scope in `Wow-Scope`. The same role held in another tenant grants nothing, and the edge refuses its holder ([Platform roles](#platform-roles)).
 - **Services.** A CoSec principal is never a service identity. A service names itself on the internal port alone ([Close the internal port](#close-the-internal-port)).
 
 CoSec's guide describes how it authenticates a request and how it checks the app and space a client declares: [Authentication](https://cosec.ahoo.me/integration/authentication), [App and space](https://cosec.ahoo.me/integration/web#app-and-space).
@@ -450,6 +451,16 @@ Events are facts. The log keeps them for good, and Wow offers neither erasing ev
 - When decide needs personal data, let it read the data through a domain service instead of carrying it in an event.
 - The operator of a commit is recorded as an opaque id. Request facts are recorded with every commit: the authenticated application and, for requests on the public port, the client's remote address and user agent, `remote_ip` and `user_agent`. An IP address and a user agent are personal data, and once written they cannot be erased. They stay with the service the request reached: the records it publishes on its state topics, which other contexts read, leave both out, while `app_id` and the host's request facts go on. Treat the event log, and the service logs that show these facts, as holding personal data, and set the logs' retention for it. `wow.http.client-facts.enabled` (default `true`) switches the address and user agent off: with `false`, the public port records neither. Do not add further personal data to `wow.http.request-facts`. CoSec's device id, `CoSec-Device-Id`, which CoSec's TypeScript client sends from every browser, is such data: Wow records it only when the application lists it there.
 - Snapshots, the warehouse and search indexes are derived from the log: deleting a row there does not delete the fact.
+
+## Platform roles {#platform-roles}
+
+A platform role is a role by whose name a service grants platform-wide power: the analytics catalog's four roles (`analytics.catalog.admin`, `analytics.catalog.approver`, `analytics.catalog.editor`, `analytics.catalog.viewer`), the view store's `view-store.system-writer`, which writes the system views every tenant reads, and CoSec's cross-scope roles (`wow.cosec.cross-scope.roles`). An identity service may let a tenant's administrator give a role of any name, so a role's name proves nothing by itself: a platform role counts only for a caller of the platform's tenant, `(platform)` (`Caller.PLATFORM_TENANT`).
+
+- **Refused at the edge.** A request of a caller of another tenant that holds a platform role is answered 403 `wow.auth.forbidden` on every route, whichever caller resolver gave the caller, before the route reads it. The detail names the rule ("The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."). The role is refused rather than dropped, so its holder learns why.
+- **Declared in code.** A service declares its platform roles as a `PlatformRoles` bean (`@ExperimentalWowApi`), and the host unites every such bean; no configuration key names them. CoSec's integration adds its configured cross-scope roles: a configured name only adds a refusal. A tenant's own roles stay its own, `view-store.shared-writer` among them.
+- **The platform's tenant is reserved.** `(platform)` is the tenant of the platform's own callers. An aggregate type fixed to it takes commands only from callers of that tenant and from the service's own code: a caller of another tenant whose command lands there is refused 403 `wow.auth.forbidden` by the kernel, whatever its roles, behind the edge's rule. A saga's derived command, a timer's and a job's are the service's own code and are not asked.
+- **No exemption.** A deployment with a single tenant moves the accounts that hold these roles to `(platform)`, in CoSec or whichever identity service issues them.
+- **Development callers.** The host's development callers never act across scopes: `Wow-Roles` sets roles, and a platform role among them counts only with `Wow-Tenant: (platform)`.
 
 ## Tenants
 

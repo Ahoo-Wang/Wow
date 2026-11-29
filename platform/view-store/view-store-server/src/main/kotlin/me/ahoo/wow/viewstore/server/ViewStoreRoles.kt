@@ -14,6 +14,8 @@
 package me.ahoo.wow.viewstore.server
 
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.viewstore.api.ViewStoreContext
@@ -27,8 +29,19 @@ object ViewStoreRoles {
     /** The role that writes the owner `(shared)`'s views and preferences and the tenant's dataset wording. */
     const val SHARED_WRITER: String = "view-store.shared-writer"
 
-    /** The role that writes the stored system views, under the tenant `(platform)`. */
+    /**
+     * The role that writes the stored system views, under the tenant `(platform)`: a platform role ([PLATFORM]), which
+     * counts only for a caller of that tenant (#7346).
+     */
     const val SYSTEM_WRITER: String = "view-store.system-writer"
+
+    /**
+     * The view store's platform roles: [SYSTEM_WRITER] alone, which writes what every tenant reads. [SHARED_WRITER] is a
+     * tenant's own role: it writes its tenant's shared views.
+     */
+    @OptIn(ExperimentalWowApi::class)
+    @JvmField
+    val PLATFORM: PlatformRoles = PlatformRoles.of(SYSTEM_WRITER)
 
     /** The `Wow-Scope` of the shared views and of the stored system views. */
     val SHARED: TargetScope = TargetScope.of(scope = Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))

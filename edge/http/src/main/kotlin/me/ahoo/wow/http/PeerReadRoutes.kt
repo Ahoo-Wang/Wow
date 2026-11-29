@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -98,7 +99,7 @@ fun peerReadRoutes(
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val roots = PeerRoots(callerResolver, permits, statuses, queries.displayShared)
-    val authenticator = rootAuthenticator(statuses)
+    val authenticator = rootAuthenticator(statuses, options.platformRoles)
     val headers = RequestHeaders(statuses)
     // The read side's scope rules are:query's, over the tenants commands act in.
     val targets = QueryTargets(gateway.tenants, queries.crossTenant)
@@ -163,11 +164,15 @@ private const val DATASET_NAME = "dataset"
 /** The request attribute that holds the root context's caller a peer read runs as. */
 private const val ROOT_CALLER = "me.ahoo.wow.http.peerReadCaller"
 
-/** The caller of a peer's read: the root caller [PeerRoots] put on the request, on the internal port. */
-private fun rootAuthenticator(statuses: ErrorStatuses): Authenticator = Authenticator(
+/**
+ * The caller of a peer's read: the root caller [PeerRoots] put on the request, on the internal port, held to this
+ * node's [platformRoles] as on its public port.
+ */
+private fun rootAuthenticator(statuses: ErrorStatuses, platformRoles: PlatformRoles): Authenticator = Authenticator(
     CallerResolver { request -> request.attribute(ROOT_CALLER).orElse(null) as Caller? },
     statuses,
     internalPort = true,
+    platformRoles = platformRoles,
 )
 
 private suspend fun notServed(model: String): ServerResponse =

@@ -15,11 +15,11 @@ package me.ahoo.wow.query.memory
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetScope
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.spi.access.AccessValues
@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * It also holds the current access record of each aggregate ([putAccess]), as the ClickHouse Sink's `_state` does: a
  * dataset bound to an aggregate ([me.ahoo.wow.query.dataset.QueryDatasetAccess]) reads each row by the record of its
- * aggregate, the one of the row's tenant (a platform dataset's, [QueryDatasetScope.PLATFORM_TENANT]) and of the id
+ * aggregate, the one of the row's tenant (a platform dataset's, [Caller.DEFAULT_TENANT]) and of the id
  * its id column holds ([me.ahoo.wow.query.dataset.DatasetAccess]); a row whose aggregate has none matches no access
  * restriction.
  *
@@ -113,7 +113,7 @@ class InMemoryDatasetStorage(
         val bound = dataset.scope.access ?: return null
         val tenant = dataset.scope.tenant
         return RowAccess { row ->
-            val tenantId = if (tenant == null) QueryDatasetScope.PLATFORM_TENANT else row.text(tenant)
+            val tenantId = if (tenant == null) Caller.DEFAULT_TENANT else row.text(tenant)
             val aggregateId = row.text(bound.id)
             if (tenantId == null || aggregateId == null) null else accessOf(bound.aggregate, tenantId, aggregateId)
         }

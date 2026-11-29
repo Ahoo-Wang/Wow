@@ -57,6 +57,24 @@ test("a request without a token is answered 401, and no identity header is trust
   );
 });
 
+test("a catalog role held in another tenant than (platform) is refused, naming the rule", async ({
+  request,
+}) => {
+  const query = "/analytics-catalog/source/snapshot/query";
+  const data = { kind: "list", filter: { op: "match-all" } };
+  const token = accessToken("mallory", ["analytics.catalog.editor"], {
+    tenantId: "(0)",
+  });
+  const answer = await request.post(query, {
+    data,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(answer.status()).toBe(403);
+  const problem = await answer.json();
+  expect(problem.code).toBe("wow.auth.forbidden");
+  expect(problem.detail).toContain("a platform role");
+});
+
 test("the gateway decides in the token's app: on the console's route a token for another app, or for none, is refused, whatever CoSec-App-Id names", async ({
   request,
 }) => {

@@ -319,7 +319,11 @@ class FixedTenantPathsTest {
     }
 
     private companion object {
-        const val SHARED = "shared"
+        /**
+         * The platform's tenant, which a caller of another tenant may not send a command into (#7346): every path here
+         * is the service's own code, which that backstop does not ask.
+         */
+        const val SHARED = Caller.PLATFORM_TENANT
         const val OTHER = "other"
         const val BOB = "bob"
         const val FILL = "fill"

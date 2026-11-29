@@ -103,4 +103,4 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | `analytics.catalog.editor` | 起草和修订源与数据集，发布、回滚和下线 |
 | `analytics.catalog.viewer` | 读取分析目录 |
 
-查询数据集不需要其中任何角色，只需要节点的查询策略。分析目录的配置在 `wow.analytics.catalog.*` 之下；它的 [README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog) 列出了每个键。把 9.x 的数据集注册中心迁移到分析目录，是[平台服务](../migrate/platform)的一部分。
+它们是平台角色：只对平台租户 `(platform)` 的调用方有效，别的租户的调用方持有其中一个时会被拒绝（[平台角色](../operate/security#platform-roles)）。查询数据集不需要其中任何角色，只需要节点的查询策略。分析目录的配置在 `wow.analytics.catalog.*` 之下；它的 [README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog) 列出了每个键。把 9.x 的数据集注册中心迁移到分析目录，是[平台服务](../migrate/platform)的一部分。

@@ -49,6 +49,7 @@ import type {
   ViewInstanceSummary,
 } from '../../../wow-view-engine/src/model/index.js';
 import { WowViewStoreErrorCodes } from '../../src/errors.js';
+import { SYSTEM_TENANT_ID } from '../../src/paths.js';
 import type { WowDatasetWordings, WowViewStore } from '../../src/index.js';
 
 /** Who a request comes from, as a development run of the service reads it. */
@@ -255,8 +256,10 @@ export function describeWowViewStoreService(
     });
 
     describe('system views', () => {
+      // The system writer is a platform role: it counts only for a caller of
+      // the platform's tenant, `(platform)`.
       const ADMIN: ServiceCaller = {
-        tenant: `system-a-${run}`,
+        tenant: SYSTEM_TENANT_ID,
         user: 'admin',
         app: 'system-views',
         roles: [subject.systemWriter],
@@ -270,7 +273,8 @@ export function describeWowViewStoreService(
       it('a stored one is created, read by every tenant, edited and deleted', async () => {
         const open = await storesOf();
         const admin = open(ADMIN).views;
-        const reader = open({ ...READER, roles: [subject.systemWriter] }).views;
+        const editor = open({ ...ADMIN, user: 'editor' }).views;
+        const reader = open(READER).views;
         const definitionId = fresh();
 
         const created = await admin.create(
@@ -310,14 +314,14 @@ export function describeWowViewStoreService(
         expect(renamed).toMatchObject({ id, title: 'Everyone, renamed' });
         expect(renamed.revision).not.toBe(created.revision);
         await expect(
-          reader.save(
+          editor.save(
             id,
             { ...config, pageSize: 50 },
             created.revision,
             write(),
           ),
         ).rejects.toMatchObject({ code: 'CONFLICT', instance: renamed });
-        const saved = await reader.save(
+        const saved = await editor.save(
           id,
           { ...config, pageSize: 50 },
           renamed.revision,
@@ -333,6 +337,24 @@ export function describeWowViewStoreService(
         expect(await listAll(reader, definitionId)).toEqual([]);
         await expect(reader.get(id)).rejects.toMatchObject({
           code: 'NOT_FOUND',
+        });
+      });
+
+      it('is refused to a caller of another tenant holding the role that writes (system)', async () => {
+        const open = await storesOf();
+        const elsewhere = open({ ...READER, roles: [subject.systemWriter] });
+        await expect(
+          elsewhere.views.create(
+            { definitionId: fresh(), title: 'Mine', scope: 'system', config },
+            write(),
+          ),
+        ).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+          detail: { code: 'wow.auth.forbidden' },
+        });
+        // Refused on every request, not only a system view's write.
+        await expect(listAll(elsewhere.views, fresh())).rejects.toMatchObject({
+          code: 'FORBIDDEN',
         });
       });
 
@@ -421,9 +443,12 @@ export function describeWowViewStoreService(
       it('reads the system views, then the shared, then the caller’s own, on one page while it has room', async () => {
         const open = await storesOf();
         const definitionId = fresh();
-        const alice = open({
-          ...ALICE,
-          roles: [subject.sharedWriter, subject.systemWriter],
+        const alice = open(ALICE).views;
+        const admin = open({
+          tenant: SYSTEM_TENANT_ID,
+          user: 'admin',
+          app: ALICE.app,
+          roles: [subject.systemWriter],
         }).views;
         const mine = await alice.create(
           { definitionId, title: 'Mine', scope: 'personal', config },
@@ -433,7 +458,7 @@ export function describeWowViewStoreService(
           { definitionId, title: 'Ours', scope: 'shared', config },
           write(),
         );
-        const everyone = await alice.create(
+        const everyone = await admin.create(
           { definitionId, title: 'Everyone', scope: 'system', config },
           write(),
         );
@@ -469,7 +494,7 @@ export function describeWowViewStoreService(
       it('are listed 1,000 at most, the oldest', async () => {
         const open = await storesOf();
         const admin = open({
-          tenant: `system-c-${run}`,
+          tenant: SYSTEM_TENANT_ID,
           user: 'admin',
           app: 'system-views',
           roles: [subject.systemWriter],

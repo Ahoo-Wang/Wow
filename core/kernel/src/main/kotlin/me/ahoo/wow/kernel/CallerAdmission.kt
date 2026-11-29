@@ -101,7 +101,12 @@ class CallerAdmission private constructor(
          *   its saga acts for ([acting]): a root tenant that is that one names none, so a type of a fixed tenant is in
          *   it, as the saga's own derived command would be;
          * - a ref naming another tenant than that one is [FrameworkCodes.COMMAND_MALFORMED]: a ref's tenant is the
-         *   caller's, a cross-scope target's or the type's fixed one, never a request's choice.
+         *   caller's, a cross-scope target's or the type's fixed one, never a request's choice;
+         * - a caller's request (not a [called] one) whose command lands in the platform tenant
+         *   ([Caller.PLATFORM_TENANT]) while the caller is of another tenant is [FrameworkCodes.AUTH_FORBIDDEN],
+         *   whatever its roles and [Caller.crossScope] say: the backstop behind the edge's rule on platform roles, which
+         *   no resolver goes around (#7346). A service's own code is not asked: a saga's derived command, a timer's and
+         *   a job's do not come through here, and a call stays as the saga's own derived command would be.
          *
          * The one rule of the gateway, for this node's aggregates and a peer's, and of the test DSL.
          */
@@ -122,6 +127,14 @@ class CallerAdmission private constructor(
                 if (called) tenants.tenantOf(type, target?.tenantId, acting) else tenants.tenantOf(type, caller, target)
             } catch (conflict: TenantConflictException) {
                 return Refused(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
+            }
+            if (!called && tenantId == Caller.PLATFORM_TENANT && caller.tenantId != Caller.PLATFORM_TENANT) {
+                return Refused(
+                    FrameworkCodes.AUTH_FORBIDDEN,
+                    "A caller of tenant ${caller.tenantId} may not send a command into tenant " +
+                        "${Caller.PLATFORM_TENANT}, which takes commands only from callers of that tenant and from the " +
+                        "service's own code.",
+                )
             }
             if (named != null && named != tenantId) {
                 return Refused(

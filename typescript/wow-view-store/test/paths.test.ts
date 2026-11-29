@@ -19,8 +19,27 @@ import {
   SYSTEM_TENANT_ID,
 } from '../src/paths.js';
 
-/** The reserved ids the Kotlin `ViewStoreContext` of view-store-api holds. */
+/** The string constants of the Kotlin source at `path`, from this repository's root. */
+function kotlinConstants(path: string): Map<string, string> {
+  const source = readFileSync(
+    new URL(`../../../${path}`, import.meta.url),
+    'utf8',
+  );
+  return new Map(
+    [...source.matchAll(/const val (\w+): String = "([^"]*)"/g)].map(
+      ([, name, value]) => [name, value] as const,
+    ),
+  );
+}
+
+/**
+ * The reserved ids the Kotlin `ViewStoreContext` of view-store-api holds: a
+ * literal, or a constant of `Caller` (the platform's tenant).
+ */
 function kotlinReservedIds(): Record<string, string> {
+  const caller = kotlinConstants(
+    'api/api/src/main/kotlin/me/ahoo/wow/api/caller/Caller.kt',
+  );
   const source = readFileSync(
     new URL(
       '../../../platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/ViewStoreContext.kt',
@@ -29,9 +48,14 @@ function kotlinReservedIds(): Record<string, string> {
     'utf8',
   );
   return Object.fromEntries(
-    [...source.matchAll(/const val (\w+_ID): String = "([^"]*)"/g)].map(
-      ([, name, value]) => [name, value],
-    ),
+    [
+      ...source.matchAll(
+        /const val (\w+_ID): String = (?:"([^"]*)"|Caller\.(\w+))/g,
+      ),
+    ].map(([, name, value, constant]) => [
+      name,
+      value ?? caller.get(constant!),
+    ]),
   );
 }
 

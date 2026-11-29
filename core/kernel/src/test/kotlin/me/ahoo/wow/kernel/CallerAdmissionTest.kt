@@ -147,6 +147,29 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a request into the platform tenant is refused to a caller of another tenant, whatever it holds`() {
+        val platform = TenantPolicy.fixed(mapOf(cart to Caller.PLATFORM_TENANT))
+        val refusal = FrameworkCodes.AUTH_FORBIDDEN to "A caller of tenant acme may not send a command into tenant " +
+            "(platform), which takes commands only from callers of that tenant and from the service's own code."
+        refused(CallerAdmission.admit(cart, alice, null, null, platform)).assert().isEqualTo(refusal)
+        // Its roles and a cross-scope target change nothing: the backstop no resolver goes around (#7346).
+        val admin = Caller.of(tenantId = "acme", subject = "admin", crossScope = true, roles = listOf("platform-admin"))
+        refused(CallerAdmission.admit(cart, admin, null, null, platform)).first.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val target = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        refused(CallerAdmission.admit(cart, admin, target, null, TenantPolicy.CALLERS)).first.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // A caller of the platform tenant is admitted there.
+        val operator = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "operator")
+        (CallerAdmission.admit(cart, operator, null, null, platform) as CallerAdmission).tenantId.assert()
+            .isEqualTo(Caller.PLATFORM_TENANT)
+        // A service's own code is not asked: a saga's call into a type fixed to it stays as its derived command would.
+        val root = TargetScope.of("acme", Scope("bob"))
+        (CallerAdmission.admit(cart, alice, root, null, platform, called = true, acting = "acme") as CallerAdmission)
+            .tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+    }
+
+    @Test
     fun `a ref or a target naming another tenant than the one decided is malformed`() {
         refused(CallerAdmission.admit(cart, alice, null, "globex", TenantPolicy.CALLERS)).assert().isEqualTo(
             FrameworkCodes.COMMAND_MALFORMED to

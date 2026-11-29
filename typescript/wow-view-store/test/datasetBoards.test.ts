@@ -28,12 +28,17 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { WowViewStore } from '../src/index.js';
 import { listAll } from './conformance/wowViewStoreService.js';
-import { actingAs, installFake, WRITER_ROLES, type Caller } from './support.js';
+import {
+  actingAs,
+  installFake,
+  SHARED_WRITER,
+  type Caller,
+} from './support.js';
 
 const ALICE: Caller = {
   user: 'alice',
   tenant: 't1',
-  roles: WRITER_ROLES,
+  roles: [SHARED_WRITER],
   app: 'analytics-catalog-console',
 };
 

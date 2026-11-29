@@ -22,6 +22,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - 数据库和消息代理的密码是密钥。
 - 事件里没有你可能不得不删除的个人数据。
 - 公共端口前的 CORS 策略只允许你自己页面的来源，用于认证的 cookie 只在必须时才跨站发送（`SameSite=None`）（[跨站请求](#cross-site-requests)）。
+- 只有平台租户 `(platform)` 的主体持有平台角色：分析目录的角色、`view-store.system-writer` 和 `wow.cosec.cross-scope` 中的角色。只有一个租户的部署把它的运维人员移到那里（[平台角色](#platform-roles)）。
 
 ## 认证调用方 {#authenticate-callers}
 
@@ -38,7 +39,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。CoSec 宿主不从 `Wow-Space` 取空间：`Wow-Space` 指明的空间与 CoSec 的不同时，请求返回 403 `wow.auth.forbidden`。
 - **应用。** 调用方的应用（`Caller.app`），也就是提交记录的请求事实 `app_id`，是 CoSec 作用域的应用：宿主自己的应用（`cosec.authorization.scope.app-id`）；没有时，是请求的凭据声明的应用（令牌的 `aud`、API Key 的 `app`）；再没有时，在 CoSec 网关之后，是网关转发的应用。客户端不能自己声明应用：CoSec 不读取 `CoSec-App-Id`。作用域没有应用时，调用方也没有应用。
 - **角色和属性。** 调用方的 `roles` 属性列出主体在作用域空间中的角色，其余每个主体属性都以自己的名字成为一项声明，供访问策略读取（`caller.claims("departments")`）。CoSec 不告诉应用主体的策略，所以 `wow.cosec.tenant-level` 和 `wow.cosec.cross-scope` 只按角色指明调用方。在 CoSec 网关之后，声明就是网关转发的那些（`cosec.gateway.identity.claims`）。
-- **在别处行事。** 只有具有 `wow.cosec.cross-scope` 中某个角色的主体，才能在 `Wow-Scope` 里指明另一个租户或作用域。
+- **在别处行事。** 只有平台租户 `(platform)` 中、具有 `wow.cosec.cross-scope` 中某个角色的主体，才能在 `Wow-Scope` 里指明另一个租户或作用域。在别的租户中持有同一角色什么也不授予，边缘会拒绝持有者（[平台角色](#platform-roles)）。
 - **服务。** CoSec 主体从来不是服务身份。服务只在内部端口上声明自己（[关上内部端口](#close-the-internal-port)）。
 
 CoSec 怎样认证请求、怎样检查客户端声明的应用和空间，见 CoSec 的指南：[认证](https://cosec.ahoo.me/integration/authentication)、[应用与空间](https://cosec.ahoo.me/integration/web#app-and-space)。
@@ -450,6 +451,16 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 - 决定函数需要个人数据时，让它通过领域服务读取，而不是把数据带在事件里。
 - 提交的操作人记录为不透明的 ID。每次提交都会记录请求事实：已认证的应用，以及对公开端口上的请求，客户端的远程地址和 User-Agent，即 `remote_ip` 和 `user_agent`。IP 地址和 User-Agent 属于个人数据，一旦写入就无法删除。它们留在请求到达的那个服务里：服务发布到状态主题、供其他上下文读取的记录两者都不带，`app_id` 和宿主的请求事实照常发布。把事件日志以及显示这些事实的服务日志都当作含有个人数据的数据来对待，并据此设置日志的保留期。`wow.http.client-facts.enabled`（默认 `true`）可以关闭地址和 User-Agent 的记录：设为 `false` 时，公开端口两者都不记录。不要再往 `wow.http.request-facts` 里加其他个人数据。CoSec 的设备 ID `CoSec-Device-Id`（CoSec 的 TypeScript 客户端从每个浏览器发送）就是这样的数据：只有应用把它列在那里时 Wow 才记录它。
 - 快照、数仓和检索索引都从日志派生：在那里删除一行，并不会删除事实。
+
+## 平台角色 {#platform-roles}
+
+平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
+
+- **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
+- **在代码中声明。** 服务以 `PlatformRoles` bean（`@ExperimentalWowApi`）声明它的平台角色，宿主把所有这样的 bean 合在一起；没有配置键指明它们。CoSec 的集成加上它配置的跨作用域角色：配置的名称只会增加拒绝。租户自己的角色仍属于租户，`view-store.shared-writer` 也是。
+- **平台租户是保留的。** `(platform)` 是平台自己的调用方的租户。固定在这个租户的聚合类型只接受该租户的调用方和服务自己的代码发出的命令：别的租户的调用方，其命令落在这里时，由内核以 403 `wow.auth.forbidden` 拒绝，不论它有什么角色，作为边缘规则之后的兜底。saga 派生的命令、定时器和作业的命令是服务自己的代码，不受此询问。
+- **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
+- **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 
 ## 租户 {#tenants}
 

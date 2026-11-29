@@ -17,14 +17,14 @@ import {
   actingAs,
   installFake,
   installGateway,
-  WRITER_ROLES,
+  SHARED_WRITER,
   type Caller,
 } from './support.js';
 
 const WRITER: Caller = {
   user: 'admin',
   tenant: 't1',
-  roles: WRITER_ROLES,
+  roles: [SHARED_WRITER],
   app: 'console',
 };
 const READER: Caller = { user: 'reader', tenant: 't1', app: 'console' };

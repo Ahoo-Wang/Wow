@@ -115,7 +115,7 @@ fun parkedRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val handler = ParkedHandler(
         ops,
-        Authenticator(callerResolver, statuses),
+        Authenticator(callerResolver, statuses, platformRoles = options.platformRoles),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
     )

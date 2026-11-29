@@ -14,8 +14,10 @@
 package me.ahoo.wow.http.caller
 
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -29,12 +31,19 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * subscription routes) a resolver's service identity is refused with 403 `wow.auth.forbidden`, so no request to them
  * is trusted as a service, whatever its resolver says. A service's own code in the process is no request and passes
  * through none of these.
+ *
+ * A caller of another tenant than the platform's ([Caller.PLATFORM_TENANT]) that holds one of [platformRoles] is
+ * refused with 403 `wow.auth.forbidden`, naming the rule, whichever resolver gave it: a platform role counts only for a
+ * caller of the platform tenant, and one held elsewhere is refused rather than dropped, so its holder learns why
+ * (#7346). A service identity holds no role.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
     private val statuses: ErrorStatuses,
     /** Whether these are the internal port's routes, which alone take a service identity. */
     private val internalPort: Boolean = false,
+    /** The roles that count only for a caller of the platform tenant ([WowHttpOptions.platformRoles]). */
+    private val platformRoles: PlatformRoles = PlatformRoles.NONE,
 ) {
     suspend fun authenticate(request: ServerRequest): Caller {
         val caller = resolver.resolve(request) ?: throw ProblemException(
@@ -51,11 +60,19 @@ internal class Authenticator(
         if (caller.service && !internalPort) {
             return serviceRefused(caller)
         }
+        if (caller.tenantId != Caller.PLATFORM_TENANT) {
+            platformRoles.heldBy(caller).firstOrNull()?.let { role -> return platformRoleRefused(caller, role) }
+        }
         val space = request.headers().firstHeader(WowHeaders.SPACE)
         return "The caller does not act in space '${space?.trim()}'."
             .takeIf { space != null && space.trim() != caller.scope.spaceId }
     }
 }
+
+/** Why [caller], of another tenant than the platform's, is refused for holding the platform [role]. */
+internal fun platformRoleRefused(caller: Caller, role: String): String =
+    "The caller of tenant ${caller.tenantId} holds $role, a platform role, which counts only for a caller of tenant " +
+        "${Caller.PLATFORM_TENANT}."
 
 /** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */
 internal fun serviceRefused(caller: Caller): String =

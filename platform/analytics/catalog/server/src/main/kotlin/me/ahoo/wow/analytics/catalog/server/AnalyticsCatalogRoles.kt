@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 
 /**
  * The analytics catalog's roles, which a caller lists in its [Caller.roles]: from the identity the CoSec
  * gateway verified and forwarded (the `cosec` profile), or, in development, from the `Wow-Roles` header (the host's
- * development callers). Its callers are of the platform's tenant, `(platform)`, and have no owner.
+ * development callers). Its callers are of the platform's tenant, `(platform)`, and have no owner: the four are
+ * platform roles ([PLATFORM]), which count only for a caller of that tenant (#7346).
  */
 object AnalyticsCatalogRoles {
     /** Manages the warehouse connections and the trusted writers, and syncs the sources; acts as an editor too. */
@@ -39,4 +42,9 @@ object AnalyticsCatalogRoles {
     /** The roles that read the sources. */
     @JvmField
     val READERS: Set<String> = setOf(ADMIN, APPROVER, EDITOR, VIEWER)
+
+    /** The catalog's platform roles, every one of its roles: the node's edge refuses them outside `(platform)`. */
+    @OptIn(ExperimentalWowApi::class)
+    @JvmField
+    val PLATFORM: PlatformRoles = PlatformRoles.of(READERS)
 }

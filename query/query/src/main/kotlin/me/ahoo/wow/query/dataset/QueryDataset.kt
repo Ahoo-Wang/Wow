@@ -16,6 +16,7 @@ package me.ahoo.wow.query.dataset
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.schema.DeclarationValue
@@ -59,7 +60,10 @@ class QueryDatasetScope @InternalWowApi constructor(
     val tenant: QueryField<*>? = null,
     val owner: QueryField<*>? = null,
     val space: QueryField<*>? = null,
-    /** The dataset has no tenant column: every record belongs to [PLATFORM_TENANT]. */
+    /**
+     * The dataset has no tenant column: every record belongs to the default tenant ([Caller.DEFAULT_TENANT]), whose
+     * callers read it; not the platform tenant ([Caller.PLATFORM_TENANT]).
+     */
     val platform: Boolean = false,
     /** The aggregate whose access policy decides the rows a caller reads; null for none. */
     val access: QueryDatasetAccess? = null,
@@ -72,16 +76,13 @@ class QueryDatasetScope @InternalWowApi constructor(
 
     /** The one tenant every record of a [platform] dataset belongs to; `null` for a dataset with a tenant column. */
     val fixedTenantId: String?
-        get() = if (platform) PLATFORM_TENANT else null
+        get() = if (platform) Caller.DEFAULT_TENANT else null
 
     /** Every column this scope names. */
     val fields: List<QueryField<*>>
         get() = listOfNotNull(tenant, owner, space, access?.id)
 
     companion object {
-        /** The tenant of a platform-level dataset: the default tenant of a principal without one. */
-        const val PLATFORM_TENANT: String = "(0)"
-
         /** A [QueryDatasetScope] of the given values. */
         @JvmStatic
         @JvmOverloads

@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
@@ -92,6 +93,11 @@ class AnalyticsCatalogConfiguration {
 
     @Bean
     fun analyticsCatalogReaderRole(): ReadAuthorizer = AnalyticsCatalogReaderRole()
+
+    /** The catalog's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
+    @Bean
+    @OptIn(ExperimentalWowApi::class)
+    fun analyticsCatalogPlatformRoles(): PlatformRoles = AnalyticsCatalogRoles.PLATFORM
 
     /**
      * The service's one ClickHouse client, of `wow.clickhouse.*` as the Sink and the dataset backend read it: they use

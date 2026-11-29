@@ -28,7 +28,9 @@ import org.springframework.web.reactive.function.server.ServerRequest
  *
  * - [defaultTenant] is the tenant of a principal in CoSec's default tenant, `(0)`.
  * - A principal acts across scopes ([Caller.crossScope]) when it has one of [crossScopeRoles] in the scope CoSec
- *   resolved for its request.
+ *   resolved for its request and is of the platform tenant ([Caller.PLATFORM_TENANT]): a cross-scope role held in
+ *   any other tenant grants nothing (#7346). The host contributes them as platform roles
+ *   ([me.ahoo.wow.api.caller.PlatformRoles]), so the edge refuses a caller of another tenant that holds one.
  * - A principal is a tenant-level caller when it has one of [tenantRoles] there: its caller has no owner, so it reads
  *   and writes every aggregate of its tenant, each action still authorized by CoSec. Any other principal is an
  *   owner-level caller, its own owner.
@@ -79,7 +81,7 @@ class CoSecCallerOptions @InternalWowApi constructor(
  * - **Application** ([Caller.app]): the app of CoSec's scope, the one CoSec evaluated the request in: the host's
  *   (`cosec.authorization.scope.app-id`), else the one the request's credential declares (a token's `aud`, an API
  *   key's `app`), or, behind a gateway, the one the gateway forwarded. None when the scope names no app.
- * - **Cross scope**: [CoSecCallerOptions.crossScopeRoles].
+ * - **Cross scope**: [CoSecCallerOptions.crossScopeRoles], held by a caller of the platform tenant.
  * - **Never a service identity**: a service names itself on the internal port (`Wow-Service`), never
  *   through CoSec, so no principal asserts a synchronous call's root command, whatever headers its request carries.
  * - **Attributes**: the principal's roles in its scope ([Caller.ROLES], its [Caller.roles]), and every other attribute of the principal under its
@@ -104,14 +106,16 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
         }
         val scope = context.scope
         val tenantLevel = scope.roles.any { it in options.tenantRoles }
+        val tenantId = tenantOf(context, options.defaultTenant)
         return Caller(
-            tenantId = tenantOf(context, options.defaultTenant),
+            tenantId = tenantId,
             scope = Scope(
                 ownerId = principal.id.takeUnless { tenantLevel },
                 spaceId = scope.spaceId.trim().ifEmpty { null },
             ),
             subject = principal.id,
-            crossScope = scope.roles.any { it in options.crossScopeRoles },
+            // Even where no edge stands in front: a cross-scope role outside the platform tenant grants nothing.
+            crossScope = tenantId == Caller.PLATFORM_TENANT && scope.roles.any { it in options.crossScopeRoles },
             attributes = attributesOf(scope.roles, principal) + scope.appId.trim().ifEmpty { null }?.let {
                 mapOf(Caller.APP to listOf(it))
             }.orEmpty(),

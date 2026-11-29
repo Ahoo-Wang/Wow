@@ -16,6 +16,7 @@ package me.ahoo.wow.viewstore.server
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
@@ -65,6 +66,11 @@ import org.springframework.context.annotation.Configuration
 class ViewStoreConfiguration {
     @Bean
     fun viewStoreAuthorizer(): CommandAuthorizer = ViewStoreAuthorizer()
+
+    /** The system writer, a declared platform role: the edge refuses a caller of another tenant that holds it. */
+    @Bean
+    @OptIn(ExperimentalWowApi::class)
+    fun viewStorePlatformRoles(): PlatformRoles = ViewStoreRoles.PLATFORM
 
     @Bean
     fun preferencesTarget(): CommandTransformer = PreferencesTarget()

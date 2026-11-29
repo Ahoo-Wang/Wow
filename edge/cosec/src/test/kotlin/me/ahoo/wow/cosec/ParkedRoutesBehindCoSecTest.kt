@@ -82,7 +82,7 @@ class ParkedRoutesBehindCoSecTest {
     /** [action] on [id]'s entry of [tenant] as an operator, [members] beside the ones that name it. */
     private fun act(action: String, tenant: String, id: String, members: String = "") = client.post()
         .uri("${OpsPaths.PARKED}/$action")
-        .header("Authorization", "Bearer root;(0);$OPERATOR")
+        .header("Authorization", "Bearer root;(platform);$OPERATOR")
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(
             """{"subscription":"$CONTEXT.$NAME","context":"$CONTEXT","aggregate":"cart","tenantId":"$tenant",""" +
@@ -135,7 +135,7 @@ class ParkedRoutesBehindCoSecTest {
         val old = "${OpsPaths.PARKED}/$CONTEXT.$NAME/$CONTEXT/cart/$tenant/$id"
         // As received, already encoded: the client encodes no '%' again.
         val refused = client.get().uri(URI.create("http://localhost$old"))
-            .header("Authorization", "Bearer root;(0);$OPERATOR")
+            .header("Authorization", "Bearer root;(platform);$OPERATOR")
             .exchange()
             .expectBody(String::class.java)
             .returnResult()
