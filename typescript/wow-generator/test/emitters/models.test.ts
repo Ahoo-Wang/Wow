@@ -140,6 +140,46 @@ describe('model doc comments', () => {
     );
   });
 
+  it('documents a property of an inline object that refers to a schema from the words written beside its $ref', () => {
+    // Before, such a property lost its own title and description (OpenAPI
+    // 3.1 takes keywords beside a $ref): only a property written in place
+    // was documented.
+    const { file } = emitDocument(
+      openAPIDocument({
+        components: {
+          schemas: {
+            'com.example.Order': {
+              type: 'object',
+              properties: {
+                delivery: {
+                  type: 'object',
+                  properties: {
+                    billing: {
+                      $ref: '#/components/schemas/com.example.Address',
+                      title: 'Billing address',
+                      description: 'Where the invoice goes',
+                    } as Schema,
+                    shipping: {
+                      $ref: '#/components/schemas/com.example.Address',
+                    },
+                    note: { type: 'string', description: 'For the courier' },
+                  },
+                },
+              },
+            },
+            'com.example.Address': {
+              type: 'object',
+              properties: { city: { type: 'string' } },
+            },
+          },
+        },
+      }),
+    );
+    expect(words(file('com/example/types.ts').getFullText())).toContain(
+      'delivery: { /** * Billing address * Where the invoice goes */ billing: Address ; shipping: Address; /** * For the courier */ note: string ; };',
+    );
+  });
+
   it('embeds the complete schema with schemaDocs full', () => {
     const { file } = emitDocument(
       openAPIDocument({

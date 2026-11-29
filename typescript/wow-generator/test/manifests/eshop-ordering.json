@@ -1,7 +1,9 @@
 {
   "format": 1,
   "line": 10,
-  "service": { "name": "eshop-ordering-service" },
+  "service": {
+    "name": "eshop-ordering-service"
+  },
   "contexts": [
     {
       "name": "eshop-ordering",
@@ -14,7 +16,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState",
             "fingerprint": "ff46c67020feb7d3"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "AwaitStockValidation",
@@ -110,7 +114,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-ordering/order/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-ordering/order/{id}"
+                }
               ],
               "system": true
             },
@@ -264,9 +271,7 @@
             "processor": "OrderProcessSaga",
             "name": "onOrderAwaitingValidation"
           },
-          "derives": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
-          ],
+          "derives": ["eshop-inventory.stock.ReserveStock"],
           "start": "end"
         },
         {
@@ -283,9 +288,7 @@
             "processor": "OrderProcessSaga",
             "name": "onOrderCancelled"
           },
-          "derives": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
-          ],
+          "derives": ["eshop-inventory.stock.ReleaseReservation"],
           "start": "end"
         },
         {
@@ -302,9 +305,7 @@
             "processor": "OrderProcessSaga",
             "name": "onOrderShipped"
           },
-          "derives": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation"
-          ],
+          "derives": ["eshop-inventory.stock.CommitReservation"],
           "start": "end"
         },
         {
@@ -327,7 +328,10 @@
         {
           "name": "OrderProcessSaga.onReleaseRejected",
           "kind": "saga",
-          "source": { "aggregates": [], "events": [] },
+          "source": {
+            "aggregates": [],
+            "events": []
+          },
           "function": {
             "kind": "saga",
             "context": "eshop-ordering",
@@ -335,14 +339,15 @@
             "name": "onReleaseRejected"
           },
           "derives": [],
-          "rejected": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
-          ]
+          "rejected": ["eshop-inventory.stock.ReleaseReservation"]
         },
         {
           "name": "OrderProcessSaga.onReserveCommitted",
           "kind": "saga",
-          "source": { "aggregates": [], "events": [] },
+          "source": {
+            "aggregates": [],
+            "events": []
+          },
           "function": {
             "kind": "saga",
             "context": "eshop-ordering",
@@ -350,14 +355,15 @@
             "name": "onReserveCommitted"
           },
           "derives": ["eshop-ordering.order.ConfirmOrderStock"],
-          "committed": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
-          ]
+          "committed": ["eshop-inventory.stock.ReserveStock"]
         },
         {
           "name": "OrderProcessSaga.onReserveRejected",
           "kind": "saga",
-          "source": { "aggregates": [], "events": [] },
+          "source": {
+            "aggregates": [],
+            "events": []
+          },
           "function": {
             "kind": "saga",
             "context": "eshop-ordering",
@@ -365,9 +371,7 @@
             "name": "onReserveRejected"
           },
           "derives": ["eshop-ordering.order.CancelOrder"],
-          "rejected": [
-            "#/$defs/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
-          ]
+          "rejected": ["eshop-inventory.stock.ReserveStock"]
         },
         {
           "name": "OrderSummaryProjection.onEvent",
@@ -444,6 +448,13 @@
       "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
     },
     {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
       "code": "wow.aggregate.forbidden",
       "status": 403,
       "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
@@ -452,6 +463,18 @@
       "code": "wow.request.malformed",
       "status": 400,
       "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
     },
     {
       "code": "wow.command.malformed",
@@ -532,7 +555,7 @@
     {
       "code": "wow.command.undeclared-event",
       "status": 500,
-      "description": "The command's handling produced an event its decide function or after hooks do not declare: a bug in the model, which the message names; it committed nothing."
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
     },
     {
       "code": "wow.node.closing",
@@ -662,75 +685,65 @@
     }
   ],
   "$defs": {
-    "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation": {
-      "type": "object",
-      "properties": { "orderId": { "type": "string" } },
-      "required": ["orderId"],
-      "description": "Commit an order's reservation",
-      "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation"
-    },
-    "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation": {
-      "type": "object",
-      "properties": { "orderId": { "type": "string" } },
-      "required": ["orderId"],
-      "description": "Release an order's reservation",
-      "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
-    },
-    "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock": {
-      "type": "object",
-      "properties": {
-        "orderId": { "type": "string" },
-        "quantity": {
-          "type": "integer",
-          "format": "int32",
-          "exclusiveMinimum": 0
-        }
-      },
-      "required": ["orderId", "quantity"],
-      "description": "Reserve stock for an order",
-      "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
-    },
     "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation": {
       "type": "object",
-      "description": "Await the stock validation",
+      "title": "Await the stock validation",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "Cancel the order",
+      "title": "Cancel the order",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock": {
       "type": "object",
-      "properties": { "productId": { "type": "string" } },
+      "properties": {
+        "productId": {
+          "type": "string"
+        }
+      },
       "required": ["productId"],
-      "description": "Confirm a product's stock",
+      "title": "Confirm a product's stock",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation": {
       "type": "object",
-      "description": "The order awaits its stock validation",
+      "title": "The order awaits its stock validation",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled": {
       "type": "object",
-      "properties": { "reason": { "type": "string" } },
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
       "required": ["reason"],
-      "description": "The order was cancelled",
+      "title": "The order was cancelled",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
+        "productId": {
+          "type": "string"
+        },
         "quantity": {
           "type": "integer",
           "format": "int32",
           "exclusiveMinimum": 0
         },
-        "unitPrice": { "type": "number", "format": "decimal", "minimum": 0 }
+        "unitPrice": {
+          "type": "number",
+          "format": "decimal",
+          "minimum": 0
+        }
       },
       "required": ["productId", "quantity", "unitPrice"],
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
@@ -738,28 +751,37 @@
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid": {
       "type": "object",
       "properties": {
-        "amount": { "type": "number", "format": "decimal" },
-        "paymentId": { "type": "string" }
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "paymentId": {
+          "type": "string"
+        }
       },
       "required": ["amount", "paymentId"],
-      "description": "The order was paid",
+      "title": "The order was paid",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped": {
       "type": "object",
-      "description": "The order was shipped",
+      "title": "The order was shipped",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed": {
       "type": "object",
-      "description": "The inventory reserved every product of the order; it awaits its payment",
+      "title": "The inventory reserved every product of the order; it awaits its payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed": {
       "type": "object",
-      "properties": { "productId": { "type": "string" } },
+      "properties": {
+        "productId": {
+          "type": "string"
+        }
+      },
       "required": ["productId"],
-      "description": "The inventory reserved one of the order's products",
+      "title": "The inventory reserved one of the order's products",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted": {
@@ -773,22 +795,27 @@
         }
       },
       "required": ["items"],
-      "description": "An order was submitted",
+      "title": "An order was submitted",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder": {
       "type": "object",
       "properties": {
-        "amount": { "type": "number", "format": "decimal" },
-        "paymentId": { "type": "string" }
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "paymentId": {
+          "type": "string"
+        }
       },
       "required": ["amount", "paymentId"],
-      "description": "Pay the order",
+      "title": "Pay the order",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder": {
       "type": "object",
-      "description": "Ship the order",
+      "title": "Ship the order",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder"
     },
     "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder": {
@@ -803,16 +830,20 @@
         }
       },
       "required": ["items"],
-      "description": "Submit an order",
+      "title": "Submit an order",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
     },
     "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState": {
       "type": "object",
       "properties": {
-        "cancelReason": { "type": ["string", "null"] },
+        "cancelReason": {
+          "type": ["string", "null"]
+        },
         "confirmedProducts": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "uniqueItems": true
         },
         "items": {
@@ -821,7 +852,9 @@
             "$ref": "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
           }
         },
-        "paymentId": { "type": ["string", "null"] },
+        "paymentId": {
+          "type": ["string", "null"]
+        },
         "status": {
           "type": "string",
           "enum": [
@@ -834,7 +867,10 @@
           ],
           "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus"
         },
-        "totalAmount": { "type": "number", "format": "decimal" }
+        "totalAmount": {
+          "type": "number",
+          "format": "decimal"
+        }
       },
       "required": ["confirmedProducts", "items", "status", "totalAmount"],
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
@@ -851,14 +887,22 @@
     },
     "wow.lifecycle.TransferOwner": {
       "type": "object",
-      "properties": { "ownerId": { "type": "string" } },
+      "properties": {
+        "ownerId": {
+          "type": "string"
+        }
+      },
       "required": ["ownerId"],
       "description": "Gives the aggregate to the owner ownerId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferOwner"
     },
     "wow.lifecycle.TransferSpace": {
       "type": "object",
-      "properties": { "spaceId": { "type": "string" } },
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
       "required": ["spaceId"],
       "description": "Moves the aggregate to the space spaceId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
@@ -866,7 +910,12 @@
     "wow.snapshot.RebuildSnapshot": {
       "type": "object",
       "properties": {
-        "ids": { "type": "array", "items": { "type": "string" } }
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"

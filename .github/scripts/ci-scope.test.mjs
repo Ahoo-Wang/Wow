@@ -855,6 +855,14 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([computedInputs]), ['wow-generator']);
   assert.ok(scopes([computedInputs]).sdk);
   assert.ok(scopes([computedInputs]).jvm);
+  // An eShop service's Manifest baseline, of which wow-generator's
+  // test/manifests/eshop-*.json are copies held to it, reruns wow-generator
+  // and the JVM jobs.
+  const eshopBaseline =
+    'examples/eshop/inventory/inventory-server/manifest/baseline.json';
+  assert.deepEqual(unitPackages([eshopBaseline]), ['wow-generator']);
+  assert.ok(scopes([eshopBaseline]).sdk);
+  assert.ok(scopes([eshopBaseline]).jvm);
   // Whatever else turns the sdk scope on reruns them all.
   for (const path of [
     '.github/workflows/ci.yml',

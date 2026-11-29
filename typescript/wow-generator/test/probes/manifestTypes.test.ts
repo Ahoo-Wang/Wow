@@ -221,7 +221,7 @@ describe('Manifest clients', () => {
           type: 'object',
           properties: {
             config: { $ref: schema(map) },
-            fields: { $ref: schema(`${map}-nullable`) },
+            fields: { anyOf: [{ type: 'null' }, { $ref: schema(map) }] },
             labels: {
               $ref: schema('java.util.Map(java.lang.String,java.lang.String)'),
             },
@@ -233,9 +233,6 @@ describe('Manifest clients', () => {
           properties: { items: { $ref: schema(list) } },
         },
         [map]: { type: 'object' },
-        [`${map}-nullable`]: {
-          anyOf: [{ type: 'null' }, { $ref: schema(map) }],
-        },
         'java.util.Map(java.lang.String,java.lang.String)': {
           type: 'object',
           additionalProperties: { type: 'string' },

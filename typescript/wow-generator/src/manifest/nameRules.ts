@@ -103,17 +103,20 @@ function refuseName(entry: string): never {
 }
 
 /**
- * Refuses a name listed a second time among `names`, naming it as `what` says:
- * a name is an entry's identity, so one of two entries of a name would be
+ * Refuses a name listed a second time among `names`, naming it by `what` of
+ * it: a name is an entry's identity, so one of two entries of a name would be
  * generated over the other.
  */
-function refuseRepeated(names: readonly string[], what: string): void {
+function refuseRepeated(
+  names: readonly string[],
+  what: (name: string) => string,
+): void {
   const seen = new Set<string>();
   for (const name of names) {
     if (seen.has(name)) {
       throw new GeneratorError(
         'specification',
-        `${what.replace('%s', name)} is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.`,
+        `${what(name)} is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.`,
       );
     }
     seen.add(name);
@@ -142,12 +145,12 @@ export function checkContexts(manifest: ManifestDocument): void {
   }
   refuseRepeated(
     manifest.contexts.map(context => context.name),
-    'The context %s',
+    name => `The context ${name}`,
   );
   for (const context of manifest.contexts) {
     refuseRepeated(
       (context.aggregates ?? []).map(aggregate => aggregate.name),
-      `The aggregate %s of the context ${context.name}`,
+      name => `The aggregate ${name} of the context ${context.name}`,
     );
   }
 }

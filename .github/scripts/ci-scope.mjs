@@ -239,6 +239,10 @@ const RULES = [
     /^edge\/openapi\/src\/test\/resources\/computed-inputs\/manifest\.json$/,
     [SDK],
   ],
+  // The eShop services' Manifest baselines: wow-generator's
+  // test/manifests/eshop-*.json are copies of them, held to them by
+  // test/goldens/manifestDocuments.test.ts, so a change reruns wow-generator.
+  [/^examples\/eshop\/[a-z]+\/[a-z]+-server\/manifest\/baseline\.json$/, [SDK]],
   // The single version source: quality checks every package.json against it.
   [/^gradle\.properties$/, [TYPESCRIPT]],
   // The Gradle build: the JVM jobs (JVM_PATH).
@@ -354,6 +358,10 @@ const UNIT_RULES = [
   ],
   [
     /^edge\/openapi\/src\/test\/resources\/computed-inputs\/manifest\.json$/,
+    () => ['wow-generator'],
+  ],
+  [
+    /^examples\/eshop\/[a-z]+\/[a-z]+-server\/manifest\/baseline\.json$/,
     () => ['wow-generator'],
   ],
 ];

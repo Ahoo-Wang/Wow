@@ -425,8 +425,8 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.api.schedule.JobRule-nullable" : {
-      "type" : [ "object", "null" ],
+    "me.ahoo.wow.api.schedule.JobRule" : {
+      "type" : "object",
       "properties" : {
         "cron" : {
           "type" : [ "string", "null" ]
@@ -612,7 +612,11 @@
           "format" : "int32"
         },
         "rule" : {
-          "$ref" : "#/$defs/me.ahoo.wow.api.schedule.JobRule-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.api.schedule.JobRule"
+          } ]
         }
       },
       "required" : [ "job" ],
@@ -622,7 +626,11 @@
       "type" : "object",
       "properties" : {
         "rule" : {
-          "$ref" : "#/$defs/me.ahoo.wow.api.schedule.JobRule-nullable"
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/me.ahoo.wow.api.schedule.JobRule"
+          } ]
         }
       },
       "x-wow-class" : "me.ahoo.wow.api.schedule.RescheduleJob"

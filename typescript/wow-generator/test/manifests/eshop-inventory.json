@@ -1,7 +1,9 @@
 {
   "format": 1,
   "line": 10,
-  "service": { "name": "eshop-inventory-service" },
+  "service": {
+    "name": "eshop-inventory-service"
+  },
   "contexts": [
     {
       "name": "eshop-inventory",
@@ -14,7 +16,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState",
             "fingerprint": "45816edb89ab34cb"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "CommitReservation",
@@ -82,7 +86,10 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-inventory/stock/{id}" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-inventory/stock/{id}"
+                }
               ],
               "system": true
             },
@@ -287,6 +294,13 @@
       "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
     },
     {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
       "code": "wow.aggregate.forbidden",
       "status": 403,
       "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
@@ -295,6 +309,18 @@
       "code": "wow.request.malformed",
       "status": 400,
       "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
     },
     {
       "code": "wow.command.malformed",
@@ -375,7 +401,7 @@
     {
       "code": "wow.command.undeclared-event",
       "status": 500,
-      "description": "The command's handling produced an event its decide function or after hooks do not declare: a bug in the model, which the message names; it committed nothing."
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
     },
     {
       "code": "wow.node.closing",
@@ -505,13 +531,17 @@
     }
   ],
   "$defs": {
-    "me.ahoo.wow.api.schedule.JobRule-nullable": {
-      "type": ["object", "null"],
+    "me.ahoo.wow.api.schedule.JobRule": {
+      "type": "object",
       "properties": {
-        "cron": { "type": ["string", "null"] },
+        "cron": {
+          "type": ["string", "null"]
+        },
         "misfire": {
           "anyOf": [
-            { "type": "null" },
+            {
+              "type": "null"
+            },
             {
               "type": "string",
               "enum": ["coalesce", "catch-up"],
@@ -519,15 +549,21 @@
             }
           ]
         },
-        "timeZone": { "type": ["string", "null"] }
+        "timeZone": {
+          "type": ["string", "null"]
+        }
       },
       "x-wow-class": "me.ahoo.wow.api.schedule.JobRule"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation": {
       "type": "object",
-      "properties": { "orderId": { "type": "string" } },
+      "properties": {
+        "orderId": {
+          "type": "string"
+        }
+      },
       "required": ["orderId"],
-      "description": "Commit an order's reservation",
+      "title": "Commit an order's reservation",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock": {
@@ -540,40 +576,56 @@
         }
       },
       "required": ["quantity"],
-      "description": "Receive stock",
+      "title": "Receive stock",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation": {
       "type": "object",
-      "properties": { "orderId": { "type": "string" } },
+      "properties": {
+        "orderId": {
+          "type": "string"
+        }
+      },
       "required": ["orderId"],
-      "description": "Release an order's reservation",
+      "title": "Release an order's reservation",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationCommitted": {
       "type": "object",
       "properties": {
-        "orderId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" }
+        "orderId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        }
       },
       "required": ["orderId", "quantity"],
-      "description": "An order's reservation was committed",
+      "title": "An order's reservation was committed",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationCommitted"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationReleased": {
       "type": "object",
       "properties": {
-        "orderId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" }
+        "orderId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        }
       },
       "required": ["orderId", "quantity"],
-      "description": "An order's reservation was released",
+      "title": "An order's reservation was released",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationReleased"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock": {
       "type": "object",
       "properties": {
-        "orderId": { "type": "string" },
+        "orderId": {
+          "type": "string"
+        },
         "quantity": {
           "type": "integer",
           "format": "int32",
@@ -581,34 +633,53 @@
         }
       },
       "required": ["orderId", "quantity"],
-      "description": "Reserve stock for an order",
+      "title": "Reserve stock for an order",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.StockReceived": {
       "type": "object",
-      "properties": { "quantity": { "type": "integer", "format": "int32" } },
+      "properties": {
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
       "required": ["quantity"],
-      "description": "Stock was received",
+      "title": "Stock was received",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.StockReceived"
     },
     "me.ahoo.wow.example.eshop.inventory.api.stock.StockReserved": {
       "type": "object",
       "properties": {
-        "orderId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" }
+        "orderId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        }
       },
       "required": ["orderId", "quantity"],
-      "description": "Stock was reserved for an order",
+      "title": "Stock was reserved for an order",
       "x-wow-class": "me.ahoo.wow.example.eshop.inventory.api.stock.StockReserved"
     },
     "me.ahoo.wow.example.eshop.inventory.domain.stock.StockState": {
       "type": "object",
       "properties": {
-        "available": { "type": "integer", "format": "int32" },
-        "onHand": { "type": "integer", "format": "int32" },
+        "available": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "onHand": {
+          "type": "integer",
+          "format": "int32"
+        },
         "reservations": {
           "type": "object",
-          "additionalProperties": { "type": "integer", "format": "int32" }
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int32"
+          }
         }
       },
       "required": ["available", "onHand", "reservations"],
@@ -626,7 +697,11 @@
     },
     "wow.lifecycle.TransferSpace": {
       "type": "object",
-      "properties": { "spaceId": { "type": "string" } },
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
       "required": ["spaceId"],
       "description": "Moves the aggregate to the space spaceId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
@@ -638,9 +713,23 @@
     "wow.schedule.EnableJob": {
       "type": "object",
       "properties": {
-        "job": { "type": "string" },
-        "partition": { "type": ["integer", "null"], "format": "int32" },
-        "rule": { "$ref": "#/$defs/me.ahoo.wow.api.schedule.JobRule-nullable" }
+        "job": {
+          "type": "string"
+        },
+        "partition": {
+          "type": ["integer", "null"],
+          "format": "int32"
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/me.ahoo.wow.api.schedule.JobRule"
+            }
+          ]
+        }
       },
       "required": ["job"],
       "x-wow-class": "me.ahoo.wow.api.schedule.EnableJob"
@@ -648,14 +737,28 @@
     "wow.schedule.RescheduleJob": {
       "type": "object",
       "properties": {
-        "rule": { "$ref": "#/$defs/me.ahoo.wow.api.schedule.JobRule-nullable" }
+        "rule": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/me.ahoo.wow.api.schedule.JobRule"
+            }
+          ]
+        }
       },
       "x-wow-class": "me.ahoo.wow.api.schedule.RescheduleJob"
     },
     "wow.snapshot.RebuildSnapshot": {
       "type": "object",
       "properties": {
-        "ids": { "type": "array", "items": { "type": "string" } }
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"

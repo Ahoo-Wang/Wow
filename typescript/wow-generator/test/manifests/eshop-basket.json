@@ -1,7 +1,9 @@
 {
   "format": 1,
   "line": 10,
-  "service": { "name": "eshop-basket-service" },
+  "service": {
+    "name": "eshop-basket-service"
+  },
   "contexts": [
     {
       "name": "eshop-basket",
@@ -14,7 +16,9 @@
             "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState",
             "fingerprint": "4a27b0fa6932b1fe"
           },
-          "snapshot": { "enabled": true },
+          "snapshot": {
+            "enabled": true
+          },
           "commands": [
             {
               "name": "AddBasketItem",
@@ -112,8 +116,14 @@
               "schema": "#/$defs/wow.lifecycle.DeleteAggregate",
               "creation": "none",
               "routes": [
-                { "method": "DELETE", "path": "/eshop-basket/basket/{id}" },
-                { "method": "DELETE", "path": "/eshop-basket/basket" }
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-basket/basket/{id}"
+                },
+                {
+                  "method": "DELETE",
+                  "path": "/eshop-basket/basket"
+                }
               ],
               "system": true
             },
@@ -223,7 +233,10 @@
                   "method": "POST",
                   "path": "/eshop-basket/basket/events/query"
                 },
-                { "method": "GET", "path": "/eshop-basket/basket/events/query" }
+                {
+                  "method": "GET",
+                  "path": "/eshop-basket/basket/events/query"
+                }
               ]
             }
           ],
@@ -246,9 +259,7 @@
             "name": "onBasketCheckedOut"
           },
           "derives": [],
-          "calls": [
-            "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
-          ],
+          "calls": ["eshop-ordering.order.SubmitOrder"],
           "start": "end"
         }
       ],
@@ -285,6 +296,13 @@
       "description": "The caller may not do what the request asks: send this command, call this route, or act or read across scopes."
     },
     {
+      "code": "wow.auth.unavailable",
+      "status": 503,
+      "description": "CoSec could not decide whether the request may proceed; nothing was done, so it may be sent again. Only CoSec's refusals carry it, when wow.cosec.problems is wow: their headers are CoSec's, which sets no Retry-After on a 503, so the wait here is the catalog's default for a client, not a header.",
+      "retry": "new-request",
+      "retryAfter": 1
+    },
+    {
       "code": "wow.aggregate.forbidden",
       "status": 403,
       "description": "The caller may read the aggregate but may not change it, or the command would create one outside the caller's reach."
@@ -293,6 +311,18 @@
       "code": "wow.request.malformed",
       "status": 400,
       "description": "A request header or parameter does not parse, or names what Wow does not take."
+    },
+    {
+      "code": "wow.request.invalid",
+      "status": 400,
+      "description": "A request to the application's own route failed validation; the problem lists the violations."
+    },
+    {
+      "code": "wow.request.rate-limited",
+      "status": 429,
+      "description": "CoSec refused the request for a rate limit it spent; nothing was done, so it may be sent again after the Retry-After CoSec sets. Written for CoSec's refusals when wow.cosec.problems is wow.",
+      "retry": "new-request",
+      "retryAfter": 1
     },
     {
       "code": "wow.command.malformed",
@@ -373,7 +403,7 @@
     {
       "code": "wow.command.undeclared-event",
       "status": 500,
-      "description": "The command's handling produced an event its decide function or after hooks do not declare: a bug in the model, which the message names; it committed nothing."
+      "description": "The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing."
     },
     {
       "code": "wow.node.closing",
@@ -506,16 +536,22 @@
     "me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
+        "productId": {
+          "type": "string"
+        },
         "quantity": {
           "type": "integer",
           "format": "int32",
           "exclusiveMinimum": 0
         },
-        "unitPrice": { "type": "number", "format": "decimal", "minimum": 0 }
+        "unitPrice": {
+          "type": "number",
+          "format": "decimal",
+          "minimum": 0
+        }
       },
       "required": ["productId", "quantity", "unitPrice"],
-      "description": "Add an item to the basket",
+      "title": "Add an item to the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut": {
@@ -529,20 +565,28 @@
         }
       },
       "required": ["items"],
-      "description": "The basket was checked out",
+      "title": "The basket was checked out",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared": {
       "type": "object",
-      "description": "The basket was cleared",
+      "title": "The basket was cleared",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketItem": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" },
-        "unitPrice": { "type": "number", "format": "decimal" }
+        "productId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "unitPrice": {
+          "type": "number",
+          "format": "decimal"
+        }
       },
       "required": ["productId", "quantity", "unitPrice"],
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
@@ -550,66 +594,95 @@
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" },
-        "unitPrice": { "type": "number", "format": "decimal" }
+        "productId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "unitPrice": {
+          "type": "number",
+          "format": "decimal"
+        }
       },
       "required": ["productId", "quantity", "unitPrice"],
-      "description": "An item was added to the basket",
+      "title": "An item was added to the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
-        "quantity": { "type": "integer", "format": "int32" }
+        "productId": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int32"
+        }
       },
       "required": ["productId", "quantity"],
-      "description": "An item's quantity changed",
+      "title": "An item's quantity changed",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved": {
       "type": "object",
-      "properties": { "productId": { "type": "string" } },
+      "properties": {
+        "productId": {
+          "type": "string"
+        }
+      },
       "required": ["productId"],
-      "description": "An item was removed from the basket",
+      "title": "An item was removed from the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity": {
       "type": "object",
       "properties": {
-        "productId": { "type": "string" },
+        "productId": {
+          "type": "string",
+          "title": "Product",
+          "description": "The id of the product whose quantity changes; it is in the basket."
+        },
         "quantity": {
           "type": "integer",
           "format": "int32",
+          "title": "Quantity",
           "exclusiveMinimum": 0
         }
       },
       "required": ["productId", "quantity"],
-      "description": "Change an item's quantity",
+      "title": "Change an item's quantity",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket": {
       "type": "object",
-      "description": "Check the basket out",
+      "title": "Check the basket out",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket": {
       "type": "object",
-      "description": "Clear the basket",
+      "title": "Clear the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket"
     },
     "me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem": {
       "type": "object",
-      "properties": { "productId": { "type": "string" } },
+      "properties": {
+        "productId": {
+          "type": "string"
+        }
+      },
       "required": ["productId"],
-      "description": "Remove an item from the basket",
+      "title": "Remove an item from the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem"
     },
     "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState": {
       "type": "object",
       "properties": {
-        "checkouts": { "type": "integer", "format": "int32" },
+        "checkouts": {
+          "type": "integer",
+          "format": "int32"
+        },
         "items": {
           "type": "array",
           "items": {
@@ -619,36 +692,6 @@
       },
       "required": ["checkouts", "items"],
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
-    },
-    "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder": {
-      "type": "object",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "productId": { "type": "string" },
-              "quantity": {
-                "type": "integer",
-                "format": "int32",
-                "exclusiveMinimum": 0
-              },
-              "unitPrice": {
-                "type": "number",
-                "format": "decimal",
-                "minimum": 0
-              }
-            },
-            "required": ["productId", "quantity", "unitPrice"],
-            "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
-          },
-          "minItems": 1
-        }
-      },
-      "required": ["items"],
-      "description": "Submit an order",
-      "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
     },
     "wow.lifecycle.DeleteAggregate": {
       "type": "object",
@@ -662,7 +705,11 @@
     },
     "wow.lifecycle.TransferSpace": {
       "type": "object",
-      "properties": { "spaceId": { "type": "string" } },
+      "properties": {
+        "spaceId": {
+          "type": "string"
+        }
+      },
       "required": ["spaceId"],
       "description": "Moves the aggregate to the space spaceId.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.TransferSpace"
@@ -670,7 +717,12 @@
     "wow.snapshot.RebuildSnapshot": {
       "type": "object",
       "properties": {
-        "ids": { "type": "array", "items": { "type": "string" } }
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"

@@ -82,7 +82,7 @@ class SelfComparisonTest {
             )
     }
 
-    private companion object {
+    internal companion object {
         const val ROOT = "wow-test.repository.root"
         const val CONTRACT = "META-INF/wow/contract.json"
         val SKIPPED = setOf("build", "node_modules", ".git", ".gradle", ".claude", ".idea", "dist")

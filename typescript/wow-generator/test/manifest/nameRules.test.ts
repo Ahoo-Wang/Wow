@@ -233,6 +233,14 @@ describe("a Manifest's contexts, as the Kotlin reader refuses them", () => {
     );
   });
 
+  it('names a repeated aggregate as written, whatever characters its name holds', () => {
+    // A name is put in the message as it is: `$&` in a string replacement
+    // would have stood for the text it replaced.
+    expect(contextsRefusal(contextsOf(['shop', ['a$&b', 'a$&b']]))).toBe(
+      'The aggregate a$&b of the context shop is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.',
+    );
+  });
+
   it('takes the names the rule accepts, and one aggregate name in two contexts', () => {
     expect(() =>
       checkContexts(
