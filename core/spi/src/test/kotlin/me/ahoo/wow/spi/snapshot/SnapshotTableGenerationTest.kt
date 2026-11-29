@@ -22,8 +22,8 @@ import org.junit.jupiter.api.assertThrows
 
 /** A snapshot table's generation (#7251): 1 or more, and a store that does not renew answers that it cannot. */
 class SnapshotTableGenerationTest {
-    /** A control plane that implements what it must and nothing more; its marks are kept. */
-    private object Minimal : SnapshotRebuildStore {
+    /** A control plane that implements what it must and nothing more; its marks are kept, one each test. */
+    private class Minimal : SnapshotRebuildStore {
         val marks = mutableListOf<List<Any?>>()
 
         override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = error("not asked")
@@ -54,14 +54,23 @@ class SnapshotTableGenerationTest {
 
     @Test
     fun `a store that does not renew should answer that it cannot`(): Unit = runBlocking {
-        Minimal.renew(AggregateType("shop", "order"), 2).assert().isNull()
+        Minimal().renew(AggregateType("shop", "order"), 2).assert().isNull()
     }
 
     @Test
     fun `a store that does not renew should mark a backfill at its revision alone`(): Unit = runBlocking {
         val order = AggregateType("shop", "order")
-        Minimal.markBackfilled(order, 2, 1).assert().isEqualTo(SnapshotTable.of(2, fill = SnapshotFill.BACKFILL))
-        Minimal.marks.assert().containsExactly(listOf(order, 2, null, true))
+        val minimal = Minimal()
+        minimal.markBackfilled(order, 2, 1).assert().isEqualTo(SnapshotTable.of(2, fill = SnapshotFill.BACKFILL))
+        minimal.marks.assert().containsExactly(listOf(order, 2, null, true))
+    }
+
+    @Test
+    fun `a store that does not override the mark should mark nothing above generation 1`(): Unit = runBlocking {
+        // A store that renews and forgets the mark: a renewed table stays not caught up, marked at no generation.
+        val minimal = Minimal()
+        minimal.markBackfilled(AggregateType("shop", "order"), 2, 2).assert().isNull()
+        minimal.marks.assert().isEmpty()
     }
 
     @Test

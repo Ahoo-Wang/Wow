@@ -137,9 +137,9 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
     @Test
     fun `a renewal should reset a table's record while its generation is lower, a removed table served again`(): Unit =
         runBlocking {
-            assumeTrue(renews, "The store does not renew a table.")
             val store = createStore()
             store.rebuild.claim(type, 1, SUBSCRIPTION)
+            store.assumeRenews()
             store.rebuild.mark(type, 1, rebuilding = true, backfilled = true)
             store.save(snapshot("a", 1)).assert().isTrue()
             // Another node renews it, of a store whose tables it can remove, as it does what an operator removed.
@@ -169,11 +169,11 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
     @Test
     fun `a removal found before a renewal should mark only the record it checked, the renewed table served`(): Unit =
         runBlocking {
-            assumeTrue(renews, "The store does not renew a table.")
             val gate = RecordWriteGate()
             val checking = gatedStore(gate)
             val store = createStore()
             store.rebuild.claim(type, 1, SUBSCRIPTION)
+            store.assumeRenews()
             store.rebuild.mark(type, 1, backfilled = true)
             store.save(snapshot("a", 1)).assert().isTrue()
             assumeTrue(removeTable(type), "The store cannot remove a table.")
@@ -224,11 +224,11 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
 
     @Test
     fun `two renewals at once should reset the record once, the later write changing nothing`(): Unit = runBlocking {
-        assumeTrue(renews, "The store does not renew a table.")
         val gate = RecordWriteGate()
         val late = gatedStore(gate)
         val store = createStore()
         store.rebuild.claim(type, 1, SUBSCRIPTION)
+        store.assumeRenews()
         // The late node has used the table, as a running node has, so its renewal's first record write is its reset.
         late.rebuild.table(type)!!.generation.assert().isEqualTo(1)
         // Both nodes read generation 1; the late one's reset waits while the other renews and its backfill is marked.
@@ -250,9 +250,9 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
 
     @Test
     fun `a backfill's mark should hold only at the generation it was checked at`(): Unit = runBlocking {
-        assumeTrue(renews, "The store does not renew a table.")
         val store = createStore()
         store.rebuild.claim(type, 1, SUBSCRIPTION)
+        store.assumeRenews()
         store.rebuild.markBackfilled(type, 1, 1)!!.backfilled.assert().isTrue()
         store.rebuild.renew(type, 2)
         store.rebuild.renew(type, 3)
