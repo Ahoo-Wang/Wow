@@ -12,7 +12,8 @@
 #
 
 # A failed nightly opens an issue (decision D375). When a workflow nightly.yml
-# dispatches (soak.yml, mongo-cluster.yml, ga-e2e.yml, ci.yml) completes a
+# dispatches (soak.yml, mongo-cluster.yml, ga-e2e.yml,
+# typescript-storybook-browsers.yml, ci.yml) completes a
 # dispatch run on main, .github/scripts/nightly-issues.mjs opens that
 # workflow's issue (label `nightly-failure`, title `Nightly: <workflow>
 # failed`) or comments on the open one when the run failed, and comments on it
@@ -33,7 +34,7 @@
 name: Nightly issues
 on:
   workflow_run:
-    workflows: [Soak, MongoDB cluster, GA end-to-end, CI]
+    workflows: [Soak, MongoDB cluster, GA end-to-end, TypeScript Storybook Browsers, CI]
     types: [completed]
     branches: [main]
   schedule:
