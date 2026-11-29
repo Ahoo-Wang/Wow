@@ -165,7 +165,7 @@ internal class ParkedRetries(
 
     private suspend fun skip(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (take(entry) && !worker.skip(entry.ref)) {
-            // A retry of it runs: the skip waits for the next scan.
+            // A retry of it runs, or the partition stopped here: the skip waits for the next scan, of its owner.
             ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Request(LedgerRequest.SKIP))
         }
     }
@@ -173,8 +173,11 @@ internal class ParkedRetries(
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (take(entry)) {
             logger.info { "Subscription ${entry.subscription} retries ${entry.ref} as an operator asked." }
-            // An operator's retry, asked of this owner through the ledger: it accepts a gap.
-            worker.retry(entry.ref, acceptGaps = true)
+            // An operator's retry, asked of this owner through the ledger: it accepts a gap. The partition stopped here
+            // since the scan: the request is left again, for its next owner.
+            if (worker.retry(entry.ref, acceptGaps = true) == null) {
+                ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Request(LedgerRequest.RETRY))
+            }
         }
     }
 
@@ -190,7 +193,8 @@ internal class ParkedRetries(
         logger.info {
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }
-        if (worker.retry(entry.ref, acceptGaps = false) || !claimed.exhausted(spec)) {
+        // Not failed again (resolved, or its partition stopped here), or retries left: nothing to tell.
+        if (worker.retry(entry.ref, acceptGaps = false) != false || !claimed.exhausted(spec)) {
             return
         }
         val exhausted = ledger.parked(entry.subscription, entry.ref) ?: return

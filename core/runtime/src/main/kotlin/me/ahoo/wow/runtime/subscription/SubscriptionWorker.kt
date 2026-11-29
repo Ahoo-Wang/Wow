@@ -457,12 +457,12 @@ internal class SubscriptionWorker(
      * delivers later is skipped as a copy, and every newer one is handled after the retry, in version order.
      *
      * @return true when the aggregate was handled up to its last stream and is no longer parked; false when it was
-     * not parked, a skip of it is running, or it failed again and stays parked from where it was.
+     * not parked, a skip of it is running, or it failed again and stays parked; null when its partition stopped here.
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean): Boolean {
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean): Boolean? {
         val entry = ledger.parked(subscription.id, ref)
         val result = synchronized(this) {
-            check(!abandoned) { "Subscription ${subscription.name} stopped in partition $partition." }
+            if (abandoned) return null
             parking.running(ref) ?: run {
                 if (entry == null) {
                     parking.resolved(ref)
@@ -568,11 +568,11 @@ internal class SubscriptionWorker(
      * skip resolves that parking: the ledger and the worker agree whichever came first. When the write fails, the
      * aggregate is parked as it was.
      *
-     * @return true when the aggregate was parked; false when it was not, or a retry or another skip of it is running.
+     * @return true when the aggregate was parked; false when it was not, a retry or skip of it runs, or it stopped here.
      */
     suspend fun skip(ref: AggregateRef): Boolean {
         val result = synchronized(this) {
-            check(!abandoned) { "Subscription ${subscription.name} stopped in partition $partition." }
+            if (abandoned) return false
             if (!parking.skipping(ref)) {
                 return false
             }

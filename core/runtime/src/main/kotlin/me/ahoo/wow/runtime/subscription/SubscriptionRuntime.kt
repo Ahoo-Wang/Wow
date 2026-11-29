@@ -453,14 +453,12 @@ class SubscriptionRuntime internal constructor(
     /**
      * Handles [subscription]'s parked aggregate [ref] again from its parked version, then resolves its ledger
      * entry; the aggregate's new entries are handled after it, in version order (see [SubscriptionWorker.retry]).
-     * The runtime must be running the aggregate's partition.
      *
-     * @return true when the aggregate is no longer parked; false when it was not parked or failed again.
+     * @return true when the aggregate is no longer parked; false when it was not parked or failed again; null when
+     * the runtime does not run the aggregate's partition here (now), whose owner retries it on a request.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef): Boolean {
-        val worker = checkNotNull(workerOf(subscription, ref)) {
-            "Subscription $subscription of group $group is not running the partition of $ref here."
-        }
+    suspend fun retry(subscription: String, ref: AggregateRef): Boolean? {
+        val worker = workerOf(subscription, ref) ?: return null
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
         return worker.retry(ref, acceptGaps = true)
     }
@@ -469,11 +467,12 @@ class SubscriptionRuntime internal constructor(
      * Resolves [subscription]'s parked aggregate [ref] without handling what was skipped; its new entries are
      * handled from now on.
      *
-     * @return true when the aggregate was parked; false when it was not, or a retry of it is running.
+     * @return true when the aggregate was parked; false when it was not, a retry of it is running, or the runtime
+     * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
      */
     suspend fun skip(subscription: String, ref: AggregateRef): Boolean {
-        val id = requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }.id
-        val worker = workerOf(subscription, ref) ?: return ledger.resolveAnywhere(id, ref) != null
+        requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }
+        val worker = workerOf(subscription, ref) ?: return false
         return worker.skip(ref)
     }
 

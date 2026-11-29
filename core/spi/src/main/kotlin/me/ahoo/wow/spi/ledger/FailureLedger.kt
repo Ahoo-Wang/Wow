@@ -140,8 +140,9 @@ interface FailureLedger {
      * again. Which of the two happened is the caller's to publish; the ledger only holds what is still parked.
      *
      * It removes the entry wherever it is parked, for the callers that act on the ledger without a worker of the
-     * aggregate's partition: an operator's skip on a node where no worker holds the aggregate, the timers' parked
-     * entries, and the import of 9.x compensations. A worker resolves in its own partition ([resolve]).
+     * aggregate's partition: the timers' parked entries, the skips of a context's maintenance, and the import of 9.x
+     * compensations. A subscription's parked aggregate is resolved by the worker of its partition ([resolve]), an
+     * operator's skip included, which another node leaves to that worker as a request.
      *
      * @return the removed entry, or null when the aggregate was not parked.
      */

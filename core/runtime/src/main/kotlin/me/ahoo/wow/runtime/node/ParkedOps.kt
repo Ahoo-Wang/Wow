@@ -126,7 +126,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
     /**
      * Handles [subscription]'s parked [ref] again from where it is parked, whatever its retry spec says: at once when
-     * this node owns its partition, else by a request to the owner. With [failedAt], only the parking at that time
+     * this node owns its partition, else by a request to the owner, which a partition handed off meanwhile also leaves
+     * for its next owner. With [failedAt], only the parking at that time
      * ([ParkedAggregate.failedAt], as the operator saw it): [Outcome.STALE] when the entry was parked at another.
      * Without, the current parking: a retry only handles the parked streams again.
      */
@@ -137,7 +138,10 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         }
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
-        if (runtime.retry(subscription.name, ref)) {
+        // Null: the partition stopped here since it was asked, and its next owner retries it.
+        val retried = runtime.retry(subscription.name, ref)
+            ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
+        if (retried) {
             return Outcome.RESOLVED
         }
         return if (scope.ledger.isParked(subscription, ref)) Outcome.PARKED else Outcome.NOT_PARKED
@@ -145,7 +149,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
     /**
      * Resolves [subscription]'s parked [ref] without handling what was parked: at once when this node owns its
-     * partition and no retry of it runs, else by a request to the owner. Only the parking at [failedAt]
+     * partition and no retry of it runs, else by a request to the owner, never resolved behind it: a partition handed
+     * off meanwhile leaves the request for its next owner. Only the parking at [failedAt]
      * ([ParkedAggregate.failedAt], as the operator saw it), which a skip must name since it discards what was parked:
      * [Outcome.STALE] when the entry was parked at another time.
      */
@@ -159,8 +164,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         if (runtime.skip(subscription.name, ref)) {
             return Outcome.RESOLVED
         }
-        // A retry of it runs: the owner (this node) skips it on its next scan, unless the retry resolved it, or failed
-        // again, which parks it anew and clears this request, made for the parking it replaces.
+        // A retry of it runs, or the partition stopped here since it was asked: the owner skips it on its next scan,
+        // unless a retry resolved it, or failed again, which parks it anew and clears this request, made for the
+        // parking it replaces.
         return request(scope, subscription, ref, LedgerRequest.SKIP, failedAt)
     }
 
@@ -268,7 +274,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         suspend fun acts(subscription: String, ref: AggregateRef): Boolean = runs(subscription, ref)
 
-        suspend fun retry(subscription: String, ref: AggregateRef): Boolean
+        /** True when resolved, false when not parked or failed again, null when the entry is no longer run here. */
+        suspend fun retry(subscription: String, ref: AggregateRef): Boolean?
 
         suspend fun skip(subscription: String, ref: AggregateRef): Boolean
     }
@@ -371,7 +378,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                 override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
                     runtime.runsPartitionOf(subscription, ref)
 
-                override suspend fun retry(subscription: String, ref: AggregateRef): Boolean =
+                override suspend fun retry(subscription: String, ref: AggregateRef): Boolean? =
                     runtime.retry(subscription, ref)
 
                 override suspend fun skip(subscription: String, ref: AggregateRef): Boolean =
