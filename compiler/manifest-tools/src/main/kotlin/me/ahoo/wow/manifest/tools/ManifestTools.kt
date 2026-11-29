@@ -35,12 +35,15 @@ import java.util.function.Consumer
 object ManifestTools {
     /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
-     * from this object's class loader, the worker's, which holds the module's classes.
+     * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
+     * a reference whose schema it does not fails, naming it ([SchemaReferences]).
      */
     @JvmStatic
     fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
         val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides)
-        ManifestJson.write(introspector.complete(ManifestJson.read(fragment)), output)
+        val completed = introspector.complete(ManifestJson.read(fragment))
+        SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
+        ManifestJson.write(completed, output)
     }
 
     /**
@@ -322,7 +325,8 @@ object ManifestTools {
      * does one whose [contractPackage] is no Java package name. A context whose command or event classes are in an
      * entry of [unpaired] (a class path entry of a project that does not pair with the module, to that project's path)
      * fails, naming the line that pairs them: the contract would reach no api module, and no peer would see the context.
-     * A stream declared to reveal its `DISPLAY` values that publishes none fails too ([RevealedDisplays]).
+     * A stream declared to reveal its `DISPLAY` values that publishes none fails too ([RevealedDisplays]), and so does a
+     * contract that holds a reference whose schema it does not ([SchemaReferences]).
      */
     @JvmStatic
     fun generateContract(
@@ -354,6 +358,8 @@ object ManifestTools {
             "The contract of project '$module' declares streams that reveal nothing:\n" +
                 revealing.joinToString("\n") { "- $it" }
         }
+        // Last, before it is written: what a module's configuration gets wrong is said first.
+        SchemaReferences.check(contract, "The contract of project '$module'")
         ManifestJson.write(contract, output)
         ContractPackages.write(
             pkg?.let { value -> contract.contexts.associate { it.name to value } }.orEmpty(),

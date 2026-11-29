@@ -152,5 +152,17 @@ class PeerSourcesTest {
         }
         taken.schemaRefs.assert().containsExactly(Manifest.schemaRef("ordering.OrderPaid"))
         PeerSources.resolve(taken, listOf(ordering)).defs.keys.assert().containsExactly("payment.Unreferenced")
+        // A schema the event held and something else still holds stays.
+        val shared = taken.copyWith(
+            contexts = taken.contexts.map { context ->
+                context.copyWith(
+                    subscriptions = context.subscriptions.map {
+                        it.copyWith(derives = listOf(Manifest.schemaRef("ordering.Paid")))
+                    },
+                )
+            },
+        )
+        PeerSources.resolve(shared, listOf(ordering)).defs.keys.assert()
+            .containsExactlyInAnyOrder("ordering.Paid", "payment.Unreferenced")
     }
 }
