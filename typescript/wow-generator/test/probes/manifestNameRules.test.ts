@@ -74,6 +74,52 @@ describe('names a Manifest gives apart', () => {
     expect(result.errors.join('\n')).not.toContain('wow-generator bug');
   });
 
+  it('refuses a context listed twice, or an aggregate listed twice in a context, as the specification, naming it (#7295)', async () => {
+    // Before, both ended as "This is a wow-generator bug": the two wrote one
+    // path, which the check of generated names skips, and the compile check
+    // failed on what was written twice.
+    for (const [document, message] of [
+      [
+        contexts(
+          { name: 'probe', aggregates: [{ name: 'cart', state: STATE }] },
+          { name: 'probe', aggregates: [{ name: 'order', state: STATE }] },
+        ),
+        'The context probe is listed twice',
+      ],
+      [
+        contexts({
+          name: 'probe',
+          aggregates: [
+            { name: 'cart', state: STATE },
+            { name: 'cart', state: STATE },
+          ],
+        }),
+        'The aggregate cart of the context probe is listed twice',
+      ],
+    ] as const) {
+      const result = await generateCold(document, directories);
+      expect(result.exitCode, message).toBe(EXIT_CODES.specification);
+      expect(result.errors.join('\n'), message).toContain(message);
+      expect(result.errors.join('\n'), message).not.toContain(
+        'wow-generator bug',
+      );
+    }
+  });
+
+  it("refuses a context's name the compiler refuses as the specification (#7295)", async () => {
+    const result = await generateCold(
+      contexts({
+        name: 'Probe_Shop',
+        aggregates: [{ name: 'cart', state: STATE }],
+      }),
+      directories,
+    );
+    expect(result.exitCode).toBe(EXIT_CODES.specification);
+    expect(result.errors.join('\n')).toContain(
+      `The context "Probe_Shop" is not a context's name`,
+    );
+  });
+
   it("refuses a context's declaration that is an aggregate's (context order-command, aggregate order: OrderCommandClient) as the specification", async () => {
     for (const [context, name] of [
       ['order-command', 'OrderCommandClient'],

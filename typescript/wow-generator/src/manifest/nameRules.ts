@@ -17,14 +17,23 @@ import type { ManifestDocument } from './document';
 /**
  * The naming rules of a Manifest, as the Kotlin `NameRules`
  * (`api/api/src/main/kotlin/me/ahoo/wow/api/naming/NameRules.kt`) defines
- * them for the compiler, the kernel and the Kotlin contract generator: the
- * cases of `test/fixtures/name-rules.json`, which a test of each side reads,
- * hold the two equal.
+ * them for the compiler, the kernel and the Kotlin contract generator, and
+ * the Kotlin `ContextName`
+ * (`api/manifest/src/main/kotlin/me/ahoo/wow/manifest/ContextName.kt`) for a
+ * context's name: the cases of `test/fixtures/name-rules.json`, which a test
+ * of each side reads, hold the two equal.
  *
  * The rules are ASCII, and narrower than "an identifier can be taken from
  * it": a name is also a segment of a topic, of a URL path and of a `Wow-Wait`
  * hop, and here of a directory of the generated client.
  */
+
+/**
+ * What a context's name matches: lower-case letters, digits and `-`, starting
+ * with a letter. Never a dot, which separates the context from the aggregate
+ * and the type (`context.aggregate.Command`).
+ */
+export const CONTEXT_NAME_PATTERN = '[a-z][a-z0-9-]*';
 
 /**
  * What a name matches: an aggregate's, a command's, an event's, a processor's
@@ -39,9 +48,15 @@ export const CODE_SEGMENT_PATTERN = '[A-Za-z0-9][A-Za-z0-9_-]*';
 /** What a name of the framework's own matches: `wow`, then names after dots. */
 export const FRAMEWORK_NAME_PATTERN = `wow(?:\\.${NAME_PATTERN})+`;
 
+const CONTEXT_NAME = new RegExp(`^${CONTEXT_NAME_PATTERN}$`);
 const NAME = new RegExp(`^${NAME_PATTERN}$`);
 const CODE_SEGMENT = new RegExp(`^${CODE_SEGMENT_PATTERN}$`);
 const FRAMEWORK_NAME = new RegExp(`^${FRAMEWORK_NAME_PATTERN}$`);
+
+/** Whether `name` is a context's name. */
+export function isContextName(name: string): boolean {
+  return CONTEXT_NAME.test(name);
+}
 
 /** Whether `name` is a name. */
 export function isName(name: string): boolean {
@@ -57,6 +72,8 @@ export function isCode(code: string): boolean {
 export function isFrameworkName(name: string): boolean {
   return FRAMEWORK_NAME.test(name);
 }
+
+const CONTEXT_NAME_RULE = `a context's name is lower-case letters, digits and '-', starting with a letter (${CONTEXT_NAME_PATTERN}), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command`;
 
 const NAME_RULE = `a name starts with a letter and holds only letters, digits, '_' and '-' (${NAME_PATTERN}), such as order-item; a dot separates a context, an aggregate and a type, and the generated contracts take an identifier from every name`;
 
@@ -86,11 +103,62 @@ function refuseName(entry: string): never {
 }
 
 /**
+ * Refuses a name listed a second time among `names`, naming it as `what` says:
+ * a name is an entry's identity, so one of two entries of a name would be
+ * generated over the other.
+ */
+function refuseRepeated(names: readonly string[], what: string): void {
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) {
+      throw new GeneratorError(
+        'specification',
+        `${what.replace('%s', name)} is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.`,
+      );
+    }
+    seen.add(name);
+  }
+}
+
+/**
+ * Refuses a Manifest whose contexts the Kotlin reader (`ManifestTree.read`)
+ * refuses too, before anything of it is read: a context's name the Wow
+ * compiler would refuse, a context's name listed twice, or an aggregate's
+ * listed twice in one context. Run on the document as written, before what
+ * holds a value this generator does not know is left out, so an aggregate
+ * left out hides no repeated name, as in the Kotlin reader.
+ *
+ * @param manifest - The Manifest, as written
+ * @throws GeneratorError of kind `specification` naming the entry
+ */
+export function checkContexts(manifest: ManifestDocument): void {
+  for (const context of manifest.contexts) {
+    if (!isContextName(context.name)) {
+      throw new GeneratorError(
+        'specification',
+        `The context ${JSON.stringify(context.name)} is not a context's name: ${CONTEXT_NAME_RULE}. ${NOT_COMPILED}`,
+      );
+    }
+  }
+  refuseRepeated(
+    manifest.contexts.map(context => context.name),
+    'The context %s',
+  );
+  for (const context of manifest.contexts) {
+    refuseRepeated(
+      (context.aggregates ?? []).map(aggregate => aggregate.name),
+      `The aggregate %s of the context ${context.name}`,
+    );
+  }
+}
+
+/**
  * Refuses a Manifest that holds a name the Wow compiler would refuse, naming
  * the entry: an aggregate's, a command's or an event's (one of the
  * framework's own apart), each part of a subscription's (`processor.handler`),
  * or an error code. Nothing is generated from such a name: no identifier
- * guessed for it, and no directory named after it.
+ * guessed for it, and no directory named after it. A context's name is
+ * {@link checkContexts}'.
  *
  * @param manifest - The Manifest
  * @throws GeneratorError of kind `specification` naming the entry and the rule

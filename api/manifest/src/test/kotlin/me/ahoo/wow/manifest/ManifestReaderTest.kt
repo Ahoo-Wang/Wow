@@ -20,7 +20,8 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * What a reader does with what it would leave out is its caller's to say: a peer's Manifest logs it, one never newer
- * than its reader refuses it ([ManifestTree.REFUSE]); and the format gate takes a whole number only.
+ * than its reader refuses it ([ManifestTree.REFUSE]); the format gate takes a whole number only; and a name that is an
+ * entry's identity, a context's or an aggregate's in its context, is listed once.
  */
 class ManifestReaderTest {
     private val manifest = Manifests.fragment()
@@ -115,5 +116,49 @@ class ManifestReaderTest {
             ManifestTree.read(withRetry("elsewhere", busy.code), ManifestTree.REFUSE)
         }.message.assert().contains("manifest.contexts[0].errors[1].retry: elsewhere is unknown to this reader")
             .contains("refused")
+    }
+
+    /** The tree of a Manifest of [contexts], each a context's name and the names of its aggregates. */
+    private fun treeOf(vararg contexts: Pair<String, List<String>>): Map<*, *> = ManifestTree.write(
+        Manifest(
+            contexts = contexts.map { (name, aggregates) ->
+                ContextManifest(name, aggregates = aggregates.map { Manifests.cart(name, it) })
+            },
+        ),
+    )
+
+    @Test
+    fun `a context listed twice is refused, naming both places, whoever reads it`() {
+        val tree = treeOf("shop" to listOf("cart"), "sales" to listOf("cart"), "shop" to listOf("order"))
+        listOf<(String) -> Unit>(ManifestTree.REFUSE, {}).forEach { warn ->
+            assertThrows<IllegalArgumentException> { ManifestTree.read(tree, warn) }.message.assert().isEqualTo(
+                "manifest.contexts[2].name: the context shop is listed twice, first at manifest.contexts[0].",
+            )
+        }
+    }
+
+    @Test
+    fun `an aggregate listed twice in a context is refused, though a reader would leave one of the two out`() {
+        // The merge refused it only for a fragment it merged; a peer's contract, a baseline or a served Manifest it never
+        // saw. It is refused before anything is left out, so a lenient read refuses it too (#7295).
+        val tree = treeOf("shop" to listOf("cart", "order", "cart")).let { tree ->
+            val context = (tree["contexts"] as List<*>).single() as Map<*, *>
+            val aggregates = (context["aggregates"] as List<*>).mapIndexed { index, aggregate ->
+                if (index == 2) (aggregate as Map<*, *>) + ("ownership" to "nobody") else aggregate
+            }
+            tree + ("contexts" to listOf(context + ("aggregates" to aggregates)))
+        }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) {} }.message.assert().isEqualTo(
+            "manifest.contexts[0].aggregates[2].name: the aggregate shop.cart is listed twice, first at " +
+                "manifest.contexts[0].aggregates[0].",
+        )
+    }
+
+    @Test
+    fun `one aggregate name in two contexts is two aggregates`() {
+        val tree = treeOf("shop" to listOf("cart"), "sales" to listOf("cart"))
+        ManifestTree.read(tree, ManifestTree.REFUSE).contexts
+            .flatMap { context -> context.aggregates.map { "${context.name}.${it.name}" } }
+            .assert().containsExactly("shop.cart", "sales.cart")
     }
 }

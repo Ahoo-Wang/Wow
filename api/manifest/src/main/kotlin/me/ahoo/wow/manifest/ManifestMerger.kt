@@ -22,10 +22,11 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * service's `manifest.json`; the runtime merges the same fragments when it starts. Both refuse a conflict, so a
  * name the runtime resolves is never ambiguous:
  *
- * - a bounded context is declared by one fragment only (and once in it); another fragment may add service routes to
- *   it, with the error codes they refuse with, and nothing else ([ContextManifest.routes]: the server module that
- *   holds the handlers adds them to the context its domain module declares);
- * - an aggregate type `context.aggregate` is declared once;
+ * - a bounded context is declared by one fragment only (and once in it, which reading the fragment holds,
+ *   [ManifestTree.read]); another fragment may add service routes to it, with the error codes they refuse with, and
+ *   nothing else ([ContextManifest.routes]: the server module that holds the handlers adds them to the context its
+ *   domain module declares);
+ * - an aggregate type `context.aggregate` is declared once (reading the fragment refuses one listed twice);
  * - a command type, and an event type, `context.aggregate.Name` is declared once, counting former names (`@Alias`)
  *   as names: an alias without a dot is within its aggregate, one with dots a full type name;
  * - a subscription name is declared once within its context;
@@ -152,15 +153,13 @@ object ManifestMerger {
             commands.isEmpty()
 
     /**
-     * Within one context: a reserved name, aggregates, subscriptions and error codes declared twice, and error codes
-     * that take the framework's prefix.
+     * Within one context: a reserved name, subscriptions and error codes declared twice, and error codes that take the
+     * framework's prefix. An aggregate declared twice in one context, like a context listed twice in one fragment, is
+     * refused when the fragment is read ([ManifestTree.read]), as every fragment merged is.
      */
     private fun conflictsWithin(source: String, context: ContextManifest): List<String> = buildList {
         if (context.name == CommandRoutes.RESERVED_CONTEXT) {
             add("context ${context.name} of $source takes a name the framework reserves")
-        }
-        context.aggregates.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
-            add("aggregate ${context.name}.$it is declared twice in $source")
         }
         context.subscriptions.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
             add("subscription $it of context ${context.name} is declared twice in $source")

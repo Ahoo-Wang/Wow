@@ -391,14 +391,6 @@ class ManifestMergerTest {
     }
 
     @Test
-    fun `an aggregate declared twice should conflict`() {
-        val fragment = Manifests.fragment(aggregates = listOf(Manifests.cart(), Manifests.cart()))
-        assertThrows<ManifestConflictException> {
-            ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
-        }.conflicts.assert().contains("aggregate shop.cart is declared twice in a.json")
-    }
-
-    @Test
     fun `a command name taken by another command's alias should conflict`() {
         val cart = Manifests.cart()
         val addItem = cart.commands[0].copyWith(name = "AddItem", aliases = emptyList(), routes = emptyList())

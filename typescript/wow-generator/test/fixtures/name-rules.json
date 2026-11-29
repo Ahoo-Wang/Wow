@@ -1,5 +1,41 @@
 {
-  "source": "D484 ⑧: the cases api's NameRulesTest (Kotlin NameRules) and wow-generator's test/manifest/nameRules.test.ts (nameRules.ts) both hold, so the two definitions accept and refuse alike",
+  "source": "D484 ⑧ and #7295: the cases api's NameRulesTest (Kotlin NameRules), manifest's ContextNameTest (Kotlin ContextName) and wow-generator's test/manifest/nameRules.test.ts (nameRules.ts) hold, so the definitions of each rule accept and refuse alike",
+  "contextName": {
+    "pattern": "[a-z][a-z0-9-]*",
+    "accepted": [
+      "shop",
+      "eshop-catalog",
+      "analytics-catalog",
+      "a",
+      "a1",
+      "order2",
+      "x-",
+      "a--b"
+    ],
+    "refused": [
+      "",
+      " ",
+      "Shop",
+      "eShop",
+      "SHOP",
+      "1shop",
+      "-shop",
+      "-",
+      "_",
+      "shop_catalog",
+      "shop.catalog",
+      "shop catalog",
+      " shop",
+      "shop\n",
+      "é",
+      "café",
+      "订单",
+      "a/b",
+      "../x",
+      "a\\b",
+      "a\"b"
+    ]
+  },
   "name": {
     "pattern": "[A-Za-z][A-Za-z0-9_-]*",
     "accepted": [

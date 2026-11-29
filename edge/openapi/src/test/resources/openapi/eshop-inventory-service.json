@@ -2567,7 +2567,8 @@
         "properties" : {
           "name" : {
             "type" : "string",
-            "description" : "The bounded context's name: lower case words joined by hyphens."
+            "pattern" : "^[a-z][a-z0-9-]*$",
+            "description" : "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter."
           },
           "requires" : {
             "type" : "array",

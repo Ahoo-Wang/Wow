@@ -26,9 +26,10 @@ import java.nio.file.Path
 
 /**
  * The schema's `pattern`s are the rules of [NameRules] that the contract generators (`ContractNames`, wow-generator's
- * `checkNames`) hold a Manifest to, on the entries they hold: every string of the table the two share, put in each
- * entry, is valid under the schema exactly when that reader accepts it there. So the schema refuses nothing a reader
- * accepts, and accepts nothing a reader refuses.
+ * `checkNames`) hold a Manifest to, and the rule of [ContextName] that every reader holds a context's name to
+ * ([ManifestTree.read], wow-generator's `checkContexts`), on the entries they hold: every string of the table they
+ * share, put in each entry, is valid under the schema exactly when that reader accepts it there. So the schema refuses
+ * nothing a reader accepts, and accepts nothing a reader refuses.
  */
 class ManifestSchemaNamesTest {
     private val mapper = jacksonObjectMapper()
@@ -41,17 +42,24 @@ class ManifestSchemaNamesTest {
         it.withArray("errors").addObject().put("code", "wow.request.malformed").put("status", 400)
     }
 
-    /** Every string of the shared table: the names, the codes and the framework names, accepted and refused. */
+    /**
+     * Every string of the shared table: the context names, the names, the codes and the framework names, accepted and
+     * refused.
+     */
     private val strings: List<String> = mapper.readTree(
         Path.of("..", "..", "typescript", "wow-generator", "test", "fixtures", "name-rules.json").toFile(),
     ).let { table ->
-        listOf("name", "code", "frameworkName").flatMap { rule ->
+        listOf("contextName", "name", "code", "frameworkName").flatMap { rule ->
             listOf("accepted", "refused").flatMap { verdict -> table.path(rule).path(verdict).values() }
         }.map(JsonNode::asString).distinct()
     }
 
-    /** The entries a pattern stands on, each with the rule its reader holds it to (`ContractNames.check`). */
+    /**
+     * The entries a pattern stands on, each with the rule its reader holds it to (`ContractNames.check`, and
+     * [ManifestTree.read] for a context's name).
+     */
     private val entries: Map<String, (String) -> Boolean> = linkedMapOf(
+        "/contexts/0" to ContextName::isValid,
         "/contexts/0/aggregates/0" to NameRules::isName,
         "/contexts/0/aggregates/0/commands/0" to { NameRules.isName(it) || NameRules.isFrameworkName(it) },
         "/contexts/0/aggregates/0/events/0" to { NameRules.isName(it) || NameRules.isFrameworkName(it) },

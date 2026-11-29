@@ -15,9 +15,13 @@ dependencies {
 }
 
 // ManifestRequiresTest holds the Kotlin reader to the table of refused markers that wow-client's and wow-generator's
-// tests hold their readers to: declared, so a changed table runs it instead of reusing a cached result.
+// tests hold their readers to, and ContextNameTest and ManifestSchemaNamesTest the reader and the schema to the table of
+// names wow-generator's tests read: declared, so a changed table runs them instead of reusing a cached result.
 tasks.named<Test>("test") {
     inputs.file(rootProject.file("typescript/wow-client/fixtures/manifest-requires-cases.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("manifestRequiresCases")
+    inputs.file(rootProject.file("typescript/wow-generator/test/fixtures/name-rules.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("nameRules")
 }

@@ -113,12 +113,15 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 | 条目 | 语法 | 示例 |
 | --- | --- | --- |
+| 上下文的名称 | 一个小写字母，后接小写字母、数字和 `-`：`[a-z][a-z0-9-]*`。从不含点，点在类型的名称里分隔上下文与聚合 | `eshop-catalog` |
 | 聚合的名称 | 一个字母，后接字母、数字、`_` 和 `-`：`[A-Za-z][A-Za-z0-9_-]*`。从不含点，点用来连接名称 | `order-item` |
 | 命令或事件的名称 | 一个名称，或一个框架名称：`wow`，后接以点分隔的名称，`wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`、`wow.lifecycle.DeleteAggregate` |
 | 订阅的名称 | 以点连接的名称：处理器的和处理函数的 | `OrderProcessSaga.onOrderSubmitted` |
 | 上下文的错误码 | 以点连接的段，每段是一个字母或数字，后接字母、数字、`_` 和 `-`：`[A-Za-z0-9][A-Za-z0-9_-]*` | `shop.cart.out-of-stock`、`404` |
 
 这些语法只用 ASCII，比标识符更窄：名称也是主题（`wow.<context>.<aggregate>.state`）、URL 路径和 `Wow-Wait` 跳的一段，而它们不接受别的字符。
+
+上下文的名称也由 JVM 的读者（宿主、构建、类路径上的对端契约）按语法把守，不只是生成代码的读者：它为上下文的路由、主题和配置键命名。在一份 Manifest 里，上下文的名称以及上下文内聚合的名称只出现一次：列出两次的 Manifest 会被 JVM 的读者和 TypeScript 生成器拒绝，并指明那个名称，因为两者之一会被当作另一个。
 
 `$defs` 的键是类型的 JVM 二进制名，例如 `a.b.Outer$Inner`。参数化类型的键在括号中加上其类型参数的键，以逗号连接，例如 `a.b.Page(a.b.Item)`；在使用处可为 null 的类型参数后接 `?`，例如 `a.b.Box(java.lang.String?)`。系统命令的请求体以命令的名称为键，例如 `wow.lifecycle.TransferOwner`。schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：公开端口略去的是 `x-wow-class` 关键字，即写出这个值的类，契约和内部端口保留它。
 
