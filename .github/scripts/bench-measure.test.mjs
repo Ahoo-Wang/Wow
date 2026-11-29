@@ -8,7 +8,13 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { MEASURE, WALK, readMeasure, walkTables } from './bench-measure.mjs';
+import {
+  MEASURE,
+  WALK,
+  failedQueries,
+  readMeasure,
+  walkTables,
+} from './bench-measure.mjs';
 import {
   anomalies,
   pairs,
@@ -22,8 +28,8 @@ import {
 import { quantile } from './bench-common.mjs';
 
 // A stand-in for bench.sh's `measure` command: each run writes its measure.json, the times, answers and query log of
-// two queries.
-function fakeMeasureBench(dir) {
+// two queries; the policy's arm answers its last list query with [failList] when given.
+function fakeMeasureBench(dir, failList = 200) {
   const path = join(dir, 'bench.sh');
   writeFileSync(
     path,
@@ -34,11 +40,11 @@ const opt = (name) => args.find((a) => a.startsWith('--' + name + '='))?.split('
 const out = opt('out');
 fs.mkdirSync(out, { recursive: true });
 fs.appendFileSync(${JSON.stringify(join(dir, 'calls.log'))}, [command, ...args, 'props=' + (process.env.SPRING_APPLICATION_JSON ?? '')].join(' ') + '\\n');
-  // The policy's arm answers each query in 12 ms, the other in 10; one of the policy's list answers fails.
+  // The policy's arm answers each query in 12 ms, the other in 10.
   const policy = (process.env.SPRING_APPLICATION_JSON ?? '').includes('"dataset"');
   fs.writeFileSync(out + '/measure.json', JSON.stringify({ runs: 4, warmUpRuns: 1, shapes: ['list', 'count'] }));
   const seconds = policy ? '0.012' : '0.010';
-  fs.writeFileSync(out + '/list.times', ['200', '200', '200', policy ? '500' : '200'].map(code => code + ' ' + seconds).join('\\n') + '\\n');
+  fs.writeFileSync(out + '/list.times', ['200', '200', '200', policy ? '${failList}' : '200'].map(code => code + ' ' + seconds).join('\\n') + '\\n');
   fs.writeFileSync(out + '/count.times', ['200 ' + seconds, '200 ' + seconds].join('\\n') + '\\n');
   fs.writeFileSync(out + '/list.json', JSON.stringify(Array.from({ length: 50 }, (_, i) => ({ id: 'r' + i }))));
   fs.writeFileSync(out + '/count.json', JSON.stringify({ count: policy ? 100000 : 1000000 }));
@@ -312,7 +318,7 @@ test('the access-dataset suite times each dataset query of both arms, ABBA, and 
   assert.match(calls[1], /"benchmark.access":"dataset"/);
   const list = suite.runs[1].measure.shapes.list;
   assert.equal(list.timed, 4);
-  assert.equal(list.failed, 1);
+  assert.equal(list.failed, 0);
   assert.equal(list.p50, 12);
   assert.equal(list.answer, 50);
   assert.equal(list.clickhouse.readRows, 1000);
@@ -323,18 +329,92 @@ test('the access-dataset suite times each dataset query of both arms, ABBA, and 
     text,
     /\| list \| claims \| 10\.0 ms \| 10\.0 ms \| 10\.0 ms \| 0\.0% \| 0 \| 50 \|/,
   );
-  assert.match(text, /\| list \| policy \| 12\.0 ms .* \| 2 \| 50 \|/);
+  assert.match(text, /\| list \| policy \| 12\.0 ms .* \| 0 \| 50 \|/);
   assert.match(text, /\| count \| ×1\.20 \| no \|/);
-  // The policy's failed list answers, one a run.
-  assert.deepEqual(
-    anomalies(suite).map(row => [row.run, row.context, row.kind]),
-    [
-      ['1-policy', 'list', 'failed queries'],
-      ['2-policy', 'list', 'failed queries'],
-    ],
-  );
-  assert.match(text, /Anomalies:/);
+  assert.deepEqual(anomalies(suite), []);
+  assert.equal(suite.failures, 0);
   assert.equal(readMeasure(join(dir, 'nothing')), undefined);
   assert.equal(quantile([], 0.5), null);
   assert.equal(quantile([3, 1, 2], 0.99), 3);
+});
+
+test('a measure run whose timed queries were answered other than 200 fails, naming each status and its count', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const suite = runSuite('access-dataset-ch', {
+    benchPath: fakeMeasureBench(dir, 409),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    out: join(dir, 'results', 'access-dataset-ch'),
+  });
+  // #7426: the policy's runs answered a list query 409; they fail, and the suite with them, instead of passing.
+  assert.deepEqual(
+    suite.runs.map(run => [run.name, run.status]),
+    [
+      ['1-claims', 'ok'],
+      ['1-policy', 'failed'],
+      ['2-policy', 'failed'],
+      ['2-claims', 'ok'],
+    ],
+  );
+  assert.equal(suite.failures, 2);
+  assert.equal(
+    suite.runs[1].failure,
+    'list: 1 of 4 timed queries answered 409 (1)',
+  );
+  assert.deepEqual(
+    anomalies(suite).map(row => [row.run, row.context, row.kind, row.detail]),
+    [
+      [
+        '1-policy',
+        'list',
+        'failed queries',
+        '1 of 4 timed queries answered 409 (1)',
+      ],
+      [
+        '2-policy',
+        'list',
+        'failed queries',
+        '1 of 4 timed queries answered 409 (1)',
+      ],
+    ],
+  );
+  const text = renderSuite(suite);
+  assert.match(text, /\*\*2 run\(s\) failed\*\*/);
+  assert.match(text, /Anomalies:/);
+});
+
+test('readMeasure counts the statuses of the failed answers, and failedQueries names each, or a query never timed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'measure-'));
+  writeFileSync(
+    join(dir, 'measure.json'),
+    JSON.stringify({
+      runs: 3,
+      warmUpRuns: 1,
+      shapes: ['list', 'count', 'aggregate'],
+    }),
+  );
+  // Every list query refused, as a dataset its node refused answers them; the count's times never written.
+  writeFileSync(join(dir, 'list.times'), '409 0.004\n409 0.003\n503 0.020\n');
+  writeFileSync(
+    join(dir, 'aggregate.times'),
+    '200 0.010\n200 0.012\n200 0.011\n',
+  );
+  const measured = readMeasure(dir);
+  assert.deepEqual(
+    [
+      measured.shapes.list.timed,
+      measured.shapes.list.failed,
+      measured.shapes.list.p50,
+    ],
+    [3, 3, null],
+  );
+  assert.deepEqual(measured.shapes.list.statuses, { 409: 2, 503: 1 });
+  assert.equal(measured.shapes.count.timed, 0);
+  assert.deepEqual(measured.shapes.aggregate.statuses, {});
+  assert.deepEqual(failedQueries(measured), [
+    'list: 3 of 3 timed queries answered 409 (2), 503 (1)',
+    'count: no timed query',
+  ]);
 });

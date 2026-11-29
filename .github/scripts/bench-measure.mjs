@@ -52,8 +52,9 @@ export const MEASURE = { runs: 200, warmUpRuns: 20, rounds: 2 };
 
 /**
  * A `measure` run's results from bench.sh's --out [dir] (measure.json and the files it names): per query, each timed
- * answer's milliseconds and HTTP status, the answer's size (rows, the count, groups), and ClickHouse's query log of
- * the timed queries; undefined when measure.json is missing.
+ * answer's milliseconds and HTTP status (`statuses`: how many were answered with each status other than 200), the
+ * answer's size (rows, the count, groups), and ClickHouse's query log of the timed queries; undefined when
+ * measure.json is missing. The percentiles are of the 200s alone: [failedQueries] says whether they hold.
  */
 export function readMeasure(dir) {
   const manifest = readJsonIfThere(join(dir, 'measure.json'));
@@ -70,6 +71,9 @@ export function readMeasure(dir) {
       return { code: Number(code), ms: Number(seconds) * 1000 };
     });
     const ok = timed.filter(it => it.code === 200).map(it => it.ms);
+    const statuses = {};
+    for (const it of timed)
+      if (it.code !== 200) statuses[it.code] = (statuses[it.code] ?? 0) + 1;
     const answer = readJsonIfThere(join(dir, `${shape}.json`));
     const log = existsSync(join(dir, `${shape}.log.jsonl`))
       ? readFileSync(join(dir, `${shape}.log.jsonl`), 'utf8')
@@ -81,6 +85,7 @@ export function readMeasure(dir) {
     shapes[shape] = {
       timed: timed.length,
       failed: timed.length - ok.length,
+      statuses,
       p50: quantile(ok, 0.5),
       p95: quantile(ok, 0.95),
       p99: quantile(ok, 0.99),
@@ -99,6 +104,24 @@ export function readMeasure(dir) {
   return { runs: manifest.runs, warmUpRuns: manifest.warmUpRuns, shapes };
 }
 
+/**
+ * Why the timed queries of a `measure` run's results ([measured], as [readMeasure] reads them) do not hold, one entry a
+ * query: how many of its timed queries were answered other than 200, by status, or that none was timed; empty when
+ * every timed query was answered 200. A run with any is a failed run, never one whose figures are of the answers that
+ * happened to succeed: a dataset its node refused (409) answered every query so, measured nothing, and passed (#7426).
+ */
+export function failedQueries(measured) {
+  return Object.entries(measured.shapes).flatMap(([name, shape]) => {
+    if (shape.timed === 0) return [`${name}: no timed query`];
+    if (shape.failed === 0) return [];
+    const statuses = Object.entries(shape.statuses ?? {})
+      .map(([code, count]) => `${code} (${count})`)
+      .join(', ');
+    return [
+      `${name}: ${shape.failed} of ${shape.timed} timed queries answered ${statuses}`,
+    ];
+  });
+}
 
 /**
  * A `measure` suite's tables: per query, each arm's p50, p95 and p99 (the median of its runs'), its A/A band (the
@@ -196,18 +219,24 @@ export function measureAnomalies(suite) {
     return rows;
   }
   if (suite.kind === 'measure') {
-    // A query answered other than 200: its times are not the query's, which the tables leave out.
-    for (const run of suite.runs.filter(it => it.status === 'ok')) {
-      for (const [shape, measured] of Object.entries(run.measure.shapes)) {
-        if (measured.failed > 0) {
-          rows.push({
-            suite: labelOf(suite),
-            run: run.name,
-            context: shape,
-            kind: 'failed queries',
-            detail: `${measured.failed} of ${measured.timed} answered other than 200`,
-          });
-        }
+    // A run that failed: bench.sh, or its timed queries (any answered other than 200, or none timed), which fail the
+    // run ([failedQueries]); the tables are of the runs that held.
+    for (const run of suite.runs.filter(it => it.status === 'failed')) {
+      const row = (context, kind, detail) =>
+        rows.push({
+          suite: labelOf(suite),
+          run: run.name,
+          context,
+          kind,
+          detail,
+        });
+      if (!run.measure) {
+        row('measure', 'run failed', 'bench.sh failed; see the job log');
+        continue;
+      }
+      for (const failure of failedQueries(run.measure)) {
+        const [shape, detail] = failure.split(/: (.*)/s);
+        row(shape, 'failed queries', detail);
       }
     }
     return rows;
@@ -359,10 +388,12 @@ export function runMeasure(
         );
         const run = { name: runName, arm: arm.id, round, status: 'failed' };
         const measured = status === 0 ? readMeasure(dir) : undefined;
-        if (measured) {
+        const failed = measured ? failedQueries(measured) : [];
+        if (measured) run.measure = measured;
+        if (measured && failed.length === 0) {
           run.status = 'ok';
-          run.measure = measured;
         } else {
+          if (failed.length > 0) run.failure = failed.join('; ');
           suite.failures++;
         }
         suite.runs.push(run);
