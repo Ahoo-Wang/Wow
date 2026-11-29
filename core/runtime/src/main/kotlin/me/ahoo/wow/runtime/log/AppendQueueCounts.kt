@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.LongAdder
  *
  * - [clock] is cumulative: where each call's time went, from its group taken to its committer free ([CallClock]).
  *
- * Each is an atomic add, per call or per group, never per append; nothing waits on a lock.
+ * Each is an atomic add, per call or per group, never per append; nothing waits on a lock. So each is exact, but two
+ * are not one reading: a group being handed or taken may show in [handedGroups] before [handedStreams], and a call in
+ * [calls] before [streams].
  */
 @InternalWowApi
 class AppendQueueCounts internal constructor() {
