@@ -104,15 +104,16 @@ internal class LeaseRenewals(
 
     /**
      * Renews every held lease once, all with one [LeaseStore.renew]. A partition the call does not
-     * give back is lost, unless it was handed off meanwhile; a call that throws leaves every lease to the next round,
-     * each lost only once it is overdue.
+     * give back is lost, unless this node released it meanwhile ([PartitionGate.released]) or handed it off; a call that
+     * throws leaves every lease to the next round, each lost only once it is overdue. A released lease is not asked.
      */
     @Suppress("TooGenericExceptionCaught") // A failed renewal is retried on the next round.
     suspend fun renew() {
         val started = timeSource.markNow()
         // A lease left unrenewed too long is taken as lost here, not renewed.
         val overdue = loseOverdue()
-        val held = gates.entries.filter { !it.value.lost }.map { it.key to it.value }
+        // A lease this node released, or is releasing, is no longer renewed: it ends released, or expires by its TTL.
+        val held = gates.entries.filter { !it.value.lost && !it.value.released }.map { it.key to it.value }
         var lost = overdue
         var failed = 0
         if (held.isNotEmpty()) {
@@ -156,8 +157,9 @@ internal class LeaseRenewals(
             gate.current = true
             return Renewal.RENEWED
         }
-        if (gates[partition] !== gate) {
-            // Handed off and released meanwhile: nothing was lost.
+        if (gate.released || gates[partition] !== gate) {
+            // Released by this node meanwhile, in a hand-off or a failed start, its gate removed or not yet: nothing
+            // was lost.
             return Renewal.RENEWED
         }
         logger.warn { "$node lost the lease of partition $partition of $group." }
