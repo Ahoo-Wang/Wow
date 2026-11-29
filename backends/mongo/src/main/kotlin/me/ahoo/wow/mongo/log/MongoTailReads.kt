@@ -28,7 +28,6 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.finalRun
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.lastPositionId
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.LogEntry
@@ -292,6 +291,33 @@ internal class MongoTailReads(
             Aggregates.project(Projections.include(ID)),
             Aggregates.unionWith(committedRegistry.namespace.collectionName, registry),
         ) + known.map { Aggregates.unionWith(it.name, highest) }
+    }
+
+    internal companion object {
+        /**
+         * The entries of the final run after [last], at most [limit]: each sequence from `last + 1` is an entry of
+         * [entries] or a placeholder of [gaps] (its first sequence to its last), until one is neither; and the first
+         * sequence the run did not reach.
+         */
+        fun finalRun(
+            entries: Map<Long, LogEntry>,
+            gaps: Map<Long, Long>,
+            last: Long,
+            limit: Int,
+        ): Pair<List<LogEntry>, Long> {
+            val run = ArrayList<LogEntry>()
+            var next = last + 1
+            while (run.size < limit) {
+                val entry = entries[next]
+                when {
+                    entry != null -> run += entry
+                    next in gaps -> next = gaps.getValue(next)
+                    else -> break
+                }
+                next++
+            }
+            return run to next
+        }
     }
 }
 
