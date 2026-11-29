@@ -228,6 +228,6 @@ curl -X POST "http://<node>:9090/wow/node/activate" \
   -d '{"by": "<operator>", "reason": "cut-over <ticket>"}'
 ```
 
-The node joins its lease groups, starts its subscriptions, its parked-entry retries, its jobs and its snapshot maintenance, then admits commands. It answers its standby status, `standby: false`, `activatedAt`, `activatedBy` and `reason`, and logs the same at `WARN`.
+The node joins its lease groups and starts its subscriptions, its parked-entry retries, its jobs and its snapshot maintenance. It admits commands from when it starts to join, as a node that starts does: a command of a partition it does not own yet goes where any node's goes, so its own handlers are not refused as their partitions start. It answers its standby status, `standby: false`, `activatedAt`, `activatedBy` and `reason`, and logs the same at `WARN`.
 
 `GET /wow/node/standby`, with the same header, answers that status at any time. Activating a node that is not on standby changes nothing and answers when it was activated. Both routes are taken only from the node's own service: without the header they answer 401, from another service 403. Activate every node of the service: one left on standby keeps refusing commands and takes no partition.
