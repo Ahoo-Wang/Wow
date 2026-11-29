@@ -15,7 +15,6 @@ package me.ahoo.wow.compiler.model.symbol
 
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSDeclaration
-import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 
@@ -63,15 +62,15 @@ internal object Descriptions {
      * the argument or writes a blank. One written with no value KSP evaluated is null too, and one of [problems].
      */
     private fun KSAnnotation.word(name: String, declaration: KSDeclaration, problems: MutableList<String>): String? {
+        // KSP lists the argument whether the annotation writes it or leaves it at its default, of a source and of a
+        // class file alike; a value it did not evaluate is null, which only an argument written can be.
         val argument = arguments.firstOrNull { it.name?.asString() == name } ?: return null
-        val value = argument.value
-        // KSP lists an argument the annotation leaves at its default too, as a synthetic one: nobody wrote that.
-        if (value == null && argument.origin != Origin.SYNTHETIC) {
+        if (argument.value == null) {
             problems += "@Schema of ${declaration.qualifiedName?.asString() ?: declaration.simpleName.asString()}: " +
                 "KSP evaluated no value for its argument $name, so the model takes nothing from it; an argument must " +
                 "be a constant KSP can read, a literal or a const val"
         }
-        return (value as? String)?.trim()?.ifEmpty { null }
+        return (argument.value as? String)?.trim()?.ifEmpty { null }
     }
 
     /**

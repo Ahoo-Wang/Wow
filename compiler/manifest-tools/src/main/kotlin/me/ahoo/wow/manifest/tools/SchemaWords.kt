@@ -121,25 +121,31 @@ internal object SchemaWords {
      */
     private fun swagger(annotations: List<Annotation>, attribute: String): String? =
         annotations.filter { it.annotationClass.java.name == SWAGGER_SCHEMA }.firstNotNullOfOrNull { schema ->
-            words(schema.annotationClass.java.getMethod(attribute).invoke(schema) as? String)
+            words(schema.annotationClass.java.getMethod(attribute).invoke(schema) as String)
         }
 
     /**
-     * The annotations of [member]'s property, wherever a language puts one: the Kotlin property's, its field's, its
-     * getter's and its parameter's in the primary constructor. None for the items of a container, which the generator
-     * asks of the container's member: the words are the property's, not each item's.
+     * The annotations of [member]'s property, wherever a language puts one: the Kotlin property's and its parameter's
+     * in the primary constructor ([kotlinAnnotations]), its field's and its getter's. None for the items of a
+     * container, which the generator asks of the container's member: the words are the property's, not each item's.
      */
     private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> {
         if (member.isFakeContainerItemScope) return emptyList()
-        val property = runCatching { KotlinMembers.propertyOf(member) }.getOrNull()
-        val own = runCatching { property?.annotations }.getOrNull().orEmpty()
         val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
         val getter = if (member is FieldScope) member.findGetter()?.rawMember else (member as MethodScope).rawMember
-        val parameter = runCatching {
-            val constructor = member.declaringType.erasedType.kotlin.primaryConstructor
-            constructor?.parameters?.firstOrNull { it.name == property?.name }
-        }.getOrNull()
-        return own + field + getter?.annotations.orEmpty() + parameter?.annotations.orEmpty()
+        return kotlinAnnotations(member) + field + getter?.annotations.orEmpty()
+    }
+
+    /**
+     * What only Kotlin reflection finds of [member]'s property: the annotations of the property itself, where Kotlin
+     * puts Wow's own, and of its parameter in the primary constructor, where it puts a bare `@Schema` of a constructor
+     * property. None for a member of a Java class, or of one Kotlin reflection cannot read ([KotlinMembers]).
+     */
+    private fun kotlinAnnotations(member: MemberScope<*, *>): List<Annotation> {
+        val property = KotlinMembers.propertyOf(member) ?: return emptyList()
+        val constructor = member.declaringType.erasedType.kotlin.primaryConstructor
+        val parameter = constructor?.parameters?.firstOrNull { it.name == property.name }
+        return property.annotations + parameter?.annotations.orEmpty()
     }
 
     private fun words(value: String?): String? = value?.trim()?.ifEmpty { null }
