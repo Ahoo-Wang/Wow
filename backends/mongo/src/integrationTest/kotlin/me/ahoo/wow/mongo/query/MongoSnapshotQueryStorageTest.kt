@@ -389,9 +389,11 @@ class MongoSnapshotQueryStorageTest {
         plan(EqualFilter(REGION, "K7")).assert().contains(region)
         plan(InFilter(REGION, listOf("K7", "K8"))).assert().contains(region)
         plan(ContainsAllFilter(REGION, listOf("K7", "R7"))).assert().contains(region)
-        // A policy ORs its branches: each takes its own attribute's index.
+        // #7425, branch A (DO NOT MERGE): a policy ORs its branches, and MongoDB does not take a branch's equality as
+        // implying its key's existence, the indexes' partial filter, when it pushes the root's predicates down to the
+        // branches: the OR reads no attribute's index any more, which is a cost of this branch, measured with it.
         plan(OrFilter(listOf(EqualFilter(DEPT, "D7"), EqualFilter(REGION, "K7"))))
-            .assert().contains(dept).contains(region)
+            .assert().doesNotContain(dept).doesNotContain(region)
     }
 
     @Test
