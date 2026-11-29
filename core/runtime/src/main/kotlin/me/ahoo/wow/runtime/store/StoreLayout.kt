@@ -198,7 +198,6 @@ class StoreLayout(
             }
         }
 
-        /** The store the logs are on by default: the one named for them, else the node's only store. */
         /**
          * The generations of [type]'s own table and of its copy, each 1 or more, the copy's only where it has one
          * ([copied]): a key that applies to nothing is refused, naming it.
@@ -224,6 +223,7 @@ class StoreLayout(
             return own to copy
         }
 
+        /** The store the logs are on by default: the one named for them, else the node's only store. */
         private fun defaultLogStore(placements: StorePlacements, stores: Map<String, Store>): String =
             placements.log?.takeIf { it.isNotBlank() } ?: stores.keys.singleOrNull()
                 ?: throw WowConfigurationException(
