@@ -46,7 +46,11 @@ internal class SnapshotRebuildLoop(
      * reads on instead of scanning them again. A lease taken again may follow another node's rewrites, so the scan then
      * starts from the first. After each page the run goes on only while its renewal still answers the lease and the
      * table is still claimed at [revision]: else another node may rebuild it now, maybe at a revision whose snapshots
-     * this node's model would rewrite back, since a rewrite writes whatever the stored revision.
+     * this node's model would rewrite back, since a rewrite writes whatever the stored revision. A table claimed at
+     * another revision is marked rebuilding at the revision it is claimed at as the run stops, nothing marked per
+     * snapshot: the page's rewrites, of this node's revision, are pending for that one by their revision, and its
+     * rebuild then scans again even if it marked the table rebuilt meanwhile. A mark that matches nothing, the table
+     * claimed again since, is left: that claim marked it rebuilding at its own revision.
      * At the end of the table the scan starts over, for the snapshots marked stale behind it meanwhile; the table is
      * rebuilt once a scan from the first finds none, or parks every one it finds (those left are the ones that cannot
      * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile. The run holds
@@ -98,12 +102,17 @@ internal class SnapshotRebuildLoop(
                 }
             }
             after = pending.last()
-            if (leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty() ||
-                snapshots.table(type)?.revision != revision
-            ) {
+            val renewed = leases.renew(lease, listOf(0), node, options.leaseTtl).isNotEmpty()
+            val claimed = snapshots.table(type)
+            if (!renewed || claimed?.revision != revision) {
                 cursors.remove(key)
                 // Its own, the node of the claimed revision may take it at once; another node's stays.
                 leases.release(lease, 0, node)
+                if (claimed != null && claimed.revision != revision) {
+                    // This page's rewrites are of this node's revision, pending for the claimed one: its rebuild scans
+                    // again, though it may have marked the table rebuilt meanwhile.
+                    snapshots.mark(type, claimed.revision, rebuilding = true)
+                }
                 logger.info { "The rebuild of $type in $store stops: its lease was lost, or its table claimed at another revision." }
                 return
             }

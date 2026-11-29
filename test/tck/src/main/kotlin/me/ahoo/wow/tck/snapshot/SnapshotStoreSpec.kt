@@ -369,6 +369,24 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
     }
 
     @Test
+    fun `a snapshot rewritten at one state revision is pending for another, though nothing marked it stale`(): Unit =
+        runBlocking {
+            val store = createStore()
+            // A node of revision 2 rewrites a over the snapshot a node of revision 3 wrote: the rebuild at 3 lists it.
+            val a = snapshot("a", 2).copyWith(stateRevision = 3)
+            store.save(a).assert().isTrue()
+            store.rebuild.rewrite(snapshot("a", 2).copyWith(stateRevision = 2)).assert().isTrue()
+            store.rebuild.pending(type, 3, limit = 10).assert().containsExactly(a.ref)
+            store.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
+            // A node of revision 3 rewrites b over a snapshot of revision 2: a rollback's rebuild at 2 lists it.
+            val b = snapshot("b", 2).copyWith(stateRevision = 2)
+            store.save(b).assert().isTrue()
+            store.rebuild.rewrite(snapshot("b", 2).copyWith(stateRevision = 3)).assert().isTrue()
+            store.rebuild.pending(type, 2, limit = 10).assert().containsExactly(b.ref)
+            store.rebuild.pending(type, 3, limit = 10).assert().containsExactly(a.ref)
+        }
+
+    @Test
     fun `pending snapshots come in key order, page by page, of one type`(): Unit = runBlocking {
         val store = createStore()
         val other = AggregateType(context, "other")

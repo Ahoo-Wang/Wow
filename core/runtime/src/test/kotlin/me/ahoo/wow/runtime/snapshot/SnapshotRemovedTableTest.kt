@@ -140,7 +140,7 @@ class SnapshotRemovedTableTest {
     }
 
     @Test
-    fun `a rebuild request and a stop should write and mark nothing on a removed table, its record read by the round`():
+    fun `a rebuild request and a stop should write and mark nothing on a removed table, its record read from the store`():
         Unit = runBlocking {
         val store = RemovedTables()
         val leases = InMemoryLeaseStore()
@@ -155,8 +155,9 @@ class SnapshotRemovedTableTest {
         older.stop()
         store.rebuildingMarks.get().assert().isZero()
         store.load(ref).assert().isNull()
-        // The request read the record the round read: nothing is asked of the store per aggregate.
-        store.reads.get().assert().isEqualTo(reads)
+        // The request reads the record from the store before it writes, not the round's; having written nothing, it
+        // reads it no second time.
+        store.reads.get().assert().isEqualTo(reads + 1)
     }
 
     @Test

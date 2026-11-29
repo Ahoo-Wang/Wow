@@ -86,6 +86,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - **Rebuild requests**: the built-in subscription [REBUILD_SUBSCRIPTION] rewrites, from the log, the snapshots each
  *   `wow.snapshot.SnapshotRebuildRequested` of the rebuild aggregate names ([SnapshotRebuildModel]), in each target: in place on
  *   a node of the claimed revision, else marked stale (or written at its own revision when missing) for the rebuild.
+ *   The claim is read from the store before the rewrite and again after it, once for a request's ids and once for a
+ *   page of the access walk ([RebuildPage]): a table claimed at another revision in between is marked rebuilding at it.
  *
  * It answers [rebuilding] for a type while the table of the store its queries read (its copy when it has one, else
  * its own store) is rebuilding or not backfilled, and [removedFrom] once that table's record says it was removed.
@@ -290,97 +292,177 @@ class SnapshotMaintenance(
     /**
      * Rebuilds the snapshot of [ref] from the log in each target of its type (a rebuild request): in
      * place where the table is claimed at this node's revision; elsewhere marked stale, or written at this node's
-     * revision when there is none, for the node of the claimed revision to rewrite.
+     * revision when there is none, for the node of the claimed revision to rewrite. A page of one ([RebuildPage]): two
+     * reads of each target's table.
      */
     suspend fun rebuild(ref: AggregateRef) {
         val model = models[ref.type] ?: return
-        rebuild(model, ref) { recordOf(model, ref) }
+        page(model) { it.rebuild(ref) { recordOf(model, ref) } }
     }
 
     /**
      * Rebuilds the snapshot of [ref] as [rebuild] does, from [streams], its whole log, already replayed as [state]: the
-     * access walk's, which read them to stamp them.
+     * stamping of one aggregate, which read them to stamp them.
      */
     suspend fun rebuild(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) {
         val model = models[ref.type] ?: return
-        rebuild(model, ref) { recordOf(model, ref, streams, state) }
+        page(model) { it.rebuild(ref) { recordOf(model, ref, streams, state) } }
+    }
+
+    /**
+     * Runs [rewrites], a page of the access walk over [type]'s aggregates, with the rebuild of each one's snapshot as
+     * [rebuild] does from its whole log, already replayed: one page ([RebuildPage]), so two reads of each target's
+     * table for the page, not for each aggregate. A type without snapshots rewrites none.
+     */
+    suspend fun page(
+        type: AggregateType,
+        rewrites: suspend (suspend (AggregateRef, List<EventStreamRecord>, CachedState) -> Unit) -> Unit,
+    ) {
+        val model = models[type] ?: return rewrites { _, _, _ -> }
+        page(model) { page ->
+            rewrites { ref, streams, state -> page.rebuild(ref) { recordOf(model, ref, streams, state) } }
+            true
+        }
     }
 
     /**
      * An operator's retry of [ref], whose rewrite a rebuild skipped: rebuilt as [rebuild] does; true when every target
-     * was rewritten here, and its entry resolved. A target whose table is claimed at another revision is marked stale
-     * for the node of that revision, whose rebuild resolves the entry once it rewrites it; a failure that skips it
-     * leaves the entry as it is.
+     * was rewritten here, and its entry resolved. A target whose table is claimed at another revision, before the
+     * rewrite or after it, is left to the node of that revision, whose rebuild resolves the entry once it rewrites it;
+     * a failure that skips it leaves the entry as it is.
      */
     suspend fun retry(ref: AggregateRef): Boolean {
         val model = models[ref.type] ?: return false
         val skips = skips ?: return false
-        return skips.retry(ref) { rebuild(model, ref) { recordOf(model, ref) } }
+        return skips.retry(ref) { page(model) { it.rebuild(ref) { recordOf(model, ref) } } }
+    }
+
+    /** Runs [rebuilds] in a page of [model]'s rebuilds ([RebuildPage]); whether they and the page kept every target. */
+    private suspend fun page(model: AggregateModel<*>, rebuilds: suspend (RebuildPage) -> Boolean): Boolean {
+        val page = RebuildPage(model)
+        val here = try {
+            rebuilds(page)
+        } finally {
+            page.settle()
+        }
+        return here && page.kept
     }
 
     /**
-     * Whether every target of [ref] was rewritten in place, none left for the node of another revision. The snapshot is
-     * read and replayed once, by the first target that writes it, and that one record is written to every target. Each
-     * target's record is the one this node's last round read (a store is asked only for a table no round read yet), so
-     * a request or a walk over many aggregates asks a store nothing per aggregate; a removed table is left as it is.
+     * A page of rebuilds of [model]'s snapshots, against one read of each target's table from its store, before the
+     * page's first write there, and a second once the page is done ([settle]); not this node's last round's record,
+     * which a claim since, up to an interval, would not show. A rewrite writes whatever the stored state revision, so a
+     * table claimed at another revision between the two reads may have this node's rewrites over that revision's
+     * snapshots. The repair: the table is marked rebuilding at the revision it is claimed at; nothing is marked per
+     * snapshot. A snapshot this page rewrote is of this node's revision, so pending for the claimed one by its revision
+     * ([SnapshotRebuildStore.pending]), stale mark or not; what may be missing is that revision's rebuild, which may
+     * have marked the table rebuilt meanwhile, and the mark runs it again. A mark that matches nothing, the table
+     * claimed at yet another revision since the second read, needs nothing more: that claim marked the table rebuilding
+     * at its revision itself, and its rebuild scans after it; claimed back at this node's revision, the snapshots are
+     * that revision's replay.
+     *
+     * The second read comes after the page's writes have returned, so a claim after it finds them stored: a raising
+     * claim marks the table rebuilding, and its rebuild marks it rebuilt only once a scan from the first, after the
+     * claim, finds nothing pending, which these are.
      */
-    private suspend fun rebuild(
-        model: AggregateModel<*>,
-        ref: AggregateRef,
-        recordOf: suspend () -> SnapshotRecord?,
-    ): Boolean {
-        var read = false
-        var record: SnapshotRecord? = null
-        val once: suspend () -> SnapshotRecord? = {
-            if (!read) {
-                record = recordOf()
-                read = true
-            }
-            record
-        }
-        var here = true
-        targets.placementOf(ref.type).targets.forEach { name ->
-            val store = storeOf(name)
-            val rebuilds = store.rebuilds
-            if (rebuilds == null) {
-                logger.debug { "The snapshot store $name cannot rebuild the snapshot of $ref: it is left as it is." }
-                fellBack()
-                return@forEach
-            }
-            val table = tables[name to ref.type] ?: rebuilds.table(ref.type)
-            if (table?.removed == true) {
-                return@forEach
-            }
-            if (table == null || table.revision == model.stateRevision) {
-                once()?.let { rebuilds.rewrite(it) }
-            } else {
-                here = false
-                if (!rebuilds.markStale(ref)) {
-                    once()?.let { store.save(it) }
+    private inner class RebuildPage(private val model: AggregateModel<*>) {
+        private val claims = mutableMapOf<String, SnapshotTable?>()
+        private val rewritten = mutableSetOf<String>()
+
+        /** Whether no table this page rewrote was claimed at another revision by its end. */
+        var kept = true
+            private set
+
+        /**
+         * Whether every target of [ref] was rewritten in place, none left for the node of another revision. The
+         * snapshot is read and replayed once, by the first target that writes it, and that one record is written to
+         * every target; a removed table is left as it is.
+         */
+        suspend fun rebuild(ref: AggregateRef, recordOf: suspend () -> SnapshotRecord?): Boolean {
+            var read = false
+            var record: SnapshotRecord? = null
+            val once: suspend () -> SnapshotRecord? = {
+                if (!read) {
+                    record = recordOf()
+                    read = true
                 }
-                rebuilds.mark(ref.type, table.revision, rebuilding = true)?.let { tables[name to ref.type] = it }
+                record
+            }
+            var here = true
+            targets.placementOf(ref.type).targets.forEach { name ->
+                val store = storeOf(name)
+                val rebuilds = store.rebuilds
+                if (rebuilds == null) {
+                    logger.debug { "The snapshot store $name cannot rebuild the snapshot of $ref: it is left as it is." }
+                    fellBack()
+                    return@forEach
+                }
+                if (name !in claims) {
+                    claims[name] = rebuilds.table(ref.type)
+                }
+                val table = claims[name]
+                if (table?.removed == true) {
+                    return@forEach
+                }
+                if (table == null || table.revision == model.stateRevision) {
+                    once()?.let {
+                        rebuilds.rewrite(it)
+                        rewritten += name
+                    }
+                } else {
+                    here = false
+                    if (!rebuilds.markStale(ref)) {
+                        once()?.let { store.save(it) }
+                    }
+                    rebuilds.mark(ref.type, table.revision, rebuilding = true)?.let { tables[name to ref.type] = it }
+                }
+            }
+            return here
+        }
+
+        /**
+         * Reads each table this page rewrote again: one claimed at another revision is marked rebuilding at the revision
+         * it is claimed at, nothing marked per snapshot (see the class).
+         */
+        suspend fun settle() {
+            rewritten.forEach { name ->
+                val rebuilds = rebuildsOf(name)
+                val claimed = rebuilds.table(model.type)
+                if (claimed == null || claimed.revision == model.stateRevision) {
+                    return@forEach
+                }
+                kept = false
+                logger.info {
+                    "The table of ${model.type} in $name was claimed at state revision ${claimed.revision} while " +
+                        "snapshots were rewritten at ${model.stateRevision}: it is marked rebuilding, for that revision."
+                }
+                rebuilds.mark(model.type, claimed.revision, rebuilding = true)?.let { tables[name to model.type] = it }
             }
         }
-        return here
     }
 
     /**
-     * Rebuilds the snapshot of each aggregate an operator's request names, as [rebuild] does; one whose history does not
-     * replay is skipped as the in-place rebuild skips it ([MaintenanceSkips.attempt], parked under
-     * `wow.snapshot.rewrite`), so the request's other ids are rebuilt, and the request is done with. Without [skips], it
-     * stops the request as before.
+     * Rebuilds the snapshot of each aggregate an operator's request names, as [rebuild] does, in one page
+     * ([RebuildPage]); one whose history does not replay is skipped as the in-place rebuild skips it
+     * ([MaintenanceSkips.attempt], parked under `wow.snapshot.rewrite`), so the request's other ids are rebuilt, and the
+     * request is done with. Without [skips], it stops the request as before.
      */
     private suspend fun rebuildRequested(entry: SubscribedEntry) {
         val stream = entry.stream
         val type = AggregateType(context, stream.ref.id)
-        stream.events.filter { it.name == SnapshotRebuilds.SNAPSHOT_REBUILD_REQUESTED }
+        val model = models[type] ?: return
+        val ids = stream.events.filter { it.name == SnapshotRebuilds.SNAPSHOT_REBUILD_REQUESTED }
             .flatMap { json.readValue(it.payload, SnapshotRebuildRequested::class.java).ids }
             .distinct()
-            .forEach { id ->
+        page(model) { page ->
+            ids.forEach { id ->
                 val ref = type.ref(stream.ref.tenantId, id)
+                val rebuild: suspend () -> Unit = { page.rebuild(ref) { recordOf(model, ref) } }
                 val skipping = skips
-                if (skipping == null) rebuild(ref) else skipping.attempt(ref) { rebuild(ref) }
+                if (skipping == null) rebuild() else skipping.attempt(ref, rebuild)
             }
+            true
+        }
     }
 
     /** Keeps this node a member of its revision of each type. */
