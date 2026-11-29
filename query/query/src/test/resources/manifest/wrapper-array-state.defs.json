@@ -1,0 +1,61 @@
+{
+  "me.ahoo.wow.manifest.tools.ArrayShape" : {
+    "anyOf" : [ {
+      "type" : "array",
+      "prefixItems" : [ {
+        "type" : "string",
+        "const" : "ArrayShape$Note"
+      }, {
+        "type" : "object",
+        "properties" : {
+          "text" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "text" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
+    }, {
+      "type" : "array",
+      "prefixItems" : [ {
+        "type" : "string",
+        "const" : "ArrayShape$Pin"
+      }, {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          }
+        },
+        "required" : [ "code" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
+    } ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape"
+  },
+  "me.ahoo.wow.manifest.tools.ArrayShapes" : {
+    "type" : "object",
+    "properties" : {
+      "main" : {
+        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ArrayShape"
+      },
+      "shapes" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ArrayShape"
+        }
+      }
+    },
+    "required" : [ "main", "shapes" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShapes"
+  }
+}

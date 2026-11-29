@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.query.schema
 
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.wire.WireNames
+
 /**
  * The `x-wow-*` keywords of a Manifest property schema (#4332, `QueryKeywords` of `manifest-tools`), each the 1:1
  * image of a `:query-api` annotation and of the 9.x schema declaration it stands for:
@@ -41,4 +45,87 @@ internal object ManifestQueryKeywords {
     const val REFERENCE: String = "x-wow-reference"
     const val TEXT: String = "x-wow-text"
     const val INDEX: String = "x-wow-index"
+}
+
+/** The `x-wow-*` keywords of one property schema, read with messages that name the field. */
+internal class ManifestKeywords(private val schema: Map<*, *>, private val field: String) {
+    fun temporal(): Temporal? = keyword(ManifestQueryKeywords.TEMPORAL)?.let { temporal ->
+        val unit = temporal["unit"] as? String
+        val pattern = temporal["pattern"] as? String
+        declared(ManifestQueryKeywords.TEMPORAL) {
+            require((unit == null) != (pattern == null)) { "declares either a unit or a pattern, not both" }
+            if (pattern != null) Temporal.Formatted(pattern) else Temporal.Epoch(timeUnitOf(unit!!))
+        }
+    }
+
+    fun decimal(): NumericFormat? = keyword(ManifestQueryKeywords.DECIMAL)?.let { decimal ->
+        declared(ManifestQueryKeywords.DECIMAL) { NumericFormat.Decimal(decimal.int("scale")) }
+    }
+
+    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let { money ->
+        declared(ManifestQueryKeywords.MONEY) {
+            NumericFormat.Money.of(
+                currency = money["currency"] as? String,
+                currencyField = money["currencyField"] as? String,
+                scale = (money["scale"] as? Number)?.toInt(),
+            )
+        }
+    }
+
+    fun duration(): TimeSpan? = keyword(ManifestQueryKeywords.DURATION)?.let { duration ->
+        declared(ManifestQueryKeywords.DURATION) { TimeSpan(timeUnitOf(duration["unit"] as String)) }
+    }
+
+    fun reference(contextName: String): Reference? = keyword(ManifestQueryKeywords.REFERENCE)?.let { reference ->
+        declared(ManifestQueryKeywords.REFERENCE) {
+            Reference(
+                contextName = reference["context"] as? String ?: contextName,
+                aggregateName = reference["aggregate"] as String,
+            )
+        }
+    }
+
+    /** Whether the property is marked `x-wow-text`, an object with nothing in it. */
+    fun text(): Boolean = keyword(ManifestQueryKeywords.TEXT) != null
+
+    fun aliases(): Set<QueryField<*>>? = schema[ManifestQueryKeywords.ALIAS]?.let { aliases ->
+        declared(ManifestQueryKeywords.ALIAS) {
+            (aliases as List<*>).mapTo(linkedSetOf()) { QueryField(it as String) }
+        }
+    }
+
+    fun maskRule(strategies: MaskStrategyResolver): MaskRule? {
+        val sensitive = keyword(ManifestQueryKeywords.SENSITIVE)
+        val mask = keyword(ManifestQueryKeywords.MASK)
+        if (sensitive == null) {
+            if (mask != null) conflict("${ManifestQueryKeywords.MASK} requires ${ManifestQueryKeywords.SENSITIVE}")
+            return null
+        }
+        val level = declared(ManifestQueryKeywords.SENSITIVE) {
+            val name = sensitive["level"] as String
+            requireNotNull(WireNames.entryOf<SensitivityLevel>(name)) {
+                "Not a sensitivity level: '$name'; one of ${WireNames.namesOf<SensitivityLevel>().joinToString()}."
+            }
+        }
+        val queryMask = mask?.let { declared(ManifestQueryKeywords.MASK) { QueryMask.ofKeyword(it) } } ?: QueryMask.FULL
+        return MaskRule(level, queryMask, strategies)
+    }
+
+    private fun keyword(name: String): Map<*, *>? = schema[name]?.let {
+        it as? Map<*, *> ?: conflict("$name must be an object")
+    }
+
+    private fun Map<*, *>.int(key: String, default: Int? = null): Int =
+        (this[key] as? Number)?.toInt() ?: default ?: throw IllegalArgumentException("$key is required")
+
+    /** The value [read] builds, a malformed keyword failing the schema build with its own message. */
+    @Suppress("TooGenericExceptionCaught")
+    private inline fun <T> declared(keyword: String, read: () -> T): T = try {
+        read()
+    } catch (error: RuntimeException) {
+        throw QuerySchemaConflictException("Invalid $keyword on [$field]: ${error.message}", error)
+    }
+
+    private fun conflict(message: String): Nothing =
+        throw QuerySchemaConflictException("Invalid Manifest query keyword on [$field]: $message.")
 }

@@ -15,8 +15,6 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
@@ -25,6 +23,9 @@ import tools.jackson.databind.JsonNode
 
 private const val REF = "\$ref"
 
+/** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
+private const val PREFIX_ITEMS = "prefixItems"
+
 /** The class a value is written from, as `manifest-tools` writes it: an object of one closes it ([closes]). */
 private const val CLASS = "x-wow-class"
 
@@ -32,7 +33,8 @@ private const val CLASS = "x-wow-class"
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque), `anyOf`
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
- * nullable), `properties` and `required`, `items`, `additionalProperties`, `enum` and `const`, `title`, `description`,
+ * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
+ * `description`,
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], and the `x-wow-*` keywords
  * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
  * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
@@ -125,7 +127,7 @@ internal class ManifestSchemaReader(
      * `enum` values narrow, its type left to [settled]; `null` for none.
      */
     private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? = when {
-        "items" in schema -> array(schema, field, resolving, nullable = null)
+        "items" in schema || PREFIX_ITEMS in schema -> array(schema, field, resolving, nullable = null)
         "properties" in schema || "additionalProperties" in schema -> obj(schema, field, resolving, null)
         schema.listedValues()?.all { it.isValueNode } == true ->
             QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
@@ -207,9 +209,24 @@ internal class ManifestSchemaReader(
     private fun Map<*, *>.closes(): Boolean =
         (this[CLASS] is String || "properties" in this) && this["additionalProperties"].let { it == null || it == false }
 
-    private fun array(schema: Map<*, *>, field: String, resolving: Set<String>, nullable: Boolean?): QueryFieldDeclaration {
-        val items = (schema["items"] as? Map<*, *>)?.let { read(it, field, resolving) }
-            ?: QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+    /**
+     * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
+     * positions, as a type id of `include = WRAPPER_ARRAY` writes `[id, value]`, are read as items of any of them, so a
+     * sensitive value at one is masked wherever it stands. Of neither, its items are unknown.
+     */
+    private fun array(
+        schema: Map<*, *>,
+        field: String,
+        resolving: Set<String>,
+        nullable: Boolean?
+    ): QueryFieldDeclaration {
+        val positions = schema.list(PREFIX_ITEMS).map { read(it.asSchema(field), field, resolving) } +
+            listOfNotNull((schema["items"] as? Map<*, *>)?.let { read(it, field, resolving) })
+        val items = when (positions.size) {
+            0 -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+            1 -> positions.single()
+            else -> union(positions, field)
+        }
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.ARRAY),
             nullable = nullable?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
@@ -364,89 +381,6 @@ private fun JsonNode.valueType(): QueryValueType = when {
 private fun JsonNode.fits(type: QueryValueType): Boolean = when (val own = valueType()) {
     QueryValueType.INTEGER -> type == QueryValueType.INTEGER || type == QueryValueType.DECIMAL
     else -> own == type
-}
-
-/** The `x-wow-*` keywords of one property schema, read with messages that name the field. */
-private class ManifestKeywords(private val schema: Map<*, *>, private val field: String) {
-    fun temporal(): Temporal? = keyword(ManifestQueryKeywords.TEMPORAL)?.let { temporal ->
-        val unit = temporal["unit"] as? String
-        val pattern = temporal["pattern"] as? String
-        declared(ManifestQueryKeywords.TEMPORAL) {
-            require((unit == null) != (pattern == null)) { "declares either a unit or a pattern, not both" }
-            if (pattern != null) Temporal.Formatted(pattern) else Temporal.Epoch(timeUnitOf(unit!!))
-        }
-    }
-
-    fun decimal(): NumericFormat? = keyword(ManifestQueryKeywords.DECIMAL)?.let { decimal ->
-        declared(ManifestQueryKeywords.DECIMAL) { NumericFormat.Decimal(decimal.int("scale")) }
-    }
-
-    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let { money ->
-        declared(ManifestQueryKeywords.MONEY) {
-            NumericFormat.Money.of(
-                currency = money["currency"] as? String,
-                currencyField = money["currencyField"] as? String,
-                scale = (money["scale"] as? Number)?.toInt(),
-            )
-        }
-    }
-
-    fun duration(): TimeSpan? = keyword(ManifestQueryKeywords.DURATION)?.let { duration ->
-        declared(ManifestQueryKeywords.DURATION) { TimeSpan(timeUnitOf(duration["unit"] as String)) }
-    }
-
-    fun reference(contextName: String): Reference? = keyword(ManifestQueryKeywords.REFERENCE)?.let { reference ->
-        declared(ManifestQueryKeywords.REFERENCE) {
-            Reference(
-                contextName = reference["context"] as? String ?: contextName,
-                aggregateName = reference["aggregate"] as String,
-            )
-        }
-    }
-
-    /** Whether the property is marked `x-wow-text`, an object with nothing in it. */
-    fun text(): Boolean = keyword(ManifestQueryKeywords.TEXT) != null
-
-    fun aliases(): Set<QueryField<*>>? = schema[ManifestQueryKeywords.ALIAS]?.let { aliases ->
-        declared(ManifestQueryKeywords.ALIAS) {
-            (aliases as List<*>).mapTo(linkedSetOf()) { QueryField(it as String) }
-        }
-    }
-
-    fun maskRule(strategies: MaskStrategyResolver): MaskRule? {
-        val sensitive = keyword(ManifestQueryKeywords.SENSITIVE)
-        val mask = keyword(ManifestQueryKeywords.MASK)
-        if (sensitive == null) {
-            if (mask != null) conflict("${ManifestQueryKeywords.MASK} requires ${ManifestQueryKeywords.SENSITIVE}")
-            return null
-        }
-        val level = declared(ManifestQueryKeywords.SENSITIVE) {
-            val name = sensitive["level"] as String
-            requireNotNull(WireNames.entryOf<SensitivityLevel>(name)) {
-                "Not a sensitivity level: '$name'; one of ${WireNames.namesOf<SensitivityLevel>().joinToString()}."
-            }
-        }
-        val queryMask = mask?.let { declared(ManifestQueryKeywords.MASK) { QueryMask.ofKeyword(it) } } ?: QueryMask.FULL
-        return MaskRule(level, queryMask, strategies)
-    }
-
-    private fun keyword(name: String): Map<*, *>? = schema[name]?.let {
-        it as? Map<*, *> ?: conflict("$name must be an object")
-    }
-
-    private fun Map<*, *>.int(key: String, default: Int? = null): Int =
-        (this[key] as? Number)?.toInt() ?: default ?: throw IllegalArgumentException("$key is required")
-
-    /** The value [read] builds, a malformed keyword failing the schema build with its own message. */
-    @Suppress("TooGenericExceptionCaught")
-    private inline fun <T> declared(keyword: String, read: () -> T): T = try {
-        read()
-    } catch (error: RuntimeException) {
-        throw QuerySchemaConflictException("Invalid $keyword on [$field]: ${error.message}", error)
-    }
-
-    private fun conflict(message: String): Nothing =
-        throw QuerySchemaConflictException("Invalid Manifest query keyword on [$field]: $message.")
 }
 
 private fun invalid(field: String, keyword: String): Nothing =

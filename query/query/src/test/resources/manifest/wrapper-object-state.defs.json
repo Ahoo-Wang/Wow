@@ -1,0 +1,61 @@
+{
+  "me.ahoo.wow.manifest.tools.NamedObjectShape" : {
+    "anyOf" : [ {
+      "type" : "object",
+      "properties" : {
+        "note" : {
+          "type" : "object",
+          "properties" : {
+            "text" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "text" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
+        }
+      },
+      "required" : [ "note" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
+    }, {
+      "type" : "object",
+      "properties" : {
+        "pin" : {
+          "type" : "object",
+          "properties" : {
+            "code" : {
+              "type" : "string",
+              "x-wow-sensitive" : {
+                "level" : "confidential"
+              },
+              "x-wow-mask" : {
+                "keepPrefix" : 0,
+                "keepSuffix" : 0
+              }
+            }
+          },
+          "required" : [ "code" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
+        }
+      },
+      "required" : [ "pin" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
+    } ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape"
+  },
+  "me.ahoo.wow.manifest.tools.NamedObjectShapes" : {
+    "type" : "object",
+    "properties" : {
+      "main" : {
+        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.NamedObjectShape"
+      },
+      "shapes" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.NamedObjectShape"
+        }
+      }
+    },
+    "required" : [ "main", "shapes" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShapes"
+  }
+}
