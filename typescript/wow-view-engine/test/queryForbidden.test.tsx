@@ -265,7 +265,7 @@ describe('the permission state on a board', () => {
     definitionId: 'orders',
     title: 'Pending orders',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   };
   const panel = {

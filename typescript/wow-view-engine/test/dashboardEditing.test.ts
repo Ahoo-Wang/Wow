@@ -63,7 +63,7 @@ const pending: ViewInstance = {
   definitionId: 'orders',
   title: 'Pending orders',
   scope: 'shared',
-  revision: 'r1',
+  revision: '1',
   config: recordConfig(),
 };
 
@@ -72,7 +72,7 @@ const byWarehouse: ViewInstance = {
   definitionId: 'orders',
   title: 'By warehouse',
   scope: 'shared',
-  revision: 'r1',
+  revision: '1',
   config: analysisConfig(),
 };
 

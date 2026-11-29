@@ -97,7 +97,7 @@ describe('放进仪表盘… (R2-98)', () => {
     definitionId: 'overview',
     title: 'Daily',
     scope: 'personal',
-    revision: 'r1',
+    revision: '1',
     config: dashboardConfig({
       panels: Array.from({ length: panels }, (_, at) =>
         panel({ id: `p${at}`, layout: { x: 0, y: at * 4, w: 6, h: 4 } }),

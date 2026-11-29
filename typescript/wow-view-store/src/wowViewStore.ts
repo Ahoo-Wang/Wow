@@ -12,15 +12,9 @@
  */
 
 import type { Fetcher } from '@ahoo-wang/fetcher';
-import {
-  asc,
-  cursorQuery,
-  filter,
-  singleQuery,
-} from '@ahoo-wang/wow-client/dsl';
+import { asc, cursorQuery, filter } from '@ahoo-wang/wow-client/dsl';
 import type { CommandOptions, WowClientOptions } from '@ahoo-wang/wow-client';
 import {
-  emptyPreferences,
   isSystemInstanceId,
   ViewStoreError,
   type ViewAudience,
@@ -36,30 +30,22 @@ import {
   type WriteOptions,
 } from '@ahoo-wang/wow-view-engine';
 import type { Place } from './paths.js';
+import { Preferences } from './preferences.js';
 import { Remembered } from './remembered.js';
-import {
-  isStored,
-  preferencesAt,
-  preferencesInput,
-  systemSummary,
-  toPreferences,
-  viewInstance,
-} from './views.js';
+import { isStored, systemSummary, viewInstance } from './views.js';
 import { ViewCommandClient } from './generated/view-store/view/commandClient.js';
 import {
   ViewSnapshotQueryClient,
   ViewStateClient,
 } from './generated/view-store/view/queryClient.js';
-import { ViewPreferencesCommandClient } from './generated/view-store/view_preferences/commandClient.js';
-import { ViewPreferencesSnapshotQueryClient } from './generated/view-store/view_preferences/queryClient.js';
 import { ViewStoreRoutes } from './generated/view-store/routes.js';
 import type {
   SystemView,
   ViewEntry,
   ViewState,
 } from './generated/view-store/types.js';
-import { Failure, guard, request } from './errors.js';
-import { versionOf, ViewWrites, type InstanceWrite } from './viewWrites.js';
+import { guard, request } from './errors.js';
+import { ViewWrites, type InstanceWrite } from './viewWrites.js';
 import { scopeAt, SUMMARY_FIELDS, toSummary, type ViewRecord } from './wire.js';
 
 /**
@@ -191,8 +177,8 @@ export class WowViewStore implements ViewStore {
   private readonly commands: ViewCommandClient;
   private readonly snapshots: ViewSnapshotQueryClient;
   private readonly states: ViewStateClient;
-  private readonly preferenceCommands: ViewPreferencesCommandClient;
-  private readonly preferenceSnapshots: ViewPreferencesSnapshotQueryClient;
+  /** The caller's preferences; see `Preferences`. */
+  private readonly preferences: Preferences;
   private readonly routes: ViewStoreRoutes;
   /** Where each view was last seen, by id. */
   private readonly places = new Map<string, Place>();
@@ -223,8 +209,7 @@ export class WowViewStore implements ViewStore {
     this.commands = new ViewCommandClient(client);
     this.snapshots = new ViewSnapshotQueryClient(client);
     this.states = new ViewStateClient(client);
-    this.preferenceCommands = new ViewPreferencesCommandClient(client);
-    this.preferenceSnapshots = new ViewPreferencesSnapshotQueryClient(client);
+    this.preferences = new Preferences(client);
     this.routes = new ViewStoreRoutes(client);
     this.writes = new ViewWrites({
       states: this.states,
@@ -441,20 +426,7 @@ export class WowViewStore implements ViewStore {
     definitionId: string,
     options: ReadOptions = {},
   ): Promise<ViewPreferences> {
-    const { signal } = options;
-    return guard(async () => {
-      const record = await request(() =>
-        this.preferenceSnapshots.single(
-          singleQuery({
-            filter: filter.eq('state.definitionId', definitionId),
-          }),
-          { signal },
-        ),
-      );
-      // None written yet: the port's empty preferences.
-      if (record === undefined) return emptyPreferences();
-      return toPreferences({ ...record.state, version: record.version });
-    });
+    return this.preferences.getPreferences(definitionId, options);
   }
 
   /**
@@ -467,34 +439,7 @@ export class WowViewStore implements ViewStore {
     preferences: ViewPreferences,
     options: WriteOptions,
   ): Promise<ViewPreferences> {
-    return guard(async () => {
-      const { requestId, signal } = options;
-      // A revision this store never issues is refused before anything is
-      // sent, as INVALID, as an instance write's is (#6918, #7022).
-      const expectedVersion = versionOf(preferences.revision);
-      try {
-        const result = await request(() =>
-          this.preferenceCommands.setViewPreferences(
-            { definitionId, ...preferencesInput(preferences) },
-            {
-              requestId,
-              expectedVersion,
-              ...(signal === undefined ? {} : { signal }),
-            },
-          ),
-        );
-        return typeof result.version === 'number'
-          ? preferencesAt(preferences, result.version)
-          : await this.getPreferences(definitionId, { signal });
-      } catch (thrown) {
-        if (!(thrown instanceof Failure) || thrown.code !== 'CONFLICT')
-          throw thrown;
-        throw new ViewStoreError('CONFLICT', thrown.message, {
-          ...thrown.held(),
-          preferences: await this.getPreferences(definitionId, { signal }),
-        });
-      }
-    });
+    return this.preferences.setPreferences(definitionId, preferences, options);
   }
 
   /**

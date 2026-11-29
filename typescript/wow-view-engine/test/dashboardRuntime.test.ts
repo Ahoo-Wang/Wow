@@ -79,7 +79,7 @@ function pending(overrides: Partial<ViewInstance> = {}): ViewInstance {
     definitionId: 'orders',
     title: 'Pending orders',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
     ...overrides,
   };
@@ -1037,7 +1037,7 @@ describe('DashboardViewRuntime saving', () => {
       definitionId: 'overview',
       title: 'Theirs',
       scope: 'personal',
-      revision: 'r9',
+      revision: '9',
       config: emptyDashboardConfig(),
     });
 
@@ -1057,7 +1057,7 @@ describe('DashboardViewRuntime saving', () => {
         action: 'delete',
         id: 'overview-1',
         definitionId: 'overview',
-        revision: 'r1',
+        revision: '1',
       },
     });
     expect(runtime.getSnapshot().write?.kind).toBe('unknown');

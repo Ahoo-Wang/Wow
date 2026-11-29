@@ -46,7 +46,7 @@ const byWarehouse: ViewInstance = {
   definitionId: 'orders',
   title: 'By warehouse',
   scope: 'shared',
-  revision: 'r1',
+  revision: '1',
   config: analysisConfig(),
 };
 
@@ -296,7 +296,7 @@ describe('where a board opens', () => {
       definitionId: 'overview',
       title: 'Overview',
       scope: 'personal',
-      revision: 'r1',
+      revision: '1',
       config: dashboardConfig({
         tabs: [
           { id: 'a', title: 'A' },
@@ -312,7 +312,7 @@ describe('where a board opens', () => {
         instances: [board],
         preferences: {
           overview: {
-            revision: 'r1',
+            revision: '1',
             order: [],
             defaultInstanceId: null,
             lastTabs: { [board.id]: 'a' },

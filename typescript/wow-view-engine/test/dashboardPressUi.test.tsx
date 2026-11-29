@@ -61,7 +61,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'By warehouse',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: analysisConfig(),
   },
   {
@@ -69,7 +69,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Order list',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   },
   // Another board a press can open (D23 Q17).
@@ -78,7 +78,7 @@ const views: ViewInstance[] = [
     definitionId: 'overview',
     title: 'Regional',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: dashboardConfig({
       fields: [
         { name: 'area', label: 'Area', kind: 'string' },

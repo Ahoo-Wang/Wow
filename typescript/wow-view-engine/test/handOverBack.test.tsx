@@ -45,7 +45,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Order list',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   },
   {
@@ -53,7 +53,7 @@ const views: ViewInstance[] = [
     definitionId: 'orders',
     title: 'Other list',
     scope: 'shared',
-    revision: 'r1',
+    revision: '1',
     config: recordConfig(),
   },
 ];

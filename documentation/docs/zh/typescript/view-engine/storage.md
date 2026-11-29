@@ -33,7 +33,7 @@ flowchart LR
 
 ## 内存，或一个浏览器 {#in-memory-or-in-one-browser}
 
-`MemoryViewStore` 严守规则，而不是图方便：过期的 revision 会冲突，重放的请求 ID 返回第一次的结果，列表的顺序以及对定义 ID、标题、配置和偏好的检查都与服务端相同，不是它签发的列表游标以 `INVALID` 拒绝，什么也不改变的写入（改成视图已有的标题、与已存储相同的偏好）按原样回答、不耗费 revision，因为服务端对它不记录任何东西。信号已经中止的调用什么也不做，重放的请求 ID 也一样，以 `UNAVAILABLE` 拒绝，就像 `WowViewStore` 拒绝一个没有发出的请求。对它正确的代码，对真实的后端也表现一致。下面的例子预置了一个存储的系统视图，并且只允许管理员编辑系统视图：
+`MemoryViewStore` 严守规则，而不是图方便：过期的 revision 会冲突，重放的请求 ID 返回第一次的结果，列表的顺序以及对定义 ID、标题、配置和偏好的检查都与服务端相同，不是它签发的列表游标或 revision 以 `INVALID` 拒绝，什么也不改变的写入（改成视图已有的标题、与已存储相同的偏好）按原样回答、不耗费 revision，因为服务端对它不记录任何东西。信号已经中止的调用什么也不做，重放的请求 ID 也一样，以 `UNAVAILABLE` 拒绝，就像 `WowViewStore` 拒绝一个没有发出的请求。它的 revision 与 `WowViewStore` 的相同：个人或共享视图的 revision 与偏好的 revision 都是计数（`'0'`、`'1'`……），所以其他任何字符串（包括 `'01'`）都是 `INVALID`，以其他字符串预置时抛出指明它的 `RangeError`；存储的系统视图的 revision 不透明，就像服务对其内容的哈希，所以那里的其他字符串是 `CONFLICT`。对它正确的代码，对真实的后端也表现一致。下面的例子预置了一个存储的系统视图，并且只允许管理员编辑系统视图：
 
 <!-- typecheck: file=memoryStore.ts -->
 <!-- typecheck-context

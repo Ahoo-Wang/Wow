@@ -47,7 +47,7 @@ const views: ViewInstance[] = ['one', 'two', 'three'].map(id => ({
   definitionId: 'orders',
   title: `List ${id}`,
   scope: 'shared',
-  revision: 'r1',
+  revision: '1',
   config: recordConfig(),
 }));
 

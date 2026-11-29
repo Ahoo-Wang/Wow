@@ -25,6 +25,7 @@
 import {
   configBytes,
   isSystemInstanceId,
+  isSystemScope,
   MAX_VIEW_CONFIG_BYTES,
   MAX_VIEW_TITLE_LENGTH,
   titleProblem,
@@ -293,13 +294,74 @@ export function readCursor(
 }
 
 /**
- * The revision after `current`. Revisions are opaque to the port, and a host
- * may seed any string; one this store did not write as a count (`'ops-1'`)
- * starts the count again at `'1'`, which it can never have been, so a write
- * against it still conflicts. A count goes on counting.
+ * A revision this store counts, as it writes them: `'0'`, `'1'`, … — no
+ * sign, no leading zero, a safe integer. A personal or shared view's
+ * revision and a preferences revision are always one, as `WowViewStore`'s
+ * are the aggregate's version (D486 ④).
+ */
+const COUNT = /^(0|[1-9]\d{0,14})$/;
+
+/**
+ * The revision after `current`. A count goes on counting. A stored system
+ * view may hold a revision of its own, as the service's is its content's
+ * hash: one this store did not write as a count (`'ops-1'`) starts the
+ * count again at `'1'`, which it can never have been, so a write against
+ * it still conflicts.
  */
 export function nextRevision(current: string): string {
-  return /^(0|[1-9]\d{0,14})$/.test(current)
-    ? String(Number(current) + 1)
-    : '1';
+  return COUNT.test(current) ? String(Number(current) + 1) : '1';
+}
+
+/** A revision no store issued: refused as `INVALID`, malformed, not stale. */
+function unissued(revision: string): ViewStoreError {
+  return invalid(`Not a revision of this store: ${revision}`);
+}
+
+/**
+ * The refusal of a write of `current` at `revision`. A personal or shared
+ * view's revision is a count, so any other string is a request no store
+ * issued (`INVALID`, carrying nothing); a stored system view's stays
+ * opaque, so another string there is stale. A stale revision is
+ * `CONFLICT`, carrying the view as it is.
+ */
+export function revisionRefusal(
+  current: ViewInstance,
+  revision: string,
+): ViewStoreError | undefined {
+  if (current.revision === revision) return undefined;
+  if (!isSystemScope(current.scope) && !COUNT.test(revision))
+    return unissued(revision);
+  return new ViewStoreError(
+    'CONFLICT',
+    `View ${current.id} moved to revision ${current.revision}`,
+    { instance: current },
+  );
+}
+
+/** The refusal of preferences written at `revision`, when it is no count. */
+export function preferencesRevisionRefusal(
+  revision: string,
+): ViewStoreError | undefined {
+  return COUNT.test(revision) ? undefined : unissued(revision);
+}
+
+/**
+ * Refuses, with a `RangeError` naming it, a seed this store could never
+ * have written: a personal or shared view, or preferences, at a revision
+ * that is no count. A stored or configured system view keeps any string.
+ */
+export function checkSeeds(
+  instances: readonly ViewInstance[],
+  preferences: Readonly<Record<string, ViewPreferences>>,
+): void {
+  for (const instance of instances)
+    if (!isSystemScope(instance.scope) && !COUNT.test(instance.revision))
+      throw new RangeError(
+        `A ${instance.scope} view is seeded at a count ('0', '1', …): ${instance.id} is at ${instance.revision}.`,
+      );
+  for (const [definitionId, held] of Object.entries(preferences))
+    if (!COUNT.test(held.revision))
+      throw new RangeError(
+        `Preferences are seeded at a count ('0', '1', …): those of ${definitionId} are at ${held.revision}.`,
+      );
 }

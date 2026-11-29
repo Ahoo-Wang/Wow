@@ -250,12 +250,12 @@ describe('MemoryViewStore', () => {
     expect(renamed.config).toEqual(recordConfig({ pageSize: 50 }));
   });
 
-  it('moves on from a revision it did not count, and still conflicts against it', async () => {
+  it("moves on from a stored system view's revision it did not count, and still conflicts against it", async () => {
+    // A stored system view's revision is opaque, as the service's hash is.
     const store = new MemoryViewStore({
-      instances: [instance({ revision: 'ops-1' })],
-      preferences: {
-        orders: { order: [], defaultInstanceId: null, revision: 'seeded' },
-      },
+      instances: [
+        instance({ scope: 'system', stored: true, revision: 'ops-1' }),
+      ],
     });
 
     const saved = await store.save('orders-1', recordConfig(), 'ops-1', {
@@ -273,13 +273,38 @@ describe('MemoryViewStore', () => {
         .catch((error: unknown) => error);
       expect(failure).toMatchObject({ code: 'CONFLICT' });
     }
-    const preferences = await store.setPreferences(
-      'orders',
-      { order: ['orders-1'], defaultInstanceId: null, revision: 'seeded' },
-      { requestId: 'c' },
+  });
+
+  it('refuses a personal or shared view, or preferences, seeded at a revision it does not count (#7301)', () => {
+    for (const scope of ['personal', 'shared'] as const)
+      for (const revision of ['ops-1', '01', ''])
+        expect(
+          () =>
+            new MemoryViewStore({ instances: [instance({ scope, revision })] }),
+        ).toThrow(
+          new RangeError(
+            `A ${scope} view is seeded at a count ('0', '1', …): orders-1 is at ${revision}.`,
+          ),
+        );
+    expect(
+      () =>
+        new MemoryViewStore({
+          preferences: {
+            orders: { order: [], defaultInstanceId: null, revision: 'seeded' },
+          },
+        }),
+    ).toThrow(
+      new RangeError(
+        "Preferences are seeded at a count ('0', '1', …): those of orders are at seeded.",
+      ),
     );
-    expect(preferences.revision).not.toBe('seeded');
-    expect(preferences.revision).not.toBe('NaN');
+    // A configured system view keeps its own, as the backend serves it.
+    expect(
+      () =>
+        new MemoryViewStore({
+          instances: [instance({ scope: 'system', revision: 'ops-1' })],
+        }),
+    ).not.toThrow();
   });
 
   it('replays a save under the same requestId without advancing again', async () => {
@@ -297,7 +322,7 @@ describe('MemoryViewStore', () => {
     const store = new MemoryViewStore({ instances: [instance()] });
 
     const failure = await store
-      .save('orders-1', recordConfig(), 'stale', ctx)
+      .save('orders-1', recordConfig(), '0', ctx)
       .catch((error: unknown) => error);
 
     expect(isViewStoreError(failure)).toBe(true);
@@ -340,7 +365,7 @@ describe('MemoryViewStore', () => {
 
   it('refuses to delete at a stale revision', async () => {
     const store = new MemoryViewStore({ instances: [instance()] });
-    await expect(store.delete('orders-1', 'stale', ctx)).rejects.toMatchObject({
+    await expect(store.delete('orders-1', '0', ctx)).rejects.toMatchObject({
       code: 'CONFLICT',
     });
   });

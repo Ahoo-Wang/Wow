@@ -38,7 +38,7 @@ const board: ViewInstance = {
   definitionId: 'overview',
   title: 'Daily',
   scope: 'personal',
-  revision: 'r1',
+  revision: '1',
   config: dashboardConfig({ panels: [panel()] }),
 };
 

@@ -67,7 +67,7 @@ const byWarehouse: ViewInstance = {
   definitionId: 'orders',
   title: 'By warehouse',
   scope: 'shared',
-  revision: 'r1',
+  revision: '1',
   config: analysisConfig(),
 };
 

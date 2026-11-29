@@ -279,7 +279,7 @@ describe('a board’s panels read one cache', () => {
       definitionId: 'orders',
       title: id,
       scope: 'shared',
-      revision: 'r1',
+      revision: '1',
       config: config(),
     });
     const panel = (id: string, y: number) =>
@@ -627,7 +627,7 @@ describe('a press writes the name beside the id', () => {
       definitionId: 'orders',
       title: 'By customer',
       scope: 'shared',
-      revision: 'r1',
+      revision: '1',
       config: byCustomer(),
     };
     const { engine, store } = engineWith({
