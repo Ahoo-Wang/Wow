@@ -1,0 +1,135 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.Test
+
+data class UnwrappedHome(
+    @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val street: String,
+    val zip: String,
+    val note: String? = null,
+)
+
+/** A state that writes its home's properties as its own, each with a prefix. */
+data class PrefixedHome(val sku: String, @get:JsonUnwrapped(prefix = "home_") val home: UnwrappedHome)
+
+/** A state that writes them with a suffix, beside an unwrapped member without either. */
+data class SuffixedHome(
+    val sku: String,
+    @get:JsonUnwrapped(suffix = "_work") val work: UnwrappedHome,
+    @get:JsonUnwrapped val address: Address,
+)
+
+data class UnwrappedOffice(val floor: String, @get:JsonUnwrapped(prefix = "site_") val site: UnwrappedHome)
+
+/** A state that unwraps a type which unwraps one of its own: Jackson reads both prefixes. */
+data class NestedPrefixes(val sku: String, @get:JsonUnwrapped(prefix = "office_") val office: UnwrappedOffice)
+
+/** A type of no property of its own but an unwrapped one. */
+data class OnlyUnwrapped(@get:JsonUnwrapped(prefix = "x_") val home: UnwrappedHome)
+
+/** A type that requires nothing. */
+data class OptionalHome(val street: String? = null)
+
+/** A state that unwraps both, with prefixes. */
+data class UnwrappedLayers(
+    val sku: String,
+    @get:JsonUnwrapped(prefix = "a_") val layer: OnlyUnwrapped,
+    @get:JsonUnwrapped(prefix = "o_") val optional: OptionalHome,
+)
+
+/**
+ * An unwrapped member's type lists its properties in an `allOf` part, named as Jackson writes them: with the member's
+ * prefix and suffix, its `required` names as well as its `properties` (#7405), at every depth.
+ */
+class UnwrappedMembersTest {
+    private fun schemaOf(type: Class<*>): Map<String, Any?> =
+        defOf(SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type)), type)
+
+    /** What Wow's JSON writes of [value]: its properties' names, and those it writes whatever their values. */
+    private fun written(value: Any): Set<String> =
+        StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(value)).propertyNames().toSet()
+
+    /** The names [schema] and each of its `allOf` parts list as properties. */
+    private fun declared(schema: Map<*, *>): Set<String> =
+        (schema["properties"] as? Map<*, *>).orEmpty().keys.map { it as String }.toSet() +
+            (schema["allOf"] as? List<*>).orEmpty().flatMap { declared(it as Map<*, *>) }
+
+    /** The names [schema] and each of its `allOf` parts require. */
+    private fun required(schema: Map<*, *>): Set<String> =
+        (schema["required"] as? List<*>).orEmpty().map { it as String }.toSet() +
+            (schema["allOf"] as? List<*>).orEmpty().flatMap { required(it as Map<*, *>) }
+
+    /** The property schema named [name], in [schema] or one of its `allOf` parts. */
+    private fun property(schema: Map<*, *>, name: String): Map<*, *>? =
+        (schema["properties"] as? Map<*, *>)?.get(name) as? Map<*, *>
+            ?: (schema["allOf"] as? List<*>).orEmpty().firstNotNullOfOrNull { property(it as Map<*, *>, name) }
+
+    @Test
+    fun `a prefixed member requires its properties by the names Jackson writes`() {
+        val schema = schemaOf(PrefixedHome::class.java)
+        // Every property written but the nullable note, which a value without one leaves out.
+        val written = written(PrefixedHome("s", UnwrappedHome("Main St", "100", "n")))
+        written.assert().containsExactlyInAnyOrder("sku", "home_street", "home_zip", "home_note")
+        declared(schema).assert().containsExactlyInAnyOrderElementsOf(written)
+        required(schema).assert().containsExactlyInAnyOrder("sku", "home_street", "home_zip")
+        written(PrefixedHome("s", UnwrappedHome("Main St", "100"))).assert().containsAll(required(schema))
+        // The sensitive value keeps its keyword under its written name, where a mask path reaches it.
+        property(schema, "home_street")!!["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+    }
+
+    @Test
+    fun `a suffixed member requires its properties with the suffix, and an unwrapped one as declared`() {
+        val schema = schemaOf(SuffixedHome::class.java)
+        val written = written(SuffixedHome("s", UnwrappedHome("Main St", "100", "n"), Address("c", "z")))
+        declared(schema).assert().containsExactlyInAnyOrderElementsOf(written)
+        required(schema).assert()
+            .containsExactlyInAnyOrder("sku", "street_work", "zip_work", "city", "zip")
+        written.assert().containsAll(required(schema))
+    }
+
+    @Test
+    fun `an unwrapped type's own unwrapped member is required with both prefixes, as Wow's JSON reads it`() {
+        val schema = schemaOf(NestedPrefixes::class.java)
+        val value = NestedPrefixes("s", UnwrappedOffice("3", UnwrappedHome("Main St", "100")))
+        val names = mapOf(
+            "sku" to "s",
+            "office_floor" to "3",
+            "office_site_street" to "Main St",
+            "office_site_zip" to "100",
+        )
+        // Jackson reads the inner names with both prefixes (it writes them with the inner one alone, which it does not
+        // read back: Jackson's own, outside what the schema can describe of a value read and written alike).
+        StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(names), NestedPrefixes::class.java)
+            .assert().isEqualTo(value)
+        declared(schema).assert().containsExactlyInAnyOrderElementsOf(names.keys + "office_site_note")
+        required(schema).assert().containsExactlyInAnyOrderElementsOf(names.keys)
+    }
+
+    @Test
+    fun `a part that lists no properties or requires nothing keeps what it lists`() {
+        val schema = schemaOf(UnwrappedLayers::class.java)
+        declared(schema).assert()
+            .containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip", "a_x_note", "o_street")
+        required(schema).assert().containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip")
+    }
+}

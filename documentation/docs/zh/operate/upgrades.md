@@ -316,6 +316,8 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 **会读取 swagger `@Schema` 的标题与描述。** 用 `io.swagger.v3.oas.annotations.media.Schema` 为类和属性写文档的服务（9.x 的服务即如此），这些文字重新出现在它的 Manifest 和生成的客户端中：`@Schema` 的 `title` 被读作它所在的类或属性的摘要，`description` 被读作描述，前提是 Wow 自己的 `@Summary` 或 `@Description` 没有写。无需改写任何代码。只读这两个属性：`name`、`hidden`、`requiredMode`、`nullable` 等都不改变什么，其他 swagger 注解也都不读。在 Kotlin 属性上写 `@get:Schema`、`@field:Schema` 或不带目标的 `@Schema`；接口属性上的 `@Schema` 不会为覆盖它的类写文档。用 `updateWowManifestBaseline` 记录新的基线：文字的改动对兼容检查不是变更。
 
+**展开成员的必填名称带上前缀。** 带 `@JsonUnwrapped(prefix = …)` 或 `suffix` 的属性，以 Jackson 写出的名称（`home_street`）列出其类型的属性，`required` 却用类型自己的名称（`street`），任何请求体里都没有这些名称：JSON Schema 校验器、OpenAPI 文档对命令请求的校验和生成的客户端都会看到永远不存在的必填属性。现在两者都带上前缀和后缀。Manifest 基线里有这种属性的服务需要重新记录基线：在基线的兼容线内，更新会把每一个都当作字段改为必填而拒绝，所以运行一次 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking`，它记录这些变化并写入 `build/wow/manifest-baseline.txt`，然后审阅并提交基线（处于其主版本首个版本预发布阶段的服务，例如 `1.0.0-beta.1`，无需该参数即可记录），并重新生成它的 TypeScript 客户端。
+
 ### Kotlin API {#kotlin-api}
 
 在一次处理中向同一目标发多条同类型命令的 Saga，要给每条一个 `CommandRequest.requestId`，即它所涉及的业务键，例如它预留的商品；按事件类型逐个处理的处理函数只在一次调用发多条时才需要键（[向同一目标发多条命令](../guide/sagas#several-commands-to-one-target)）。没有键时，这次处理作为 Saga 自身的错误失败，它的聚合停放，消息会指出处理函数、命令类型与目标。升级之前，先在本版本上运行领域的 `sagaSpec` 与 `scheduleSpec` 测试；但规格只有覆盖到发多条命令的那次处理时才会暴露它，而这可能取决于数据：eShop 的到货作业只有在某次触发读到同一商品的两次到货时（例如补跑错过的早晨），才会向同一库存发两条入库命令。用 `call` 发多条这类命令的处理函数，在第二条被拒绝之前已经发出了第一条，所以加上键之后，第一条会以它的键再执行一次：要在升级之前修好这样的 Saga，而不是等它停放之后。仍然沿用了存储的部署会发现，按事件类型逐个处理的处理函数派生的 ID 变了，所以升级前处理过、升级后又被重新投递的提交，会把它的命令再发送一次。这样的升级之前，按[滚动升级之前](#before-the-rollout)去做。
