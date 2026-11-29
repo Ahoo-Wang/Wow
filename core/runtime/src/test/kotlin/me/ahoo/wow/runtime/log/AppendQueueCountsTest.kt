@@ -64,10 +64,10 @@ class AppendQueueCountsTest {
             queue.counts().assert().isSameAs(counts)
             val held = async(Dispatchers.Default) { queue.append(stream(refIn(0))) }
             withTimeout(5.seconds) { log.entered.await() }
-            // The one committer is in the first call: the other partitions' groups wait for it, handed.
+            // The one committer is in the first call: the other partitions' groups wait for it, handed. A lane counts
+            // its group, then its streams, each an add of its own: both are waited for, never read as one (#7418).
             val others = (1 until PARTITIONS).map { async(Dispatchers.Default) { queue.append(stream(refIn(it))) } }
-            eventually(5.seconds) { counts.handedGroups == PARTITIONS - 1 }
-            counts.handedStreams.assert().isEqualTo(PARTITIONS - 1)
+            eventually(5.seconds) { counts.handedGroups == PARTITIONS - 1 && counts.handedStreams == PARTITIONS - 1 }
 
             log.release.complete(Unit)
             (listOf(held) + others).forEach { it.await().assert().isInstanceOf(AppendOutcome.Committed::class.java) }
