@@ -22,8 +22,10 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
+import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 
 /**
@@ -117,5 +119,33 @@ class WrapperIncludeMasksTest {
         val masked = masks.state(ManifestFixtures.ORDER, tree("""{"pair":[7,"secret"]}"""))
         masked["pair"][0].asInt().assert().isEqualTo(7)
         masked["pair"][1].asString().assert().isNotEqualTo("secret")
+    }
+
+    /**
+     * What a model the build now refuses did before (#7401): the generator's `WRAPPER_OBJECT` schema, its type ids those
+     * of the nested classes Jackson names by default (`NamedObjectShape$Pin`, as `ObjectShape$Pin` in
+     * `WrapperIncludesTest`), failed every masked path at its first use: a state read, the writer's mask (the transport
+     * sink's and the state view cache's, built when the sink is), an event's body and the snapshot query's schema
+     * (compiled at the node's start where a backend serves snapshot queries). No such model served a masked read.
+     */
+    @Test
+    fun `a sensitive value under a type id no query path takes failed every masked path, which the build now refuses`() {
+        val text = WowJson.mapper.writeValueAsString(ManifestFixtures.WRAPPER_OBJECT_DEFS)
+            .replace("\"pin\"", "\"NamedObjectShape${'$'}Pin\"").replace("\"note\"", "\"NamedObjectShape${'$'}Note\"")
+
+        @Suppress("UNCHECKED_CAST")
+        val defs = WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+        val nested = manifest(defs, ManifestFixtures.WRAPPER_OBJECT_STATE)
+        val state = tree("""{"main":{"NamedObjectShape${'$'}Pin":{"code":"1234"}},"shapes":[]}""")
+        val masks = PayloadMasks(nested)
+        val refused = "Masked query schema property is not a valid QueryField"
+        listOf(
+            { masks.state(ManifestFixtures.ORDER, state.deepCopy()) },
+            { masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false) },
+            { masks.event(ManifestFixtures.ORDER, "Drawn", 1, state.deepCopy()) },
+            { ManifestQuerySchemaSource(nested).declare(ManifestFixtures.ORDER) },
+        ).forEach { path ->
+            assertThrows<QuerySchemaConflictException> { path() }.message.assert().contains(refused, "NamedObjectShape")
+        }
     }
 }
