@@ -207,6 +207,13 @@ object ManifestTools {
     }
 
     /**
+     * The peer contracts on [classpath], as the merge reads them ([ManifestJson.contract]); what one leaves out of a
+     * newer Wow's was told when the Manifest was merged, and is not told again.
+     */
+    private fun peerContracts(classpath: List<File>): List<Manifest> =
+        classpath.mapNotNull { entry -> ManifestJson.contract(entry) {}?.manifest }
+
+    /**
      * The Manifest gate of the service [owner] (`project ':x'`, as a failure names it): compares the service's
      * [current] Manifest with its committed [baseline] ([ManifestCompatibility], [Baseline]) and writes the classified
      * changes to [report]. Fails when there is no baseline; when a change breaks the contract within the baseline's
@@ -214,9 +221,19 @@ object ManifestTools {
      * [Baseline.allowsBreaking]), listing each; and when the baseline is not the Manifest this build produces, its
      * version aside, or not of the service's major: every change is recorded, so the baseline's diff in review shows
      * what the clients will see. Each failure names [UPDATE_BASELINE_TASK]. Returns the number of additive changes.
+     *
+     * [classpath] is the class path the Manifest was merged from: its peer contracts name the commands the
+     * subscriptions refer to ([peerContracts]), so that a peer's rename that keeps the old name as an alias, which a
+     * baseline could not be recorded over within its line, is no change.
      */
     @JvmStatic
-    fun checkCompatibility(baseline: File, current: File, report: File, owner: String): Int {
+    fun checkCompatibility(
+        baseline: File,
+        current: File,
+        report: File,
+        owner: String,
+        classpath: List<File> = emptyList(),
+    ): Int {
         report.parentFile.mkdirs()
         val update = "$UPDATE_BASELINE_TASK of $owner"
         check(baseline.isFile) {
@@ -227,7 +244,7 @@ object ManifestTools {
         val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
         val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
-        val result = ManifestCompatibility.compare(recorded.manifest, built.manifest)
+        val result = ManifestCompatibility.compare(recorded.manifest, built.manifest, peerContracts(classpath))
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         report.writeText(result.render() + lineOf(recorded.line, version, allowed))
         check(!result.failed || allowed) {
@@ -248,16 +265,25 @@ object ManifestTools {
      * Records the service's [manifest] as its [baseline], what [checkCompatibility] compares with: the Manifest without
      * its service's version, on the compatibility line of its major. Refuses to record a breaking change against the
      * existing baseline within its line ([Baseline.allowsBreaking]) unless [allowBreaking]
-     * (`-Pwow.manifest.allowBreaking`), which [report] then records with the changes.
+     * (`-Pwow.manifest.allowBreaking`), which [report] then records with the changes. [classpath] is the class path
+     * the Manifest was merged from, read as [checkCompatibility] reads it.
      */
     @JvmStatic
-    fun recordBaseline(manifest: File, baseline: File, allowBreaking: Boolean, report: File, owner: String) {
+    fun recordBaseline(
+        manifest: File,
+        baseline: File,
+        allowBreaking: Boolean,
+        report: File,
+        owner: String,
+        classpath: List<File> = emptyList(),
+    ) {
         report.parentFile.mkdirs()
         val current = ManifestJson.read(manifest)
         val version = current.service?.version
         val existing = baseline.takeIf { it.isFile }?.let(Baseline::read)
         val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
-        val result = existing?.let { ManifestCompatibility.compare(it.manifest, recorded.manifest) }
+        val peers = peerContracts(classpath)
+        val result = existing?.let { ManifestCompatibility.compare(it.manifest, recorded.manifest, peers) }
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         check(within.isNullOrEmpty() || allowBreaking) {
             breaks("$owner refuses to record", within.orEmpty(), existing?.line, version) +

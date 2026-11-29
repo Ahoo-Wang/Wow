@@ -35,8 +35,9 @@ import javax.inject.Inject
  * naming `updateWowManifestBaseline`, when there is no baseline, when a change breaks the contract (listing each
  * breaking change with its path, `contexts[shop].aggregates[cart].commands[AddItem]`), and when the baseline is not the
  * Manifest this build produces, its version aside: the baseline records every change, so its diff in review shows
- * what the clients will see. Every change, additive or breaking, goes to [report]. It runs in an isolated worker with
- * the tools, like [MergeManifest].
+ * what the clients will see. Every change, additive or breaking, goes to [report]. The commands the service's sagas
+ * send are compared by their names, with the aliases the peer contracts on the merge's [classpath] keep. It runs in
+ * an isolated worker with the tools, like [MergeManifest].
  */
 @CacheableTask
 internal abstract class CheckManifestCompatibility @Inject constructor(
@@ -51,6 +52,13 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val manifest: RegularFileProperty
+
+    /**
+     * The class path the Manifest was merged from ([MergeManifest.classpath]): its peer contracts name the commands
+     * the service's sagas send, so a peer's command renamed with its old name kept as an alias is no change.
+     */
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
 
     /** The tools that compare the Manifests: the `wowTools` configuration. */
     @get:Classpath
@@ -75,6 +83,7 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
             parameters.manifest.set(manifest)
             parameters.report.set(report)
             parameters.owner.set(owner)
+            parameters.classpath.from(classpath)
         }
     }
 }
