@@ -29,7 +29,7 @@ import {
   routingCommands,
 } from './aggregates';
 import type { ContextModel, ManifestModel, TypeModel } from './model';
-import { checkNames } from './nameRules';
+import { checkContexts, checkNames } from './nameRules';
 import {
   checkGeneratedNames,
   contextDirectory,
@@ -56,6 +56,7 @@ export function analyzeManifest(document: ManifestDocument): {
   model: ManifestModel;
   warnings: string[];
 } {
+  checkContexts(document);
   const { manifest, warnings: unknown } = knownValues(document);
   checkNames(manifest);
   checkGeneratedNames(manifest);

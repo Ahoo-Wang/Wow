@@ -24,7 +24,7 @@ export interface ServiceManifest {
 
 /** A bounded context: its aggregates, subscriptions, published streams, error codes and job commands. */
 export interface ContextManifest {
-  /** The bounded context's name: lower case words joined by hyphens. */
+  /** The bounded context's name: lower-case letters, digits and hyphens, starting with a letter. */
   readonly name: string;
   /** The markers a reader must understand to read the context. */
   readonly requires?: readonly string[];

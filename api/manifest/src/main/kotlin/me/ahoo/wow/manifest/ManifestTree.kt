@@ -213,8 +213,10 @@ object ManifestTree {
     /**
      * Reads [tree], the JSON object of a Manifest; fails on a missing field, another [Manifest.FORMAT], a marker of
      * `requires` this reader does not understand ([ManifestFeatures]) on the Manifest, a context or an aggregate (the
-     * whole read is refused, naming where the marker stands), a context whose name breaks [ContextName], or an
-     * access attribute whose name breaks [AccessAttributeName].
+     * whole read is refused, naming where the marker stands), a context whose name breaks [ContextName], a context name
+     * listed twice, an aggregate name listed twice in one context, or an access attribute whose name breaks
+     * [AccessAttributeName]. A name is an entry's identity (its routes, its topics, its generated code), so a reader
+     * never takes one of two entries of a name for the other.
      *
      * A value it does not know of an enumeration, which a newer writer may have added, leaves out what it belongs to,
      * told to [warn]: a command of an unknown `creation`, an aggregate of an unknown `ownership`, `idSource` or access
@@ -237,7 +239,8 @@ object ManifestTree {
             format = format,
             requires = requires,
             service = root.objOrNull("service")?.let { ServiceInfo(it.string("name"), it.stringOrNull("version")) },
-            contexts = root.objects("contexts").map(::readContext),
+            contexts = root.objects("contexts").also { refuseRepeated(it) { name -> "the context $name" } }
+                .map(::readContext),
             errors = root.objects("errors").mapNotNull(::readError),
             defs = root.objOrNull(DEFS)?.map.orEmpty().entries.associate { (key, value) -> key.toString() to value },
         )
@@ -255,7 +258,10 @@ object ManifestTree {
             name = name,
             requires = requiresOf(node, "the context $name"),
             description = node.stringOrNull("description"),
-            aggregates = node.objects("aggregates").mapNotNull { readAggregate(name, it) },
+            // Before any is left out, so a repeated name is refused whatever this reader understands of the two.
+            aggregates = node.objects("aggregates")
+                .also { refuseRepeated(it) { aggregate -> "the aggregate $name.$aggregate" } }
+                .mapNotNull { readAggregate(name, it) },
             subscriptions = node.objects("subscriptions").mapNotNull(::readSubscription),
             published = node.objects("published").map {
                 PublishedManifest(
@@ -269,6 +275,17 @@ object ManifestTree {
             commands = if (node.has("commands")) node.objects("commands").mapNotNull(::readCommand) else emptyList(),
             routes = node.objects("routes").mapNotNull(::readServiceRoute),
         )
+    }
+
+    /** Refuses a `name` that two of [nodes] hold, naming the second, the first and the entry ([what] of the name). */
+    private fun refuseRepeated(nodes: List<Node>, what: (String) -> String) {
+        val first = mutableMapOf<String, Node>()
+        nodes.forEach { node ->
+            val name = node.string("name")
+            first.putIfAbsent(name, node)?.let {
+                throw IllegalArgumentException("${node.path}.name: ${what(name)} is listed twice, first at ${it.path}.")
+            }
+        }
     }
 
     /** The service route of [node], or null, told, when a parameter's location is unknown to this reader. */

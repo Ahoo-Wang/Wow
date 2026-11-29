@@ -66,7 +66,10 @@ object ManifestSchema {
             CONTEXT to objectOf(
                 "A bounded context: its aggregates, subscriptions, published streams, error codes and job commands.",
                 listOf("name", "aggregates", "subscriptions", "published", "errors"),
-                "name" to string("The bounded context's name: lower case words joined by hyphens."),
+                "name" to matching(
+                    ContextName.PATTERN.pattern,
+                    "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter.",
+                ),
                 "requires" to strings("The markers a reader must understand to read the context."),
                 "description" to string(),
                 "aggregates" to array(ref(AGGREGATE)),
@@ -280,7 +283,7 @@ object ManifestSchema {
      * The grammars of NameRules, the rules the compiler holds a domain to and the contract generators hold a Manifest
      * to, on the entries they hold: an aggregate's name, a command's or an event's (a name or one of the framework's
      * own), a subscription's (names joined by dots), and a context's error code. The framework's own error codes, the
-     * Manifest's `errors`, are held to none.
+     * Manifest's `errors`, are held to none. A context's name is held to [ContextName] where the schema names it.
      */
     private const val NAME = NameRules.NAME_PATTERN
     private const val TYPE_NAME = "(?:${NameRules.NAME_PATTERN}|${NameRules.FRAMEWORK_NAME_PATTERN})"

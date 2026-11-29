@@ -113,12 +113,15 @@ Every name in a Manifest follows one grammar. The compiler holds a domain to it,
 
 | Entry | Grammar | Example |
 | --- | --- | --- |
+| A context's name | A lower-case letter, then lower-case letters, digits and `-`: `[a-z][a-z0-9-]*`. Never a dot, which separates the context from the aggregate in a type's name | `eshop-catalog` |
 | An aggregate's name | A letter, then letters, digits, `_` and `-`: `[A-Za-z][A-Za-z0-9_-]*`. Never a dot, which joins names | `order-item` |
 | A command's or an event's name | A name, or a framework name: `wow`, then names after dots, `wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`, `wow.lifecycle.DeleteAggregate` |
 | A subscription's name | Names joined by dots: the processor's and the handler's | `OrderProcessSaga.onOrderSubmitted` |
 | A context's error code | Segments joined by dots, each a letter or a digit, then letters, digits, `_` and `-`: `[A-Za-z0-9][A-Za-z0-9_-]*` | `shop.cart.out-of-stock`, `404` |
 
 The grammars are ASCII and narrower than an identifier: a name is also a segment of a topic (`wow.<context>.<aggregate>.state`), of a URL path and of a `Wow-Wait` hop, which take nothing else.
+
+A context's name is held to its grammar by the JVM's reader as well (the host, the build, a peer's contract on the class path), not only by the readers that generate code: it names the context's routes, topics and configuration keys. A context's name, and an aggregate's within its context, stands once in a Manifest: the JVM's reader and the TypeScript generator refuse a Manifest that lists one twice, naming it, since one of the two would be taken for the other.
 
 A key of `$defs` is a type's JVM binary name, such as `a.b.Outer$Inner`. A parameterized type's key adds its arguments' keys in parentheses, joined by commas, such as `a.b.Page(a.b.Item)`, and an argument that is nullable where it is used is followed by `?`, such as `a.b.Box(java.lang.String?)`. A system command's body is keyed by the command's name, such as `wow.lifecycle.TransferOwner`. A schema refers to a definition as `#/$defs/<key>`. The keys are the same in every document, the public port's and the OpenAPI document's included: what the public port leaves out is the `x-wow-class` keyword, the class a value is written from, which the contract and the internal port keep.
 

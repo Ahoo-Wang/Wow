@@ -16,10 +16,13 @@ import { describe, expect, it } from 'vitest';
 import { GeneratorError } from '../../src/api/errors';
 import type { ManifestDocument } from '../../src/manifest/document';
 import {
+  checkContexts,
   checkNames,
   CODE_SEGMENT_PATTERN,
+  CONTEXT_NAME_PATTERN,
   FRAMEWORK_NAME_PATTERN,
   isCode,
+  isContextName,
   isFrameworkName,
   isName,
   NAME_PATTERN,
@@ -32,12 +35,14 @@ interface Cases {
 }
 
 /**
- * The cases the Kotlin `NameRules` holds too (`:api`'s `NameRulesTest` reads
- * this file): a rule that changes on one side fails the other's test.
+ * The cases the Kotlin `NameRules` and `ContextName` hold too (`:api`'s
+ * `NameRulesTest` and `:manifest`'s `ContextNameTest` read this file): a rule
+ * that changes on one side fails the other's test.
  */
 const TABLE = JSON.parse(
   readFileSync(new URL('../fixtures/name-rules.json', import.meta.url), 'utf8'),
 ) as {
+  readonly contextName: Cases & { readonly pattern: string };
   readonly name: Cases & { readonly pattern: string };
   readonly code: Cases & { readonly segmentPattern: string };
   readonly frameworkName: Cases & { readonly pattern: string };
@@ -47,8 +52,9 @@ const TABLE = JSON.parse(
   };
 };
 
-describe('the naming rules, as the Kotlin NameRules holds them', () => {
+describe('the naming rules, as the Kotlin NameRules and ContextName hold them', () => {
   it.each([
+    ["a context's name", TABLE.contextName, isContextName],
     ['a name', TABLE.name, isName],
     ['a code', TABLE.code, isCode],
     ["a name of the framework's own", TABLE.frameworkName, isFrameworkName],
@@ -63,6 +69,7 @@ describe('the naming rules, as the Kotlin NameRules holds them', () => {
   );
 
   it('spells the patterns as the shared table spells them', () => {
+    expect(CONTEXT_NAME_PATTERN).toBe(TABLE.contextName.pattern);
     expect(NAME_PATTERN).toBe(TABLE.name.pattern);
     expect(CODE_SEGMENT_PATTERN).toBe(TABLE.code.segmentPattern);
     expect(FRAMEWORK_NAME_PATTERN).toBe(TABLE.frameworkName.pattern);
@@ -165,6 +172,78 @@ describe('a Manifest holding a name the compiler refuses', () => {
     ).not.toThrow();
     // A context that lists none of them has nothing to refuse.
     expect(() => checkNames(shop({}))).not.toThrow();
+  });
+});
+
+/** The message `checkContexts` refuses `manifest` with. */
+function contextsRefusal(manifest: ManifestDocument): string {
+  try {
+    checkContexts(manifest);
+  } catch (error) {
+    expect(error).toBeInstanceOf(GeneratorError);
+    expect((error as GeneratorError).kind).toBe('specification');
+    return (error as Error).message;
+  }
+  throw new Error('checkContexts refused nothing');
+}
+
+/** A Manifest of the contexts named, each holding the aggregates named. */
+function contextsOf(
+  ...entries: (readonly [string, readonly string[]])[]
+): ManifestDocument {
+  return {
+    format: 1,
+    contexts: entries.map(([name, aggregates]) => ({
+      name,
+      aggregates: aggregates.map(aggregate => ({
+        name: aggregate,
+        state: STATE,
+      })),
+    })),
+  } as unknown as ManifestDocument;
+}
+
+describe("a Manifest's contexts, as the Kotlin reader refuses them", () => {
+  it("refuses a context's name the compiler refuses, naming it and the rule", () => {
+    expect(contextsRefusal(contextsOf(['eShop', []]))).toBe(
+      "The context \"eShop\" is not a context's name: a context's name is lower-case letters, digits and '-', starting with a letter ([a-z][a-z0-9-]*), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
+    );
+    for (const name of TABLE.contextName.refused) {
+      expect(() => checkContexts(contextsOf([name, []])), name).toThrow(
+        GeneratorError,
+      );
+    }
+  });
+
+  it('refuses a context listed twice, naming it', () => {
+    expect(
+      contextsRefusal(contextsOf(['shop', ['cart']], ['shop', ['order']])),
+    ).toBe(
+      'The context shop is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.',
+    );
+  });
+
+  it('refuses an aggregate listed twice in one context, naming it and its context', () => {
+    expect(
+      contextsRefusal(
+        contextsOf(['other', ['cart']], ['shop', ['cart', 'order', 'cart']]),
+      ),
+    ).toBe(
+      'The aggregate cart of the context shop is listed twice: a context is listed once in a Manifest, and an aggregate once in its context, as the Wow build writes them. Correct what wrote this Manifest.',
+    );
+  });
+
+  it('takes the names the rule accepts, and one aggregate name in two contexts', () => {
+    expect(() =>
+      checkContexts(
+        contextsOf(
+          ...TABLE.contextName.accepted.map(
+            name => [name, ['cart', 'order']] as const,
+          ),
+        ),
+      ),
+    ).not.toThrow();
+    expect(() => checkContexts(contextsOf())).not.toThrow();
   });
 });
 
