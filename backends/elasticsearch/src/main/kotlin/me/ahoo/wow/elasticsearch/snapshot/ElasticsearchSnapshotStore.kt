@@ -127,12 +127,19 @@ class ElasticsearchSnapshotStore internal constructor(
     private suspend fun missed(aggregate: String): Boolean {
         if (!ddl.checks) return false
         val removed = removedUnder(aggregate)
+        val alias = names.snapshots(context, aggregate)
         if (removed) {
             indexes.removed(aggregate)
+        } else if (ElasticsearchIndices(client).exists(alias)) {
+            // Made again since the call missed it: by another node's renewal of the table, or its first claim.
+            logger.info {
+                "The Elasticsearch alias [$alias] of the store $store, which a call missed, was made again meanwhile by " +
+                    "another node: it is served, and the call's failure stands."
+            }
         } else if (ddl.creates) {
             logger.warn {
-                "The Elasticsearch alias [${names.snapshots(context, aggregate)}] of the store $store is missing, its " +
-                    "index deleted under a running node: ddl auto creates it again at the next use, empty."
+                "The Elasticsearch alias [$alias] of the store $store is missing, its index deleted under a running " +
+                    "node: ddl auto creates it again at the next use, empty."
             }
         }
         return removed
@@ -395,7 +402,10 @@ class ElasticsearchSnapshotStore internal constructor(
         // Renewed, by this node or another: served again.
         indexes.served(type.name)
         // Its index is made sure of once it has a record: one found missing records it removed.
-        return if (indexes.of(type.name) != null) table else table.copyWith(removed = true)
+        val asked = !indexes.ensured(type.name)
+        if (indexes.of(type.name) == null) return table.copyWith(removed = true)
+        // The alias asked, a removal mark that lost to a renewal meanwhile leaves the renewed record: read again.
+        return if (asked) table(type) else table
     }
 
     override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable {

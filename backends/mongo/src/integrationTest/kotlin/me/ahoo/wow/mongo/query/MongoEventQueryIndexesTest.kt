@@ -40,6 +40,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.mongo.MongoStore
+import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -50,15 +52,18 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.StoreConfig
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The access indexes of a log collection: created as `ddl` says, partial on the streams, and taken by the `events`
@@ -136,6 +141,34 @@ class MongoEventQueryIndexesTest {
         return replies.flatMap { it.get("keysPerIndex", Document::class.java).entries }
             .groupBy({ it.key }, { (it.value as Number).toInt() })
             .mapValues { (_, counts) -> counts.sum() }
+    }
+
+    @Test
+    fun `a store's events query indexes should be built on the primary at majority, waited for as long as they take`():
+        Unit = runBlocking {
+        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
+        RecordingClient().use { recording ->
+            // A store over a client of secondaryPreferred and w: 1, as a host may be given one.
+            val store = MongoStore(
+                StoreConfig.of("main", MongoStoreProvider.TYPE),
+                recording.client,
+                MongoLogFixture.DATABASE,
+                operationTimeout = 7.seconds,
+            )
+            val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
+                QueryIndexDeclaration.BUILT_IN_ACCESS
+            val plan = QueryIndexPlan.of(schema(), declarations)
+            recording.sent.clear()
+            val events = MongoQueries(store).events(StoreQueryOptions.DEFAULT)
+            events.manageIndexes(type, plan).created.assert().isNotEmpty()
+            // Listed from the primary, built at majority, each build waited for without a call's bound.
+            val listing = recording.sent.first { it.name == "listIndexes" }
+            listing.readPreference.assert().isNotEqualTo("secondaryPreferred")
+            val builds = recording.sent.filter { it.name == "createIndexes" }
+            builds.assert().isNotEmpty()
+            builds.map { it.w }.distinct().assert().containsExactly("majority")
+            builds.map { it.maxTimeMs }.distinct().assert().containsExactly(null)
+        }
     }
 
     @Test
