@@ -164,17 +164,8 @@ class StoreLayout(
                 val logStore = aggregate.log?.takeIf { it.isNotBlank() }
                 val snapshotStore = aggregate.snapshot?.takeIf { it.isNotBlank() }
                 val queryStore = aggregate.querySnapshot?.takeIf { it.isNotBlank() }
-                val generation = aggregate.snapshotGeneration to aggregate.querySnapshotGeneration
-                val ownGeneration = "wow.aggregates.[$key].snapshot.generation"
-                configCheck(generation.first >= 1, ownGeneration, generation.first, "Set 1 or more.") {
-                    "A snapshot table's generation starts at 1, not ${generation.first}."
-                }
-                val queryGeneration = "wow.aggregates.[$key].query.snapshot.generation"
-                configCheck(generation.second >= 1, queryGeneration, generation.second, "Set 1 or more.") {
-                    "A snapshot table's generation starts at 1, not ${generation.second}."
-                }
                 val named = listOfNotNull(logStore, snapshotStore, queryStore)
-                if (named.isEmpty() && generation == (1 to 1)) {
+                if (named.isEmpty() && aggregate.snapshotGeneration == 1 && aggregate.querySnapshotGeneration == 1) {
                     return@forEach
                 }
                 val type = configNotNull(
@@ -194,6 +185,7 @@ class StoreLayout(
                     val queryKey = "wow.aggregates.[$key].query.snapshot.store"
                     copies[type] = stores.checked(queryKey, it, Store::holdsSnapshots, "snapshots")
                 }
+                val generation = generationsOf(key, aggregate, type, type in copies)
                 if (generation != (1 to 1)) generations[type] = generation
             }
             return StoreLayout(log, snapshot, logs, snapshots, copies, generations).also { layout ->
@@ -207,6 +199,31 @@ class StoreLayout(
         }
 
         /** The store the logs are on by default: the one named for them, else the node's only store. */
+        /**
+         * The generations of [type]'s own table and of its copy, each 1 or more, the copy's only where it has one
+         * ([copied]): a key that applies to nothing is refused, naming it.
+         */
+        private fun generationsOf(key: String, aggregate: AggregatePlacement, type: AggregateType, copied: Boolean):
+            Pair<Int, Int> {
+            val own = aggregate.snapshotGeneration
+            val copy = aggregate.querySnapshotGeneration
+            configCheck(own >= 1, "wow.aggregates.[$key].snapshot.generation", own, "Set 1 or more.") {
+                "A snapshot table's generation starts at 1, not $own."
+            }
+            val copyKey = "wow.aggregates.[$key].query.snapshot.generation"
+            configCheck(copy >= 1, copyKey, copy, "Set 1 or more.") {
+                "A snapshot table's generation starts at 1, not $copy."
+            }
+            configCheck(
+                copy == 1 || copied,
+                copyKey,
+                copy,
+                "Name the copy with wow.aggregates.[$key].query.snapshot.store, or raise " +
+                    "wow.aggregates.[$key].snapshot.generation for the type's own table.",
+            ) { "$type has no query copy, its queries reading its own store: the key applies to nothing." }
+            return own to copy
+        }
+
         private fun defaultLogStore(placements: StorePlacements, stores: Map<String, Store>): String =
             placements.log?.takeIf { it.isNotBlank() } ?: stores.keys.singleOrNull()
                 ?: throw WowConfigurationException(

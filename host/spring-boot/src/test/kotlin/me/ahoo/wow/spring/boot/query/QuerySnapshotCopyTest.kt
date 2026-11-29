@@ -103,6 +103,19 @@ class QuerySnapshotCopyTest {
     }
 
     @Test
+    fun `a query copy's generation on a type with no copy is refused, naming its key`() {
+        val key = "wow.aggregates.[bank.account].query.snapshot.generation"
+        listOf(arrayOf(key to "2"), arrayOf(key to "2", "wow.aggregates.[bank.account].query.snapshot.store" to "main"))
+            .forEach { extra ->
+                val failure = assertThrows<Exception> { startHost(*stores, *extra).close() }
+                val refused = generateSequence<Throwable>(failure) { it.cause }
+                    .filterIsInstance<WowConfigurationException>().first()
+                refused.key.assert().isEqualTo(key)
+                refused.message.assert().contains("has no query copy")
+            }
+    }
+
+    @Test
     fun `a raised generation renews the copy's table alone, at the first start a claim then a renewal`() {
         startHost(
             *stores,
