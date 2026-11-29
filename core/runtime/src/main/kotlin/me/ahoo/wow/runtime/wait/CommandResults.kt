@@ -122,6 +122,7 @@ internal val EventStreamRecord.correlationId: String get() = causation?.correlat
  * | outcome | status | |
  * |---|---|---|
  * | Committed | SUCCEEDED | the new version, with the decide function's results |
+ * | Committed with a rejection | REJECTED | the rejection's code, at its events' version ([rejectedResult]) |
  * | AlreadyCommitted | SUCCEEDED | `duplicate`, the committed stream's ref and version, no results |
  * | Unchanged | SUCCEEDED | the unchanged version |
  * | Rejected | REJECTED | the rejection's code |
@@ -143,10 +144,9 @@ internal fun CommandOutcome.toResult(command: Command<*>, function: FunctionInfo
         signalTime = now,
     )
     return when (this) {
-        is CommandOutcome.Committed -> rejection?.let {
-            // A rejection whose events are committed: answered as the rejection, at the version they reached.
-            result.copyWith(status = CommandResult.Status.REJECTED, version = stream.version, error = it.toError())
-        } ?: result.copyWith(version = stream.version, results = results)
+        // A rejection whose events are committed: answered from their stream, as a subscription that handles it does.
+        is CommandOutcome.Committed -> rejection?.let { stream.rejectedResult(it, now) }
+            ?: result.copyWith(version = stream.version, results = results)
         // The committed stream's aggregate, not the command's: a creation without an id retried
         // after its first id was committed may have been given another one.
         is CommandOutcome.AlreadyCommitted -> result.copyWith(
@@ -173,6 +173,28 @@ internal fun CommandOutcome.toResult(command: Command<*>, function: FunctionInfo
         )
     }
 }
+
+/**
+ * The answer to the command whose events this stream holds with their [rejection] ([EventStreamRecord.rejection]):
+ * REJECTED with the rejection's error at the command's COMMITTED hop, at the version the events reached, from the
+ * command's decide function, with no results. It is made from the stream alone, so the node that ran the command
+ * ([toResult]) and each subscription that handles the stream for a wait
+ * ([me.ahoo.wow.runtime.subscription.WaitHops]) answer the same result, and a wait ends with it whichever of them
+ * reaches it first (#7288).
+ */
+internal fun EventStreamRecord.rejectedResult(rejection: Rejection, now: Long): CommandResult = CommandResult(
+    commandId = commandId,
+    requestId = requestId,
+    correlationId = correlationId,
+    ref = ref,
+    hop = Hop.committed(ref.type.context),
+    // As [commandFunction] names it: the stream records the command's model name.
+    function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, commandType.substringAfterLast('.')),
+    status = CommandResult.Status.REJECTED,
+    version = version,
+    error = rejection.toError(),
+    signalTime = now,
+)
 
 /** The result of a subscription's [function] at [hop] for [stream]: SUCCEEDED with [derived], or FAILED with [error]. */
 internal fun handledResult(

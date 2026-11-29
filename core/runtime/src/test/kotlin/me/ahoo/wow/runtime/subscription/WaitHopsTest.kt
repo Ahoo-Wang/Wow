@@ -17,8 +17,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.HandlingRejectedException
@@ -55,7 +58,12 @@ class WaitHopsTest {
     private val hops = WaitHops(subscription, signals, clock)
     private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
 
-    private fun entry(vararg remaining: Hop, deadline: Long = NOW + 1_000, waits: Boolean = true) = SourcedEntry(
+    private fun entry(
+        vararg remaining: Hop,
+        deadline: Long = NOW + 1_000,
+        waits: Boolean = true,
+        headers: Map<String, String> = emptyMap(),
+    ) = SourcedEntry(
         LogPosition(0, 1),
         EventStreamRecord(
             cart("x"),
@@ -65,7 +73,8 @@ class WaitHopsTest {
             "shop.cart.Act",
             0L,
             listOf(EventRecord("shop.cart.Added", 1, "{}")),
-            Scope.NONE
+            Scope.NONE,
+            headers = headers,
         ),
         if (waits) Transport(WaitContext("w-1", origin, remaining.toList(), deadline)) else null,
     )
@@ -95,6 +104,32 @@ class WaitHopsTest {
         sent.single().result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         sent.single().result.error!!.code.assert().isEqualTo("shop.refused")
     }
+
+    @Test
+    fun `a stream of a rejection's events signals its command's rejection, whatever the handling made of it`(): Unit =
+        runBlocking {
+            // #7288: the node that ran the command answers the same, so the wait ends the same whichever comes first.
+            val rejected = entry(
+                Hop.handled(NAME),
+                headers = EventStreamRecord.rejectionHeaders(Rejection("shop.cart.locked", "Locked.")),
+            )
+            val handlings = listOf(
+                Result.success(HandledEntry(listOf("c-2"))),
+                Result.success(HandledEntry(rejection = ErrorInfo("shop.no", "No."))),
+                Result.failure(IllegalStateException("jdbc://10.0.3.5 refused")),
+            )
+            handlings.forEach { hops.signal(rejected, it) }
+            hops.signal(rejected, Result.success(HandledEntry.NOTHING), parked = true)
+            sent.map { it.result }.forEach {
+                it.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+                it.error!!.code.assert().isEqualTo("shop.cart.locked")
+                it.hop.assert().isEqualTo(Hop.committed("shop"))
+                it.function.assert().isEqualTo(FunctionInfo(FunctionKind.COMMAND, "shop", "cart", "Act"))
+                it.derived.assert().isEmpty()
+                it.version.assert().isEqualTo(1)
+            }
+            sent.assert().hasSize(4)
+        }
 
     @Test
     fun `a failure or a parking signals FAILED with where it parked, never the handler's exception`(): Unit =

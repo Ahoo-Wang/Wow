@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.ManifestFragment
@@ -45,6 +46,10 @@ abstract class ServiceNodeFixtures {
     })
     protected val nodes = ConcurrentHashMap<String, ServiceNode>()
 
+    /** While not null, told of each signal a node sent another, once the other's wait took it. */
+    @Volatile
+    protected var signalTaken: ((WaitSignal) -> Unit)? = null
+
     @AfterEach
     fun stop(): Unit = runBlocking {
         replyGate?.complete(Unit)
@@ -71,7 +76,10 @@ abstract class ServiceNodeFixtures {
         accountsManifest(*contexts),
         backends,
         channel,
-        remoteSignals = { origin, signal, _ -> nodes[origin.node]?.waits?.signal(signal) },
+        remoteSignals = { origin, signal, _ ->
+            nodes[origin.node]?.waits?.signal(signal)
+            signalTaken?.invoke(signal)
+        },
         options = options,
         subscriptions = subscriptions,
         listener = listener,

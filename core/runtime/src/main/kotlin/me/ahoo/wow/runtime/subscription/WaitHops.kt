@@ -22,6 +22,8 @@ import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.handledResult
+import me.ahoo.wow.runtime.wait.rejectedResult
+import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 
 /**
@@ -47,6 +49,10 @@ internal class WaitHops(
      * [parked]. A FAILED signal carries the code and where the aggregate parked, never the handler's exception: its
      * class and message, which may name a database, an address or a third party's answer, go to the ledger and the
      * logs only.
+     *
+     * A stream that holds a rejection's events answers its command's rejection instead, whatever the subscription made
+     * of it: the result the node that ran the command answers at COMMITTED ([rejectedResult]), so the wait ends with
+     * the same result whichever of the two reaches it first, and with it even when the other never does (#7288).
      */
     @Suppress("TooGenericExceptionCaught") // A signal is best effort: whatever fails, the entry is done with.
     suspend fun signal(entry: SourcedEntry, handled: Result<HandledEntry>, parked: Boolean = false) {
@@ -58,6 +64,25 @@ internal class WaitHops(
         if (wait.expiredAt(now)) {
             return
         }
+        val result = entry.stream.rejection?.let { entry.stream.rejectedResult(it, now) }
+            ?: handlingResult(entry, wait, handled, parked, now)
+        try {
+            signals.send(wait.origin, WaitSignal(waitId = wait.waitId, result = result), wait.deadline)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Failed to signal wait ${wait.waitId} from ${subscription.name}." }
+        }
+    }
+
+    /** What this subscription's handling of [entry] answers at the hop [wait] waits for, for a commit. */
+    private fun handlingResult(
+        entry: SourcedEntry,
+        wait: WaitContext,
+        handled: Result<HandledEntry>,
+        parked: Boolean,
+        now: Long,
+    ): CommandResult {
         val failure = handled.exceptionOrNull()
         val rejection = (failure as? HandlingRejectedException)?.error ?: handled.getOrNull()?.rejection
         val error = when {
@@ -74,7 +99,7 @@ internal class WaitHops(
             else -> null
         }
         val hop = checkNotNull(wait.nextHandled)
-        val result = handledResult(
+        return handledResult(
             entry.stream,
             hop,
             subscription.function,
@@ -82,13 +107,6 @@ internal class WaitHops(
             handled.getOrNull()?.derived.orEmpty(),
             error,
         ).let { if (rejection != null) it.copyWith(status = CommandResult.Status.REJECTED) else it }
-        try {
-            signals.send(wait.origin, WaitSignal(waitId = wait.waitId, result = result), wait.deadline)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to signal wait ${wait.waitId} from ${subscription.name}." }
-        }
     }
 
     /**
