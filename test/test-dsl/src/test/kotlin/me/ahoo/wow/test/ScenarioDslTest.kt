@@ -317,6 +317,18 @@ class ScenarioDslTest {
         }
     }
 
+    /** #7364: as the gateway, a specification refuses a caller whose subject the framework reserves. */
+    @Test
+    fun `a caller whose subject the framework reserves should fail the specification, as the gateway refuses it`() {
+        listOf("service:billing", "System:importer").forEach { subject ->
+            assertThrownBy<IllegalArgumentException> {
+                aggregateSpec(plenty, caller = Caller.of(tenantId = "acme", subject = subject)) {
+                    whenCommand(Open("alice")) { }
+                }
+            }.hasMessageContaining("The caller's subject $subject starts with ")
+        }
+    }
+
     /** #7064: as the gateway, a specification refuses a request id the framework gives its own commands. */
     @Test
     fun `a command whose request id the framework's prefix starts should be refused, as the gateway refuses it`() {

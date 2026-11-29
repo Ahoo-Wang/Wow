@@ -134,6 +134,39 @@ class Caller @InternalWowApi constructor(
         const val SERVICE_SUBJECT_PREFIX: String = "service:"
 
         /**
+         * The subject prefixes the framework reserves for its own (#7364): [SERVICE_SUBJECT_PREFIX], a service identity,
+         * and [Operator.SYSTEM_PREFIX], a framework component that issues a command on its own. A caller of a request
+         * that is not a service identity may not take one, in any letter case ([reservedSubjectRefusal]).
+         */
+        @JvmField
+        val RESERVED_SUBJECT_PREFIXES: List<String> = listOf(SERVICE_SUBJECT_PREFIX, Operator.SYSTEM_PREFIX)
+
+        /**
+         * Why [caller] may not make a request, or null when it may: a caller that is not a [service] identity whose
+         * [subject] starts with one of [RESERVED_SUBJECT_PREFIXES], compared without regard to ASCII letter case
+         * (`System:x` and `SERVICE:x` are refused too). The one decision of it, which the edge (`Authenticator`) and
+         * admission (`CallerAdmission.admit`) both ask.
+         *
+         * The refusal is wider than the trust on purpose: what reads a prefix as proof (a peer read's root taken for a
+         * service's own, `PeerRoots`) compares it exactly, so everything it would trust is refused here, and a subject
+         * that only looks reserved to a reader of a log is refused too.
+         */
+        @InternalWowApi
+        @JvmStatic
+        fun reservedSubjectRefusal(caller: Caller): String? {
+            val subject = caller.subject?.takeUnless { caller.service } ?: return null
+            val prefix = RESERVED_SUBJECT_PREFIXES.firstOrNull { subject.startsWithIgnoringAsciiCase(it) } ?: return null
+            return "The caller's subject $subject starts with $prefix, which the framework reserves for its own " +
+                "(a service identity, or a component of its own): a caller of a request may not take it."
+        }
+
+        /** Whether this starts with [prefix], ASCII letters compared without regard to case. */
+        private fun String.startsWithIgnoringAsciiCase(prefix: String): Boolean =
+            length >= prefix.length && prefix.indices.all { asciiLower(this[it]) == asciiLower(prefix[it]) }
+
+        private fun asciiLower(char: Char): Char = if (char in 'A'..'Z') char + ('a' - 'A') else char
+
+        /**
          * The [service] identity of the service named [name] in [tenantId]: what a service calls and reads another
          * service as for a commit of its own (a saga's call, a subscription handler's read of a peer), and what that
          * peer resolves from the service's name on its internal port.
