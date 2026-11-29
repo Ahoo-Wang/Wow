@@ -97,10 +97,36 @@ internal class ParkWrites(
         }
         // The ledger may sit on what paused the partition: it is written once the partition runs again.
         pause.awaitRunning()
+        replaceEarlierIncarnation(stream.ref)
         val changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
             ledger.park(entry)
         }
         return entry to changed
+    }
+
+    /**
+     * Resolves [ref]'s entry when it is of another incarnation of the topic (#7410). The start re-parks such an entry as
+     * skip-only, holding nothing back, so the aggregate's records of this incarnation are handled; left there, it would
+     * keep the ledger from taking this parking ([FailureLedger.park] keeps the entry there), which no operator would see
+     * and nothing would retry. Asked only of a source that tells incarnations: one read before each of its parks,
+     * parks being rare. Not atomic with the park that follows: a park of another writer that lands between the two is
+     * kept, and a stop between them leaves the failing record before the checkpoint, for the next owner to park.
+     */
+    private suspend fun replaceEarlierIncarnation(ref: AggregateRef) {
+        if (source.incarnation == null) {
+            return
+        }
+        val earlier = retryForever(readRetry, { "read the entry of $ref for $subscription" }) {
+            ledger.parked(subscription, ref)
+        }?.takeIf { source.ofAnotherIncarnation(it) } ?: return
+        retryForever(readRetry, { "resolve the earlier incarnation's entry of $ref for $subscription" }) {
+            ledger.resolve(subscription, ref, earlier.partition)
+        }
+        workerLogger.warn {
+            "Subscription $subscription parks $ref again, in incarnation ${source.incarnation} of ${source.name}: " +
+                "its entry of the earlier incarnation ${earlier.fromIncarnation ?: "none named"}, parked from version " +
+                "${earlier.fromVersion} for ${earlier.reason}, is replaced; what it held back of that topic went with it."
+        }
     }
 
     /**

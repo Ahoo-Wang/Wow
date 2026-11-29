@@ -1,0 +1,328 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.ParkedNotifier
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionOptions
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.SubscriptionWorker
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * An aggregate the command intake parked in one incarnation of its topic, and that fails again once the intake reads
+ * the topic created again (#7410). Every message of a command topic is at version 1, so the new parking ties with the
+ * earlier entry, which the start re-parks as skip-only and `FailureLedger.park` keeps: the new parking would be shown
+ * to nobody and retried by nothing, and a skip or a restart would lose what it held back. It replaces that entry.
+ */
+class IntakeRecreatedParkingTest {
+    private val inner = InMemoryFailureLedger()
+    private val checkpoints = InMemoryCheckpointStore()
+    private val handled = CopyOnWriteArrayList<String>()
+    private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
+    private val notices = CopyOnWriteArrayList<ParkedNotice>()
+    private val warnings = LoggedEvents.of<SubscriptionWorker>()
+    private val ref = ITEM.ref(TENANT, "i-1")
+    private val partition = Partitioner.partitionOf(ref, PARTITIONS)
+
+    /** The commands whose handling fails while they are in it. */
+    @Volatile
+    private var failing = setOf<String>()
+
+    /** What the ledger was asked of [ref]'s entry, in order: `read`, `resolve` and `park`. */
+    private val calls = CopyOnWriteArrayList<String>()
+
+    /** Run once right after the next resolve of [ref]'s entry: a test holds the park that follows it there. */
+    @Volatile
+    private var afterResolve: (suspend () -> Unit)? = null
+
+    private val ledger = object : FailureLedger by inner {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.parked(subscription, ref).also { if (ref == this@IntakeRecreatedParkingTest.ref) calls += "read" }
+
+        override suspend fun park(entry: ParkedAggregate): Boolean =
+            inner.park(entry).also { if (entry.ref == ref) calls += "park" }
+
+        override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? =
+            inner.resolve(subscription, ref, partition).also {
+                calls += "resolve"
+                afterResolve?.let { hold ->
+                    afterResolve = null
+                    hold()
+                }
+            }
+    }
+
+    /** Run once as the next failing command fails, before its park: another writer's park that lands first. */
+    @Volatile
+    private var onFailure: (suspend () -> Unit)? = null
+
+    private val subscription = Subscription.messages(NAME, STOCK) { entry ->
+        val id = (entry.message as CommandWire).id
+        if (id in failing) {
+            onFailure?.let { racing ->
+                onFailure = null
+                racing()
+            }
+            error("$id fails")
+        }
+        handled += id
+    }
+
+    @AfterEach
+    fun stop(): Unit = runBlocking {
+        started.forEach { it.stop() }
+        warnings.close()
+    }
+
+    private fun topic() = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+
+    /** The intake of [topics], incarnation [incarnation] of the command topic, under that incarnation's group. */
+    private suspend fun intake(
+        topics: InMemoryTopics,
+        incarnation: String?,
+        options: SubscriptionOptions = testOptions(maxAttempts = 1),
+    ): SubscriptionRuntime = SubscriptionRuntime(
+        incarnation?.let { "stock#$it" } ?: "stock",
+        MessageEntries.commands(COMMANDS, topics, PARTITIONS, incarnation = { incarnation }),
+        checkpoints,
+        ledger,
+        listOf(subscription),
+        options,
+        notifier = ParkedNotifier { notices += it },
+    ).also {
+        started += it
+        it.start((0 until PARTITIONS).toSet())
+    }
+
+    private suspend fun send(topics: InMemoryTopics, vararg ids: String) = topics.send(COMMANDS, ids.map(::message))
+
+    /** The command [id] on item `i-1`, as the intake reads it from the topic. */
+    private fun message(id: String) =
+        CommandMessages.command(ClusterCodec.wire("stock.item.Reserve", Command(id, id, ref, Reserve(1))), partition)
+
+    /** Another writer's parking of item `i-1` in incarnation B, from version 1 and the topic's first offset. */
+    private fun elsewhere() =
+        ParkedAggregate(ID, ref, partition, 1, "elsewhere", System.currentTimeMillis(), 0, fromIncarnation = B)
+
+    private suspend fun parked(): ParkedAggregate? = inner.parked(ID, ref)
+
+    /** c-1 parked in incarnation A, read by an intake stopped since, as the topic is deleted and created again. */
+    private suspend fun parkedInA() {
+        val a = topic()
+        failing = setOf("c-1")
+        val inA = intake(a, A)
+        send(a, "c-1")
+        eventually { parked() != null }
+        inA.stop()
+    }
+
+    /** [parkedInA]; then the intake reads B, the topic created again, where c-2 fails and parks, and c-3 waits. */
+    private suspend fun parkedAgainInB(options: SubscriptionOptions = testOptions(maxAttempts = 1)):
+        Pair<InMemoryTopics, SubscriptionRuntime> {
+        parkedInA()
+        val b = topic()
+        val inB = intake(b, B, options)
+        failing = setOf("c-2")
+        send(b, "c-2", "c-3")
+        // c-2's park written, in A and in B: the ledger then holds the parking of B, not the entry of A.
+        eventually { calls.count { it == "park" } >= 2 }
+        parked()!!.fromIncarnation.assert().isEqualTo(B)
+        return b to inB
+    }
+
+    @Test
+    fun `a command failing again in the recreated topic replaces the earlier entry, told, and its retry takes all in order`():
+        Unit = runBlocking {
+        val (_, inB) = parkedAgainInB()
+
+        val entry = parked()!!
+        entry.skipOnly.assert().isFalse()
+        entry.fromVersion.assert().isEqualTo(1)
+        entry.fromPosition.assert().isEqualTo(0L)
+        entry.reason.assert().doesNotContain("earlier incarnation")
+        warnings.messages.single { "is replaced" in it }.assert()
+            .contains(ref.toString()).contains("incarnation $B of").contains("earlier incarnation $A")
+            .contains("what it held back of that topic went with it")
+        eventually { notices.any { it.entry.fromIncarnation == B } }
+        notices.single { it.entry.fromIncarnation == B }.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
+        handled.assert().isEmpty()
+
+        failing = emptySet()
+        inB.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.assert().containsExactly("c-2", "c-3")
+        parked().assert().isNull()
+    }
+
+    @Test
+    fun `the new parking is retried by its spec, with what it held back, in order`(): Unit = runBlocking {
+        val spec = ParkedRetrySpec(maxRetries = 10, initialBackoff = 100.milliseconds)
+        val retries = ParkedRetryOptions(spec, scanInterval = 10.milliseconds)
+        val options = testOptions(maxAttempts = 1).copyWith(parked = retries)
+        parkedAgainInB(options)
+
+        failing = emptySet()
+        eventually { handled.size == 2 }
+        handled.assert().containsExactly("c-2", "c-3")
+        eventually { parked() == null }
+    }
+
+    @Test
+    fun `a restart after the new parking loses nothing of what it parked and held back`(): Unit = runBlocking {
+        val (b, inB) = parkedAgainInB()
+        inB.stop()
+
+        val restarted = intake(b, B)
+        send(b, "c-4")
+        eventually { (checkpoints.load("stock#$B", NAME, partition) ?: 0L) == 3L }
+        failing = emptySet()
+        restarted.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.assert().containsExactly("c-2", "c-3", "c-4")
+    }
+
+    @Test
+    fun `a skip of the new parking discards what that parking names and held back, knowingly`(): Unit = runBlocking {
+        val (b, inB) = parkedAgainInB()
+
+        // What the operator sees, and skips, is the parking that failed in this topic, not the earlier topic's.
+        val shown = parked()!!
+        shown.fromIncarnation.assert().isEqualTo(B)
+        shown.skipOnly.assert().isFalse()
+        inB.skip(NAME, ref).assert().isTrue()
+        failing = emptySet()
+        send(b, "c-4")
+        eventually { handled.isNotEmpty() }
+        handled.assert().containsExactly("c-4")
+    }
+
+    @Test
+    fun `another writer's park landing between the earlier entry's resolve and this park is kept, nothing lost`(): Unit =
+        runBlocking {
+            parkedInA()
+            // Between the resolve and the park, another writer parks the aggregate, as an earlier owner would.
+            afterResolve = { inner.park(elsewhere()) }
+
+            val b = topic()
+            val inB = intake(b, B)
+            failing = setOf("c-2")
+            send(b, "c-2", "c-3")
+            eventually { calls.count { it == "park" } == 2 }
+            // A source that tells incarnations reads the entry once before each park; in B, it found A's to resolve.
+            calls.take(5).assert().containsExactly("read", "park", "read", "resolve", "park")
+
+            // Its entry stays; the aggregate is held back all the same, and a retry takes what it held back in order.
+            parked()!!.reason.assert().isEqualTo("elsewhere")
+            failing = emptySet()
+            inB.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.assert().containsExactly("c-2", "c-3")
+        }
+
+    @Test
+    fun `an entry of this incarnation that another writer parked before this park's read is kept`(): Unit = runBlocking {
+        parkedInA()
+        val b = topic()
+        val inB = intake(b, B)
+        // Another node of this incarnation replaced A's entry with its own parking first.
+        onFailure = {
+            inner.resolveAnywhere(ID, ref)
+            inner.park(elsewhere())
+        }
+        failing = setOf("c-2")
+        send(b, "c-2", "c-3")
+        eventually { calls.count { it == "park" } == 2 }
+
+        // Not another incarnation's: the park leaves it, holding the aggregate back from where it names.
+        calls.take(4).assert().containsExactly("read", "park", "read", "park")
+        parked()!!.reason.assert().isEqualTo("elsewhere")
+        failing = emptySet()
+        inB.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.assert().containsExactly("c-2", "c-3")
+    }
+
+    @Test
+    fun `a stop between the earlier entry's resolve and this park leaves the record for the next start to park`(): Unit =
+        runBlocking {
+            parkedInA()
+            val resolved = CompletableDeferred<Unit>()
+            afterResolve = {
+                resolved.complete(Unit)
+                awaitCancellation()
+            }
+            val b = topic()
+            val inB = intake(b, B)
+            failing = setOf("c-2")
+            send(b, "c-2")
+            // Bounded: a park that resolves nothing first (as on main) never reaches the gate.
+            withTimeout(10.seconds) { resolved.await() }
+
+            // Stopped between the two: the earlier entry is gone, this one is not parked, and c-2 was neither handled
+            // nor parked, so the checkpoint is still before it.
+            inB.stop()
+            parked().assert().isNull()
+            (checkpoints.load("stock#$B", NAME, partition) ?: 0L).assert().isEqualTo(0L)
+
+            // The next start reads c-2 again, and parks it with no earlier entry left.
+            val restarted = intake(b, B)
+            eventually { parked()?.fromIncarnation == B }
+            send(b, "c-3")
+            failing = emptySet()
+            restarted.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.assert().containsExactly("c-2", "c-3")
+        }
+
+    @Test
+    fun `a source that tells no incarnation parks as before, with no read of the entry first`(): Unit = runBlocking {
+        failing = setOf("c-1")
+        intake(topic().also { send(it, "c-1") }, incarnation = null)
+        eventually { parked() != null }
+        calls.assert().containsExactly("park")
+        warnings.messages.filter { "is replaced" in it }.assert().isEmpty()
+    }
+
+    private companion object {
+        const val NAME = "wow.commands"
+        const val A = "incarnation-a"
+        const val B = "incarnation-b"
+        const val PARTITIONS = 4
+        const val COMMANDS = PREFIX + "wow.stock.commands"
+        val ID = SubscriptionId(STOCK, NAME)
+    }
+}
