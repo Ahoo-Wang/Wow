@@ -286,7 +286,7 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 基于这份文档生成的客户端能看到这些请求头和状态码。构建时写出的文档不变。`OpenApiOptions` 的构造函数多了三个参数；按名传参的调用不受影响。
 
-**任务命令的路由以其系统名结尾。** 上下文的任务命令从 `POST /<context>/wow.schedule/{id}/enable-job`（以及 `reschedule-job`、`disable-job`）改为 `POST /<context>/schedule/{id}/wow.schedule.enable-job`、`.../wow.schedule.reschedule-job` 和 `.../wow.schedule.disable-job`，与聚合的生命周期命令以 `wow.lifecycle.*` 结尾一致。旧路径与任何没有路由的路径一样应答 `404`。按 Manifest 的路由发送它们的客户端无需改动；生成的 TypeScript 客户端需重新生成，手写的路径需改正。匹配 `/<context>/wow.schedule/**` 的网关或授权规则现在什么也匹配不到：改为匹配最后一段 `wow.schedule.*`。CoSec 策略不变，因为它的动作指明的是命令。上下文有任务的服务用 `updateWowManifestBaseline` 在 Manifest 基线里记录这三条移动的路由，并且不能再声明首段为 `schedule` 的服务路由。
+**任务命令的路由以其系统名结尾。** 上下文的任务命令从 `POST /<context>/wow.schedule/{id}/enable-job`（以及 `reschedule-job`、`disable-job`）改为 `POST /<context>/schedule/{id}/wow.schedule.enable-job`、`.../wow.schedule.reschedule-job` 和 `.../wow.schedule.disable-job`，与聚合的生命周期命令以 `wow.lifecycle.*` 结尾一致。旧路径与任何没有路由的路径一样应答 `404`。按 Manifest 的路由发送它们的客户端无需改动；生成的 TypeScript 客户端需重新生成，手写的路径需改正。匹配 `/<context>/wow.schedule/**` 的网关或授权规则现在什么也匹配不到：改为匹配最后一段 `wow.schedule.*`。CoSec 策略不变，因为它的动作指明的是命令。上下文有任务的服务用 `updateWowManifestBaseline` 在 Manifest 基线里记录这三条移动的路由，并且不能再声明首段为 `schedule` 的服务路由。在基线的兼容线内，更新会拒绝这三条移动的路由，每条都是一条被删除的路由：运行一次 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking`，它在兼容线内记录它们，并记在 `build/wow/manifest-baseline.txt` 中，然后评审并提交基线（服务处于其主版本首个版本的预发布版，例如 `1.0.0-beta.1` 时，无需该标志即可记录）。
 
 分析目录不再转发数据集行所引用服务的内部命令（`@InternalCommand`）：行不提供任何内部命令，发送内部命令的请求答以 `400 wow.command.unhandled`，以前目录会把它发往该服务的内部端口并被执行。直接调用内部命令在该服务的公开端口上是 `404`，转发也绕不过这一点。经由目录发送过内部命令的控制台或脚本，改为从拥有该命令的服务发送，或者把该命令改为公开命令。
 
