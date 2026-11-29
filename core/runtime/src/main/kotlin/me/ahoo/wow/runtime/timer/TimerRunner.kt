@@ -28,6 +28,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.runtime.cluster.PartitionWork
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -94,7 +95,7 @@ class TimerRunner(
     private val loop: TimerLoop,
     /** The reasons a failed send parks its target with, and the timer records as its outcome: the node's. */
     private val classification: FailureClassification = RuntimeFailures.DEFAULT,
-) {
+) : PartitionWork {
     private val options: TimerOptions get() = loop.options
     private val parts = ConcurrentHashMap<Int, Part>()
 
@@ -106,7 +107,7 @@ class TimerRunner(
     val partitions: Set<Int> get() = parts.keys.toSortedSet()
 
     /** Starts sending the timers of [partition], which the node has just acquired; nothing when it does already. */
-    suspend fun startPartition(partition: Int) {
+    override suspend fun startPartition(partition: Int) {
         parts.computeIfAbsent(partition) { Part(it) }
         loop.register(this)
     }
@@ -115,13 +116,13 @@ class TimerRunner(
      * Stops sending the timers of [partition]: the node hands it off. A command being sent is cancelled; if it reached
      * its target, the new owner sends it again and the target finds it committed. What was sent is written first.
      */
-    suspend fun stopPartition(partition: Int) {
+    override suspend fun stopPartition(partition: Int) {
         parts.remove(partition)?.job?.cancelAndJoin()
         flush()
     }
 
     /** Stops every partition. */
-    suspend fun stop() {
+    override suspend fun stop() {
         parts.keys.toList().forEach { stopPartition(it) }
         loop.unregister(this)
     }

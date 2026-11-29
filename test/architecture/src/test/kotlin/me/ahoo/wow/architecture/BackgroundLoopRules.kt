@@ -73,6 +73,7 @@ object BackgroundLoopRules {
         "cluster/PartitionOwnership.kt" to "ContextAssembly's and TopicSubscriptions' `contextOf(OWNERSHIP, group)`",
         "ledger/LedgerPublisher.kt" to "NodeAssembly's `wiring.contextOf(LEDGER, context)`",
         "log/PartitionAppendQueue.kt" to "ContextAssembly's `wiring.contextOf(APPEND_QUEUE, context)`",
+        "schedule/PartitionJobs.kt" to "ContextAssembly's `wiring.contextOf(TIMER, \"jobs:<context>\")`",
         "admission/CommandGateway.kt" to "NodeAssembly's `wiring.contextOf(NODE, \"gateway\")`",
         "wait/WaitCoordinator.kt" to "launches no loop: its detached executions are one-shots, settled by the executor",
         "health/NodeHealth.kt" to "its default context, `node.fatals.contextOf(NODE, \"health\")`",

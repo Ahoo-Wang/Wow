@@ -88,9 +88,9 @@ class TimersProperties {
 /**
  * An `@OnSchedule` job's settings, the only place it is configured: its rule, the [cron], the [timeZone] and the
  * [misfire] policy, each unset to keep the annotation's (a tenant's own rule of a TENANT job comes before it);
- * [enabled] false disables a SYSTEM or a SHARDED job's instances at startup; and the [retry] and [parked] retries
- * of the subscriptions that run it, over its handler's `@Retry` and `wow.subscription.retry`, and over
- * `wow.subscription.parked`.
+ * [enabled] false disables a SYSTEM or a SHARDED job's instances as a node acquires their partitions; and the [retry]
+ * and [parked] retries of the subscriptions that run it, over its handler's `@Retry` and `wow.subscription.retry`, and
+ * over `wow.subscription.parked`.
  */
 @InternalWowApi
 class ScheduleProperties {
@@ -103,7 +103,7 @@ class ScheduleProperties {
     /** What a firing missed while no node ran it does, over its annotation's. */
     var misfire: Misfire? = null
 
-    /** Whether a SYSTEM or a SHARDED job's instances run; false disables them at startup. */
+    /** Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. */
     var enabled: Boolean = true
 
     /** The in-process retry budget of the subscriptions that run it, before they park. */

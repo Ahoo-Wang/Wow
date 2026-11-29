@@ -31,7 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
-import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -125,10 +124,10 @@ class PartitionOwnership internal constructor(
      */
     private val intake: SubscriptionRuntime? = null,
     /**
-     * The context's timer runners, one per log group: they send the timers of each
-     * partition the node holds, from the partition's acquisition until its hand-off begins.
+     * The context's timer runners, one per log group, and its jobs' bringing-in-line: they send the timers and the
+     * job commands of each partition the node holds, from the partition's acquisition until its hand-off begins.
      */
-    private val timers: List<TimerRunner> = emptyList(),
+    private val timers: List<PartitionWork> = emptyList(),
     /**
      * The subscription runtimes of the context's other log groups, each reading the partitions this
      * node holds in its group's log, started and stopped with [subscriptions].

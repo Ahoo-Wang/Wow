@@ -31,12 +31,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
-import me.ahoo.wow.runtime.schedule.ScheduleJobRuntime
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.store.Store
 import java.util.concurrent.ConcurrentHashMap
@@ -90,10 +88,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private val service = assembly.service
     private val node = assembly.node
     private val options = assembly.options
-    private val admission = assembly.admission
     private val topics = assembly.topics
     private val contexts = assembly.contexts
-    private val registry = assembly.registry
     private val waits = assembly.waits
     private val gateway = assembly.gateway
     private val timerLoop = assembly.timerLoop
@@ -101,7 +97,6 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private val topicRequirements = assembly.topicRequirements
     private val ledgerPublisher = assembly.ledgerPublisher
     private val intakes = assembly.intakes
-    private val jobs = assembly.jobs
     private val applicationSubscriptions = assembly.applicationSubscriptions
     private val hasAddress: Boolean get() = assembly.hasAddress
 
@@ -289,16 +284,18 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      */
     private suspend fun enterWalks() = contexts.values.forEach { it.accessWalking?.enter() }
 
-    /** Starts the jobs, the snapshot maintenance and the access walks, in the background. */
+    /**
+     * Starts the snapshot maintenance and the access walks, in the background. The jobs' instances are brought in line
+     * by the node that acquires their partitions ([me.ahoo.wow.runtime.schedule.PartitionJobs]), not at its start.
+     */
     private fun work() {
-        startJobs()
         contexts.values.forEach {
             it.snapshotMaintenance?.start(background)
             it.accessWalking?.start(background)
         }
     }
 
-    /** Runs the node's background work: the startup of the SYSTEM jobs; cancelled when the node stops. */
+    /** Runs the node's background work; cancelled when the node stops. */
     private val background =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "background"))
 
@@ -366,32 +363,6 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             throw cancelled
         } catch (failure: Exception) {
             logger.warn(failure) { "Node $node of $service failed to $action after its fatal error; stepping out on." }
-        }
-    }
-
-    /**
-     * Brings each context's SYSTEM jobs in line with the Manifest and the host's configuration, in the
-     * background: enables each instance (a no-op when nothing changed, a reschedule when its default did), or
-     * disables it, retrying until each settles.
-     */
-    private fun startJobs() {
-        jobs.forEach { (context, contextJobs) ->
-            val node = contexts.getValue(context)
-            val commands = ScheduleJobRuntime.startup(
-                context,
-                contextJobs,
-                options.schedules,
-                node.backends.log.partitions,
-            )
-            if (commands.isEmpty()) {
-                return@forEach
-            }
-            val model = registry.models.first { it.type == ScheduleJobs.typeOf(context) }
-            background.launch {
-                ScheduleJobRuntime.send(model, commands, options.timers.retry, admission.ids.global::next) { m, c ->
-                    node.coordinator.forward(m, c, null)
-                }
-            }
         }
     }
 

@@ -32,8 +32,9 @@ class CommandEntriesTest {
         "binding/DerivedCommands.kt: coordinator.forward(" to SERVICE,
         "command/CommandIntake.kt: coordinator.forward(" to SERVICE,
         "timer/ContextTimers.kt: coordinator.forward(" to SERVICE,
-        // The startup commands of the context's built-in job instances, which the job runtime names in their tenant.
-        "node/NodeLifecycle.kt: coordinator.forward(" to null,
+        // The commands that bring the context's built-in job instances in line as the node acquires their partitions
+        // (PartitionJobs), which the job runtime names in their tenant.
+        "node/ContextAssembly.kt: coordinator.forward(" to null,
         // A command another node of the service admitted, forwarded to the owner of its partition.
         "node/NodeAssembly.kt: endpoint?.forward(" to null,
     )

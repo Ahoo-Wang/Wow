@@ -105,7 +105,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | `name` | 任务的名字，在它的上下文中唯一：字母、数字、`_` 和 `-` |
 | `cron` | 六个字段，按 Spring 的 `CronExpression` 读取：`0 0 6 * * *` 是每天 06:00。也接受 `@daily` 这样的宏 |
 | `timeZone` | 读取 `cron` 所用的时区，默认 UTC |
-| `scope` | `SYSTEM`（默认）：一个实例，在默认租户中，宿主在启动时启用。`TENANT`：每个租户一个实例，由该租户中的系统命令 `wow.schedule.EnableJob` 创建；宿主从不启动它，每个租户都可以覆盖规则、时区和 misfire。`SHARDED`：每个日志分区一个实例，在默认租户中，宿主在启动时启用，由分区的属主为它自己分区的聚合运行，每个时间槽各触发一次，并设置 `tick.partition` |
+| `scope` | `SYSTEM`（默认）：一个实例，在默认租户中，由拥有其分区的节点启用。`TENANT`：每个租户一个实例，由该租户中的系统命令 `wow.schedule.EnableJob` 创建；宿主从不启动它，每个租户都可以覆盖规则、时区和 misfire。`SHARDED`：每个日志分区一个实例，在默认租户中，由分区的属主启用，并为它自己分区的聚合运行，每个时间槽各触发一次，并设置 `tick.partition` |
 | `misfire` | `COALESCE`（默认）：在没有节点运行任务期间错过的时间槽，只运行最近的一个，`skipped` 统计其余的。它的 `due` 是该时间槽自己的时间，是表达式指定的时间，`wow.timers.expires-after` 也从这个时间判断它是否迟到；错过超过 100,000 个时间槽时，`skipped` 是估算值。`CATCH_UP`：每个错过的时间槽都运行 |
 
 宿主在 `wow.schedules.<name>` 下配置任务，而且只在这里配置，不需要重新构建：
@@ -120,10 +120,12 @@ wow:
 ```
 
 - `cron`、`time-zone` 和 `misfire` 覆盖注解的规则。
-- `enabled: false` 在每次启动时停用 `SYSTEM` 或 `SHARDED` 任务的实例。改回之后，下一次启动会重新启用由它停用的实例，但不会启用运维人员停用的实例。在它为 false 期间，运维人员的 `enable-job` 只持续到实例下一次被宿主对齐，也就是某个节点启动时。
+- `enabled: false` 在每次有节点获得 `SYSTEM` 或 `SHARDED` 任务实例的分区时（节点启动也是其中之一）停用这些实例。改回之后，下一次获得分区时会重新启用由它停用的实例，但不会启用运维人员停用的实例。在它为 false 期间，运维人员的 `enable-job` 只持续到实例下一次被宿主对齐，也就是下一次有节点获得它的分区时。
 - `retry.*` 和 `parked.*` 是任务订阅的重试，覆盖处理函数的 `@Retry` 和 `wow.subscription.*`（[失败与重试](./failures#give-a-handler-its-own-budget)）。任务的订阅改写在 `wow.subscriptions` 下，或者为没有处理函数运行的任务写设置，都会使节点在启动时停止。
 
-实例自己的规则优先于宿主的规则：`TENANT` 任务中租户的规则，或者运维人员用 `reschedule-job` 设的规则。它由实例保存，所以重启后依然有效。运维人员的停用也是如此：`disable-job` 会保持（held）实例的停用（它的 `JobDisabled` 带 `held`），直到运维人员执行 `enable-job`；节点启动或 `enabled: true` 都不会再启用它。不保持的停用来自宿主：配置的停用，或者新版本移除某个任务时的停用。任务自己的处理函数停用实例时，与宿主的停用相同，不保持，因为它派生的命令沿用 tick 的操作者。
+实例自己的规则优先于宿主的规则：`TENANT` 任务中租户的规则，或者运维人员用 `reschedule-job` 设的规则。它由实例保存，所以重启后依然有效。运维人员的停用也是如此：`disable-job` 会保持（held）实例的停用（它的 `JobDisabled` 带 `held`），直到运维人员执行 `enable-job`；获得它的分区或 `enabled: true` 都不会再启用它。不保持的停用来自宿主：配置的停用，或者新版本移除某个任务时的停用。任务自己的处理函数停用实例时，与宿主的停用相同，不保持，因为它派生的命令沿用 tick 的操作者。
+
+任务的实例由获得其分区的节点、按该节点对任务的定义对齐：新版本新增的任务，在该版本的节点获得其实例的分区时启用，变更后的默认规则也在那时生效。滚动升级期间，旧版本的节点获得分区时按它自己的定义对齐实例，并记录它改变了什么；滚动结束后，以最后的属主的定义为准。
 
 任务的实例也接收 HTTP 命令：`POST /<context>/schedule/{id}/wow.schedule.<command>`，命令为 `enable-job`、`reschedule-job`、`disable-job`，id 为任务名。它们是 Wow 的系统命令，公开端口默认从不放行：服务拒绝它们（403 `wow.auth.forbidden`），除非有授权器决定它们（`CommandAuthorizer.operational { … }` 或 CoSec 的），这时由它决定。在 CoSec 下，动作是 `schedule/<job>` 上的 `<context>:wow.schedule.EnableJob`（以及其他任务命令），由策略授予运维人员（[动作名称](../operate/security#action-names)）。任务自己的命令、Saga 发出的命令以及 ops 在内部端口发送的命令不受影响。
 
