@@ -489,21 +489,14 @@ class GaE2eTest {
     @Test
     @Order(41)
     fun `the key metrics are served`() = scenario("observability", "key metrics") {
-        // Every service's Wow meters, as the OpenTelemetry Java agent serves them on each pod (F6, services/*), read
-        // from inside the pod; the ordering's commits and subscriptions among them.
+        // Every ready pod's Wow meters, read from inside the pod; the ordering's commits and subscriptions among what
+        // its pods serve between them, since a node holding no partition decides and subscribes nothing (KeyMetrics).
         val served = Deployment.PUBLIC.map { it.first }.filter { it !in excluded }.associateWith { service ->
-            val pod = kube.pods(service).first { it.ready && !it.deleting }.name
-            network.http(pod, "localhost", METRICS_PORT, "GET", "/metrics").lineSequence()
-                .filter { it.startsWith("wow_") }.map { it.substringBefore('{').substringBefore(' ') }.toSet()
+            kube.pods(service).filter { it.ready && !it.deleting }.associate { pod ->
+                pod.name to KeyMetrics.series(network.http(pod.name, "localhost", METRICS_PORT, "GET", "/metrics"))
+            }
         }
-        val silent = served.filterValues { it.isEmpty() }.keys
-        check(silent.isEmpty()) { "no Wow meter served by $silent" }
-        val ordering = served.getValue(Deployment.ORDERING)
-        listOf("wow_command_duration", "wow_subscription_").forEach { meter ->
-            check(ordering.any { it.startsWith(meter) }) { "the ordering serves no $meter*: ${ordering.take(LISTED)}" }
-        }
-        served.entries.joinToString("; ") { (service, meters) -> "$service ${meters.size}" } + " Wow series; " +
-            "the ordering's: ${ordering.filter { it.startsWith("wow_command") || it.startsWith("wow_subscription") }.take(LISTED)}"
+        KeyMetrics(served).verdict()
     }
 
     @Test
