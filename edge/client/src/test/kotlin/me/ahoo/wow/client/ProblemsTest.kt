@@ -65,6 +65,21 @@ class ProblemsTest {
     }
 
     @Test
+    fun `a code the caller has no entry of should take what a retry may do from the problem alone`() {
+        // A domain's code, or one whose entry a peer's Manifest was read without (#7260): no Manifest is asked.
+        read(503, """{"code":"shop.cart.busy","retry":"same-request"}""", "3").apply {
+            retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+            retryAfter.assert().isEqualTo(3.seconds)
+        }
+        read(503, """{"code":"shop.cart.busy"}""", "3").apply {
+            retry.assert().isEqualTo(RetryAdvice.NONE)
+            retryAfter.assert().isNull()
+        }
+        // An advice the caller does not know is no advice to send again: its own decision, not a reading of a Manifest.
+        read(503, """{"code":"shop.cart.busy","retry":"elsewhere"}""", "3").retry.assert().isEqualTo(RetryAdvice.NONE)
+    }
+
+    @Test
     fun `a command is retried with its request id and never at 504, a query whenever a retry may get past it`() {
         fun problem(status: Int, code: String, retry: RetryAdvice) = PeerProblem(status, code, null, null, retry, null)
         problem(503, FrameworkCodes.STORAGE_UNAVAILABLE, RetryAdvice.SAME_REQUEST).retriesCommand.assert().isTrue()
