@@ -216,9 +216,11 @@ object ManifestTree {
      * A value it does not know of an enumeration, which a newer writer may have added, leaves out what it belongs to,
      * told to [warn]: a command of an unknown `creation`, an aggregate of an unknown `ownership`, `idSource` or access
      * attribute `type`, a subscription of an unknown `kind`, function `kind` (a built-in one too), `start`, or job
-     * `scope` or `misfire`. Each of them decides behaviour (how a command routes, whom an aggregate is scoped to and
-     * who may see it, how a subscription runs), so a reader never guesses it: it reads what it understands and leaves
-     * out what it does not. No enumeration of the format is merely descriptive. Each caller says what is done with
+     * `scope` or `misfire`, an error entry of an unknown `retry`. Each of them decides behaviour (how a command
+     * routes, whom an aggregate is scoped to and who may see it, how a subscription runs, whether a caller sends
+     * again), so a reader never guesses it: it reads what it understands and leaves out what it does not. A reader
+     * has then no entry of that error code, as of a code no Manifest declares: what a retry may do it takes from the
+     * problem itself, which carries its own `retry`. No enumeration of the format is merely descriptive. Each caller says what is done with
      * what is left out: a peer's Manifest logs it, and one never newer than its reader passes [REFUSE].
      */
     fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
@@ -233,7 +235,7 @@ object ManifestTree {
             requires = requires,
             service = root.objOrNull("service")?.let { ServiceInfo(it.string("name"), it.stringOrNull("version")) },
             contexts = root.objects("contexts").map(::readContext),
-            errors = root.objects("errors").map(::readError),
+            errors = root.objects("errors").mapNotNull(::readError),
             defs = root.objOrNull(DEFS)?.map.orEmpty().entries.associate { (key, value) -> key.toString() to value },
         )
     }
@@ -260,7 +262,7 @@ object ManifestTree {
                     revealsDisplay = it.booleanOrNull("revealsDisplay") ?: false,
                 )
             },
-            errors = node.objects("errors").map(::readError),
+            errors = node.objects("errors").mapNotNull(::readError),
             commands = if (node.has("commands")) node.objects("commands").mapNotNull(::readCommand) else emptyList(),
             routes = node.objects("routes").mapNotNull(::readServiceRoute),
         )
@@ -309,17 +311,26 @@ object ManifestTree {
 
     private fun readRoute(node: Node): RouteManifest = RouteManifest(node.string("method"), node.string("path"))
 
-    private fun readError(node: Node): ErrorManifest =
-        node.enumOrNull("retry", RetryAdvice.entries).let { retry ->
-            // A retry this reader does not know is none: it never retries what it cannot tell is safe to.
-            ErrorManifest(
-                node.string("code"),
-                node.int("status"),
-                node.stringOrNull("description"),
-                retry ?: RetryAdvice.NONE,
-                node.intOrNull("retryAfter").takeIf { retry != null },
-            )
+    /**
+     * The error entry of [node], or null, told, when its `retry` is unknown to this reader: "never retry" would be a
+     * guess with a meaning, so the reader has no entry of that code. A `retry` left out is none.
+     */
+    private fun readError(node: Node): ErrorManifest? {
+        val written = node.has("retry")
+        val retry = if (written) {
+            node.enum("retry", RetryAdvice.entries) ?: return node.leftOut("code")
+        } else {
+            RetryAdvice.NONE
         }
+        return ErrorManifest(
+            node.string("code"),
+            node.int("status"),
+            node.stringOrNull("description"),
+            retry,
+            // As before: a Retry-After beside no retry is not read.
+            node.intOrNull("retryAfter").takeIf { written },
+        )
+    }
 
     /**
      * The aggregate of [node], or null, told, when its ownership, its id source or the type of one of its access
@@ -458,9 +469,9 @@ object ManifestTree {
     private class Node(val map: Map<*, *>, val path: String, val warn: (String) -> Unit) {
         fun has(field: String): Boolean = map[field] != null
 
-        /** Null, telling [warn] that this object, named by its `name`, is left out. */
-        fun <T> leftOut(): T? {
-            warn("$path (${stringOrNull("name")}) is left out: a value of it is unknown to this reader.")
+        /** Null, telling [warn] that this object, named by its `name` (an error entry by its `code`), is left out. */
+        fun <T> leftOut(named: String = "name"): T? {
+            warn("$path (${stringOrNull(named)}) is left out: a value of it is unknown to this reader.")
             return null
         }
 

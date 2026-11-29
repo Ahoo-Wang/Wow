@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -63,5 +64,56 @@ class ManifestReaderTest {
             ManifestTree.write(manifest) + ("format" to 1.0),
             ManifestTree.REFUSE
         ).assert().isEqualTo(manifest)
+    }
+
+    private val full = ErrorManifest("shop.cart.full", 409)
+    private val busy = ErrorManifest("shop.cart.busy", 503, retry = RetryAdvice.SAME_REQUEST, retryAfter = 1)
+    private val contended = ErrorManifest("wow.command.contended", 409, retry = RetryAdvice.NEW_REQUEST, retryAfter = 1)
+    private val tables = Manifest(
+        contexts = listOf(ContextManifest("shop", errors = listOf(full, busy))),
+        errors = listOf(contended, ErrorManifest("wow.command.invalid", 400)),
+    )
+
+    /** The tree of [tables] with the `retry` of the entries of [codes] replaced by [retry], in both tables. */
+    private fun withRetry(retry: String, vararg codes: String): Map<*, *> {
+        fun entries(errors: Any?) = (errors as List<*>).map { error ->
+            (error as Map<*, *>).let { if (it["code"] in codes) it + ("retry" to retry) else it }
+        }
+        val tree = ManifestTree.write(tables)
+        val contexts = (tree["contexts"] as List<*>).map { context ->
+            (context as Map<*, *>).let { it + ("errors" to entries(it["errors"])) }
+        }
+        return tree + ("contexts" to contexts) + ("errors" to entries(tree["errors"]))
+    }
+
+    @Test
+    fun `an error entry of a retry the reader does not know is left out and told, in both tables`() {
+        // A newer writer's advice, "retry elsewhere" say, is not "never retry": the reader does not guess it (#7260).
+        val warnings = mutableListOf<String>()
+        val read = ManifestTree.read(withRetry("elsewhere", busy.code, contended.code)) { warnings += it }
+        read.contexts.single().errors.assert().containsExactly(full)
+        read.errors.map { it.code }.assert().containsExactly("wow.command.invalid")
+        warnings.assert().containsExactly(
+            "manifest.contexts[0].errors[1].retry: elsewhere is unknown to this reader.",
+            "manifest.contexts[0].errors[1] (shop.cart.busy) is left out: a value of it is unknown to this reader.",
+            "manifest.errors[0].retry: elsewhere is unknown to this reader.",
+            "manifest.errors[0] (wow.command.contended) is left out: a value of it is unknown to this reader.",
+        )
+        // The advice it knows, written or left out for none, is read as before, and nothing is told.
+        ManifestTree.read(ManifestTree.write(tables), ManifestTree.REFUSE).assert().isEqualTo(tables)
+        ManifestTree.read(withRetry("none", full.code), ManifestTree.REFUSE).assert().isEqualTo(tables)
+        // A Retry-After beside no retry is not read, as before.
+        val stray = ManifestTree.write(tables).let { tree ->
+            tree + ("errors" to (tree["errors"] as List<*>).map { (it as Map<*, *>) - "retry" })
+        }
+        ManifestTree.read(stray, ManifestTree.REFUSE).errors.map { it.retryAfter }.assert().containsOnlyNulls()
+    }
+
+    @Test
+    fun `a Manifest never newer than its reader is refused for a retry the reader does not know`() {
+        assertThrows<IllegalArgumentException> {
+            ManifestTree.read(withRetry("elsewhere", busy.code), ManifestTree.REFUSE)
+        }.message.assert().contains("manifest.contexts[0].errors[1].retry: elsewhere is unknown to this reader")
+            .contains("refused")
     }
 }
