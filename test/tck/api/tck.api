@@ -297,13 +297,19 @@ public abstract class me/ahoo/wow/tck/sink/SinkSpec {
 	protected abstract fun written (Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec {
-	protected static final field Companion Lme/ahoo/wow/tck/snapshot/SnapshotStoreSpec$Companion;
+public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
+	protected abstract fun createStore (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
+	protected fun getRenews ()Z
+	protected fun removeTable (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun snapshot (Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public static synthetic fun snapshot$default (Lme/ahoo/wow/tck/snapshot/SnapshotStoreFixtures;Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+}
+
+public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/tck/snapshot/SnapshotTableCases {
 	public fun <init> ()V
 	public final fun a batch clears a stale mark up to each snapshot's version ()V
 	public final fun a batch holding a ref more than once saves its snapshots in order ()V
 	public final fun a batch saves each snapshot as save would ()V
-	public final fun a claim raises the revision, and lowers it only for a rollback, keeping who fills the table ()V
 	public final fun a lower state revision never replaces a higher one but marks it stale ()V
 	public final fun a ref without a snapshot loads null ()V
 	public final fun a rewrite replaces the same version or a lower one whatever the revision ()V
@@ -311,27 +317,25 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec {
 	public final fun a snapshot loads back as saved ()V
 	public final fun a stale mark keeps a snapshot pending until a rewrite reaches its version ()V
 	public final fun a state with a NUL character loads back as saved, or is refused as a value ()V
-	public final fun a table removed under its record should be served no more, its record saying removed from then on ()V
-	public final fun a table's first claim records it at the revision, not yet backfilled, with who fills it ()V
 	public final fun absent access facts and the deleted mark load back as saved ()V
 	public final fun an empty batch saves nothing ()V
 	public final fun concurrent batches and saves leave the highest version of each ref ()V
-	public final fun concurrent claims leave one revision ()V
-	public final fun concurrent first claims of two fills leave one, which every later claim reads ()V
 	public final fun concurrent saves of different versions leave the highest ()V
-	protected abstract fun createStore (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
 	public final fun only a higher version replaces a snapshot ()V
 	public final fun pending snapshots come in key order, page by page, of one type ()V
-	protected fun removeTable (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	protected final fun snapshot (Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
-	public static synthetic fun snapshot$default (Lme/ahoo/wow/tck/snapshot/SnapshotStoreSpec;Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public final fun state numbers in exponent form load back with their value ()V
 	public final fun state numbers load back exactly as saved ()V
 	public final fun the state revision loads back as saved ()V
 	public final fun two tenants and two aggregates may use the same id ()V
 }
 
-protected final class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec$Companion {
+public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
+	public final fun a claim raises the revision, and lowers it only for a rollback, keeping who fills the table ()V
+	public final fun a renewal should reset a table's record while its generation is lower, a removed table served again ()V
+	public final fun a table removed under its record should be served no more, its record saying removed from then on ()V
+	public final fun a table's first claim records it at the revision, not yet backfilled, with who fills it ()V
+	public final fun concurrent claims leave one revision ()V
+	public final fun concurrent first claims of two fills leave one, which every later claim reads ()V
 }
 
 public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
