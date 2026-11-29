@@ -5,8 +5,9 @@ dependencies {
     api(project(":spi"))
     // The snapshot query backend (decision D131).
     api(project(":query"))
-    // The official client, managed by the Spring Boot BOM that wow-dependencies imports (9.x's wow-elasticsearch used it
-    // through Spring Data); a store opens over the application's low-level Rest5Client.
+    // The official client, managed by the build platform (wowBuildPlatform: the Spring Boot BOM, raised by a constraint
+    // of the root build), which wow-dependencies does not import; the published POM names the version it resolved.
+    // 9.x's wow-elasticsearch used it through Spring Data. A store opens over the application's low-level Rest5Client.
     api("co.elastic.clients:elasticsearch-java")
     implementation("tools.jackson.core:jackson-databind")
     implementation("io.github.oshai:kotlin-logging-jvm")
