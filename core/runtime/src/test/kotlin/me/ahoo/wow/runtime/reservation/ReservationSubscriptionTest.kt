@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -400,7 +401,7 @@ class ReservationSubscriptionTest {
             find("ahoo")!!.confirmed.assert().isFalse()
 
             store.failing = false
-            runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isTrue()
+            runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
             confirmedBy("ahoo", "u-1").assert().isTrue()
             ledger.isParked(
                 SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),

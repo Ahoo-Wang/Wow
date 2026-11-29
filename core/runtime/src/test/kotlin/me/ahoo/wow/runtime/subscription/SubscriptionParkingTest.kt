@@ -135,7 +135,7 @@ class SubscriptionParkingTest {
         val runtime = runtime()
         parkX(runtime)
         failing.set(false)
-        runtime.retry("parking", cart("x")).assert().isTrue()
+        runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
         handled.versionsOf("x").assert().isEqualTo(listOf(1, 2, 3, 4))
         // Retrying reads the entries with their positions, as the tail hands them over.
@@ -163,7 +163,7 @@ class SubscriptionParkingTest {
         }
         val retried = async(Dispatchers.Default) { runtime.retry("parking", cart("x")) }
         writer.join()
-        retried.await().assert().isTrue()
+        retried.await().assert().isEqualTo(RetryOutcome.RESOLVED)
         eventually { handled.versionsOf("x").lastOrNull() == 64 }
         // Every entry taken is done with, a copy of what the retry handled among them: none can be handled after.
         eventually { runtime.positions().all { it.watermark == (appender.ends[it.partition] ?: 0L) } }
@@ -175,7 +175,7 @@ class SubscriptionParkingTest {
     fun `a retry that fails again keeps the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkX(runtime)
-        runtime.retry("parking", cart("x")).assert().isFalse()
+        runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
         ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!.fromVersion.assert().isEqualTo(2)
         appender.append("x")
         appender.append("y")
@@ -191,7 +191,7 @@ class SubscriptionParkingTest {
             val runtime = runtime()
             parkX(runtime)
             failAt.set(3)
-            runtime.retry("parking", cart("x")).assert().isFalse()
+            runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
             val parked = ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!
             parked.fromVersion.assert().isEqualTo(3)
             // #6588: the failure's class; its message, which may quote a value, is in the log alone.
@@ -203,7 +203,7 @@ class SubscriptionParkingTest {
             appender.append("y")
             eventually { handled.versionsOf("y").size == 4 }
             failing.set(false)
-            runtime.retry("parking", cart("x")).assert().isTrue()
+            runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
             handled.versionsOf("x").assert().isEqualTo(listOf(1, 2, 3, 4, 5))
             runtime.stop()
         }
@@ -301,7 +301,7 @@ class SubscriptionParkingTest {
             withTimeout(10.seconds) {
                 val skipped = async { runtime.skip("parking", cart("x")) }
                 resolving.await()
-                runtime.retry("parking", cart("x")).assert().isFalse()
+                runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
                 runtime.skip("parking", cart("x")).assert().isFalse()
                 release.complete(Unit)
                 skipped.await().assert().isTrue()
@@ -453,7 +453,7 @@ class SubscriptionParkingTest {
             retrying.await()
             val left = meanwhile(parked)
             end.complete(Unit)
-            retried.await().assert().isEqualTo(left == null)
+            retried.await().assert().isEqualTo(if (left == null) RetryOutcome.RESOLVED else RetryOutcome.PARKED)
             // The entry stays as the other owner left it; this one still holds x back, unless it is resolved.
             ledger.parked(
                 SubscriptionId("shop", "held"),
@@ -490,7 +490,7 @@ class SubscriptionParkingTest {
         handled.versionsOf("x").assert().isEqualTo(listOf(1))
         failing.set(false)
         broken.set(false)
-        runtime.retry("parking", cart("x")).assert().isTrue()
+        runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().isEqualTo(listOf(1, 2, 3, 4, 5))
         runtime.stop()
     }
@@ -510,7 +510,7 @@ class SubscriptionParkingTest {
         handled.versionsOf("x").assert().isEqualTo(listOf(1))
 
         failing.set(false)
-        second.retry("parking", cart("x")).assert().isTrue()
+        second.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().isEqualTo(listOf(1, 2, 3, 4, 5))
         second.stop()
     }
@@ -521,11 +521,11 @@ class SubscriptionParkingTest {
         appender.append("x")
         runtime.start(all)
         eventually { handled.versionsOf("x") == listOf(1) }
-        runtime.retry("parking", cart("x")).assert().isFalse()
+        runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
         runtime.skip("parking", cart("x")).assert().isFalse()
         runtime.stop()
         // Not running the partition: neither acts, and nothing is resolved behind its owner, which takes a request.
-        runtime.retry("parking", cart("x")).assert().isNull()
+        runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
         ledger.park(ParkedAggregate(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
         runtime.skip("parking", cart("x")).assert().isFalse()
         ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isTrue()

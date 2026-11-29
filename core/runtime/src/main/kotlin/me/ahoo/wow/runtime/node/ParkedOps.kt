@@ -21,6 +21,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -138,10 +139,12 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         }
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
-        // Null: the partition stopped here since it was asked, and its next owner retries it.
         val retried = runtime.retry(subscription.name, ref)
-            ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
-        if (retried) {
+        if (retried == RetryOutcome.NOT_HERE) {
+            // The partition stopped here since it was asked: its next owner retries it.
+            return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
+        }
+        if (retried == RetryOutcome.RESOLVED) {
             return Outcome.RESOLVED
         }
         return if (scope.ledger.isParked(subscription, ref)) Outcome.PARKED else Outcome.NOT_PARKED
@@ -274,8 +277,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         suspend fun acts(subscription: String, ref: AggregateRef): Boolean = runs(subscription, ref)
 
-        /** True when resolved, false when not parked or failed again, null when the entry is no longer run here. */
-        suspend fun retry(subscription: String, ref: AggregateRef): Boolean?
+        suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome
 
         suspend fun skip(subscription: String, ref: AggregateRef): Boolean
     }
@@ -324,9 +326,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
                     override suspend fun acts(subscription: String, ref: AggregateRef): Boolean = true
 
-                    override suspend fun retry(subscription: String, ref: AggregateRef): Boolean {
+                    override suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome {
                         timers.retry(ref)
-                        return true
+                        return RetryOutcome.RESOLVED
                     }
 
                     override suspend fun skip(subscription: String, ref: AggregateRef): Boolean {
@@ -360,7 +362,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
                     override suspend fun acts(subscription: String, ref: AggregateRef): Boolean = true
 
-                    override suspend fun retry(subscription: String, ref: AggregateRef): Boolean = retry(ref)
+                    override suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
+                        if (retry(ref)) RetryOutcome.RESOLVED else RetryOutcome.PARKED
 
                     override suspend fun skip(subscription: String, ref: AggregateRef): Boolean = skips.skip(ref)
                 }
@@ -378,7 +381,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                 override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
                     runtime.runsPartitionOf(subscription, ref)
 
-                override suspend fun retry(subscription: String, ref: AggregateRef): Boolean? =
+                override suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
                     runtime.retry(subscription, ref)
 
                 override suspend fun skip(subscription: String, ref: AggregateRef): Boolean =

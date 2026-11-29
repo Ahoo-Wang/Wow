@@ -16,6 +16,9 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
 /** The parking of a worker's aggregates: what it holds back, and the retry or skip running on each. */
@@ -23,17 +26,26 @@ class ParkStatesTest {
     private val x = cart("x")
     private val y = cart("y")
 
+    /** The ledger entry of [ref] parked from version [ordinal], a log's ordinal. */
+    private fun entry(ref: AggregateRef, ordinal: Int) =
+        ParkedAggregate(SubscriptionId("shop", "parking"), ref, 0, ordinal, "failed", 0)
+
+    private fun parking(vararg parked: Pair<AggregateRef, Long>) =
+        ParkStates(parked.associate { (ref, ordinal) -> ref to entry(ref, ordinal.toInt()) }) {
+            it.fromVersion.toLong()
+        }
+
     @Test
     fun `a parked aggregate is held from its parked ordinal on, an earlier parking keeping the earlier one`() {
-        val parking = ParkStates(mapOf(x to 3L))
+        val parking = parking(x to 3L)
         parking.holds(x, 2).assert().isFalse()
         parking.holds(x, 3).assert().isTrue()
         parking.holds(y, 1).assert().isFalse()
-        parking.park(x, 5)
+        parking.park(x, 5, entry(x, 5))
         parking.holds(x, 3).assert().isTrue()
-        parking.park(x, 2)
+        parking.park(x, 2, entry(x, 2))
         parking.holds(x, 2).assert().isTrue()
-        parking.park(y, 4)
+        parking.park(y, 4, entry(y, 4))
         parking.holds(y, 4).assert().isTrue()
         parking.holds(y, 3).assert().isFalse()
     }
@@ -41,26 +53,26 @@ class ParkStatesTest {
     @Test
     fun `a retry holds nothing back, is answered by the one running, and a failed one parks again`(): Unit =
         runBlocking {
-            val parking = ParkStates(mapOf(x to 3L))
+            val parking = parking(x to 3L)
             parking.running(x).assert().isNull()
             val result = CompletableDeferred<Boolean>()
             parking.retrying(x, result)
             parking.running(x).assert().isSameAs(result)
             // New entries queue behind the retry instead of being skipped; a park meanwhile is the retry's to settle.
             parking.holds(x, 9).assert().isFalse()
-            parking.park(x, 1)
+            parking.park(x, 1, entry(x, 1))
             parking.holds(x, 1).assert().isFalse()
             // Another retry's result does not restore it.
-            parking.parkedAgain(x, CompletableDeferred(), 4)
+            parking.parkedAgain(x, CompletableDeferred(), 4, entry(x, 4))
             parking.holds(x, 9).assert().isFalse()
-            parking.parkedAgain(x, result, 4)
+            parking.parkedAgain(x, result, 4, entry(x, 4))
             parking.holds(x, 4).assert().isTrue()
             parking.holds(x, 3).assert().isFalse()
         }
 
     @Test
     fun `a resolved retry skips later copies of what it handled, until a newer entry arrives in the lane`() {
-        val parking = ParkStates(mapOf(x to 3L))
+        val parking = parking(x to 3L)
         parking.retrying(x, CompletableDeferred())
         parking.resolved(x)
         parking.retried(x, null)
@@ -77,22 +89,22 @@ class ParkStatesTest {
 
     @Test
     fun `a retry's copies are not skipped on admission while the aggregate is parked again`() {
-        val parking = ParkStates(emptyMap())
+        val parking = parking()
         parking.retried(x, 5)
-        parking.park(x, 7)
+        parking.park(x, 7, entry(x, 7))
         parking.retriedCopy(x, 4).assert().isFalse()
         parking.holds(x, 7).assert().isTrue()
     }
 
     @Test
     fun `a retry and a skip of one aggregate exclude each other`(): Unit = runBlocking {
-        val parking = ParkStates(mapOf(x to 3L))
+        val parking = parking(x to 3L)
         parking.skipping(x).assert().isTrue()
         // The parked entries stay skipped while it runs; a retry meanwhile answers false, a second skip is refused.
         parking.holds(x, 3).assert().isTrue()
         parking.running(x)!!.await().assert().isFalse()
         parking.skipping(x).assert().isFalse()
-        parking.park(x, 1)
+        parking.park(x, 1, entry(x, 1))
         parking.holds(x, 1).assert().isFalse()
         parking.skipped(x, resolved = true)
         parking.holds(x, 3).assert().isFalse()
@@ -104,7 +116,7 @@ class ParkStatesTest {
 
     @Test
     fun `a skip whose ledger write failed leaves the aggregate as it found it`() {
-        val parking = ParkStates(mapOf(x to 3L))
+        val parking = parking(x to 3L)
         parking.skipping(x).assert().isTrue()
         parking.skipped(x, resolved = false)
         parking.holds(x, 3).assert().isTrue()

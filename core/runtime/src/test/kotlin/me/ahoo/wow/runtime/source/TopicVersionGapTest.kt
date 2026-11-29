@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.LogSource
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -142,7 +143,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         val retired = orderRecord("o-1", 4).copyWith(events = emptyList())
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3), retired, orderRecord("o-1", 5))
         eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
-        subscriptions.retry(BOARD, order("o-1")).assert().isTrue()
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
         // Version 4, a record of no event, is passed over by the retry as by a live read.
         handled.versionsOf("o-1").assert().containsExactly(1, 3, 5)
         ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
@@ -233,7 +234,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
             val subscriptions = startRetrying(retries = 0, source = source)
             val logged = workerLines {
                 readableAfterPark(source)
-                subscriptions.retry(BOARD, order("o-1")).assert().isTrue()
+                subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
             }
             ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
             handled.versionsOf("o-1").assert().contains(5, 6)

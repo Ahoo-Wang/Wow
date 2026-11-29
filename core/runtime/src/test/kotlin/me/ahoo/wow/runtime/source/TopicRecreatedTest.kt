@@ -22,6 +22,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -213,7 +214,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             source.current.publish(orderRecord("o-1", 3), orderRecord("o-1", 4))
             eventually { handled.versionsOf("o-1") == listOf(1, 3, 4) }
 
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             handled.versionsOf("o-1").assert().containsExactly(1, 3, 4)
             ledger.parked(BOARD_ID, order("o-1"))!!.skipOnly.assert().isTrue()
         }

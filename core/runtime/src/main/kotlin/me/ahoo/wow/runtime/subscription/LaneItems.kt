@@ -39,11 +39,15 @@ internal sealed interface LaneItem {
         val result: CompletableDeferred<Boolean>
     }
 
-    /** A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver. */
+    /**
+     * A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver; a
+     * [replay] of a parking whose ledger entry is gone, which ends otherwise ([ParkedRetryRun]).
+     */
     class Retry(
         val parked: ParkedAggregate,
         override val result: CompletableDeferred<Boolean>,
         val acceptGaps: Boolean,
+        val replay: Boolean = false,
     ) : Action
 
     class Skip(override val result: CompletableDeferred<Boolean>) : Action

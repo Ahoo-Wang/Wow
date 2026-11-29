@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.sink.TopicSink
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -114,7 +115,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
         runBlocking {
             // No automatic retry: the operator's is the only one.
             retriedAcrossGrowth("wow.sales.placed.state", ParkedRetrySpec(maxRetries = 0), false) { subscriptions, id ->
-                subscriptions.retry(BOARD, order(id)).assert().isTrue()
+                subscriptions.retry(BOARD, order(id)).assert().isEqualTo(RetryOutcome.RESOLVED)
             }
         }
 

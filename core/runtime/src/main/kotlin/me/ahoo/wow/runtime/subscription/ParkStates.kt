@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 
 /**
  * The aggregates a [SubscriptionWorker] holds back in its partition, and the operator's action running on each:
@@ -29,19 +30,43 @@ import me.ahoo.wow.api.aggregate.AggregateRef
  * A retry and a skip of one aggregate exclude each other: whichever claims it first runs, the other is refused. Once a
  * retry resolves the aggregate, a later copy of an entry it handled ([retried]) is skipped.
  *
+ * A parked aggregate keeps the ledger entry the worker last knew for its parking (its start's read, its own park or a
+ * retry's repark), so the worker can replay the parking once its ledger entry is gone ([heldBack]); one that held back
+ * an entry since the last [heldBack] is marked so.
+ *
  * Not thread-safe: the worker calls it under its monitor, and nothing in it suspends.
  */
-internal class ParkStates(parked: Map<AggregateRef, Long>) {
-    private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(it.value) })
+internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf: (ParkedAggregate) -> Long) {
+    private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
+
+    /** The parked aggregates that held back an entry since the last [heldBack]. */
+    private val held = HashSet<AggregateRef>()
 
     /** Per aggregate, the ordinal of the last entry a retry handled: a later copy of one of those is skipped. */
     private val retriedThrough = HashMap<AggregateRef, Long>()
 
-    /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. */
+    /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. Marked if it is. */
     fun holds(ref: AggregateRef, ordinal: Long): Boolean {
         val from = states[ref]?.fromOrdinal ?: return false
-        return ordinal >= from
+        return (ordinal >= from).also { if (it) held += ref }
     }
+
+    /**
+     * The aggregates still parked (no retry or skip of theirs running) that held back an entry since the last call,
+     * each with the entry of its parking and the state read; the marks are cleared.
+     */
+    fun heldBack(): List<Held> =
+        held.mapNotNull { ref -> (states[ref] as? State.Parked)?.let { Held(ref, it.entry, it) } }.also { held.clear() }
+
+    /** Marks [held]'s aggregate retrying, with the replay's [result], only while its state is still the one read. */
+    fun replaying(held: Held, result: CompletableDeferred<Boolean>): Boolean {
+        if (states[held.ref] !== held.state) return false
+        states[held.ref] = State.Retrying(result)
+        return true
+    }
+
+    /** Clears [held]'s aggregate, only while its state is still the one read. */
+    fun cleared(held: Held): Boolean = states.remove(held.ref, held.state)
 
     /** Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry handled before it resolved the aggregate. */
     fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean {
@@ -63,15 +88,15 @@ internal class ParkStates(parked: Map<AggregateRef, Long>) {
     }
 
     /**
-     * Parks [ref] from [ordinal], or from the earlier ordinal it is parked from. A retry or a skip running settles the
-     * aggregate's state when it ends, so it is left to it: a skip resolves in the aggregate's lane after the failure
-     * that parks it here, so it resolves that parking too.
+     * Parks [ref] from [ordinal] by [entry], or from the earlier ordinal it is parked from. A retry or a skip
+     * running settles the aggregate's state when it ends, so it is left to it: a skip resolves in the aggregate's lane
+     * after the failure that parks it here, so it resolves that parking too.
      */
-    fun park(ref: AggregateRef, ordinal: Long) {
+    fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
             is State.Retrying, is State.Skipping -> Unit
-            is State.Parked -> states[ref] = State.Parked(minOf(state.fromOrdinal, ordinal))
-            null -> states[ref] = State.Parked(ordinal)
+            is State.Parked -> if (ordinal < state.fromOrdinal) states[ref] = State.Parked(ordinal, entry)
+            null -> states[ref] = State.Parked(ordinal, entry)
         }
     }
 
@@ -90,10 +115,10 @@ internal class ParkStates(parked: Map<AggregateRef, Long>) {
         states[ref] = State.Retrying(result)
     }
 
-    /** [ref]'s retry that answers with [result] failed or stopped: the aggregate is parked again from [ordinal]. */
-    fun parkedAgain(ref: AggregateRef, result: CompletableDeferred<Boolean>, ordinal: Long) {
+    /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
+    fun parkedAgain(ref: AggregateRef, result: CompletableDeferred<Boolean>, ordinal: Long, entry: ParkedAggregate) {
         if ((states[ref] as? State.Retrying)?.result === result) {
-            states[ref] = State.Parked(ordinal)
+            states[ref] = State.Parked(ordinal, entry)
         }
     }
 
@@ -134,7 +159,7 @@ internal class ParkStates(parked: Map<AggregateRef, Long>) {
         /** The ordinal the aggregate's entries are skipped from, null when none is. */
         val fromOrdinal: Long?
 
-        class Parked(override val fromOrdinal: Long) : State
+        class Parked(override val fromOrdinal: Long, val entry: ParkedAggregate) : State
 
         class Retrying(val result: CompletableDeferred<Boolean>) : State {
             override val fromOrdinal: Long? get() = null
@@ -145,6 +170,9 @@ internal class ParkStates(parked: Map<AggregateRef, Long>) {
             override val fromOrdinal: Long? get() = parked?.fromOrdinal
         }
     }
+
+    /** A parked aggregate [heldBack] read: [ref], the [entry] of its parking, and the [state] it was in then. */
+    class Held(val ref: AggregateRef, val entry: ParkedAggregate, internal val state: Any)
 
     private companion object {
         /** A retry's answer while a skip runs: nothing is handled. Completed when made, and by nobody after. */

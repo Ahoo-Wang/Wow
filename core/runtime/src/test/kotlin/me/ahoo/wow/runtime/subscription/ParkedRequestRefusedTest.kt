@@ -52,7 +52,7 @@ class ParkedRequestRefusedTest {
         every { retryPermits } returns Semaphore(1)
         coEvery { retry(ref, any()) } coAnswers {
             calls.incrementAndGet()
-            false
+            RetryOutcome.PARKED
         }
     }
 

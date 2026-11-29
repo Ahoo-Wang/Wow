@@ -56,7 +56,7 @@ class ParkedRetryCancelledLaunchTest {
         every { retryPermits } returns semaphore
         coEvery { retry(ref, any()) } coAnswers {
             calls.incrementAndGet()
-            true
+            RetryOutcome.RESOLVED
         }
     }
 

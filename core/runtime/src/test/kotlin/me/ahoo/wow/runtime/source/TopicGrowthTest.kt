@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.Handled
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
@@ -73,7 +74,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
         subscriptions.start()
         subscriptions.runtime.assert().isNull()
         // Not reading the topic yet: neither acts, and nothing is resolved behind its owner.
-        subscriptions.retry(BOARD, order("o-1")).assert().isNull()
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.NOT_HERE)
         subscriptions.skip(BOARD, order("o-1")).assert().isFalse()
         empty.ready = true
         subscriptions.awaitStarted()
@@ -280,7 +281,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             topics.publish(orderRecord(id, 2), topic = topic)
             eventually { checkpoints.load(LeaseGroup.topic(SERVICE, topic).name, BOARD, 1) == 1L }
             handled.versionsOf(id).assert().isEmpty()
-            growing.retry(BOARD, order(id)).assert().isFalse()
+            growing.retry(BOARD, order(id)).assert().isEqualTo(RetryOutcome.PARKED)
             growing.skip(BOARD, order(id)).assert().isTrue()
             topics.publish(orderRecord(id, 3), topic = topic)
             eventually { handled.versionsOf(id) == listOf(3) }

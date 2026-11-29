@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.PausedPartition
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
@@ -476,10 +477,10 @@ class TopicSubscriptions internal constructor(
 
     /**
      * Handles [subscription]'s parked aggregate [ref] again by re-scanning its partition from the offset parked
-     * ([SubscriptionRuntime.retry]). False when it was not parked, failed again, or is unrecoverable; null when this
-     * node does not read its partition now.
+     * ([SubscriptionRuntime.retry]): [RetryOutcome.NOT_HERE] when this node does not read its partition now.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef): Boolean? = runtime?.retry(subscription, ref)
+    suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
+        runtime?.retry(subscription, ref) ?: RetryOutcome.NOT_HERE
 
     /**
      * Resolves [subscription]'s parked aggregate [ref] without handling what was skipped ([SubscriptionRuntime.skip]):

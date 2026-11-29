@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -47,6 +48,10 @@ internal class ParkedRetryRun(
             val scanned = try {
                 source.retryEntries(parked).toList()
             } catch (gone: UnrecoverableException) {
+                if (item.replay) {
+                    notReplayed(ref, item, gone)
+                    return
+                }
                 writes.unrecoverable(parked, gone)
                 restoreParked(ref, item, parked)
                 item.result.complete(false)
@@ -67,7 +72,7 @@ internal class ParkedRetryRun(
                     // this one, with the new reason; a resolve that raced it leaves nothing to update.
                     val from = (failure as? VersionGapException)?.missing ?: entry.stream.version
                     val position = walk.positionFrom(entry, source::sourcePosition)
-                    parked = writes.repark(entry, failure, parked.partition, from, position)
+                    parked = parkedAgain(item, entry, failure, parked.partition, from, position)
                     if (last != null) {
                         // Copies of the entries handled here that the tail delivers later are skipped.
                         synchronized(lock) { parking.retried(ref, last) }
@@ -78,7 +83,8 @@ internal class ParkedRetryRun(
                 }
                 last = ordinal
             }
-            // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here.
+            // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here. An
+            // entry gone already, a replay's, is resolved.
             if (!writes.resolve(ref, parked.partition)) {
                 restoreParked(ref, item, parked)
                 item.result.complete(false)
@@ -111,7 +117,34 @@ internal class ParkedRetryRun(
         return handling.handle(entry).exceptionOrNull()
     }
 
+    /** [entry] still fails: reparked from [from], or parked anew by a replay, which has no entry to repark. */
+    private suspend fun parkedAgain(
+        item: LaneItem.Retry,
+        entry: SourcedEntry,
+        failure: Throwable,
+        partition: Int,
+        from: Int,
+        position: Long?,
+    ): ParkedAggregate = if (item.replay) {
+        // A parking an operator sees, retried and requested as any.
+        writes.park(entry, failure, from).first
+    } else {
+        writes.repark(entry, failure, partition, from, position)
+    }
+
+    /** A replay of [ref]'s parking, resolved elsewhere, that the source cannot read again: nothing to replay. */
+    private fun notReplayed(ref: AggregateRef, item: LaneItem.Retry, gone: UnrecoverableException) {
+        synchronized(lock) { parking.resolved(ref) }
+        logger.warn {
+            "Subscription ${subscription.name} has no ledger entry of $ref any more: resolved elsewhere. It is not " +
+                "replayed, since it cannot be read again (${gone.message}): the entries it held back are not handled."
+        }
+        item.result.complete(false)
+    }
+
     private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(lock) {
-        parking.parkedAgain(ref, item.result, source.ordinalOf(parked))
+        parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked)
     }
 }
+
+private val logger = KotlinLogging.logger {}
