@@ -95,16 +95,17 @@ class ParkedAtStartTest {
             ledger.park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), stays, 0, 2, "failed", 0, 5))
             val start = ParkedAtStart(source, counted, run)
             // The partition it parked in holds it as it finds it there; re-homing is the other partition's start.
-            start.parkedIn(subscription, listOf(0)).assert().isEqualTo(mapOf(0 to mapOf(stays to 2L, moved to 3L)))
+            start.parkedIn(subscription, listOf(0))
+                .ordinals().assert().isEqualTo(mapOf(0 to mapOf(stays to 2L, moved to 3L)))
             ledger.parked(SubscriptionId(ORDER.context, NAME), moved)!!.partition.assert().isEqualTo(0)
-            start.parkedIn(subscription, listOf(1)).assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
+            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
             val rehomed = ledger.parked(SubscriptionId(ORDER.context, NAME), moved)!!
             rehomed.partition.assert().isEqualTo(1)
             rehomed.skipOnly.assert().isTrue()
             rehomed.reason.assert().contains("partition 0 from offset 7", "partition 1")
             rehomed.fromPosition.assert().isNull()
             // Started again in this run: the entry is in its partition's due listing now; the ledger is not listed again.
-            start.parkedIn(subscription, listOf(1)).assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
+            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
             listings.get().assert().isEqualTo(1)
         }
 
@@ -126,7 +127,7 @@ class ParkedAtStartTest {
         val start = ParkedAtStart(source, counted, run)
         failing.set(true)
         assertThrows<IllegalStateException> { runBlocking { start.parkedIn(subscription, listOf(1)) } }
-        start.parkedIn(subscription, listOf(1)).assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
+        start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
         listings.get().assert().isEqualTo(2)
     }
 
@@ -165,10 +166,10 @@ class ParkedAtStartTest {
             outcome.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
             outcome.exceptionOrNull().assert().isNotInstanceOf(CancellationException::class.java)
             // Taken out: the next start lists again.
-            start.parkedIn(subscription, listOf(1)).assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
+            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
             listings.get().assert().isEqualTo(2)
         } else {
-            outcome.getOrThrow().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
+            outcome.getOrThrow().ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
             listings.get().assert().isEqualTo(1)
         }
     }
@@ -216,7 +217,7 @@ class ParkedAtStartTest {
         val ref = cart("x")
         ledger.park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), ref, 1, 2, "failed", 0))
         ParkedAtStart(LogSource(log), counted, run).parkedIn(subscription, listOf(1))
-            .assert().isEqualTo(mapOf(1 to mapOf(ref to 2L)))
+            .ordinals().assert().isEqualTo(mapOf(1 to mapOf(ref to 2L)))
         listings.get().assert().isEqualTo(0)
     }
 
@@ -229,3 +230,7 @@ class ParkedAtStartTest {
         const val GROWN = 8
     }
 }
+
+/** The ordinal each aggregate is parked from, by partition: of a log, its parked version. */
+private fun Map<Int, Map<AggregateRef, ParkedAggregate>>.ordinals(): Map<Int, Map<AggregateRef, Long>> =
+    mapValues { (_, parked) -> parked.mapValues { it.value.fromVersion.toLong() } }

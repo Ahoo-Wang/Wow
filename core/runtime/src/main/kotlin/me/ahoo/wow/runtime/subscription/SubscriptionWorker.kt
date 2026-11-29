@@ -104,7 +104,7 @@ internal class SubscriptionWorker(
     private val lanes: CoroutineScope,
     private val signals: SignalSender,
     checkpoint: Long,
-    parked: Map<AggregateRef, Long>,
+    parked: Map<AggregateRef, ParkedAggregate>,
     private val notifier: ParkedNotifier = ParkedNotifier.NONE,
     private val observer: Observer = Observer.NONE,
     /** How the handler's failures are classified. */
@@ -193,7 +193,7 @@ internal class SubscriptionWorker(
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
-    private val parking = ParkStates(parked)
+    private val parking = ParkStates(parked, source::ordinalOf)
 
     /** Of a source that [EntrySource.repeats], the last ordinal handled of the aggregates handled most recently. */
     private val handledThrough: LinkedHashMap<AggregateRef, Long>? = if (source.repeats) recentlySeen() else null
@@ -203,7 +203,7 @@ internal class SubscriptionWorker(
 
     /** The retries of parked aggregates in their lanes, on the park state under this worker's monitor. */
     private val retryRun =
-        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, parking, this)
+        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, ::tellParked, parking, this)
 
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
@@ -430,24 +430,22 @@ internal class SubscriptionWorker(
         handledThrough?.merge(entry.stream.ref, source.ordinalOf(entry), ::maxOf)
     }
 
+    /** Tells the [notifier] that [entry] parked, its ledger entry new or changed: a live park's, or a replay's. */
+    private fun tellParked(entry: ParkedAggregate) {
+        if (notifier === ParkedNotifier.NONE) return
+        val notice = ParkedNotice(ParkedNotice.Kind.PARKED, group, entry, options.parked.specOf(entry), entry.failedAt)
+        lanes.launch { notifier.notifyQuietly(notice) }
+    }
+
     /**
      * Parks the aggregate at [sourced]'s version, and at its position in a topic; its later entries are skipped until
      * the ledger entry is resolved.
      */
     private suspend fun park(sourced: SourcedEntry, failure: Throwable, fromVersion: Int = sourced.stream.version) {
         val (entry, changed) = writes.park(sourced, failure, fromVersion)
-        if (changed && notifier !== ParkedNotifier.NONE) {
-            val notice = ParkedNotice(
-                ParkedNotice.Kind.PARKED,
-                group,
-                entry,
-                options.parked.specOf(entry),
-                entry.failedAt,
-            )
-            lanes.launch { notifier.notifyQuietly(notice) }
-        }
+        if (changed) tellParked(entry)
         // As a restart reads it back from the ledger: an undecodable message parks from the first version.
-        synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry)) }
+        synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
         hops.parked(sourced, failure)
     }
 
@@ -459,20 +457,19 @@ internal class SubscriptionWorker(
      * The retry reads every stream committed by the time it runs; an entry of one of those streams that the tail
      * delivers later is skipped as a copy, and every newer one is handled after the retry, in version order.
      *
-     * @return true when the aggregate was handled up to its last stream and is no longer parked; false when it was
-     * not parked, a skip of it is running, or it failed again and stays parked; null when its partition stopped here.
+     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here.
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean): Boolean? {
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean): RetryOutcome {
         val entry = ledger.parked(subscription.id, ref)
         val result = synchronized(this) {
-            if (abandoned) return null
+            if (abandoned) return RetryOutcome.NOT_HERE
             parking.running(ref) ?: run {
                 if (entry == null) {
                     parking.resolved(ref)
-                    return false
+                    return RetryOutcome.NOT_PARKED
                 }
                 if (entry.skipOnly) {
-                    return false
+                    return RetryOutcome.PARKED
                 }
                 val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps)
                 parking.retrying(ref, item.result)
@@ -480,7 +477,45 @@ internal class SubscriptionWorker(
                 item.result
             }
         }
-        return result.await()
+        return if (result.await()) RetryOutcome.RESOLVED else RetryOutcome.PARKED
+    }
+
+    /**
+     * Replays the aggregates parked here that are due ([ParkStates.heldBack]: one that held back an entry since the last
+     * call, and every [ParkStates.RECHECK] calls one that held one back while parked) and whose ledger entry is gone,
+     * removed behind this worker: by an old owner that stalled past its lease and finished a skip late (the ledger's
+     * resolve is not fenced by the lease), or by hand. One ledger read for each, outside the monitor; one replayed or
+     * cleared only while its state is still the one read, so a park, a retry or a skip of this worker's since wins.
+     * The replay runs as an operator's retry would ([ParkedRetryRun]), and is cleared there when its source cannot
+     * read it again; a parking that can only be skipped is cleared here.
+     */
+    suspend fun replayResolvedElsewhere() {
+        val held = synchronized(this) { if (abandoned) emptyList() else parking.heldBack() }
+        held.filter { ledger.parked(subscription.id, it.ref) == null }.forEach { replay(it) }
+    }
+
+    private fun replay(held: ParkStates.Held) {
+        val entry = held.entry
+        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps = false, replay = true)
+        // Marked retrying and queued in one step, as an operator's retry is: its new entries queue behind the replay.
+        // Whether the source can read it again, the replay's re-scan asks, as a retry's does.
+        val acted = synchronized(this) {
+            when {
+                abandoned -> false
+                entry.skipOnly -> parking.cleared(held)
+                else -> parking.replaying(held, item.result).also { if (it) enqueue(held.ref, item, first = true) }
+            }
+        }
+        if (!acted) return
+        val gone = "Subscription ${subscription.name} in partition $partition has no ledger entry of ${held.ref} any " +
+            "more, parked from version ${entry.fromVersion}: resolved elsewhere."
+        logger.warn {
+            if (entry.skipOnly) {
+                "$gone It is not replayed, since it can only be skipped: the entries it held back are not handled."
+            } else {
+                "$gone It is replayed from there, as a retry, with the entries it held back."
+            }
+        }
     }
 
     /**

@@ -189,6 +189,30 @@ class TopicIncarnationsTest {
         }
 
     @Test
+    fun `the command intake refuses a retry of an entry parked in the incarnation its topic was before`(): Unit =
+        runBlocking {
+            // The intake asks its topic's incarnation at each call: the topic is created again while it runs.
+            var current = A
+            val commands = MessageEntries.commands(TOPIC, told, 1, incarnation = { current })
+            val parked = ParkedAggregate.of(
+                SubscriptionId("sales", "wow.commands"),
+                order("o-1"),
+                0,
+                2,
+                "failed",
+                1,
+                fromPosition = 1,
+                fromIncarnation = A,
+            )
+            commands.ofAnotherIncarnation(parked).assert().isFalse()
+
+            current = B
+            commands.ofAnotherIncarnation(parked).assert().isTrue()
+            assertThrownBy<UnrecoverableException> { runBlocking { commands.retryEntries(parked) } }
+                .hasMessageContaining("earlier incarnation of topic $TOPIC ($A)").hasMessageContaining(B)
+        }
+
+    @Test
     fun `an entry parked in another incarnation is neither re-scanned nor read again where its key maps, by either source`():
         Unit = runBlocking {
         write(3)

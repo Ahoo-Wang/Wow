@@ -57,8 +57,8 @@ class MaintenanceSkipsNodeTest {
     @AfterEach
     fun stop(): Unit = runBlocking { node.stop() }
 
-    /** Commits a stream of [ref], as a command would. */
-    private suspend fun committed() {
+    /** Commits a stream of [ref], as a command would, its event's body [body]. */
+    private suspend fun committed(body: String = """{"items":["item-1"]}""") {
         val stream = EventStreamRecord(
             ref = ref,
             version = 1,
@@ -66,7 +66,7 @@ class MaintenanceSkipsNodeTest {
             requestId = "r-1",
             commandType = "shop.cart.AddItems",
             commitTime = System.currentTimeMillis(),
-            events = listOf(EventRecord("shop.cart.ItemsAdded", 1, """{"items":["item-1"]}""")),
+            events = listOf(EventRecord("shop.cart.ItemsAdded", 1, body)),
             scope = Scope("alice"),
         )
         backends.opened.getValue(SHOP).log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -107,6 +107,18 @@ class MaintenanceSkipsNodeTest {
             val again = parked(walk, at = 2L)
             node.parked.skip(walk, ref, again.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             ledger.isParked(walk, ref).assert().isFalse()
+        }
+
+    @Test
+    fun `a retry whose work fails again on the aggregate's own data should leave its entry parked as it was`(): Unit =
+        runBlocking {
+            node.start()
+            val entry = parked(rewrite)
+            // Its event's body is no list of items: its history still does not replay.
+            committed("""{"items":7}""")
+
+            node.parked.retry(rewrite, ref).assert().isEqualTo(ParkedOps.Outcome.PARKED)
+            ledger.parked(rewrite, ref).assert().isEqualTo(entry)
         }
 
     private companion object {

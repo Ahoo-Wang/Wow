@@ -100,7 +100,7 @@ class ParkedRetryRunTest {
                 }
             }
 
-            runtime.retry(NAME, cart("x")).assert().isEqualTo(true)
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
 
             handled.versionsOf("x").assert().containsExactly(1, 1, 2, 3)
         }
@@ -145,7 +145,7 @@ class ParkedRetryRunTest {
         inner.parked(ID, cart("x")).assert().isNotNull()
 
         // Bounded: a lane that ended would leave the next retry waiting.
-        withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) }.assert().isEqualTo(true)
+        withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) }.assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 
@@ -160,7 +160,7 @@ class ParkedRetryRunTest {
             }
             handled.versionsOf("x").assert().containsExactly(1)
 
-            runtime.retry(NAME, cart("x")).assert().isEqualTo(true)
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
 
             handled.versionsOf("x").assert().containsExactly(1, 2, 3, 5)
         }

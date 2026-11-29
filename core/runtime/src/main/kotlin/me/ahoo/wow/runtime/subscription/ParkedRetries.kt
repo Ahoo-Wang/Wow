@@ -207,7 +207,7 @@ internal class ParkedRetries(
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }
         // Not failed again (resolved, or its partition stopped here), or retries left: nothing to tell.
-        if (worker.retry(entry.ref, acceptGaps = false) != false || !claimed.exhausted(spec)) {
+        if (worker.retry(entry.ref, acceptGaps = false) != RetryOutcome.PARKED || !claimed.exhausted(spec)) {
             return
         }
         val exhausted = ledger.parked(entry.subscription, entry.ref) ?: return

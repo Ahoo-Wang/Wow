@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.spi.log.Partitioner
@@ -59,7 +60,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             eventually { checkpoint(node, broken.ref) == end }
             stock.decided.assert().doesNotContain(broken.id, after.id)
             stock.broken = false
-            node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isTrue()
+            node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isEqualTo(RetryOutcome.RESOLVED)
             stock.decided.assert().contains(broken.id, after.id)
             ledger.isParked(INTAKE, broken.ref).assert().isFalse()
             // A command of the aggregate after the retry runs as any other.
@@ -90,7 +91,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         stock.decided.assert().doesNotContain(held.id)
         // It runs once the parked command is retried, as the answer said.
         stock.broken = false
-        node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isTrue()
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         stock.decided.assert().contains(broken.id, held.id)
     }
 

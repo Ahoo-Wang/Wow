@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -204,12 +205,12 @@ class ParkedHandoffTest {
             stoppedBetween { runtime.skip(NAME, cart("x1")) }.assert().isFalse()
             inner.parked(ID, cart("x1")).assert().isNotNull()
             runtime.start(setOf(0, 1))
-            stoppedBetween { runtime.retry(NAME, cart("x1")) }.assert().isNull()
+            stoppedBetween { runtime.retry(NAME, cart("x1")) }.assert().isEqualTo(RetryOutcome.NOT_HERE)
             inner.parked(ID, cart("x1")).assert().isNotNull()
             // Not running at all: neither acts, and a subscription the runtime does not have is refused all the same.
             assertThrows<IllegalArgumentException> { runBlocking { runtime.skip("Other.onCart", cart("x1")) } }
             runtime.skip(NAME, cart("x1")).assert().isFalse()
-            runtime.retry(NAME, cart("x1")).assert().isNull()
+            runtime.retry(NAME, cart("x1")).assert().isEqualTo(RetryOutcome.NOT_HERE)
             inner.parked(ID, cart("x1")).assert().isNotNull()
         }
 

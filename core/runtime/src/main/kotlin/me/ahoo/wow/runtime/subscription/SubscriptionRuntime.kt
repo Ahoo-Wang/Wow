@@ -247,6 +247,9 @@ class SubscriptionRuntime internal constructor(
                     run.workers[entry.subscription.name to partition]?.takeIf { it.paused == null }
                 }
             }
+            // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).
+            run.workers.values.filter { it.paused == null && it.partition in reading }
+                .forEach { it.replayResolvedElsewhere() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -454,11 +457,11 @@ class SubscriptionRuntime internal constructor(
      * Handles [subscription]'s parked aggregate [ref] again from its parked version, then resolves its ledger
      * entry; the aggregate's new entries are handled after it, in version order (see [SubscriptionWorker.retry]).
      *
-     * @return true when the aggregate is no longer parked; false when it was not parked or failed again; null when
-     * the runtime does not run the aggregate's partition here (now), whose owner retries it on a request.
+     * @return what it came to; [RetryOutcome.NOT_HERE] when the runtime does not run the aggregate's partition here
+     * (now), whose owner retries it on a request.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef): Boolean? {
-        val worker = workerOf(subscription, ref) ?: return null
+    suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome {
+        val worker = workerOf(subscription, ref) ?: return RetryOutcome.NOT_HERE
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
         return worker.retry(ref, acceptGaps = true)
     }

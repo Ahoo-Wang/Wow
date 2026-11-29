@@ -18,6 +18,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
@@ -81,7 +82,7 @@ internal class WorkerStarts(
         subscription: Subscription,
         partition: Int,
         joined: Map<Int, Set<String>>,
-        parked: Map<AggregateRef, Long>,
+        parked: Map<AggregateRef, ParkedAggregate>,
     ): WorkerStart {
         val saved = checkpoints.load(group, subscription.name, partition)
         val checkpoint = saved ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
@@ -120,7 +121,7 @@ internal class WorkerStart(
     val subscription: Subscription,
     val checkpoint: Long,
     val first: Boolean,
-    val parked: Map<AggregateRef, Long>,
+    val parked: Map<AggregateRef, ParkedAggregate>,
 )
 
 /** Per partition, the subscriptions of [saved] with a checkpoint there: those that have read it. */

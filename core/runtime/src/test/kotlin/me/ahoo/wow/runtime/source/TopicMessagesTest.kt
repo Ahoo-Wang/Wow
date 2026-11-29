@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.runtime.cluster.LeaseGroup
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -161,7 +162,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 3L }
             handled.versionsOf("o-1").assert().containsExactly(1)
             // A retry meets it again; a skip resolves it.
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
             ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
         }
@@ -202,7 +203,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             topics.publish(orderRecord("o-1", 4))
             eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 4L }
             failing = null
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             handled.versionsOf("o-1").assert().containsExactly(1, 2)
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             parked.reason.assert().startsWith(
@@ -212,7 +213,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
                 topics.messages(ORDER_TOPIC).single { String(it.value) == BAD }.offset
             )
             // Still parked there: neither a retry nor the tail goes past it, until it is skipped.
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             topics.publish(orderRecord("o-1", 5))
             eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 5L }
             subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
@@ -237,7 +238,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             eventually { handled.versionsOf(otherId) == listOf(1) }
             handled.versionsOf(parkedId).assert().containsExactly(1)
             failing = null
-            subscriptions.retry(BOARD, order(parkedId)).assert().isTrue()
+            subscriptions.retry(BOARD, order(parkedId)).assert().isEqualTo(RetryOutcome.RESOLVED)
             handled.versionsOf(parkedId).assert().containsExactly(1, 2, 3)
             ledger.parked(BOARD_ID, order(parkedId)).assert().isNull()
             topics.publish(orderRecord(parkedId, 4))
@@ -252,12 +253,12 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             topics.publish(*(1..4).map { orderRecord("o-1", it) }.toTypedArray())
             eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
             failing = "o-1" to 3
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             parked.fromVersion.assert().isEqualTo(3)
             parked.fromPosition.assert().isEqualTo(offsetOf("o-1", 3))
             failing = null
-            subscriptions.retry(BOARD, order("o-1")).assert().isTrue()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
             handled.versionsOf("o-1").assert().containsExactly(1, 2, 3, 4)
         }
 
@@ -271,7 +272,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val position = ledger.parked(BOARD_ID, order("o-1"))!!.fromPosition!!
             topics.retain(ORDER_TOPIC, partitionOf("o-1"), position + 1)
             failing = null
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             parked.skipOnly.assert().isTrue()
             // The reason is the text alone: the field says it can only be skipped.
@@ -279,9 +280,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             parked.fromVersion.assert().isEqualTo(2)
             parked.fromPosition.assert().isEqualTo(position)
             // Marked once: a retry no longer tries, whatever an operator marks the entry; the entry stays as it is.
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             val marked = ledger.amend(BOARD_ID, order("o-1"), ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))
-            subscriptions.retry(BOARD, order("o-1")).assert().isFalse()
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             ledger.parked(BOARD_ID, order("o-1")).assert().isEqualTo(marked)
             subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
             ledger.parked(BOARD_ID, order("o-1")).assert().isNull()

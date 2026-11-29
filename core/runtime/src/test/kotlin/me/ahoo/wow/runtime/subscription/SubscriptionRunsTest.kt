@@ -272,7 +272,7 @@ class SubscriptionRunsTest {
             val retry = async(start = CoroutineStart.UNDISPATCHED) { runtime.retry(NAME, cart("x")) }
             failing = false
             parked.complete(Unit)
-            retry.await().assert().isTrue()
+            retry.await().assert().isEqualTo(RetryOutcome.RESOLVED)
             eventually { watermark(runtime) == sequences.last() }
             // The retry handled x@3..x@5 alone, in order; x@4 and x@5, queued behind it, were skipped as its copies.
             runs.assert().containsExactly(listOf("x@1"), listOf("x@2", "x@3", "x@4", "x@5"))
@@ -443,7 +443,7 @@ class SubscriptionRunsTest {
         val last = appender.append("x")
         eventually { "x@4" in admitted }
         read.complete(Unit)
-        retry.await().assert().isTrue()
+        retry.await().assert().isEqualTo(RetryOutcome.RESOLVED)
         eventually { watermark(runtime) == last }
         runs.flatten().assert().doesNotContain("x@3", "x@4")
         alone.filter { it != "x@2" }.assert().containsExactly("x@3", "x@4")

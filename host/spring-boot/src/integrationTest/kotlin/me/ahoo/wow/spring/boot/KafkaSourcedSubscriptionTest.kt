@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.source.TopicSubscriptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -198,7 +199,7 @@ class KafkaSourcedSubscriptionTest {
             entry.fromPosition.assert().isNotNull()
             versionsOf(parked).assert().containsExactly(1)
             failing.remove(parked)
-            node.retry(BOARD, parked).assert().isTrue()
+            node.retry(BOARD, parked).assert().isEqualTo(RetryOutcome.RESOLVED)
             versionsOf(parked).assert().containsExactly(1, 2, 3)
             ledger.parked(BOARD_ID, parked).assert().isNull()
             publish(topic, record(parked, 4))
@@ -217,7 +218,7 @@ class KafkaSourcedSubscriptionTest {
         versionsOf(gap).assert().containsExactly(1)
         // The late record lands after the one that showed the gap: the retry re-scans the partition in version order.
         publish(topic, record(gap, 2), record(gap, 4))
-        node.retry(BOARD, gap).assert().isTrue()
+        node.retry(BOARD, gap).assert().isEqualTo(RetryOutcome.RESOLVED)
         versionsOf(gap).assert().containsExactly(1, 2, 3, 4)
         ledger.parked(BOARD_ID, gap).assert().isNull()
     }
@@ -229,7 +230,7 @@ class KafkaSourcedSubscriptionTest {
         val gap = ORDER.ref("t", "o-gone")
         publish(topic, record(gap, 1), record(gap, 3), record(gap, 4))
         eventually { ledger.parked(BOARD_ID, gap) != null }
-        node.retry(BOARD, gap).assert().isTrue()
+        node.retry(BOARD, gap).assert().isEqualTo(RetryOutcome.RESOLVED)
         versionsOf(gap).assert().containsExactly(1, 3, 4)
         ledger.parked(BOARD_ID, gap).assert().isNull()
     }

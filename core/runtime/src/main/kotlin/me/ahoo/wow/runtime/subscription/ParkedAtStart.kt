@@ -55,13 +55,16 @@ internal class ParkedAtStart(
     private class Moved(val entry: ParkedAggregate, val now: Int)
 
     /**
-     * [subscription]'s parked aggregates in [partitions], by partition, with the ordinal each is parked from. An entry
+     * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by. An entry
      * parked in another incarnation of the topic ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked
      * skip-only, its reason saying why after the one it parked for, and its skip drops nothing this incarnation's
      * partitions hold.
      */
-    suspend fun parkedIn(subscription: Subscription, partitions: Collection<Int>): Map<Int, Map<AggregateRef, Long>> {
-        val parked = HashMap<Int, HashMap<AggregateRef, Long>>()
+    suspend fun parkedIn(
+        subscription: Subscription,
+        partitions: Collection<Int>,
+    ): Map<Int, Map<AggregateRef, ParkedAggregate>> {
+        val parked = HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>()
         val earlier = ArrayList<ParkedAggregate>()
         var after: AggregateRef? = null
         do {
@@ -70,7 +73,7 @@ internal class ParkedAtStart(
                 if (source.ofAnotherIncarnation(it)) {
                     earlier += it
                 } else {
-                    parked.getOrPut(it.partition) { HashMap() }[it.ref] = source.ordinalOf(it)
+                    parked.getOrPut(it.partition) { HashMap() }[it.ref] = it
                 }
             }
             after = page.lastOrNull()?.ref
@@ -89,7 +92,7 @@ internal class ParkedAtStart(
                 // A false repark: resolved, or re-homed by another start, since the listing.
                 if (ledger.repark(entry, from = moved.entry.partition)) {
                     logger.warn { "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}" }
-                    parked.getOrPut(moved.now) { HashMap() }[entry.ref] = source.ordinalOf(entry)
+                    parked.getOrPut(moved.now) { HashMap() }[entry.ref] = entry
                 }
             }
         }
