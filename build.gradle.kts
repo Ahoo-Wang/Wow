@@ -499,6 +499,13 @@ allprojects {
             // The Guava com.clickhouse:client-v2 brings to :clickhouse (33.4.6), lifted for the build alone: a 9.x
             // carry-over (wow-core used Guava), for no advisory, so a wow-clickhouse application keeps client-v2's.
             buildPlatform(rootProject.libs.guava)
+            // elasticsearch-java 9.5.6, which Spring Boot 4.2.0 manages, brings Jackson 2.22.2 (jackson-core and
+            // jackson-databind), open to GHSA-wv8q-qhhj-9h54, GHSA-cxp5-3px4-pw24, GHSA-p6pp-m3f8-5c89 and
+            // GHSA-7hhh-6rmp-j9qf; 9.5.7 brings 2.22.4, and the Jackson 3 Boot manages (3.1.8). Wow builds the
+            // client on a Jackson 3 mapper, so none is reachable in Wow's use, but an application of
+            // wow-elasticsearch resolves what the client brings: :elasticsearch declares the client, so its
+            // published POM names 9.5.7 (versionMapping). Remove it once Spring Boot manages 9.5.7 or later.
+            buildPlatform(rootProject.libs.elasticsearch.java)
             buildPlatform(rootProject.libs.mockk)
             buildPlatform(rootProject.libs.detekt.formatting)
         }
