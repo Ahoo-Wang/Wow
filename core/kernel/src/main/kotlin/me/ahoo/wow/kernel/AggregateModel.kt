@@ -21,7 +21,6 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.MountedCommand
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
@@ -111,98 +110,6 @@ sealed interface AfterFunction<S : Any> {
  */
 fun interface EventUpgrade {
     fun upgrade(payload: JsonNode): JsonNode
-}
-
-/**
- * How an event type is named in the log and which schema revision the model reads it as.
- *
- * Records of an older revision are read through its upgrades: the one from revision `n` turns a revision `n` payload
- * into a revision `n + 1` one, so every revision from 1 up to [revision] needs one. [aliases] are names
- * the type had before, so renaming it keeps its history readable. Two event types are equal when they name, revise and
- * read the same way and upgrade from the same revisions; the upgrades themselves are functions, compared by none.
- */
-class EventType @InternalWowApi constructor(
-    val name: String,
-    val revision: Int,
-    val type: Class<*>,
-    @property:InternalWowApi
-    val upgrades: Map<Int, EventUpgrade> = emptyMap(),
-    val aliases: Set<String> = emptySet(),
-) {
-    init {
-        require(revision >= 1) { "An event revision starts at 1." }
-        val missing = (1 until revision) - upgrades.keys
-        require(missing.isEmpty()) { "$name revision $revision lacks upgrades from revisions $missing." }
-        require(upgrades.keys.all { it in 1 until revision }) { "$name has an upgrade beyond its revision." }
-    }
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is EventType && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "EventType(name=$name, revision=$revision, type=${type.name}, upgrades=${upgrades.keys}, aliases=$aliases)"
-
-    private fun valueFields(): List<Any?> = listOf(name, revision, type, upgrades.keys, aliases)
-}
-
-/**
- * How a command type is named: `context.aggregate.CommandName`, the class's simple name unless the
- * model gives another. The log records it with each event stream, and a request id reused by a command of another
- * name is rejected rather than taken for a retry; renaming or moving the class does not change it.
- *
- * [aliases] are names the type had before (`@Alias`): a stream recorded under one of them is this command's, so a
- * request retried after the rename is still a retry, and a command forwarded under a former name is still found.
- */
-class CommandType @InternalWowApi constructor(
-    val name: String,
-    val type: Class<*>,
-    val aliases: Set<String> = emptySet()
-) {
-    init {
-        require(name.isNotBlank()) { "A command type needs a name." }
-        require(name !in aliases) { "$name is its own alias." }
-    }
-
-    /** Whether [name] is this type's name or one of its former names. */
-    fun isNamed(name: String): Boolean = name == this.name || name in aliases
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CommandType && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String = "CommandType(name=$name, type=$type, aliases=$aliases)"
-
-    private fun valueFields(): List<Any?> = listOf(name, type, aliases)
-
-    companion object {
-        /** A CommandType of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(name: String, type: Class<*>, aliases: Set<String> = emptySet()): CommandType = CommandType(
-            name,
-            type,
-            aliases
-        )
-
-        /**
-         * The command type of [commandClass], a command [aggregate] decides or mounts, named as its model names it:
-         * `context.aggregate.Name`, the class's `@Name` else its simple name. What a `CommandTransformer` takes or
-         * gives, without writing the name by hand. A `@MountedCommand` class is mounted under the aggregate its
-         * annotation names: another [aggregate] fails here, where the transformer is built.
-         */
-        @JvmStatic
-        fun of(aggregate: AggregateType, commandClass: Class<*>): CommandType {
-            commandClass.getAnnotation(MountedCommand::class.java)?.let { mounted ->
-                require(mounted.aggregate == aggregate.name) {
-                    "${commandClass.name} is mounted under ${mounted.aggregate}, not under $aggregate."
-                }
-            }
-            return CommandType("$aggregate.${typeNameOf(commandClass)}", commandClass)
-        }
-    }
 }
 
 /**
