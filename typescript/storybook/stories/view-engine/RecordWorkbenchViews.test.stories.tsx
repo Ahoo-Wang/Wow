@@ -1026,14 +1026,17 @@ export const PublishAsSystemView: Story = {
       within(managerRow(title)).getByRole('button', {
         name: zhCN['label.manage.delete'],
       });
-    // The same cell of two rows: the same left edge, to the browser's float
-    // precision (both browsers measure them equal). Rounded, they read 802
-    // and 803 on some nights in WebKit (#7312), which float error does not
-    // explain: compared unrounded, a step between the rows still fails, and
-    // now says both edges.
+    // The same cell of two rows: one column of icons, the two left edges
+    // within half a pixel. Not equal: WebKit lays a row out in 1/64px units,
+    // and its macOS runner put them 0.023px apart (806.7986 and 806.8217),
+    // which rounded each to its own pixel on a night they straddled a half
+    // (802 and 803, #7312).
+    const mine = deleteOf('我盯的大额单').getBoundingClientRect().x;
+    const shared = deleteOf('待出库订单').getBoundingClientRect().x;
     await expect(
-      deleteOf('我盯的大额单').getBoundingClientRect().x,
-    ).toBeCloseTo(deleteOf('待出库订单').getBoundingClientRect().x, 2);
+      Math.abs(mine - shared),
+      `the delete buttons' left edges, ${mine} and ${shared}`,
+    ).toBeLessThan(0.5);
     // Nothing to publish on a system row.
     await expect(managerRow('全员待出库').querySelector('[data-publish]')).toBe(
       null,
