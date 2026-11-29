@@ -112,9 +112,6 @@ internal class ElasticsearchSnapshotIndexes(
         }
     }
 
-    /** Whether [aggregate]'s snapshot index has its alias now. */
-    suspend fun exists(aggregate: String): Boolean = indices.exists(names.snapshots(context, aggregate))
-
     private companion object {
         /** The store's own: these lines moved from it, and an operator's filter names it. */
         val logger = KotlinLogging.logger(ElasticsearchSnapshotStore::class.java.name)

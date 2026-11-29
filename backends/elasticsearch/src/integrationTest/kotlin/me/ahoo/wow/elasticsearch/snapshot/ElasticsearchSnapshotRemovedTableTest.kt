@@ -110,4 +110,17 @@ class ElasticsearchSnapshotRemovedTableTest {
             store.table(type)!!.removed.assert().isTrue()
             store.save(snapshot("a", 2)).assert().isFalse()
         }
+
+    @Test
+    fun `the table registry deleted under a running store should be made again by its next use, removing nothing`():
+        Unit = runBlocking {
+        val store = store()
+        store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        client.indices().delete { it.index(ElasticsearchIndices.concreteOf(names.snapshotTables)) }.await()
+        val later = AggregateType(context, "later")
+        // The write that misses the registry fails, naming its alias; the next use makes it again, empty.
+        runCatching { store.claim(later, 1, SnapshotFill.SUBSCRIPTION) }.exceptionOrNull().assert().isNotNull()
+        store.claim(later, 1, SnapshotFill.SUBSCRIPTION).removed.assert().isFalse()
+        store.save(snapshot("a", 1)).assert().isTrue()
+    }
 }
