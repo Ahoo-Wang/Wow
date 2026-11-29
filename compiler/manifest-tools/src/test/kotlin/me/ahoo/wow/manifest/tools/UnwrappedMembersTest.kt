@@ -57,6 +57,12 @@ data class UnwrappedLayers(
     @get:JsonUnwrapped(prefix = "o_") val optional: OptionalHome,
 )
 
+/** A type with a property whose name is the prefix below and another property's name. */
+data class PrefixClash(val a: String, val xa: String)
+
+/** A state that writes them with that prefix: `xa` of `a`, `xxa` of `xa`. */
+data class ClashingPrefix(val sku: String, @get:JsonUnwrapped(prefix = "x") val clash: PrefixClash)
+
 /**
  * An unwrapped member's type lists its properties in an `allOf` part, named as Jackson writes them: with the member's
  * prefix and suffix, its `required` names as well as its `properties` (#7405), at every depth.
@@ -131,5 +137,14 @@ class UnwrappedMembersTest {
         declared(schema).assert()
             .containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip", "a_x_note", "o_street")
         required(schema).assert().containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip")
+    }
+
+    @Test
+    fun `a property whose new name is another's old one keeps both, as Jackson writes them`() {
+        val schema = schemaOf(ClashingPrefix::class.java)
+        val written = written(ClashingPrefix("s", PrefixClash("1", "2")))
+        written.assert().containsExactlyInAnyOrder("sku", "xa", "xxa")
+        declared(schema).assert().containsExactlyInAnyOrderElementsOf(written)
+        required(schema).assert().containsExactlyInAnyOrderElementsOf(written)
     }
 }

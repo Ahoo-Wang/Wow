@@ -72,12 +72,16 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
             it.annotationClass.java.isAnnotationPresent(JacksonAnnotationsInside::class.java)
         }.filter { it.enabled }.orElse(null)
 
-    /** Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. */
+    /**
+     * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. The
+     * properties are all taken before any is set under its new name, which may be another one's old name (`a` and
+     * `xa` under the prefix `x`).
+     */
     private fun rename(schema: JsonNode, prefix: String, suffix: String, context: SchemaGenerationContext) {
         (schema.get(context.getKeyword(SchemaKeyword.TAG_PROPERTIES)) as? ObjectNode)?.let { properties ->
-            properties.propertyNames().toList().forEach { name ->
-                properties.set(prefix + name + suffix, properties.remove(name))
-            }
+            val entries = properties.properties().map { (name, value) -> name to value }
+            properties.removeAll()
+            entries.forEach { (name, value) -> properties.set(prefix + name + suffix, value) }
         }
         (schema.get(context.getKeyword(SchemaKeyword.TAG_REQUIRED)) as? ArrayNode)?.let { required ->
             val names: List<String> = required.values().map { prefix + it.stringValue() + suffix }
