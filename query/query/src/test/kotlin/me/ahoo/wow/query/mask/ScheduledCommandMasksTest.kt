@@ -87,12 +87,17 @@ class ScheduledCommandMasksTest {
 
     private val masks = PayloadMasks(manifest, ManifestFixtures.STRATEGIES, listOf(peer))
 
-    private fun scheduleSet(commandType: String, target: AggregateType = ManifestFixtures.ORDER): JsonNode =
+    /** A schedule's event of a command of [commandType] to [target], its body holding [added] beside its properties. */
+    private fun scheduleSet(
+        commandType: String,
+        target: AggregateType = ManifestFixtures.ORDER,
+        added: String = "",
+    ): JsonNode =
         WowJson.mapper.readTree(
             """
             {"key":"remind","rule":{"type":"after","millis":60000},
              "target":{"context":"${target.context}","aggregate":"${target.name}","tenantId":"t","id":"o-1"},
-             "commandType":"$commandType","command":{"phone":"13812345678","note":"call"}}
+             "commandType":"$commandType","command":{"phone":"13812345678","note":"call"$added}}
             """.trimIndent(),
         )
 
@@ -111,6 +116,28 @@ class ScheduledCommandMasksTest {
         val mask = masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
         checkNotNull(mask)(scheduleSet("shop.order.RemindBuyer"))["command"]["phone"].asString().assert()
             .isNotEqualTo("13812345678")
+    }
+
+    @Test
+    fun `an older node publishes a command a newer one scheduled with only what its own schema declares (#7403)`() {
+        // A newer version added a @Sensitive card to the command, its own and a peer's: this node's schemas do not
+        // declare it, and a command has no revision that would keep an older node from publishing it.
+        val card = ""","card":"4111111111111111""""
+        val peer = AggregateType("notice", "letter")
+        listOf(false, true).forEach { revealsDisplay ->
+            val mask = masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay)
+            val published = checkNotNull(mask)
+            listOf(
+                scheduleSet("shop.order.TextBuyer", added = card),
+                scheduleSet("shop.order.Nudge", added = card),
+                scheduleSet("notice.letter.SendLetter", peer, added = card),
+            ).forEach { body ->
+                val command = published(body)["command"]
+                command.has("card").assert().isFalse()
+                command["note"].asString().assert().isEqualTo("call")
+                command.properties().map { it.key }.assert().containsExactly("phone", "note")
+            }
+        }
     }
 
     @Test

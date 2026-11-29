@@ -70,7 +70,10 @@ import java.util.concurrent.ConcurrentHashMap
  * as a body of its command type (`commandType`, `context.aggregate.Command`) is, by its schema in [manifest] or, for a
  * command of another context, in one of [peers], the contracts of the contexts the node sends commands to. A command
  * whose type none of them names, or that names no type, or that is not an object, is masked whole, `null`, as an event
- * the Manifest does not know is.
+ * the Manifest does not know is. A writer's mask answers only what that schema declares of the command, as a read
+ * does: the command is the serialisation of whichever node scheduled it, of a type with no revision, so a node of an
+ * older version publishes one a newer node scheduled without the properties its own schema does not declare, a
+ * `@Sensitive` one among them.
  *
  * [NONE] masks nothing, not even what it knows no schema for ([masksUnknown] false): it is for a read that is not
  * masked at all.
@@ -161,11 +164,12 @@ class PayloadMasks(
 
     /**
      * The mask of the body of [type]'s event named [event], at its current revision, as [event] masks it: one that
-     * masks the body whole when the Manifest does not know the event; null when its schema masks nothing.
+     * masks the body whole when the Manifest does not know the event; null when its schema masks nothing. A schedule's
+     * event is masked as a read masks it, its command answering only what its command type's schema declares.
      */
     override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
         if (event == Schedules.SCHEDULE_SET) {
-            return { body -> scheduled(body, revealsDisplay, prunes = false) }
+            return { body -> scheduled(body, revealsDisplay) }
         }
         if (event in FRAMEWORK_EVENTS) {
             return null
@@ -175,10 +179,10 @@ class PayloadMasks(
     }
 
     /**
-     * [body], a schedule's event, with the command it holds masked as a body of its command type; masked in place, and
-     * answering only what that schema declares when it [prunes] (a read).
+     * [body], a schedule's event, with the command it holds masked as a body of its command type, answering only what
+     * that schema declares; masked in place. A read and a writer alike: the command is another node's serialisation.
      */
-    private fun scheduled(body: JsonNode, revealsDisplay: Boolean, prunes: Boolean = true): JsonNode {
+    private fun scheduled(body: JsonNode, revealsDisplay: Boolean): JsonNode {
         val event = body as? ObjectNode ?: return unknown(body)
         val command = event.get(COMMAND) ?: return event
         val schema = event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
@@ -186,7 +190,7 @@ class PayloadMasks(
             event.set(COMMAND, unknown(command))
             return event
         }
-        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source, prunes), command))
+        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source), command))
         return event
     }
 
@@ -273,7 +277,7 @@ class PayloadMasks(
 
     /**
      * A schema to mask by: [schema] of [context], in the Manifest [source] of [manifests] (the node's own: 0); a read's
-     * mask answers only what it declares, a writer's does not ([prunes] false).
+     * mask answers only what it declares, a writer's of a state or an event's body does not ([prunes] false).
      */
     private data class MaskKey(
         val context: String,

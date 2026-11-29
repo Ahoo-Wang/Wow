@@ -107,6 +107,8 @@ A published record carries the [`@Sensitive`](./queries#where-masking-stops) val
 
 The node that owns an aggregate's partition writes its records, and while a new version rolls out that is as often a node of the older code. It publishes a newer node's event as stored, at the revision it knows: the properties its schema does not declare go out as they are, masked only where its own schema marks a value. So a `@Sensitive` value a new version adds to an event of a published stream needs a new revision, which `checkWowManifest` holds ([Event Evolution](./event-evolution#changes-that-need-nothing)): an older node does not publish an event of a revision it does not know, it retries the entry and parks the aggregate until a newer node owns it. A break of that check recorded in the baseline accepts that the older nodes may publish the value raw until the last of them stops. Any other property a new version adds goes out as it is from the older nodes, as it does from the newer ones.
 
+A scheduled command is the one body a node trims. The `command` of `wow.schedule.ScheduleSet` was serialised by whichever node scheduled it, and a command has no revision. So every node publishes it with only what its own schema of the command type declares, as a trace and an events query answer it. An older node leaves out every property a new version adds to a scheduled command, a `@Sensitive` one among them, and no revision is needed for it. The timer still sends the command as it was scheduled.
+
 ## External consumers
 
 A system that is not a Wow service reads the same topics. Each record is an envelope keyed by the aggregate, so one aggregate's records stay in order: [Wire Protocols](../reference/protocols#kafka-envelope) describes it.

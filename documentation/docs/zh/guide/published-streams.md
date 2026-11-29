@@ -107,6 +107,8 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 
 聚合所在分区的属主节点写它的记录，新版本滚动发布期间，这个节点同样常常是旧代码的节点。它按存储的样子、在它所知的修订号下发布新节点的事件：它的 schema 没有声明的属性原样发出，只有它自己的 schema 标记的值才会脱敏。所以新版本给发布的事件流中的事件增加 `@Sensitive` 值时需要新的修订号，`checkWowManifest` 会守住这一点（[事件演进](./event-evolution#changes-that-need-nothing)）：旧节点不发布它不认识的修订号的事件，它会重试这个条目并停泊这个聚合，直到新节点接管。若把这项检查的破坏性改变记录进基线，就是接受在最后一个旧节点停下之前，旧节点可能原样发布这个值。新版本增加的其他属性，从旧节点发出时与从新节点发出时一样原样。
 
+定时的命令是节点唯一会裁剪的请求体。`wow.schedule.ScheduleSet` 的 `command` 由下达定时的节点序列化，而命令没有修订号。所以每个节点发布它时，只带自己的该命令类型的 schema 声明的内容，与轨迹和事件查询的应答一样。新版本给定时的命令增加的每个属性，包括 `@Sensitive` 的属性，旧节点都会略去，这不需要修订号。定时器发出的命令仍是定时时的样子。
+
 ## 外部消费者 {#external-consumers}
 
 不是 Wow 服务的系统读取同样的主题。每条记录都是一个以聚合为键的信封，所以一个聚合的记录保持顺序：见[线上协议](../reference/protocols#kafka-envelope)。
