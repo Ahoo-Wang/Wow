@@ -221,7 +221,7 @@ The service's contracts do not hold together:
 4. **关卡**，与离线时相同。否则回到 9.x：V10 节点仍在待机，什么都没有写。
 5. **对着生产目标探测待机节点。**
 6. **迁移外部消费者。**
-7. **激活每个 V10 节点：** 在每个节点的内部端口上发送 `POST /wow/node/activate`，带上 `Wow-Service: <节点的服务>` 和 `{"by": "<operator>", "reason": "<why>"}`。节点加入它的分组，开始它的工作，然后接受命令。激活结束了写入停止；`GET /wow/node/standby` 显示每个节点对此的记录。
+7. **激活每个 V10 节点：** 在每个节点的内部端口上发送 `POST /wow/node/activate`，带上 `Wow-Service: <节点的服务>` 和 `{"by": "<operator>", "reason": "<why>"}`。节点加入它的分组，开始它的工作，并从开始加入时就接受命令。激活结束了写入停止；`GET /wow/node/standby` 显示每个节点对此的记录。
 8. **把流量切到 V10**，外部命令生产者一起切，然后扩容。让 9.x 保持停止。
 9. **观察**，与离线时相同。
 

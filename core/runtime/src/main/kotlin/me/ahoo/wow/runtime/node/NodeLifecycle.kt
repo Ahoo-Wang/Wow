@@ -205,9 +205,17 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
     }
 
-    /** Whether the node is on standby: started with `standby` and not [activate]d yet. */
+    /**
+     * Whether the node is on standby: started with `standby` and not [activate]d yet. An activation admits commands
+     * from when it is ready to join, as a start does, while the node stays on standby, for its health and its status,
+     * until it has joined ([joining]).
+     */
     val standby: Boolean
-        get() = gateway.standby
+        get() = gateway.standby || joining
+
+    /** Whether an activation from standby is joining: its gateway admits commands, and the node is on standby still. */
+    @Volatile
+    private var joining = false
 
     /** When and by whom the node was activated from standby; null while it is on standby or never was. */
     @Volatile
@@ -222,15 +230,22 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             return@withLock activation ?: Activation(node, null, by, reason, activated = false)
         }
         try {
+            // Ready to join, as a start is: the gateway admits from now (#7413), a command of a partition the node does
+            // not own yet going where any node's goes, so its own handlers are not refused as their partitions start.
+            joining = true
+            gateway.standby = false
             enterWalks()
             join()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            // As a start's: the gateway refuses again at once, `wow.node.standby`, and `wow.node.closing` once the undo
+            // has closed it.
+            gateway.standby = true
             logger.error(failure) { "Node $node of $service failed to activate from standby; stopping." }
             undo(failure, "activation")
             throw failure
         }
         work()
-        gateway.standby = false
+        joining = false
         Activation(node, assembly.clock.millis(), by, reason, activated = true).also {
             activation = it
             logger.warn {

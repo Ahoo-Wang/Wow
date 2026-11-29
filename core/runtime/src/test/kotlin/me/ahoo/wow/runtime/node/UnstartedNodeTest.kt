@@ -52,7 +52,8 @@ import kotlin.time.Duration.Companion.seconds
  * #7310: a node's gateway refuses every command until the node is ready to join (`wow.node.starting`, which a caller
  * takes to another node, as a closing node's refusal): its start first decides whether it is on standby, creates its
  * stores' schemas, prepares its topics and registers its subscriptions. From then it admits them, while it joins too,
- * as the node's own handlers send theirs; a start that fails leaves it refusing them.
+ * as the node's own handlers send theirs; a start that fails leaves it refusing them. An activation from standby admits
+ * them as it joins, as a start does, and one that fails leaves it refusing them (#7413).
  */
 class UnstartedNodeTest : ServiceNodeFixtures() {
     @Test
@@ -176,6 +177,71 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         }
         node.activate("operator", "cut-over")
         node.gateway.execute(deposit(id = "a-1")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    @Test
+    fun `a command through the in-process client while an activation joins is admitted`(): Unit = runBlocking {
+        val acquiring = CompletableDeferred<Unit>()
+        val acquire = CompletableDeferred<Unit>()
+        val node = node("node-1", backends = placing(leases = held(acquiring, acquire)))
+        node.start(standby = true)
+        val activating = launch(Dispatchers.Default) { node.activate("operator", "cut-over") }
+        try {
+            acquiring.await()
+            // On standby, for its health and its status, until it has joined; its gateway admits already.
+            node.standby.assert().isTrue()
+            val client = InProcessCommandClient(node.gateway).of(Caller(TENANT))
+            val request = CommandRequest.of(Deposit(1), "a-1", wait = WaitPlan.COMMITTED)
+            val result = withTimeout(10.seconds) { client.wait(request) }
+            result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        } finally {
+            acquire.complete(Unit)
+        }
+        activating.join()
+        node.standby.assert().isFalse()
+        node.activation?.activated.assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `an activation that fails as it joins refuses as on standby while it undoes, and as closing after`(): Unit =
+        runBlocking {
+            val undoing = CompletableDeferred<CommandResult>()
+            lateinit var node: ServiceNode
+            node = node("node-1", backends = placing(leases = failing), listener = { step ->
+                // The hand-off is the undo's first step, the gateway's close a later one.
+                if (step == ServiceNode.Step.HANDED_OFF) {
+                    val refused = runBlocking { withTimeout(5.seconds) { node.gateway.execute(deposit(id = "a-1")) } }
+                    undoing.complete(refused)
+                }
+            })
+            node.start(standby = true)
+            assertThrows<StorageUnavailableException> { node.activate("operator", "cut-over") }
+
+            undoing.await().error?.code.assert().isEqualTo(FrameworkCodes.NODE_STANDBY)
+            node.gateway.execute(deposit(id = "a-2")).error?.code.assert().isEqualTo(FrameworkCodes.NODE_CLOSING)
+            node.standby.assert().isTrue()
+        }
+
+    /** Leases whose every acquisition says it has begun on [acquiring] and waits for [acquire]. */
+    private fun held(
+        acquiring: CompletableDeferred<Unit>,
+        acquire: CompletableDeferred<Unit>,
+    ): (LeaseStore) -> LeaseStore = { leases ->
+        object : LeaseStore by leases {
+            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+                acquiring.complete(Unit)
+                acquire.await()
+                return leases.acquire(group, partition, owner, ttl)
+            }
+        }
+    }
+
+    /** Leases whose every acquisition fails, the store down. */
+    private val failing: (LeaseStore) -> LeaseStore = { leases ->
+        object : LeaseStore by leases {
+            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+                throw StorageUnavailableException("The lease store is down.")
+        }
     }
 
     /** In-memory backends, their stores placed on [store] when given, their leases [leases] wraps. */
