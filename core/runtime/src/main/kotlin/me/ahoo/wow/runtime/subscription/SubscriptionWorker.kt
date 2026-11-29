@@ -205,6 +205,9 @@ internal class SubscriptionWorker(
     private val retryRun =
         ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, ::tellParked, parking, this)
 
+    /** The skips of parked aggregates in their lanes, on the same park state. */
+    private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this)
+
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
 
@@ -319,7 +322,7 @@ internal class SubscriptionWorker(
             when (item) {
                 is LaneItem.Live -> runs?.live(item, lane) ?: runLive(item)
                 is LaneItem.Retry -> retryRun.runRetry(ref, item)
-                is LaneItem.Skip -> runSkip(ref, item)
+                is LaneItem.Skip -> skipRun.runSkip(ref, item)
             }
         } finally {
             running.ended(ref)
@@ -558,24 +561,6 @@ internal class SubscriptionWorker(
             LaneItem.Skip(CompletableDeferred()).also { enqueue(ref, it, first = true) }.result
         }
         return result.await()
-    }
-
-    @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
-    private suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
-        var resolved = false
-        val outcome = try {
-            val removed = ledger.resolve(subscription.id, ref, partition)
-            // In this partition: an entry re-homed to another stays parked, its skip that partition's owner's.
-            resolved = removed != null || ledger.parked(subscription.id, ref) == null
-            Result.success(removed != null)
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        } finally {
-            // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            synchronized(this) { parking.skipped(ref, resolved) }
-        }
-        outcome.fold({ item.result.complete(it) }, { item.result.completeExceptionally(it) })
-        (outcome.exceptionOrNull() as? CancellationException)?.let { throw it }
     }
 
     /**
