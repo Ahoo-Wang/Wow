@@ -20,7 +20,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * without naming their aggregate ([SubscriptionSource.eventSchemas]): those whose events the peer contracts list under
  * the schemas the handler takes, all of one context, each read once: several events of one aggregate (the subtypes of a
  * sealed event type) read that aggregate. Each schema names an event of exactly one aggregate; an event two aggregates
- * list, one no contract lists, or events of several contexts are a problem, which names the candidates.
+ * list, one no contract lists, or events of several contexts are a problem, which names the candidates. A schema only
+ * those references held leaves the Manifest with them: an event's schema is its own context's to publish.
  */
 @InternalWowApi
 object PeerSources {
@@ -50,7 +51,10 @@ object PeerSources {
         if (problems.isNotEmpty()) {
             throw ContractException(problems)
         }
-        return manifest.copyWith(contexts = contexts)
+        val resolved = manifest.copyWith(contexts = contexts)
+        val held = PeerContracts.referenced(manifest.schemaRefs, manifest.defs).keys
+        val holds = PeerContracts.referenced(resolved.schemaRefs, manifest.defs).keys
+        return resolved.copyWith(defs = manifest.defs.filterKeys { it !in held || it in holds })
     }
 
     /** What to do about the event class [binary] no contract lists, as [locate] finds it on the class path. */

@@ -27,8 +27,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * ([Manifest.schemaRef] of it), so a client types it like a command's.
  * [queries] are the read models of the aggregate a client queries ([QueryManifest]).
  *
- * [schedules] names the commands the aggregate's decide functions may schedule, each by its full type
- * name (`context.aggregate.Command`), as their `@OnCommand(schedules)` declare; null when none declares any.
+ * [schedules] names the commands the aggregate's decide functions may schedule, as their `@OnCommand(schedules)`
+ * declare; null when none declares any. Each is referred to as a subscription refers to a command
+ * ([SubscriptionManifest]): its full type name (`context.aggregate.Command`) where the writer can name it, else the
+ * schema reference of its class, whose schema the document keeps.
  *
  * [ownership] is who the aggregate belongs to besides its tenant, as `@AggregateRoot(ownership)` declares it:
  * query admission restricts an owner-level caller's queries of an [Ownership.OWNER] aggregate to its owner, and

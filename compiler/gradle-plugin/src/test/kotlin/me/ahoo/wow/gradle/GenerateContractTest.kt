@@ -86,7 +86,8 @@ class GenerateContractTest {
         ManifestJson.write(
             Manifest(
                 contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate))),
-                defs = mapOf("sample.CartState" to mapOf("type" to "object")),
+                // A completed fragment holds the schema of every class it refers to.
+                defs = listOf("sample.CartState", "sample.AddItem").associateWith { mapOf("type" to "object") },
             ),
             fragment,
         )

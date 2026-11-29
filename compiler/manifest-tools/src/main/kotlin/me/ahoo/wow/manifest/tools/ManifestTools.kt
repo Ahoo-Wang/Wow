@@ -35,12 +35,15 @@ import java.util.function.Consumer
 object ManifestTools {
     /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
-     * from this object's class loader, the worker's, which holds the module's classes.
+     * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
+     * a reference whose schema it does not fails, naming it ([SchemaReferences]).
      */
     @JvmStatic
     fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
         val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides)
-        ManifestJson.write(introspector.complete(ManifestJson.read(fragment)), output)
+        val completed = introspector.complete(ManifestJson.read(fragment))
+        SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
+        ManifestJson.write(completed, output)
     }
 
     /**
@@ -89,10 +92,7 @@ object ManifestTools {
             locate,
         )
         val unresolved = manifest.unresolvedSchemaRefs
-        check(unresolved.isEmpty()) {
-            "The Manifest refers to schemas no fragment holds: $unresolved. Apply the me.ahoo.wow plugin to the " +
-                "modules that declare them, so their fragments are completed."
-        }
+        check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
         val undecided = undecidedCommands(manifest, contracts.map { it.manifest })
         check(undecided.isEmpty()) {
             "The Manifest's sagas derive commands no context decides:\n" +
@@ -185,6 +185,23 @@ object ManifestTools {
                 "; the contexts a service hosts name one service, in their modules' wow { service = \"…\" }."
         }
         return names.singleOrNull() ?: defaultName
+    }
+
+    /**
+     * The failure of the [unresolved] references of the merged Manifest, each with the [fragments] that hold it without
+     * its schema (every reference of a merged Manifest is a fragment's): a fragment this version completes holds the
+     * schema of every class it refers to, so a module whose fragment an earlier version completed, or none did, is
+     * named, and what to do.
+     */
+    private fun unresolvedProblem(unresolved: List<String>, fragments: List<ManifestFragment>): String {
+        val references = unresolved.distinct().joinToString { reference ->
+            val holders = fragments.filter { reference in SchemaReferences.dangling(it.manifest) }.map { it.source }
+            "$reference (in ${holders.joinToString(" and ")})"
+        }
+        return "The Manifest refers to schemas no fragment holds: $references. A fragment this version of the Wow " +
+            "Gradle plugin completes holds the schema of every class it refers to: rebuild each module named with " +
+            "this version (one an earlier version completed may lack the schema of a command its subscriptions or " +
+            "aggregates schedule), and apply the me.ahoo.wow plugin to a module whose fragment is not completed."
     }
 
     /**
@@ -322,7 +339,8 @@ object ManifestTools {
      * does one whose [contractPackage] is no Java package name. A context whose command or event classes are in an
      * entry of [unpaired] (a class path entry of a project that does not pair with the module, to that project's path)
      * fails, naming the line that pairs them: the contract would reach no api module, and no peer would see the context.
-     * A stream declared to reveal its `DISPLAY` values that publishes none fails too ([RevealedDisplays]).
+     * A stream declared to reveal its `DISPLAY` values that publishes none fails too ([RevealedDisplays]), and so does a
+     * contract that holds a reference whose schema it does not ([SchemaReferences]).
      */
     @JvmStatic
     fun generateContract(
@@ -354,6 +372,8 @@ object ManifestTools {
             "The contract of project '$module' declares streams that reveal nothing:\n" +
                 revealing.joinToString("\n") { "- $it" }
         }
+        // Last, before it is written: what a module's configuration gets wrong is said first.
+        SchemaReferences.check(contract, "The contract of project '$module'")
         ManifestJson.write(contract, output)
         ContractPackages.write(
             pkg?.let { value -> contract.contexts.associate { it.name to value } }.orEmpty(),

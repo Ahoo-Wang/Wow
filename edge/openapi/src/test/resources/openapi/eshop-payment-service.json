@@ -3324,6 +3324,10 @@
         "required" : [ "reason" ],
         "title" : "Cancel the order"
       },
+      "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed" : {
+        "type" : "object",
+        "title" : "The inventory reserved every product of the order; it awaits its payment"
+      },
       "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" : {
         "type" : "object",
         "properties" : {

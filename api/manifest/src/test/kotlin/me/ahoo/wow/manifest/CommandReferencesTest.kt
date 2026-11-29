@@ -56,6 +56,7 @@ class CommandReferencesTest {
         calls: List<String>? = null,
         rejected: List<String>? = null,
         committed: List<String>? = null,
+        schedules: List<String>? = null,
     ) = SubscriptionManifest(
         name = "OrderSaga.on",
         kind = SubscriptionKind.SAGA,
@@ -65,6 +66,7 @@ class CommandReferencesTest {
         calls = calls,
         rejected = rejected,
         committed = committed,
+        schedules = schedules,
     )
 
     private fun ref(type: String) = Manifest.schemaRef(type)
@@ -210,5 +212,26 @@ class CommandReferencesTest {
         ) { null }
         assembled.subscription().derives.assert().containsExactly("inventory.stock.Reserve")
         assembled.defs.keys.assert().doesNotContain("inventory.api.ReserveStock")
+    }
+
+    @Test
+    fun `a scheduled command should be named as the four lists name it, a subscription's and an aggregate's alike`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val shared = ref("inventory.api.Shared")
+        val scheduling = saga(schedules = listOf(reserve, shared))
+        val service = ordering(scheduling, "inventory.api.ReserveStock", "inventory.api.Shared")
+            .let { manifest ->
+                val context = manifest.contexts.single()
+                val order = context.aggregates.single().copyWith(schedules = listOf("ordering.order.Cancel", reserve))
+                manifest.copyWith(contexts = listOf(context.copyWith(aggregates = listOf(order))))
+            }
+        // Both lists are schema references until named, so a schema they alone hold is generated and kept.
+        service.schemaRefs.assert().contains(reserve, shared)
+        val resolved = resolve(service, listOf(inventory))
+        // A class two aggregates share has no one name: it stays its reference, with its schema.
+        resolved.subscription().schedules.assert().containsExactly(shared, "inventory.stock.Reserve")
+        resolved.contexts.single().aggregates.single().schedules.assert()
+            .containsExactly("inventory.stock.Reserve", "ordering.order.Cancel")
+        resolved.defs.keys.assert().contains("inventory.api.Shared").doesNotContain("inventory.api.ReserveStock")
     }
 }

@@ -250,7 +250,10 @@ class ManifestToolsTest {
     @Test
     fun `a domain module's contract should be assembled into the api module that holds its classes`() {
         val created = CommandManifest("CreateCart", schema = schemaRef(CreateCart::class.java.name))
-        val shop = fragment("shop", CartState::class.java).let { fragment ->
+        // A completed fragment holds the schema of every class it refers to.
+        val defs = listOf(CartState::class.java, CreateCart::class.java)
+            .associate { it.name to mapOf("type" to "object") }
+        val shop = fragment("shop", CartState::class.java, defs).let { fragment ->
             val aggregate = fragment.contexts.single().aggregates.single().copyWith(commands = listOf(created))
             fragment.copyWith(contexts = listOf(fragment.contexts.single().copyWith(aggregates = listOf(aggregate))))
         }

@@ -127,6 +127,8 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。无论怎样使用，一个类型只有一个定义：没有哪个键指称类型的可为 null 的变体，只在可为 null 处使用的类型也以它自己的键定义，并照此引用。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
 
+Manifest 引用的命令，即订阅的 `derives`、`calls`、`rejected`、`committed` 和 `schedules` 以及聚合的 `schedules` 中的命令，在写者能够命名时以它在线上的名字指称：它的类型全名 `<上下文>.<聚合>.<命令>`（`eshop-inventory.stock.ReserveStock`），或系统命令的名字（`wow.lifecycle.TransferOwner`）。否则它是其类的 schema 的引用 `#/$defs/<key>`，文档保留那个 schema，所以没有引用悬空。模块的片段以这种方式引用其模块不决定的命令；上下文的对端契约在装配时手边没有对端，所以照原样保留片段的引用。服务的 Manifest 通过服务的各个上下文和类路径上的对端契约为每个引用命名；当多个命令共用那个类，或者它们都不决定它时，保留引用。订阅按类型接收的事件（`source.eventSchemas`）在片段和契约中同样是其类的 schema 的引用，在服务的 Manifest 中则成为发布它的上下文和聚合。读者两种写法都读。
+
 ## 谁读取 Manifest {#what-reads-the-manifest}
 
 | 读者 | 用于 |
