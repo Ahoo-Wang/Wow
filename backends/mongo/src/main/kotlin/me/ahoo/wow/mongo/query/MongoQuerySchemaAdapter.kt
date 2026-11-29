@@ -76,8 +76,8 @@ internal class MongoQuerySchemaAdapter internal constructor(
          * fills a dense date histogram, walking the histogram's own buckets: `$densify` has no time zone, so it could
          * only count local indexes, which merge the hour a fall-back repeats.
          */
-        val SUPPORT: StorageSupport = StorageSupport(
-            aggregation = AggregationSupport(
+        val SUPPORT: StorageSupport = StorageSupport.of(
+            aggregation = AggregationSupport.of(
                 denseFill = SupportMode.RESIDUAL,
                 windows = mapOf(
                     WindowFunction.TOTAL to SupportMode.NATIVE,

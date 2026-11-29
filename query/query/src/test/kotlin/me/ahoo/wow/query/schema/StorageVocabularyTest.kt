@@ -88,6 +88,11 @@ class StorageVocabularyTest {
             StorageSupport.of(paging, aggregation, absentValues = AbsentValues.AS_MISSING).hashCode()
         )
         support.toString().assert().contains("absentValues=AS_MISSING")
+        // Every capability a storage declares, a dataset's access and a null element's sort among them (#7302).
+        val declared = StorageSupport.of(datasetAccess = SupportMode.NATIVE, nullElementSort = SupportMode.NONE)
+        declared.datasetAccess.assert().isEqualTo(SupportMode.NATIVE)
+        declared.nullElementSort.assert().isEqualTo(SupportMode.NONE)
+        StorageSupport.of().assert().isEqualTo(StorageSupport.NATIVE)
         assertThrows<IllegalArgumentException> { PagingSupport.of(keyset = SupportMode.RESIDUAL) }
     }
 

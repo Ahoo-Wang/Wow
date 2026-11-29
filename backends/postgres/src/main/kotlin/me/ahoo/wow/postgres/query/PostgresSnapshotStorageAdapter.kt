@@ -60,8 +60,8 @@ internal object PostgresSnapshotStorageAdapter : QueryStorageAdapter {
     val RULES: QueryStorageFamilyRules = QueryStorageFamilyRules(dateOperands = false)
 
     /** How the storage pages and aggregates: everything natively, but dense fill and the windows, which the core runs. */
-    val SUPPORT: StorageSupport = StorageSupport(
-        aggregation = AggregationSupport(
+    val SUPPORT: StorageSupport = StorageSupport.of(
+        aggregation = AggregationSupport.of(
             having = SupportMode.NATIVE,
             topN = SupportMode.NATIVE,
             denseFill = SupportMode.RESIDUAL,
