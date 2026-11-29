@@ -27,12 +27,15 @@ import me.ahoo.wow.api.wire.WireNames
  * library writes and reads such a tree, so the Manifest's field names are defined here once and `wow-manifest` needs
  * none.
  *
- * Absent optional values (a null description, unknown `produces`, `derives`, `schedules` or `transformsTo`, a fragment's
- * service, a subscription's `retry` or `job`) are left out, not written as null, and so are a subscription source's
- * `nullableState` and a command's `mounted`, `system` and `internal` when false, an aggregate's `ownership` when it is `OWNER`, the default,
- * its `idSource` when it is `ASSIGNED`, the default, its `retired` events and its `access` attributes when it has none, an access
- * attribute's `multiple` when false, and the `requires` of the Manifest, a context or an aggregate when it has none
- * (written sorted and distinct, so the Manifest is byte-stable).
+ * Absent optional values (a null description, unknown `produces`, `derives`, `schedules` or `transformsTo`, a
+ * fragment's service, a subscription's `retry` or `job`) are left out, not written as null, and so are a subscription
+ * source's `nullableState` and a command's `mounted`, `system` and `internal` when false, an aggregate's `ownership`
+ * when it is `OWNER`, the default, its `idSource` when it is `ASSIGNED`, the default, its `retired` events and its
+ * `access` attributes when it has none, an access attribute's `multiple` when false, and the `requires` of the
+ * Manifest, a context or an aggregate when it has none (written sorted and distinct, so the Manifest is byte-stable).
+ * Names and error codes follow one grammar each (the schema's `pattern`s), a `$defs` key is a type's binary name
+ * (`a.b.Page(a.b.Item?)`), and a nullable reference is `anyOf` of `{"type": "null"}` and its `$ref`: Guide › The
+ * Manifest and Compatibility gives each.
  */
 object ManifestTree {
     private const val DEFS = "\$defs"
@@ -216,12 +219,12 @@ object ManifestTree {
      * A value it does not know of an enumeration, which a newer writer may have added, leaves out what it belongs to,
      * told to [warn]: a command of an unknown `creation`, an aggregate of an unknown `ownership`, `idSource` or access
      * attribute `type`, a subscription of an unknown `kind`, function `kind` (a built-in one too), `start`, or job
-     * `scope` or `misfire`, an error entry of an unknown `retry`. Each of them decides behaviour (how a command
-     * routes, whom an aggregate is scoped to and who may see it, how a subscription runs, whether a caller sends
-     * again), so a reader never guesses it: it reads what it understands and leaves out what it does not. A reader
-     * has then no entry of that error code, as of a code no Manifest declares: what a retry may do it takes from the
-     * problem itself, which carries its own `retry`. No enumeration of the format is merely descriptive. Each caller says what is done with
-     * what is left out: a peer's Manifest logs it, and one never newer than its reader passes [REFUSE].
+     * `scope` or `misfire`, an error entry of an unknown `retry`. Each of them decides behaviour (how a command routes,
+     * whom an aggregate is scoped to and who may see it, how a subscription runs, whether a caller sends again), so a
+     * reader never guesses it: it reads what it understands and leaves out what it does not. A reader has then no entry
+     * of that error code, as of a code no Manifest declares: what a retry may do it takes from the problem itself,
+     * which carries its own `retry`. No enumeration of the format is merely descriptive. Each caller says what is done
+     * with what is left out: a peer's Manifest logs it, and one never newer than its reader passes [REFUSE].
      */
     fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
         val root = Node(tree, "manifest", warn)

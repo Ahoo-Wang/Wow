@@ -107,6 +107,23 @@ Jackson 的树不需要声明。Wow 的 JSON 把它写成它所承载的 JSON，
 
 破坏性改变需要服务的下一个主版本；或者在旧的命令或事件旁边新增一个，待最后一个客户端迁移之后再让旧的退役。服务的主版本号等于基线的兼容线时，`checkWowManifest` 让破坏失败，`updateWowManifestBaseline` 拒绝记录它。版本的主版本号大于兼容线之后，更新会在同一次改变中记录这次破坏和新的兼容线。一个主版本首个版本的预发布版（例如 `11.0.0-beta.1`）让它的兼容线保持开放：它可以记录破坏，因为这条线上还没有发布过任何东西。其他预发布版只有带上 `-Pwow.manifest.allowBreaking` 才能记录破坏，更新的报告 `build/wow/manifest-baseline.txt` 会记下这个标志和它放过的改变。
 
+## 名称、码与 schema 的键 {#names-codes-and-schema-keys}
+
+Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵守它；每个从 Manifest 生成代码的读者，即契约生成器和 TypeScript 生成器，要求 Manifest 遵守它：违反语法的 Manifest 被拒绝，并指明条目，因为 Wow 编译器从不写出这样的 Manifest。Manifest 的 JSON Schema（`META-INF/wow/manifest.schema.json`）在相同的条目上以 `pattern` 携带同样的语法。
+
+| 条目 | 语法 | 示例 |
+| --- | --- | --- |
+| 聚合的名称 | 一个字母，后接字母、数字、`_` 和 `-`：`[A-Za-z][A-Za-z0-9_-]*`。从不含点，点用来连接名称 | `order-item` |
+| 命令或事件的名称 | 一个名称，或一个框架名称：`wow`，后接以点分隔的名称，`wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`、`wow.lifecycle.DeleteAggregate` |
+| 订阅的名称 | 以点连接的名称：处理器的和处理函数的 | `OrderProcessSaga.onOrderSubmitted` |
+| 上下文的错误码 | 以点连接的段，每段是一个字母或数字，后接字母、数字、`_` 和 `-`：`[A-Za-z0-9][A-Za-z0-9_-]*` | `shop.cart.out-of-stock`、`404` |
+
+这些语法只用 ASCII，比标识符更窄：名称也是主题（`wow.<context>.<aggregate>.state`）、URL 路径和 `Wow-Wait` 跳的一段，而它们不接受别的字符。
+
+`$defs` 的键是类型的 JVM 二进制名，例如 `a.b.Outer$Inner`。参数化类型的键在括号中加上其类型参数的键，以逗号连接，例如 `a.b.Page(a.b.Item)`；在使用处可为 null 的类型参数后接 `?`，例如 `a.b.Box(java.lang.String?)`。系统命令的请求体以命令的名称为键，例如 `wow.lifecycle.TransferOwner`。schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：公开端口略去的是 `x-wow-class` 关键字，即写出这个值的类，契约和内部端口保留它。
+
+可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
+
 ## 谁读取 Manifest {#what-reads-the-manifest}
 
 | 读者 | 用于 |

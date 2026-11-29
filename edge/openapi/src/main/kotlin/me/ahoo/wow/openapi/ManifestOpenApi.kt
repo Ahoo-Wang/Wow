@@ -60,7 +60,8 @@ object ManifestOpenApi {
 
     /**
      * The document of [manifest]'s routes, as the host serves them per [options]: a public document, so its schemas
-     * name no JVM class ([withoutClassNames]).
+     * carry no `x-wow-class` keyword ([withoutClassNames]); they are keyed, as the Manifest's `$defs` are, by the
+     * types' binary names.
      */
     fun write(served: Manifest, options: OpenApiOptions = OpenApiOptions()): Map<String, Any?> {
         val manifest = PublicCommands.of(served.withoutClassNames())

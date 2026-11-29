@@ -107,6 +107,23 @@ A number's width is part of its type. A command field narrowed from `Long` to `I
 
 A breaking change needs the service's next major version, or a new command or event beside the old one, the old one retired once its last client has moved. While the service's major equals the baseline's line, `checkWowManifest` fails a break and `updateWowManifestBaseline` refuses to record it. Once the version's major is greater than the line, the update records the break and the new line in the same change. A pre-release of a major's first version, such as `11.0.0-beta.1`, keeps its line open: it records a break, since nothing has shipped on that line yet. Any other pre-release records a break only with `-Pwow.manifest.allowBreaking`, and the update's report, `build/wow/manifest-baseline.txt`, logs the flag and the changes it let through.
 
+## Names, codes and schema keys
+
+Every name in a Manifest follows one grammar. The compiler holds a domain to it, and each reader that generates code from a Manifest, the contract generator and the TypeScript generator, holds a Manifest to it: a Manifest that breaks one is refused, naming the entry, since the Wow compiler never writes it. The Manifest's JSON Schema (`META-INF/wow/manifest.schema.json`) carries the same grammars as `pattern`s, on the same entries.
+
+| Entry | Grammar | Example |
+| --- | --- | --- |
+| An aggregate's name | A letter, then letters, digits, `_` and `-`: `[A-Za-z][A-Za-z0-9_-]*`. Never a dot, which joins names | `order-item` |
+| A command's or an event's name | A name, or a framework name: `wow`, then names after dots, `wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`, `wow.lifecycle.DeleteAggregate` |
+| A subscription's name | Names joined by dots: the processor's and the handler's | `OrderProcessSaga.onOrderSubmitted` |
+| A context's error code | Segments joined by dots, each a letter or a digit, then letters, digits, `_` and `-`: `[A-Za-z0-9][A-Za-z0-9_-]*` | `shop.cart.out-of-stock`, `404` |
+
+The grammars are ASCII and narrower than an identifier: a name is also a segment of a topic (`wow.<context>.<aggregate>.state`), of a URL path and of a `Wow-Wait` hop, which take nothing else.
+
+A key of `$defs` is a type's JVM binary name, such as `a.b.Outer$Inner`. A parameterized type's key adds its arguments' keys in parentheses, joined by commas, such as `a.b.Page(a.b.Item)`, and an argument that is nullable where it is used is followed by `?`, such as `a.b.Box(java.lang.String?)`. A system command's body is keyed by the command's name, such as `wow.lifecycle.TransferOwner`. A schema refers to a definition as `#/$defs/<key>`. The keys are the same in every document, the public port's and the OpenAPI document's included: what the public port leaves out is the `x-wow-class` keyword, the class a value is written from, which the contract and the internal port keep.
+
+A nullable reference is written as `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`, the `null` alternative first; a nullable value of a type has `null` among its types, such as `"type": ["string", "null"]`. A hand-written schema (`schemaOverrides`) may spell a nullable reference with `oneOf`, or with the reference first: the contract generator and the TypeScript generator read each spelling as the reference or `null`. The compatibility check reads the `anyOf` spelling as the reference made nullable, and compares a `oneOf` as the alternatives it lists.
+
 ## What reads the Manifest
 
 | Reader | Uses it for |
