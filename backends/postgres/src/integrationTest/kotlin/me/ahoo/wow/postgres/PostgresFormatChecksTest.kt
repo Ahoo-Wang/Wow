@@ -17,10 +17,13 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -30,7 +33,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The format checks name the cause of a refusal: a log whose schema was applied without its partition counters is
  * refused as that by `validate`, not as a repartition, and has them written by `auto`; the snapshot tables' registry has a format record, so a registry missing
- * under `validate` is refused at start, naming it, not at the first read.
+ * under `validate` is refused at start, naming it, not at the first read; a column added within a format is refused,
+ * named, by `validate` and added by `auto`.
  */
 class PostgresFormatChecksTest {
     private val dataSource = PostgresFixture.dataSource
@@ -121,6 +125,30 @@ class PostgresFormatChecksTest {
             }.message.assert().contains("wow_lease_member", "ADD COLUMN IF NOT EXISTS wow_version")
             PostgresLeaseStore(dataSource).use { it.createSchema() }
             PostgresLeaseStore(dataSource, ddl = Ddl.VALIDATE).use { it.createSchema() }
+        }
+    }
+
+    @Test
+    fun `a snapshot registry as beta 22 made it should be refused by validate, naming its columns, altered by auto`() {
+        isolated().use { dataSource ->
+            val context = PostgresFixture.newContext("formats")
+            val type = AggregateType(context, "order")
+            runBlocking { PostgresSnapshotStore(dataSource, context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false) }
+            // The registry as 10.0.0-beta.22 created it, a record in it: neither removed nor generation.
+            dataSource.connection.use { connection ->
+                val registry = PostgresSnapshotTables.TABLES
+                connection.createStatement().use {
+                    it.execute("ALTER TABLE $registry DROP COLUMN removed, DROP COLUMN generation")
+                }
+            }
+            assertThrows<IllegalStateException> {
+                PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable(type.name)
+            }.message.assert().contains(PostgresSnapshotTables.TABLES, "ADD COLUMN IF NOT EXISTS removed")
+            // auto adds them, the record reading their defaults: not removed, at generation 1.
+            val store = PostgresSnapshotStore(dataSource, context)
+            runBlocking { store.table(type) }.assert()
+                .isEqualTo(SnapshotTable.of(1, backfilled = false, fill = SnapshotFill.SUBSCRIPTION))
+            PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable(type.name)
         }
     }
 

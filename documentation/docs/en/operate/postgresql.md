@@ -60,7 +60,7 @@ A log table's keys are the position (`partition`, `sequence`), the version (`ten
 | `wow.ddl` | Does |
 | --- | --- |
 | `auto`, the default | Creates what is missing, then checks what it found as `validate` does |
-| `validate` | Creates nothing, and refuses to start on a missing table, one of another format, one without a key of Wow's schema, or a missing index |
+| `validate` | Creates nothing, and refuses to start on a missing table, one of another format, one without a key of Wow's schema or a column added within its format, or a missing index, naming it |
 | `none` | Creates and checks nothing |
 
 A deployment whose database account may not create tables runs once with an account that may, or applies the schema itself, and then runs with `validate`. `wow.stores.<name>.ddl` sets it for one store.
