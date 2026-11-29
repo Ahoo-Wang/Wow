@@ -228,4 +228,51 @@ class InheritedTypeIdsTest {
             "${Archive::class.java.name}.last<Ok>.value (${Receipt::class.java.name}): it declares a type id",
         )
     }
+
+    /** A subtype a property lists itself, holding an open class of a type id whose values the build cannot know. */
+    data class Folder(val receipt: Receipt) : Note
+
+    data class Cabinet(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @field:JsonSubTypes(JsonSubTypes.Type(Folder::class, name = "folder"))
+        val note: Note,
+    )
+
+    /** The same where the type is met first without them, by a property that lists none. */
+    data class Shelf(
+        val plain: Note,
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @field:JsonSubTypes(JsonSubTypes.Type(Folder::class, name = "folder"))
+        val note: Note,
+    )
+
+    /** The same for the elements of a list, which the property's type id and subtypes are Jackson's for. */
+    data class Drawer(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @field:JsonSubTypes(JsonSubTypes.Type(Folder::class, name = "folder"))
+        val notes: List<Note>,
+    )
+
+    /** The same for a property of any value. */
+    data class Crate(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        @field:JsonSubTypes(JsonSubTypes.Type(Folder::class))
+        val payload: Any,
+    )
+
+    @Test
+    fun `a subtype a property lists itself should be looked into, as Wow's JSON writes it`() {
+        // A walk of the property's type alone would not meet `Folder`: nothing would be refused.
+        val held = mapOf(
+            Cabinet::class.java to "note",
+            Shelf::class.java to "note",
+            Drawer::class.java to "notes[]",
+            Crate::class.java to "payload",
+        )
+        held.forEach { (holder, path) ->
+            assertThrows<IllegalStateException> { complete(holder) }.message.assert().contains(
+                "${holder.name}.$path<Folder>.receipt (${Receipt::class.java.name}): it declares a type id",
+            )
+        }
+    }
 }

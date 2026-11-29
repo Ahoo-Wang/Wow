@@ -24,7 +24,8 @@ import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 /**
  * A walk through everything Wow's state mapper writes of a class ([StateJson.mapper]): its properties, the elements,
  * keys and values of its containers, the type arguments of a platform type, and the classes a value of a polymorphic
- * type is written as ([PolymorphicTypes.subtypesOf]). [visit] is told each class met, with the path to it from the
+ * type is written as ([PolymorphicTypes.subtypesOf], and those a property lists itself). [visit] is told each class
+ * met, with the path to it from the
  * root (`a.Order.lines[].sku`, `a.Order{}`, `a.Order.shape<Circle>`), and answers whether to go no deeper.
  */
 internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
@@ -42,44 +43,64 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
         val listsSubtypes: Boolean,
     )
 
-    private val seen = HashSet<JavaType>()
+    /** The types walked, each with the subtypes a property listed for it, which a walk of the type alone misses. */
+    private val seen = HashSet<Pair<JavaType, List<Class<*>>>>()
 
     /** Walks what is written of [root], its paths starting at [path]. */
     fun walk(root: Class<*>, path: String = root.name) = walk(StateJson.mapper.constructType(root), path, null)
 
-    private fun walk(type: JavaType, path: String, property: String?, written: Written? = null) {
+    /**
+     * Walks [type] at [path], the value of [property] or its container's element or value, which [written] declares
+     * when it is the property's own step; [listed] are the subtypes the property lists itself (`@JsonSubTypes` on it),
+     * which Jackson writes its value, or its container's elements or values, as, beside its type's own.
+     */
+    private fun walk(
+        type: JavaType,
+        path: String,
+        property: String?,
+        written: Written? = null,
+        listed: List<Class<*>> = written?.subtypes.orEmpty(),
+    ) {
         val rawClass = type.rawClass
         when {
-            visit(Step(rawClass, path, property, written?.typeId, written?.listsSubtypes == true)) -> Unit
-            type.isArrayType || type.isCollectionLikeType -> walk(type.contentType, "$path[]", property)
+            visit(Step(rawClass, path, property, written?.typeId, written?.subtypes != null)) -> Unit
+            type.isArrayType || type.isCollectionLikeType ->
+                walk(type.contentType, "$path[]", property, listed = listed)
+
             type.isMapLikeType -> {
                 walk(type.keyType, "$path{key}", property)
-                walk(type.contentType, "$path{}", property)
+                walk(type.contentType, "$path{}", property, listed = listed)
             }
 
-            type.isPrimitive || rawClass.isEnum || !seen.add(type) -> Unit
-            UNWALKED_PACKAGES.any { rawClass.name.startsWith(it) } ->
-                type.bindings.typeParameters.forEach { walk(it, path, property) }
-
+            type.isPrimitive || rawClass.isEnum || !seen.add(type to listed) -> Unit
             else -> {
-                for (subtype in PolymorphicTypes.subtypesOf(rawClass)) {
+                val unwalked = UNWALKED_PACKAGES.any { rawClass.name.startsWith(it) }
+                val subtypes = listed + if (unwalked) emptyList() else PolymorphicTypes.subtypesOf(rawClass)
+                for (subtype in subtypes.distinct()) {
                     // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
                     val specialized = StateJson.mapper.typeFactory.constructSpecializedType(type, subtype)
                     walk(specialized, "$path<${subtype.simpleName}>", null)
                 }
-                propertiesOf(type).forEach { (name, written) ->
-                    walk(written.type, "$path.$name", "${written.declaring.name}#$name", written)
+                if (unwalked) {
+                    type.bindings.typeParameters.forEach { walk(it, path, property) }
+                } else {
+                    propertiesOf(type).forEach { (name, written) ->
+                        walk(written.type, "$path.$name", "${written.declaring.name}#$name", written)
+                    }
                 }
             }
         }
     }
 
-    /** A property's [type], the class that declares it, and the type id and subtypes it declares itself. */
+    /**
+     * A property's [type], the class that declares it, the type id it declares itself and the [subtypes] it lists
+     * itself (null when it carries no `@JsonSubTypes`).
+     */
     private data class Written(
         val type: JavaType,
         val declaring: Class<*>,
         val typeId: JsonTypeInfo?,
-        val listsSubtypes: Boolean,
+        val subtypes: List<Class<*>>?,
     )
 
     /** The properties Wow's state mapper writes of [type], with their types; none when it is no object. */
@@ -107,7 +128,7 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
         prop.type,
         prop.member.declaringClass,
         prop.getAnnotation(JsonTypeInfo::class.java),
-        prop.getAnnotation(JsonSubTypes::class.java) != null,
+        prop.getAnnotation(JsonSubTypes::class.java)?.value?.map { it.value.java },
     )
 
     private companion object {
