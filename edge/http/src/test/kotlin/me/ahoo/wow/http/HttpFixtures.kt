@@ -530,18 +530,21 @@ fun WebTestClient.RequestHeadersSpec<*>.answer(): Answer {
     )
 }
 
-/** Sends `POST [path]` as [user] with [body] and the extra [headers]. */
+/**
+ * Sends `POST [path]` as [user] with [body] and the extra [headers], as `Content-Type` [type]: JSON, with a body or
+ * none, as a client sends a POST (#7331); no type when [type] is null.
+ */
 fun HttpNode.post(
     path: String,
     body: String? = "{}",
     user: String? = "alice",
     headers: Map<String, String> = emptyMap(),
+    type: String? = "application/json",
 ): Answer = client.post().uri(path).headers { http ->
     user?.let { http.set("X-User", it) }
+    type?.let { http.set("Content-Type", it) }
     headers.forEach { (name, value) -> http.set(name, value) }
-}.let { spec ->
-    if (body == null) spec else spec.header("Content-Type", "application/json").bodyValue(body)
-}.answer()
+}.let { spec -> if (body == null) spec else spec.bodyValue(body) }.answer()
 
 fun HttpNode.get(path: String, user: String? = "alice", headers: Map<String, String> = emptyMap()): Answer =
     client.get().uri(path).headers { http ->

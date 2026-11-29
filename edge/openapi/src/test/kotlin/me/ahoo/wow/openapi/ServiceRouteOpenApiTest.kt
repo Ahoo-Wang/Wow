@@ -90,6 +90,48 @@ class ServiceRouteOpenApiTest {
     }
 
     @Test
+    fun `a POST route without a body should take the empty object as JSON and list 415, a PUT neither`() {
+        @Suppress("UNCHECKED_CAST")
+        fun operation(method: String): Map<String, Any?> {
+            val written = ManifestOpenApi.write(
+                Manifest(
+                    service = ServiceInfo("shop"),
+                    contexts = listOf(
+                        ContextManifest(
+                            "shop",
+                            routes = listOf(ServiceRouteManifest("mark", RouteManifest(method, "/shop/marks"))),
+                        ),
+                    ),
+                ),
+            )
+            val paths = written["paths"] as Map<String, Map<String, Map<String, Any?>>>
+            return paths.getValue("/shop/marks").getValue(method.lowercase())
+        }
+        val post = operation("POST")
+        post["requestBody"].assert().isEqualTo(
+            mapOf(
+                "required" to true,
+                "content" to mapOf(
+                    "application/json" to mapOf(
+                        "schema" to mapOf(
+                            "type" to "object",
+                            "description" to "The route reads no body: send `{}`, as `application/json`, the type a " +
+                                "POST takes.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val listed = (post["responses"] as Map<String, Any?>).keys
+        listed.assert().contains("415").doesNotContain("413")
+        val put = operation("PUT")
+        put.containsKey("requestBody").assert().isFalse()
+        @Suppress("UNCHECKED_CAST")
+        (put["responses"] as Map<String, Any?>).keys.assert().doesNotContain("413", "415")
+    }
+
+    @Test
     fun `a route whose response is optional should answer its body or none`() {
         answers("find").assert().containsExactlyInAnyOrder("200", "204")
         answers("get").assert().containsExactly("200")

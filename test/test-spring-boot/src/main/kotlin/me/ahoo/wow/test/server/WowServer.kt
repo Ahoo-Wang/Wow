@@ -247,6 +247,11 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
     }
 }
 
+/** The methods whose request [WowHttp] sends as `application/json` with no body too. */
+private val TYPED_METHODS = setOf("POST", "PUT", "PATCH")
+
+private const val TYPE_HEADER = "Content-Type"
+
 /**
  * A JSON client of a server's port at [base], over HTTP/1.1: each call answers with the status, headers and body the
  * server gave, waiting at most [timeout] for it.
@@ -267,9 +272,11 @@ class WowHttp(val base: URI, private val timeout: Duration = Duration.ofSeconds(
     ): Answer = request("POST", path, json, headers, caller)
 
     /**
-     * [method] [path] with [headers], sending [json] as `application/json` when it is not null. A [caller] goes as the
-     * development identity headers ([DevelopmentHeaders.of], as `UserCredential.DEVELOPMENT` writes them), which
-     * [headers] of the same name override.
+     * [method] [path] with [headers], sending [json] when it is not null. A request with a body, and a `POST`, `PUT` or
+     * `PATCH` without one, goes as `application/json` unless [headers] give a `Content-Type`: a `POST` that executes a
+     * command or a service route takes the type with no body too (#7331). A [caller] goes as the development identity
+     * headers ([DevelopmentHeaders.of], as `UserCredential.DEVELOPMENT` writes them), which [headers] of the same name
+     * override.
      */
     fun request(
         method: String,
@@ -280,8 +287,11 @@ class WowHttp(val base: URI, private val timeout: Duration = Duration.ofSeconds(
     ): Answer {
         val sent = caller?.let(DevelopmentHeaders::of).orEmpty() + headers
         val body = json?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
+        val typed = json != null || method.uppercase() in TYPED_METHODS
         val request = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout).method(method, body).apply {
-            if (json != null) header("Content-Type", "application/json")
+            if (typed && sent.keys.none { it.equals(TYPE_HEADER, ignoreCase = true) }) {
+                header(TYPE_HEADER, "application/json")
+            }
             sent.forEach { (name, value) -> header(name, value) }
         }.build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())

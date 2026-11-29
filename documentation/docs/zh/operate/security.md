@@ -21,6 +21,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - 只有服务自己的节点、给它发命令的服务和 ops 能写它的命令主题。
 - 数据库和消息代理的密码是密钥。
 - 事件里没有你可能不得不删除的个人数据。
+- 公共端口前的 CORS 策略只允许你自己页面的来源，用于认证的 cookie 只在必须时才跨站发送（`SameSite=None`）（[跨站请求](#cross-site-requests)）。
 
 ## 认证调用方 {#authenticate-callers}
 
@@ -45,6 +46,19 @@ CoSec 怎样认证请求、怎样检查客户端声明的应用和空间，见 C
 ## 记录客户端地址 {#record-the-client-address}
 
 每条命令记录客户端的 `User-Agent` 和地址（`user_agent`、`remote_ip`），每个都截断到 512 个字符。公开端口前面总有网关，所以宿主从网关的 `X-Forwarded-For` 取地址：除非应用自己设置，宿主把 Spring Boot 的 `server.request.header.forwarded.strategy` 设为 `web-server`，并在启动时记录生效的策略。网关必须覆盖客户端发来的这个请求头。把策略设为 `none` 则记录连接的地址。应用若设的是 Spring Boot 4.2 弃用的键 `server.forward-headers-strategy`（其中 `native` 即 `web-server`），它的取值照旧生效：这时宿主两个键都不设，因为两个键同时设置时 Spring Boot 不启动；启动日志那一行会指出应改用的键。不用 `framework`：CoSec 在它之下不启动，因为 Spring 的转发头转换器会把客户端写下的地址当作远端地址（[代理之后的客户端 IP](https://cosec.ahoo.me/integration/web#client-ip-behind-proxies)）；在 `web-server` 之下，CoSec 自己读取 `X-Forwarded-For`，信任一层代理（`cosec.authorization.remote-ip.max-trusted-index`）。
+
+## 跨站请求 {#cross-site-requests}
+
+调用方解析器凭 cookie 认证请求时（CoSec 的 `cosec.pipeline.allow-cookie-token`，或应用自己的解析器），另一个站点的页面可以让用户的浏览器向公共端口发送请求，连同 cookie，以用户的身份行事：跨站请求伪造（CSRF）。浏览器只对简单请求不先询问就跨站发送：只带少数几个请求头的 `GET`、`HEAD` 或 `POST`，有请求体时其类型是 `text/plain`、`application/x-www-form-urlencoded` 或 `multipart/form-data`。其他请求之前都有一次预检，即一个 `OPTIONS` 请求，由服务（或它前面的网关）的 CORS 策略回答；只有策略允许页面的来源，浏览器才发送请求。
+
+所以会改变状态的路由不接受任何简单请求能构成的形式：
+
+- **`POST`** 发往命令（聚合的命令、生命周期命令、作业命令）或服务路由时，要带 `Content-Type: application/json`（或 `application/<name>+json`），无论有没有请求体：不带就答 `415`。带了这个类型的 `POST` 就不是简单请求。三种方法里只有 `POST` 会改变状态，所以这条规则针对 `POST`。
+- **请求体** 是其他类型或不带类型时，在每个接受请求体的路由上都是 `415`。
+- **`PUT`、`PATCH` 与 `DELETE`** 总要预检，所以不带请求体时不需要类型：删除聚合的 `DELETE` 保持原样。
+- **`GET`** 是读取，页面总能让浏览器发出一个（一张图片、一个链接）。服务路由的 `GET` 处理函数不得改变状态。
+
+CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成的客户端）在每个 `POST` 上都带这个类型；你自己的客户端也要如此。
 
 ## 授权命令 {#authorize-commands}
 

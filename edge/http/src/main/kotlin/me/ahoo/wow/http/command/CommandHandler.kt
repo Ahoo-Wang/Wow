@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.spi.SystemCommandGroups
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
@@ -147,7 +148,8 @@ internal class CommandHandler(
         }
         val eventStream = call == null && Negotiation.wantsEventStream(request)
         Negotiation.checkAcceptable(request, alsoEventStream = true)
-        Negotiation.checkJsonBody(request)
+        // A POST takes its type with no body too, which a cross-site page cannot send without a preflight (#7331).
+        Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
         val expectedVersion = headers.expectedVersion(request, target.context, target.creates)
         val command = ServerCommandRequest(
             context = target.context,
