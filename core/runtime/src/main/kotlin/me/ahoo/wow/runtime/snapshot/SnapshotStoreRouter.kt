@@ -82,9 +82,8 @@ class SnapshotStoreRouter(
             backfilled: Boolean?,
         ): SnapshotTable? = of(type).mark(type, revision, rebuilding, backfilled)
 
-        override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = of(
-            type
-        ).renew(type, generation)
+        override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? =
+            of(type).renew(type, generation)
     }
 
     @InternalWowApi
