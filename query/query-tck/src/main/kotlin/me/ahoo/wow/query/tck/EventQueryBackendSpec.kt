@@ -15,6 +15,9 @@ package me.ahoo.wow.query.tck
 
 import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationElement
@@ -27,6 +30,8 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.InFilter
@@ -58,6 +63,7 @@ import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryModel
@@ -177,6 +183,47 @@ abstract class EventQueryBackendSpec : EventAnalyticsCases() {
             fixture.count(EqualFilter(QueryField("access.teams"), "b")).assert().isEqualTo(3L)
             Unit
         }
+
+    @Test
+    fun `a policy's is null grants a stream stamped with the attribute null, not one stamped before it was declared`() =
+        blocking {
+            val fixture = given(stampedStreams())
+            val region = AccessAttribute.single<Any, String>("region", String::class.java)
+            // As an events query under the policy reads it (#7370): guarded by the presence of `access`.
+            val isNull = AndFilter(
+                listOf(
+                    IsNotNullFilter(QueryField("access")),
+                    AccessFilters.compile(AccessPredicate.Comparison(region, AccessOperator.IS_NULL)) {
+                        QueryField("access.${it.name}")
+                    },
+                ),
+            )
+            // o3 was stamped before `region` was declared: no key, which grants neither way.
+            fixture.keys(isNull).assert().containsExactly("o5@1", "o6@1")
+            // The walk stamps o3 again, `region` declared now, without a value.
+            val declared = access("dept" to "eng", "region" to null)
+            if (stamp(type.ref(TENANT, "o3"), declared, asOf = 1, from = 1, until = 2)) {
+                fixture.keys(isNull).assert().containsExactly("o3@1", "o5@1", "o6@1")
+            }
+            Unit
+        }
+
+    @Test
+    fun `a caller's exists reads a declared attribute's key, null or not, and a built-in's value`() = blocking {
+        val fixture = given(stampedStreams())
+        fun stamped(filter: FilterExpression) = AndFilter(listOf(IsNotNullFilter(QueryField("access")), filter))
+        // #7370: o5 and o6 hold `region` null, o3 was stamped before it was declared.
+        val region = QueryField("access.region")
+        fixture.keys(stamped(ExistsFilter(region))).assert().containsExactly("o1@1", "o1@2", "o4@1", "o5@1", "o6@1")
+        fixture.keys(stamped(NotExistsFilter(region))).assert().containsExactly("o3@1")
+        // A built-in without a value, which a store may leave out: not there, as on every store.
+        val space = QueryField("access.space")
+        fixture.keys(stamped(ExistsFilter(space))).assert().isEmpty()
+        fixture.keys(stamped(NotExistsFilter(space))).assert()
+            .containsExactly("o1@1", "o1@2", "o3@1", "o4@1", "o5@1", "o6@1")
+        fixture.keys(stamped(NotExistsFilter(QueryField("access.owner")))).assert().containsExactly("o6@1")
+        Unit
+    }
 
     // Event conditions are element predicates over the array
 

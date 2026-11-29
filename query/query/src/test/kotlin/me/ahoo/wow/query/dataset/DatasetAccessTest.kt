@@ -19,6 +19,7 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
@@ -27,6 +28,7 @@ import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
@@ -66,12 +68,15 @@ class DatasetAccessTest {
                 ContainsAllFilter(QueryField("sharedWith"), listOf("bob")),
                 IsNullFilter(department),
                 IsNotNullFilter(department),
+                // The guard of a declared attribute's IS_NULL (#7370).
+                ExistsFilter(department),
                 MatchAllFilter,
             ),
         )
         DatasetAccess.requireComparisons(accepted).assert().isSameAs(accepted)
         listOf(
             GreaterThanFilter(QueryField("pages"), 1L),
+            NotExistsFilter(department),
             EqualFilter(department, 1),
             EqualFilter(QueryField("org.unit"), "sales"),
             StartsWithFilter(QueryField("org"), "/acme", StringComparison.CASE_INSENSITIVE),

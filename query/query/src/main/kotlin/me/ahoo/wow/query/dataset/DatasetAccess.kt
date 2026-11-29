@@ -19,6 +19,7 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
@@ -51,8 +52,9 @@ import me.ahoo.wow.spi.access.AccessValues
  *
  * A storage compiles it only where it declares [me.ahoo.wow.query.schema.StorageSupport.datasetAccess]. Its predicate
  * is in the vocabulary [me.ahoo.wow.query.policy.AccessFilters] compiles to ([requireComparisons]): `AND`, `OR`,
- * `NOR`, `EQ`, `IN`, case-sensitive `STARTS_WITH`, `CONTAINS_ALL`, `IS_EMPTY`, `IS_NULL` and `IS_NOT_NULL`, each on
- * one attribute and each operand a `String`, a `Long` or a `Boolean`.
+ * `NOR`, `EQ`, `IN`, case-sensitive `STARTS_WITH`, `CONTAINS_ALL`, `IS_EMPTY`, `IS_NULL`, `IS_NOT_NULL` and `EXISTS`
+ * (whether the record holds the attribute, a null one included: the guard of a declared attribute's `IS_NULL`, #7370),
+ * each on one attribute and each operand a `String`, a `Long` or a `Boolean`.
  */
 @InternalWowApi
 object DatasetAccess {
@@ -103,7 +105,8 @@ object DatasetAccess {
                     "An access restriction compares a prefix case-sensitively: $filter."
                 }
             }
-            is IsEmptyFilter, is IsNullFilter, is IsNotNullFilter -> attribute(filter as FieldPredicate)
+            is IsEmptyFilter, is IsNullFilter, is IsNotNullFilter, is ExistsFilter ->
+                attribute(filter as FieldPredicate)
             else -> throw IllegalArgumentException("An access restriction compares no [${filter.operator}]: $filter.")
         }
     }

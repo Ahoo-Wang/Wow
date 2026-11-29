@@ -20,7 +20,10 @@ import co.elastic.clients.elasticsearch._types.Level
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import kotlinx.coroutines.delay
+import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import java.io.StringReader
@@ -46,6 +49,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
      * - under `auto` and `validate`, the index behind an existing alias must record the layout, and the alias must
      *   point at that one index as its write index;
+     * - a property its layout gained within its format ([ADDED], #7370) that the index lacks, created by an earlier
+     *   version, is added to its mapping under `auto`, and refuses the store under `validate`, naming the request that
+     *   adds it;
      * - under `validate`, a missing alias refuses the store, naming the pair and how to create it;
      * - under `none`, nothing is checked, and a write to a missing alias is refused by Elasticsearch
      *   ([missingAlias]).
@@ -85,6 +91,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             is Found.Alias -> {
                 val mapping = checkNotNull(mapping(found.index)) { missingAlias(index) }
                 checkLayout(index, mapping, kind, format)
+                addMissing(found.index, mapping, ADDED[kind].orEmpty(), ddl)
             }
         }
         awaitActive(index)
@@ -154,6 +161,26 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         }
     }
 
+    /**
+     * Adds to [index]'s mapping each of [added], properties of its layout added within its format, that [mapping]
+     * lacks: under `auto` in one request (adding a property is allowed on an index that holds documents), under
+     * `validate` refused, naming the request.
+     */
+    private suspend fun addMissing(index: String, mapping: TypeMapping, added: Map<String, String>, ddl: Ddl) {
+        val missing = added.filterKeys { it !in mapping.properties() }
+        if (missing.isEmpty()) return
+        val properties = missing.entries.joinToString(", ", "{ \"properties\": { ", " } }") { (name, property) ->
+            "\"$name\": $property"
+        }
+        check(ddl.creates) {
+            "The Elasticsearch index [$index] lacks ${missing.keys.sorted()}, which this version maps within its " +
+                "format: start it once with ddl auto, from an account that may change mappings, or add them by hand: " +
+                "PUT /$index/_mapping $properties"
+        }
+        client.indices().putMapping(PutMappingRequest.of { it.index(index).withJson(StringReader(properties)) })
+            .awaitElasticsearch()
+    }
+
     /** The mapping of [index], or null when it does not exist. */
     suspend fun mapping(index: String): TypeMapping? = try {
         client.indices().getMapping(GetMappingRequest.of { it.index(index) }).awaitElasticsearch()
@@ -192,6 +219,15 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     }
 
     companion object {
+        /**
+         * The properties each layout, by its kind, gained within its format, each with its mapping: an index an
+         * earlier version created lacks them ([addMissing]).
+         */
+        private val ADDED: Map<String, Map<String, String>> = mapOf(
+            ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.ADDED,
+            ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.ADDED,
+        )
+
         const val META_INDEX = "wow_index"
         const val META_FORMAT = "wow_format"
         private const val RESOURCE_ALREADY_EXISTS = "resource_already_exists_exception"

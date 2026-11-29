@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.backend.QueryBackend
@@ -35,6 +36,17 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+
+    override suspend fun stamp(
+        ref: AggregateRef,
+        access: Map<String, Any?>,
+        asOf: Int,
+        from: Int,
+        until: Int,
+    ): Boolean {
+        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name)).stamp(ref, access, asOf, from, until)
+        return true
+    }
 
     private companion object {
         const val PARTITIONS = 4

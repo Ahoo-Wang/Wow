@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
@@ -43,6 +44,12 @@ import tools.jackson.databind.JsonNode
  *   absent value, or a record holding none, grants neither way, on every backend alike (SQL's three-valued `NOT` and a
  *   document store's missing fields agree only so). The check of absence, `IS_NULL`, is the one comparison of no
  *   value; its negation is `IS_NOT_NULL`.
+ * - `IS_NULL` of a declared attribute holds only of a record whose stamp holds the attribute as an explicit null:
+ *   `EXISTS` and `IS_NULL` of its field (#7370). A stamp holds every attribute its model declared then, one without a
+ *   value as an explicit null, and no key for one declared since; such a record, which the type's access walk has
+ *   not stamped again yet, grants neither `IS_NULL` nor its negation, so a rule that reads a new attribute shows less
+ *   while the walk runs, never more. The built-in owner and space are not so: every stamp holds them, a store may
+ *   leave a null one out, and a missing one is null, so their `IS_NULL` is the field's alone.
  * - A comparison with a claim the caller does not hold ([AccessPredicate.Unknown]), or of an attribute the model does
  *   not store ([fieldOf] null, a dataset with no column for it), matches nothing, negated or not.
  * - One value: `EQUAL` is [EqualFilter], `IN` [InFilter] and `STARTS_WITH` [StartsWithFilter]. Several: `CONTAINS`
@@ -50,8 +57,10 @@ import tools.jackson.databind.JsonNode
  *   of a present field. An enum's value is compared as the name Jackson writes for it, and an integer as a long, as
  *   the records store them.
  *
- * It agrees with [AccessPredicate.allows], which the kernel evaluates: the query TCK's `AccessFilterSpec` holds every
- * backend, the in-memory one among them, to it.
+ * It agrees with [AccessPredicate.allows], which the kernel evaluates, for a record that holds a key of every attribute
+ * compared, as a state always does. A comparison of an attribute the record holds no key of is one `allows` is never
+ * asked: it reads as [AccessPredicate.Unknown], holding neither way. The query TCK's `AccessFilterSpec` holds every
+ * backend, the in-memory one among them, to both (its `grants`).
  */
 @InternalWowApi
 object AccessFilters {
@@ -103,8 +112,12 @@ object AccessFilters {
     private fun comparison(comparison: AccessPredicate.Comparison, field: QueryField<*>, negated: Boolean): FilterExpression {
         val values = comparison.values.map(::stored)
         val holds = when (comparison.operator) {
-            // The one comparison of absence: it needs no presence guard.
-            AccessOperator.IS_NULL -> return if (negated) IsNotNullFilter(field) else IsNullFilter(field)
+            // The one comparison of absence: no presence guard, but a declared attribute's key must be there.
+            AccessOperator.IS_NULL -> return when {
+                negated -> IsNotNullFilter(field)
+                comparison.attribute.name in AccessAttribute.BUILT_IN -> IsNullFilter(field)
+                else -> AndFilter(listOf(ExistsFilter(field), IsNullFilter(field)))
+            }
             AccessOperator.EQUAL -> EqualFilter(field, values.single())
             AccessOperator.IN -> InFilter(field, values)
             AccessOperator.STARTS_WITH -> StartsWithFilter(field, values.single() as String)

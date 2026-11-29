@@ -123,7 +123,7 @@ abstract class DatasetAccessSpec {
                     ROWS.filter { it.tenant == T1 }.map { it.id }
                 } else {
                     val readable = AccessFilterSpec.RECORDS.filter { record ->
-                        record.stamped && predicate.allows { valueOf(record, it) }
+                        AccessFilterSpec.grants(predicate, record)
                     }.map { it.id }.toSet()
                     ROWS.filter { it.tenant == T1 && it.document in readable }.map { it.id }
                 }
@@ -347,16 +347,6 @@ abstract class DatasetAccessSpec {
             is Enum<*> -> WowJson.mapper.valueToTree<JsonNode>(value).stringValue()
             is Collection<*> -> value.map { written(it!!) }
             else -> value
-        }
-
-        /** [attribute]'s value in [record], as the kernel derives it: null where the record lacks it. */
-        private fun valueOf(
-            record: AccessFilterSpec.AccessRecord,
-            attribute: AccessAttribute<*, *>
-        ): Any? = when (attribute) {
-            AccessAttribute.OWNER -> record.owner
-            AccessAttribute.SPACE -> record.space
-            else -> record.values[attribute.name]
         }
     }
 }

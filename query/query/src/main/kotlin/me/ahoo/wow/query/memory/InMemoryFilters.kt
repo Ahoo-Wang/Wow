@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.memory
 
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
@@ -67,6 +68,7 @@ import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.resolve.ignoreCase
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.epochMilliOrNull
+import me.ahoo.wow.spi.json.query.EventStreamFields
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
@@ -157,8 +159,24 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
     }
 
     private fun field(filter: FilterExpression, scope: RecordScope): Boolean {
-        val field = query.field(checkNotNull((filter as? FieldPredicate)?.field))
-        return compare(filter, scope.values(field), field.temporal)
+        val predicate = checkNotNull(filter as? FieldPredicate)
+        val field = query.field(predicate.field)
+        val values = scope.values(field)
+        if ((filter is ExistsFilter || filter is NotExistsFilter) && builtInAccess(predicate.field)) {
+            return values.any { !it.isNull } == (filter is ExistsFilter)
+        }
+        return compare(filter, values, field.temporal)
+    }
+
+    /**
+     * Whether [field] is a built-in access attribute of a stream, its owner or its space ([AccessAttribute.BUILT_IN]).
+     * MongoDB and PostgreSQL leave one without a value out of what they store, so the existence of a built-in is its
+     * value's on every backend: `EXISTS` and `NOT_EXISTS` of it read whether it has a value, while a record still
+     * shows it as null.
+     */
+    private fun builtInAccess(field: QueryField<*>): Boolean {
+        val name = field.path.removePrefix("${EventStreamFields.ACCESS}.")
+        return name != field.path && name in AccessAttribute.BUILT_IN
     }
 
     /** Whether [values], those a field holds, pass the field predicate [filter]; a date field compares instants. */

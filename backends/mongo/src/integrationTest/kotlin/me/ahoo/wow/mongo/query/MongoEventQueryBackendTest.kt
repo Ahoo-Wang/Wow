@@ -17,6 +17,7 @@ import com.mongodb.ReadPreference
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
@@ -45,6 +46,17 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+
+    override suspend fun stamp(
+        ref: AggregateRef,
+        access: Map<String, Any?>,
+        asOf: Int,
+        from: Int,
+        until: Int,
+    ): Boolean {
+        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name)).stamp(ref, access, asOf, from, until)
+        return true
+    }
 
     @Test
     fun `the reads may go to a secondary`(): Unit = runBlocking {

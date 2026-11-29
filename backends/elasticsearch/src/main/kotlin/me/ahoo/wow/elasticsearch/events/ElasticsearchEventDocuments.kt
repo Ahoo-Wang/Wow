@@ -70,6 +70,7 @@ internal object ElasticsearchEventDocuments {
         record.access?.let { access ->
             set(EventStreamFields.ACCESS, AccessValues.json(access))
             set(ElasticsearchAccessPresence.FIELD, ElasticsearchAccessPresence.json(access))
+            set(ElasticsearchAccessPresence.DECLARED_FIELD, ElasticsearchAccessPresence.declaredJson(access))
             put(
                 ElasticsearchEventIndex.ACCESS_VERSION,
                 checkNotNull(record.accessVersion) {

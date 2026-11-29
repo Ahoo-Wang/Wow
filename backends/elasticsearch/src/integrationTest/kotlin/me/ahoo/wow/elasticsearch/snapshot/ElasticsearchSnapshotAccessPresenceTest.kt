@@ -44,13 +44,16 @@ class ElasticsearchSnapshotAccessPresenceTest {
         access = access,
     )
 
-    private fun presence(): Set<String>? = runBlocking {
+    /** The attributes the document holds as present, or under [field] as declared. */
+    private fun presence(field: String = ElasticsearchAccessPresence.FIELD): Set<String>? = runBlocking {
         val index = ElasticsearchFixture.names.snapshots(type.context, type.name)
         val document = ElasticsearchFixture.client.get({ get ->
             get.index(index).id(ElasticsearchNames.documentId(ref))
         }, ObjectNode::class.java).await()
-        checkNotNull(document.source()).get(ElasticsearchAccessPresence.FIELD)?.properties()?.map { it.key }?.toSet()
+        checkNotNull(document.source()).get(field)?.properties()?.map { it.key }?.toSet()
     }
+
+    private fun declared() = presence(ElasticsearchAccessPresence.DECLARED_FIELD)
 
     @Test
     fun `each write of a snapshot records the attributes it holds, an empty one among them`(): Unit = runBlocking {
@@ -65,4 +68,17 @@ class ElasticsearchSnapshotAccessPresenceTest {
         store.save(snapshot(3, mapOf("department" to null, "sharedWith" to emptyList<String>())))
         presence().assert().isEqualTo(setOf("sharedWith"))
     }
+
+    @Test
+    fun `each write of a snapshot records the attributes it declares, a null one and the walk's rewrite too`(): Unit =
+        runBlocking {
+            val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
+            store.createIndex(type.name)
+            store.save(snapshot(1, mapOf("department" to null)))
+            declared().assert().isEqualTo(setOf("department"))
+            // #7370: the access walk rewrites the snapshot with the attribute its model declared since, null.
+            store.rewrite(snapshot(1, mapOf("department" to null, "region" to null))).assert().isTrue()
+            declared().assert().isEqualTo(setOf("department", "region"))
+            presence().assert().isEqualTo(emptySet<String>())
+        }
 }

@@ -147,7 +147,7 @@ var appId: String = ""
 - **它的名字。** `@Access("name")`，否则取成员的名字。采用小驼峰：一个小写字母，后跟字母和数字，至多 40 个字符，在聚合内忽略大小写唯一，并且不能是 `owner` 或 `space`，它们是每个聚合都有的内置属性。
 - **它怎样改变。** 只随状态改变。要授予访问，就编写一条领域命令和它的事件（`ShareDocument`、`DocumentShared`），由领域校验，由日志记录。没有生命周期命令能设置属性。
 
-编译器把每个属性写进其聚合在 Manifest 中的 `access` 一节（名字，类型 `string`、`integer` 或 `boolean`，以及是否有多个值；见 [Manifest](../reference/manifest)），并在状态旁生成 `<State>Access`：一个对象，为每个属性持有一个有类型的引用，按属性名以大写下划线命名（`appId` 对应 `ViewStateAccess.APP_ID`），还有内置的 `OWNER` 和 `SPACE`。删除、改名或改变属性的类型，或者改变它是否有多个值，都是契约的破坏性变更；新增属性则不是。以代码编写的模型用 `access(attribute) { state -> … }` 声明每个属性。
+编译器把每个属性写进其聚合在 Manifest 中的 `access` 一节（名字，类型 `string`、`integer` 或 `boolean`，以及是否有多个值；见 [Manifest](../reference/manifest)），并在状态旁生成 `<State>Access`：一个对象，为每个属性持有一个有类型的引用，按属性名以大写下划线命名（`appId` 对应 `ViewStateAccess.APP_ID`），还有内置的 `OWNER` 和 `SPACE`。删除、改名或改变属性的类型，或者改变它是否有多个值，都是契约的破坏性变更；新增属性则不是。所以属性从不在原名下改类型：新的类型或多值性用新名字声明，这是一次新增，访问遍历会把它盖到历史上；遍历到达某条流之前，这条流没有新属性的键，对它的任何比较都不授予这条流（[重建与重放](../operate/replay#access-attributes)）。旧名字等不再有策略读它时再删除。以代码编写的模型用 `access(attribute) { state -> … }` 声明每个属性。
 
 每个快照、每条事件流都把它的聚合的属性记为 `access`，查询以 `access.<name>` 指明其中一个（[查询语言](../reference/query-language)）；OpenAPI 文档和生成的 TypeScript 客户端按聚合声明的属性为它定类型。
 
@@ -192,7 +192,7 @@ fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
 | --- | --- |
 | `A eq value`、`A isIn values` | 单值属性 `A` 等于该值，或是其中之一 |
 | `A startsWith prefix` | 单值字符串属性 `A` 以该前缀开头：物化路径的一层，例如 `/acme/sales` |
-| `A.isNull()` | 聚合没有单值属性 `A` 的值 |
+| `A.isNull()` | 聚合没有单值属性 `A` 的值：按 `A` 为 null 盖章的流或快照；在 `A` 声明之前盖章的没有 `A`，这一项及其取反都不授予它 |
 | `M contains value`、`M containsAny values` | 多值属性 `M` 的值包含该值，或包含其中之一 |
 | `M.isEmpty()` | 多值属性 `M` 没有值 |
 | `allOf(…)`、`anyOf(…)`、`not(p)` | 每个谓词都成立（一个也没有时总成立）、有一个成立（一个也没有时从不成立）、`p` 对聚合已有的值不成立 |
@@ -201,7 +201,7 @@ fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
 
 调用方是宿主为请求解析出的那个（[认证调用方](../operate/security#authenticate-callers)）。策略读取 `caller.subject`、`caller.app` 和 `caller.scope`，并按名字读取它的声明：`caller.claim("org")` 是一项声明的第一个值或 null，`caller.claims("departments")` 是它的值或空，`caller.hasRole("auditor")` 是它的角色（`caller.roles`，即属性 `Caller.ROLES`）是否含有该角色。
 
-**缺失即拒绝。** 与调用方没有的声明（null 或没有值）比较，正反都不成立；与聚合没有的值比较也是如此。`not` 只对聚合已有的值成立，所以无论谓词怎样取反，缺失的值和缺失的声明都不会授予访问。公开的数据要在策略里说明：`allowAll()`，或者在 `anyOf` 中写 `A.isNull()`。在 PostgreSQL 和 MongoDB 上，`isNull` 分支不走任何索引，含有它的策略会读取该租户的每一个流：公开数据多的模型应给它一个自己的值，例如取值为 `public` 的 `visibility` 属性，`eq` 会通过它的索引读取。
+**缺失即拒绝。** 与调用方没有的声明（null 或没有值）比较，正反都不成立；与聚合没有的值比较也是如此。`not` 只对聚合已有的值成立，所以无论谓词怎样取反，缺失的值和缺失的声明都不会授予访问。流或快照带有盖章时其模型声明的每个属性，没有值的记为 null；此后声明的属性在访问遍历重新盖章之前都不在其上（[重建与重放](../operate/replay#access-attributes)），对它的比较正反都不成立，包括 `isNull()`：遍历进行期间，读新属性的策略授予得更少，绝不会更多。公开的数据要在策略里说明：`allowAll()`，或者在 `anyOf` 中写 `A.isNull()`。在 PostgreSQL 和 MongoDB 上，`isNull` 分支不走任何索引，含有它的策略会读取该租户的每一个流：公开数据多的模型应给它一个自己的值，例如取值为 `public` 的 `visibility` 属性，`eq` 会通过它的索引读取。
 
 一份文档的策略：它的部门读取并修改它，它共享给一些用户，由一个人所有，并由一个角色审计：
 
