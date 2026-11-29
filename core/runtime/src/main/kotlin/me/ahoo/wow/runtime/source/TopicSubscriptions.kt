@@ -241,6 +241,13 @@ class TopicSubscriptions internal constructor(
     /** The runtime reading the partitions, once started. */
     val runtime: SubscriptionRuntime? get() = running?.runtime
 
+    /**
+     * The group its subscriptions run in now, as their checkpoints, parked entries, notices, metrics and views name it:
+     * the group of the incarnation its runtime reads ([TopicIncarnations.groupOf]), which a join of another
+     * incarnation changes; the lease group's name until it reads one.
+     */
+    internal val runtimeGroup: String get() = runtime?.group ?: group.name
+
     /** The partitions of the topic its subscriptions have paused on a systemic failure here. */
     override fun paused(): List<PausedPartition> = runtime?.paused().orEmpty()
 
