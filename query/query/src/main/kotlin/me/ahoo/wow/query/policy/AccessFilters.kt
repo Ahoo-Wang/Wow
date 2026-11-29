@@ -57,8 +57,10 @@ import tools.jackson.databind.JsonNode
  *   of a present field. An enum's value is compared as the name Jackson writes for it, and an integer as a long, as
  *   the records store them.
  *
- * It agrees with [AccessPredicate.allows], which the kernel evaluates: the query TCK's `AccessFilterSpec` holds every
- * backend, the in-memory one among them, to it.
+ * It agrees with [AccessPredicate.allows], which the kernel evaluates, for a record that holds a key of every attribute
+ * compared, as a state always does. A comparison of an attribute the record holds no key of is one `allows` is never
+ * asked: it reads as [AccessPredicate.Unknown], holding neither way. The query TCK's `AccessFilterSpec` holds every
+ * backend, the in-memory one among them, to both (its `grants`).
  */
 @InternalWowApi
 object AccessFilters {

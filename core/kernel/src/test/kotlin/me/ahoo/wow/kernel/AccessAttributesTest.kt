@@ -68,7 +68,11 @@ class AccessAttributesTest {
         // A copy: the state evolving further does not change what was derived.
         document.sharedWith += "dave"
         access["sharedWith"].assert().isEqualTo(setOf("bob", "carol"))
-        model.accessOf(Document("d-2"))["department"].assert().isNull()
+        // Every declared attribute, one without a value as a null: a state's record holds a key of each (#7370).
+        model.accessOf(Document("d-2")).also {
+            it.keys.assert().containsExactly("department", "sharedWith", "level", "pages", "published")
+            it["department"].assert().isNull()
+        }
     }
 
     @Test

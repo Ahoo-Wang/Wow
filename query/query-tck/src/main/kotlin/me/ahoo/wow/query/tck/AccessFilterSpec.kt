@@ -32,8 +32,10 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -184,6 +186,39 @@ abstract class AccessFilterSpec {
                         .toList().map { it.path("aggregateId").stringValue() }
                 }
                 actual.toSet().assert().describedAs("$name as $filter").isEqualTo(expected.toSet())
+            }
+        }
+    }
+
+    /**
+     * A caller's `EXISTS` and `NOT_EXISTS` of a declared attribute read whether the record holds its key, null or not
+     * (#7370): `level` has a value in `d1` and `d2`, is null in `d3`, and is missing from `d4` and `d6`, written before
+     * it was declared; `department` is null in `d3` only. On every backend alike, as the policy's `IS_NULL` relies on.
+     */
+    @TestFactory
+    fun `exists of a declared attribute`(): List<DynamicTest> {
+        val records = if (keepsUnstamped) {
+            RECORDS
+        } else {
+            RECORDS.map { if (it.stamped) it else AccessRecord(it.id, it.owner, it.space, it.values) }
+        }
+        val schema = runBlocking {
+            store(type, records)
+            schemaOf(binding(type))
+        }
+        val backend = binding(type).backend
+        return listOf("level", "department").flatMap { name ->
+            listOf(true, false).map { exists ->
+                val filter = if (exists) ExistsFilter(fieldOf(name)) else NotExistsFilter(fieldOf(name))
+                DynamicTest.dynamicTest("${if (exists) "exists" else "not exists"} $name") {
+                    val expected = records.filter { it.stamped && (name in it.values) == exists }.map { it.id }
+                    val guarded = if (keepsUnstamped) AndFilter(listOf(IsNotNullFilter(access), filter)) else filter
+                    val actual = runBlocking {
+                        backend.list(QueryAdmission.Trusted.list(ListQuery(guarded, limit = records.size + 1), schema))
+                            .toList().map { it.path("aggregateId").stringValue() }
+                    }
+                    actual.toSet().assert().describedAs("$filter").isEqualTo(expected.toSet())
+                }
             }
         }
     }

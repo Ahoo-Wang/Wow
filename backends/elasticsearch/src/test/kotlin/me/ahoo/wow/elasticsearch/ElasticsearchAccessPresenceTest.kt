@@ -27,14 +27,21 @@ class ElasticsearchAccessPresenceTest {
     }
 
     @Test
-    fun `every attribute a stamp holds is declared, a null one too, and each presence marker names its declared one`() {
+    fun `every declared attribute a stamp holds is marked, a null one too, the built-ins never`() {
         ElasticsearchAccessPresence.declared(
-            mapOf("department" to "sales", "org" to null, "sharedWith" to emptyList<String>()),
+            mapOf(
+                "owner" to "alice",
+                "space" to null,
+                "department" to "sales",
+                "org" to null,
+                "sharedWith" to emptyList<String>(),
+            ),
         ).assert().isEqualTo(mapOf("department" to true, "org" to true, "sharedWith" to true))
-        ElasticsearchAccessPresence.declaredJson(mapOf("level" to 2L, "org" to null)).toString()
+        ElasticsearchAccessPresence.declaredJson(mapOf("owner" to null, "level" to 2L, "org" to null)).toString()
             .assert().isEqualTo("""{"level":true,"org":true}""")
         ElasticsearchAccessPresence.declaredOf("accessPresent.org").assert().isEqualTo("accessDeclared.org")
-        listOf("accessPresent", "accessPresent.a.b", "access.org", "accessVersion").forEach {
+        val others = listOf("accessPresent", "accessPresent.a.b", "access.org", "accessVersion")
+        (others + listOf("accessPresent.owner", "accessPresent.space")).forEach {
             ElasticsearchAccessPresence.declaredOf(it).assert().describedAs(it).isNull()
         }
     }

@@ -147,7 +147,7 @@ var appId: String = ""
 - **它的名字。** `@Access("name")`，否则取成员的名字。采用小驼峰：一个小写字母，后跟字母和数字，至多 40 个字符，在聚合内忽略大小写唯一，并且不能是 `owner` 或 `space`，它们是每个聚合都有的内置属性。
 - **它怎样改变。** 只随状态改变。要授予访问，就编写一条领域命令和它的事件（`ShareDocument`、`DocumentShared`），由领域校验，由日志记录。没有生命周期命令能设置属性。
 
-编译器把每个属性写进其聚合在 Manifest 中的 `access` 一节（名字，类型 `string`、`integer` 或 `boolean`，以及是否有多个值；见 [Manifest](../reference/manifest)），并在状态旁生成 `<State>Access`：一个对象，为每个属性持有一个有类型的引用，按属性名以大写下划线命名（`appId` 对应 `ViewStateAccess.APP_ID`），还有内置的 `OWNER` 和 `SPACE`。删除、改名或改变属性的类型，或者改变它是否有多个值，都是契约的破坏性变更；新增属性则不是。以代码编写的模型用 `access(attribute) { state -> … }` 声明每个属性。
+编译器把每个属性写进其聚合在 Manifest 中的 `access` 一节（名字，类型 `string`、`integer` 或 `boolean`，以及是否有多个值；见 [Manifest](../reference/manifest)），并在状态旁生成 `<State>Access`：一个对象，为每个属性持有一个有类型的引用，按属性名以大写下划线命名（`appId` 对应 `ViewStateAccess.APP_ID`），还有内置的 `OWNER` 和 `SPACE`。删除、改名或改变属性的类型，或者改变它是否有多个值，都是契约的破坏性变更；新增属性则不是。所以属性从不在原名下改类型：新的类型或多值性用新名字声明，这是一次新增，访问遍历会把它盖到历史上；遍历到达某条流之前，这条流没有新属性的键，对它的任何比较都不授予这条流（[重建与重放](../operate/replay#access-attributes)）。旧名字等不再有策略读它时再删除。以代码编写的模型用 `access(attribute) { state -> … }` 声明每个属性。
 
 每个快照、每条事件流都把它的聚合的属性记为 `access`，查询以 `access.<name>` 指明其中一个（[查询语言](../reference/query-language)）；OpenAPI 文档和生成的 TypeScript 客户端按聚合声明的属性为它定类型。
 

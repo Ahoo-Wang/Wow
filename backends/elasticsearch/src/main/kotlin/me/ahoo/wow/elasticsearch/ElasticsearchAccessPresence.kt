@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.elasticsearch
 
+import me.ahoo.wow.spi.access.AccessValues
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
@@ -26,11 +27,13 @@ import tools.jackson.databind.node.ObjectNode
  * document written before an attribute was declared lacks it there too, as the attribute is missing from it, until the
  * next write of its aggregate (a commit, or the access walk's rewrite) records it.
  *
- * [DECLARED_FIELD] holds `true` under each attribute the document's stamp holds, a null one included: the attributes
- * its model declared when it was stamped (#7370). Elasticsearch indexes nothing for a null, so it alone tells an
- * attribute declared without a value from one declared since, which a policy's `IS_NULL` grants and does not grant
- * ([declaredOf]). A document written before it lacks it, and holds no attribute as declared until it is written again:
- * an `IS_NULL` matches none of its attributes, less than it should, never more.
+ * [DECLARED_FIELD] holds `true` under each declared attribute the document's stamp holds, a null one included: the
+ * attributes its model declared when it was stamped (#7370). Elasticsearch indexes nothing for a null, so it alone
+ * tells an attribute declared without a value from one declared since, which `EXISTS` (a policy's `IS_NULL` among
+ * them) reads as there and not there ([declaredOf]), as MongoDB and PostgreSQL read a key. The built-in owner and
+ * space are not marked: those stores leave a null built-in out, so `EXISTS` of one reads its value, here as there. A
+ * document written before the marker holds no attribute as declared until it is written again: an `IS_NULL` matches
+ * none of its attributes, less than it should, never more.
  */
 internal object ElasticsearchAccessPresence {
     /** The field of the attributes present. */
@@ -50,17 +53,22 @@ internal object ElasticsearchAccessPresence {
         of(access).keys.forEach { name -> node.put(name, true) }
     }
 
-    /** The attributes of [access] declared, each `true`: every one it holds, null or not. */
-    fun declared(access: Map<String, Any?>): Map<String, Boolean> = access.keys.associateWith { true }
+    /** The declared attributes of [access], each `true`: every one it holds, null or not, but the built-ins. */
+    fun declared(access: Map<String, Any?>): Map<String, Boolean> =
+        AccessValues.declared(access).keys.associateWith { true }
 
     /** [declared] as the JSON object a document holds under [DECLARED_FIELD]. */
     fun declaredJson(access: Map<String, Any?>): ObjectNode = JsonNodeFactory.instance.objectNode().also { node ->
-        access.keys.forEach { name -> node.put(name, true) }
+        AccessValues.declared(access).keys.forEach { name -> node.put(name, true) }
     }
 
-    /** The marker of whether `access.<name>` is declared, for [marker] its presence's; null for any other path. */
-    fun declaredOf(marker: String): String? =
-        valuesOf(marker)?.let { "$DECLARED_FIELD.${it.removePrefix(ACCESS_PREFIX)}" }
+    /**
+     * The marker of whether the declared attribute `access.<name>` is there, null or not, for [marker] its presence's;
+     * null for any other path, a built-in's included, whose presence is its value's.
+     */
+    fun declaredOf(marker: String): String? = valuesOf(marker)?.removePrefix(ACCESS_PREFIX)
+        ?.takeUnless { it == AccessValues.OWNER || it == AccessValues.SPACE }
+        ?.let { "$DECLARED_FIELD.$it" }
 
     /** The attribute `access.<name>` whose presence [marker] marks; null for a path that is no marker. */
     fun valuesOf(marker: String): String? {

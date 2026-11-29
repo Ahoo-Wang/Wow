@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
@@ -131,11 +132,31 @@ class ElasticsearchEventSinkAccessTest {
     fun `a stamp of a model that declared an attribute since replaces the attributes declared`(): Unit =
         runBlocking {
             val sink = sink()
-            sink.write(listOf(record(1, mapOf("owner" to "alice", "space" to null)), record(2, null, null)))
-            declared().first().assert().isEqualTo(setOf("owner", "space"))
-            val since = mapOf("owner" to "alice", "space" to null, "region" to null)
+            val before = mapOf("owner" to "alice", "space" to null, "dept" to "eng")
+            sink.write(listOf(record(1, before), record(2, null, null)))
+            // The built-ins are not marked: their presence is their value's.
+            declared().first().assert().isEqualTo(setOf("dept"))
+            val since = before + ("region" to null)
             sink.stamp(ref, since, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
-            declared().assert().containsExactly(since.keys, since.keys)
+            declared().assert().containsExactly(setOf("dept", "region"), setOf("dept", "region"))
+        }
+
+    @Test
+    fun `a document written before the declared marker gains it from a new generation of the sink`(): Unit =
+        runBlocking {
+            val stamped = record(1, mapOf("owner" to "alice", "space" to null, "region" to null))
+            sink().write(listOf(stamped))
+            // As a version before #7370 wrote it: nothing declared.
+            val index = ElasticsearchFixture.names.events(type.context, type.name)
+            val forget = "ctx._source.remove('${ElasticsearchAccessPresence.DECLARED_FIELD}')"
+            ElasticsearchFixture.client.updateByQuery { request ->
+                request.index(index).refresh(true).script { script -> script.source { it.scriptString(forget) } }
+            }.await().updated().assert().isEqualTo(1L)
+            declared().assert().containsExactly(null)
+            // A new generation of the sink: its index deleted, then filled again from the log.
+            ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
+            sink().write(listOf(stamped))
+            declared().assert().containsExactly(setOf("region"))
         }
 
     @Test
@@ -226,6 +247,6 @@ class ElasticsearchEventSinkAccessTest {
 
     private companion object {
         const val MAX_HITS = 100
-        val DECLARED = setOf("owner", "space", "sharedWith")
+        val DECLARED = setOf("sharedWith")
     }
 }

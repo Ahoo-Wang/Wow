@@ -97,7 +97,9 @@ sealed interface AccessPredicate {
     /**
      * Whether this predicate grants access to an aggregate whose attribute values [valueOf] gives: a single
      * attribute's value or null, a multiple one's values (a collection), or null when the aggregate has none of it.
-     * An enum attribute's value is its constant, as the predicate holds it.
+     * An enum attribute's value is its constant, as the predicate holds it. A state holds every attribute its model
+     * declares; a stored record stamped before an attribute was declared holds no key of it, which is no value but
+     * [Unknown], and a query's filter reads a comparison of it so.
      */
     fun allows(valueOf: (AccessAttribute<*, *>) -> Any?): Boolean = holds(this, valueOf, negated = false)
 
