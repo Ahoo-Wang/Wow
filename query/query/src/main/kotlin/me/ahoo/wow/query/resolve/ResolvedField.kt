@@ -15,11 +15,14 @@ package me.ahoo.wow.query.resolve
 
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.QueryFieldSchema
 import me.ahoo.wow.query.schema.QueryStorageType
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.alternativesOrSelf
+import me.ahoo.wow.query.schema.mayHoldNullElement
 
 /**
  * One field reference of an [AdmittedQuery], resolved once by admission for this request.
@@ -84,6 +87,18 @@ class ResolvedField internal constructor(
      */
     val indexed: Boolean?
         get() = capability?.let(definition::binding)?.indexed
+
+    /**
+     * Whether the field's value may be an array that holds a `null` element: an array whose items may be `null`
+     * ([mayHoldNullElement][me.ahoo.wow.query.schema.mayHoldNullElement]), or a value of a kind its schema does not
+     * know. `IS_NULL` and `IS_NOT_NULL` ask about the value, not its elements: such an array is present and not null,
+     * so a backend whose `null` equality matches through an array's elements (MongoDB) tells it from a `null` value
+     * for such a field, and keeps its plain comparison for any other.
+     */
+    val mayHoldNullElement: Boolean
+        get() = definition.value.let { value ->
+            value.mayHoldNullElement() || value.alternativesOrSelf().any { it.kind == QueryValueKind.UNKNOWN }
+        }
 
     /** [physicalField] relative to [physicalParent]; the physical field itself at the root. */
     val relativePhysicalField: QueryField<*>

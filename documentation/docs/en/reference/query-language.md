@@ -158,7 +158,7 @@ The predicate matches one element: both conditions hold on the same line. It can
 
 ### Presence
 
-A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array.
+A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array. Presence asks about the field's value, not its elements: an array that holds a `null` element (`[null, "x"]`) is present and not null, so `is-null` never matches it and `is-not-null` does, on every backend.
 
 | `op` | Properties | Matches |
 | --- | --- | --- |

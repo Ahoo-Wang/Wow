@@ -847,6 +847,7 @@ public final class me/ahoo/wow/query/resolve/ResolvedField {
 	public final fun getElementAncestors ()Ljava/util/List;
 	public final fun getIndexed ()Ljava/lang/Boolean;
 	public final fun getLogicalField ()Lme/ahoo/wow/api/query/QueryField;
+	public final fun getMayHoldNullElement ()Z
 	public final fun getPhysicalField ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getPhysicalParent ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getPhysicalScope ()Lme/ahoo/wow/api/query/QueryField;

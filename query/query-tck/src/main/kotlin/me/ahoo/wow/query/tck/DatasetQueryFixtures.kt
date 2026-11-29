@@ -51,6 +51,7 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.CONTEXT
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ORDERS
 import org.junit.jupiter.api.BeforeEach
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -159,6 +160,7 @@ abstract class DatasetQueryFixtures internal constructor() {
                         }
                         DatasetColumn.Type.STRING_ARRAY -> {
                             kind(QueryValueKind.ARRAY)
+                            // Its items are never null: a warehouse's array of strings holds no null element.
                             items {
                                 types(QueryValueType.STRING)
                                 nullable(false)
@@ -183,6 +185,14 @@ abstract class DatasetQueryFixtures internal constructor() {
         val CREATED_AT = QueryField("created_at")
     }
 }
+
+/**
+ * Whether this column can hold [value], a JSON value of its type: a TCK dataset declares an array column's items never
+ * `null` ([DatasetQueryFixtures]' declaration of a [DatasetColumn.Type.STRING_ARRAY], as ClickHouse's `Array(String)`
+ * holds no `null` element), so such a column holds no array with a `null` element.
+ */
+internal fun DatasetColumn.holds(value: JsonNode): Boolean =
+    type != DatasetColumn.Type.STRING_ARRAY || value.none { it.isNull }
 
 private fun AggregationSupport.withResidualWindows() = AggregationSupport(
     having, topN, denseFill, percentile, distinctCount, firstLast, AggregationSupport.RESIDUAL_WINDOWS, rootGroups, termsTopN,
