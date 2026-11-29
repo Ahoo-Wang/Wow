@@ -183,7 +183,13 @@ class WowProperties {
         log = log.store,
         snapshot = snapshot.store,
         aggregates = aggregates.mapValues { (_, aggregate) ->
-            AggregatePlacement(aggregate.log.store, aggregate.snapshot.store, aggregate.query.snapshot.store)
+            AggregatePlacement(
+                aggregate.log.store,
+                aggregate.snapshot.store,
+                aggregate.query.snapshot.store,
+                aggregate.snapshot.generation,
+                aggregate.query.snapshot.generation,
+            )
         },
     )
 

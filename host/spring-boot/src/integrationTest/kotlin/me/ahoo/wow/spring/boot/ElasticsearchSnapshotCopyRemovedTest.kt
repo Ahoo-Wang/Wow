@@ -32,7 +32,8 @@ import java.util.UUID
  * A copy of an aggregate type's snapshots on Elasticsearch (`query.snapshot.store`), beside the log's own, whose index
  * is deleted under the store while its table's record in `wow_snapshot_table` is kept (#7251): the table was removed,
  * and holds nothing the log committed before. It is never served empty: its queries are refused by name
- * (`wow.query.dataset-unavailable`), nothing is written to it, and the type's commands still run.
+ * (`wow.query.dataset-unavailable`), nothing is written to it, and the type's commands still run, until its generation
+ * is raised (`query.snapshot.generation`), which fills it again from the log.
  */
 class ElasticsearchSnapshotCopyRemovedTest {
     private val prefix = "rmvd" + UUID.randomUUID().toString().take(SUFFIX)
@@ -46,6 +47,12 @@ class ElasticsearchSnapshotCopyRemovedTest {
             host.post("/bank/account/${ids.first()}/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
             host.refused()
             host.indexExists().assert().isFalse()
+        }
+        // The copy's generation raised: made again and filled from the log's beginning, its queries answer.
+        startHost(*properties(), GENERATION to 2, sources = sources()).use { host ->
+            host.eventually { host.query().status == OK && host.listed().toSet() == ids.toSet() }
+            host.context.getBean(ServiceNode::class.java).snapshotStatus.removedFrom(ACCOUNT).assert().isNull()
+            host.indexExists().assert().isTrue()
         }
     }
 
@@ -74,7 +81,7 @@ class ElasticsearchSnapshotCopyRemovedTest {
             // the round after reads the record, and the node answers for it from then on.
             host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
             val status = host.context.getBean(ServiceNode::class.java).snapshotStatus
-            host.eventually { status.removedFrom(AggregateType(BANK, "account")) == "es" }
+            host.eventually { status.removedFrom(ACCOUNT) == "es" }
             host.refused()
             host.indexExists().assert().isFalse()
         }
@@ -147,6 +154,8 @@ class ElasticsearchSnapshotCopyRemovedTest {
 
     private companion object {
         val REBUILDS = AggregateType(BANK, "snapshot")
+        val ACCOUNT = AggregateType(BANK, "account")
+        const val GENERATION = "wow.aggregates.[$BANK.account].query.snapshot.generation"
         const val INDEX = "%s_wow_snapshot__bank__account--1"
         const val OK = 200
         const val CONFLICT = 409

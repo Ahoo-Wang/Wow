@@ -39,6 +39,7 @@ internal object ElasticsearchSnapshotTables {
     private const val BACKFILLED = "backfilled"
     private const val FILL = "fill"
     private const val REMOVED = "removed"
+    private const val GENERATION = "generation"
 
     val TABLE_DEFINITION: String = """
         {
@@ -50,7 +51,8 @@ internal object ElasticsearchSnapshotTables {
               "$REBUILDING": { "type": "boolean" },
               "$BACKFILLED": { "type": "boolean" },
               "$FILL": { "type": "keyword" },
-              "$REMOVED": { "type": "boolean" }
+              "$REMOVED": { "type": "boolean" },
+              "$GENERATION": { "type": "integer" }
             }
           }
         }
@@ -90,6 +92,7 @@ internal object ElasticsearchSnapshotTables {
             "A snapshot table's fill ${source.path(FILL).textValue()} is not one this version of Wow reads."
         },
         removed = source.path(REMOVED).asBoolean(false),
+        generation = source.path(GENERATION).asInt(1),
     )
 
     fun document(table: SnapshotTable): ObjectNode = JsonNodeFactory.instance.objectNode()
@@ -98,4 +101,5 @@ internal object ElasticsearchSnapshotTables {
         .put(BACKFILLED, table.backfilled)
         .put(FILL, WireNames.of(table.fill))
         .put(REMOVED, table.removed)
+        .put(GENERATION, table.generation)
 }

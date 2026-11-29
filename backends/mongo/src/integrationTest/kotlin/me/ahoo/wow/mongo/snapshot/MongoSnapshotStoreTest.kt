@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test
 class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = store(context)
 
+    override val renews: Boolean = true
+
     override suspend fun removeTable(aggregate: AggregateType): Boolean {
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoSnapshotStore.collectionName(aggregate.context, aggregate.name)).drop()

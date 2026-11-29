@@ -84,6 +84,43 @@ interface SnapshotRebuildStore {
         rebuilding: Boolean? = null,
         backfilled: Boolean? = null,
     ): SnapshotTable?
+
+    /**
+     * Marks [type]'s table [SnapshotTable.backfilled] while it is claimed at [revision] and at [generation], the one
+     * whose backfill the caller checked; returns the record after, or null when it is claimed at another revision or
+     * generation, or not at all. A renewal between the check and the mark so leaves the renewed table unmarked.
+     *
+     * The default marks at [revision] alone ([mark]), which holds for a store that does not [renew]: its tables stay
+     * at generation 1. A store that renews overrides it, with [generation] in its write's condition.
+     */
+    suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        mark(type, revision, backfilled = true)
+
+    /**
+     * Fills [type]'s table again from the log's beginning at [generation], the operator's step for a table removed under
+     * its record (or emptied in place): a claim whose configured generation is above its record's renews it. While the
+     * record's [SnapshotTable.generation] is lower, the store makes the table's structure (its index, table or
+     * collection) when it is missing, the one moment beside a first [claim] that the store creates it, and then resets
+     * the record, in that order: not [SnapshotTable.backfilled], filled by [SnapshotFill.BACKFILL], not
+     * [SnapshotTable.removed], at [generation]; its revision and [SnapshotTable.rebuilding] stay as they are, so the
+     * reset needs no revision. A record at [generation] or above is left as it is (a lowered generation is the
+     * record's to keep, and renewals of one generation by several nodes are one). It returns the record after, or null
+     * when the table has no record (a first claim comes first) or the store cannot renew.
+     *
+     * It empties nothing: a raised key never deletes data. The backfill writes through the version-guarded save, so
+     * every aggregate of the log ends at its latest version over an older kept row, a kept row the log does not
+     * exceed stays as it is, and a row of an aggregate the log does not hold stays for good: a table that may hold
+     * what the log does not is removed before its generation is raised.
+     *
+     * A fresh table under a generation above 1 (a store changed while its key stays raised) is so a claim, then a
+     * renewal: one more pass of a backfill over the type's log, which writes what the store's subscription writes, so
+     * it is harmless.
+     *
+     * The default cannot (null). A store that records a table [SnapshotTable.removed] and does not override this keeps
+     * that table removed for good: a store that tells removal renews. The TCK's `SnapshotStoreSpec` checks a store that
+     * renews.
+     */
+    suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = null
 }
 
 /**
@@ -107,9 +144,15 @@ class SnapshotTable @InternalWowApi constructor(
      * record**): the store serves it no more, and a query of it is refused.
      */
     val removed: Boolean = false,
+    /**
+     * The generation the table was last filled at from the log's beginning ([SnapshotRebuildStore.renew]): 1 from its
+     * first claim, raised by each renewal, never lowered. Its backfill subscription carries it above 1.
+     */
+    val generation: Int = 1,
 ) {
     init {
         require(revision >= 1) { "A state revision starts at 1." }
+        require(generation >= 1) { "A snapshot table's generation starts at 1." }
     }
 
     /** Whether the table is rebuilding or not backfilled yet: a query of it answers with `rebuilding`. */
@@ -123,7 +166,8 @@ class SnapshotTable @InternalWowApi constructor(
         backfilled: Boolean = this.backfilled,
         fill: SnapshotFill = this.fill,
         removed: Boolean = this.removed,
-    ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed)
+        generation: Int = this.generation,
+    ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed, generation)
 
     override fun equals(other: Any?): Boolean =
         this === other || other is SnapshotTable && valueFields() == other.valueFields()
@@ -131,9 +175,10 @@ class SnapshotTable @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "SnapshotTable(revision=$revision, rebuilding=$rebuilding, backfilled=$backfilled, fill=$fill, removed=$removed)"
+        "SnapshotTable(revision=$revision, rebuilding=$rebuilding, backfilled=$backfilled, fill=$fill, removed=$removed, " +
+            "generation=$generation)"
 
-    private fun valueFields(): List<Any?> = listOf(revision, rebuilding, backfilled, fill, removed)
+    private fun valueFields(): List<Any?> = listOf(revision, rebuilding, backfilled, fill, removed, generation)
 
     companion object {
         /**
@@ -148,6 +193,7 @@ class SnapshotTable @InternalWowApi constructor(
             backfilled: Boolean = true,
             fill: SnapshotFill,
             removed: Boolean = false,
-        ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed)
+            generation: Int = 1,
+        ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed, generation)
     }
 }

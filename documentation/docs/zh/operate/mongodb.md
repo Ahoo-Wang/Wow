@@ -172,7 +172,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 | `wow_log__<context>__partition` | 上下文日志的每个分区一个计数器文档：已分出的序号，以及尚未封口的段 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合集合 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一个文档：它最新的快照，`_id` 为 `{t: 租户, a: 聚合 ID}` |
-| `wow_snapshot_table` | 每个快照集合保存的状态修订号、是否已追上日志，以及由谁从日志开头填充它 |
+| `wow_snapshot_table` | 每个快照集合保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
 | `wow_timer__<context>__<aggregate>` | 一种聚合类型的定时命令，每个定时器一个文档，位于其属主的分区 |
 | `wow_timer_aggregate` | 每个上下文有哪些定时器集合；到期读取在一次聚合中合并它们 |
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里，以及哪个节点拥有哪个分区 |
@@ -196,7 +196,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 **一个上下文至多约 990 个聚合类型。** 尾读的窗口、窗口之外的查看、`head` 与 `heads` 各以一次聚合读取一个上下文的日志，上下文的每个日志集合各占一个 `$unionWith`，而 MongoDB 拒绝超过 1,000 个阶段的管道。所以一个上下文有了约 997 个聚合类型时，这些读取就会失败，随之失败的还有这个上下文的尾读与对它各分区头部的每一次读取：访问遍历、快照维护、交接探测与滞后的读数（[#6763](https://github.com/Ahoo-Wang/Wow/issues/6763)）。
 
-快照集合的属主索引 `owner_ix` 也是存储给这个集合的标记：存储在 `wow_snapshot_table` 记录这张表之前，与集合一起建出它，所以一个已记录的集合若没有它，就是被移除了，不论删掉的是整个集合还是只有这个索引。每一轮维护都会查找它，每个快照集合一次；一旦发现缺失，就永久记为已移除，文档保留但不再提供服务（[在记录之下被删除的快照表](./replay#a-snapshot-table-removed-under-its-record)）。不要手动删除 `owner_ix`。`ddl: none` 下存储不做这项检查。
+快照集合的属主索引 `owner_ix` 也是存储给这个集合的标记：存储在 `wow_snapshot_table` 记录这张表之前，与集合一起建出它，所以一个已记录的集合若没有它，就是被移除了，不论删掉的是整个集合还是只有这个索引。每一轮维护都会查找它，每个快照集合一次；一旦发现缺失，就记为已移除，文档保留但不再提供服务，直到提高它的代数：那会重新建出集合的索引，并从日志填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。不要手动删除 `owner_ix`。`ddl: none` 下存储不做这项检查。
 
 与 PostgreSQL 一样，`wow.ddl` 决定存储是创建它们的集合和索引（`auto`，默认）、只检查它们（`validate`），还是两者都不做（`none`）（[PostgreSQL](./postgresql#manage-the-schema)）。
 

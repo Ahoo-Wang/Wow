@@ -173,7 +173,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
 | `wow_snapshot__<context>__<aggregate>` | One document per aggregate: its latest snapshot, whose `_id` is `{t: tenant, a: aggregate id}` |
-| `wow_snapshot_table` | The state revision each snapshot collection holds, whether it caught up with the log, and who fills it from the log's beginning |
+| `wow_snapshot_table` | The state revision each snapshot collection holds, whether it caught up with the log, who fills it from the log's beginning, and the generation it was last filled at |
 | `wow_timer__<context>__<aggregate>` | The scheduled commands of one aggregate type, one document per timer, each in its owner's partition |
 | `wow_timer_aggregate` | Which timer collections each context has; the due read unions them in one aggregation |
 | `wow_checkpoint`, `wow_lease`, `wow_lease_member` | Where each subscription stands, and which node owns which partition |
@@ -196,7 +196,7 @@ A new aggregate type's collection is created the first time the log touches it; 
 
 **At most about 990 aggregate types in one context.** A tail's window, its look past the window, `head` and `heads` each read a context's log in one aggregation, with one `$unionWith` for each of the context's log collections, and MongoDB refuses a pipeline of more than 1,000 stages. So once one context has about 997 aggregate types, those reads fail, and with them the context's tails and every read of its heads: the access walks, the snapshot maintenance, the hand-off probe and the lag readings ([#6763](https://github.com/Ahoo-Wang/Wow/issues/6763)).
 
-A snapshot collection's owner index, `owner_ix`, is also the store's mark of the collection: the store creates it with the collection before `wow_snapshot_table` records the table, so a recorded collection without it was removed, whether the collection was dropped or only the index. Each maintenance round looks for it, once per snapshot collection, and one found missing is recorded removed for good, its documents kept but no longer served ([A snapshot table removed under its record](./replay#a-snapshot-table-removed-under-its-record)). Do not drop `owner_ix` by hand. Under `ddl: none` the store does not look.
+A snapshot collection's owner index, `owner_ix`, is also the store's mark of the collection: the store creates it with the collection before `wow_snapshot_table` records the table, so a recorded collection without it was removed, whether the collection was dropped or only the index. Each maintenance round looks for it, once per snapshot collection, and one found missing is recorded removed, its documents kept but no longer served, until its generation is raised, which makes the collection's indexes again and fills it from the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). Do not drop `owner_ix` by hand. Under `ddl: none` the store does not look.
 
 `wow.ddl` decides whether the stores create their collections and indexes (`auto`, the default), only check them (`validate`), or neither (`none`), as on PostgreSQL ([PostgreSQL](./postgresql#manage-the-schema)).
 

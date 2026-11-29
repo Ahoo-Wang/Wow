@@ -39,7 +39,7 @@ spring:
 | `wow_log__<context>__partition` | 上下文日志的每个分区一行计数器 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合表 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一行：它最新的快照，状态和访问属性为 `jsonb`，直接在原处查询 |
-| `wow_snapshot_table` | 每张快照表保存的状态修订号、是否已追上日志，以及由谁从日志开头填充它 |
+| `wow_snapshot_table` | 每张快照表保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
 | `wow_timer__<context>__<aggregate>` | 一种聚合类型的定时命令，每个定时器一行，位于其属主的分区 |
 | `wow_timer_aggregate` | 每个上下文有哪些定时器表；到期读取在一条语句中合并它们 |
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里，以及哪个节点拥有哪个分区 |
@@ -48,6 +48,8 @@ spring:
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
+
+**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
 
 **格式。** 每个结构在创建之前先在 `wow_format` 中声明它的格式版本。以另一个版本记录的结构，或者存在却没有记录的结构，都会被拒绝：一个 Wow 构建从不读写它不认识的布局。
 

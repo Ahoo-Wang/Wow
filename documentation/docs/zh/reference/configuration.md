@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 286 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 288 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -50,8 +50,10 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 | `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. |
 | `wow.aggregates.[<context>.<aggregate>].query.events.store` | `String` |  | The store of `wow.stores` the type's `events` queries read; its log store when not set. |
 | `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` | `UnpinnedEvents` |  | Whether an `events` query of the type that names no aggregate runs, over its store's. |
+| `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation` | `Integer` | `1` | The generation of the copy's snapshot table, 1 by default, only raised: raised above its record's, the next start fills the copy again from the beginning of the log, as a new backfill (`wow.snapshot:<store>#<aggregate>@<n>`), the step for a copy removed under its record. A lowered one leaves the record's generation as it is. |
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.store` | `String` |  | The store of `wow.stores` the type's `snapshot` queries read, which then keeps a copy of its snapshots; its `snapshot.store` when not set. |
 | `wow.aggregates.[<context>.<aggregate>].routing` | `CommandRouting` | `auto` | How the commands of the type are routed, over `wow.routing` (CommandRouting): `topic` writes them to its context's command topic, accepted once the broker acknowledged them, which needs a topic transport; `partitioned` and `local` are the node's, so they name the routing `wow.routing` gives it. |
+| `wow.aggregates.[<context>.<aggregate>].snapshot.generation` | `Integer` | `1` | The generation of the type's own snapshot table, 1 by default, only raised: raised above its record's, the next start fills the table again from the beginning of the log, as a new backfill (`<subscription>#<aggregate>@<n>`), the step for a table removed under its record. A lowered one leaves the record's generation as it is. |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | `String` |  | The store of `wow.stores` the type's snapshots are kept on, over `wow.snapshot.store`. |
 | `wow.aggregates.[<context>.<aggregate>].tenant` | `String` |  | The tenant every aggregate of the type is in, whoever the caller is. |
 

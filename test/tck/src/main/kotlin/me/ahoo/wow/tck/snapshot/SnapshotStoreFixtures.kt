@@ -1,0 +1,116 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.tck.snapshot
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.schedule.Misfire
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.tck.ExactJson
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.util.UUID
+
+/**
+ * The fixtures and hooks of the [SnapshotStore] contract ([SnapshotStoreSpec], the class a backend's test extends): the
+ * backend's hooks ([createStore], [removeTable], [renews]), the records a test saves ([snapshot]) and the suite's constants.
+ *
+ * The contract's cases come in two families, one class each: [SnapshotTableCases], the records of the tables
+ * (claims, a table removed under its record, a renewal), then [SnapshotStoreSpec] with the snapshots themselves. They
+ * form one chain, because a class has one superclass and JUnit runs the cases a test class inherits; each reads only
+ * this class's fixtures and hooks.
+ */
+@WowSpi
+abstract class SnapshotStoreFixtures internal constructor() {
+    /** A new, empty snapshot store of bounded context [context]. */
+    protected abstract fun createStore(context: String): SnapshotStore
+
+    /** Each test gets its own context, so a backend that keeps snapshots per context isolates the tests. */
+    internal val context = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
+    internal val type = AggregateType(context, "aggregate")
+
+    internal fun createStore(): SnapshotStore = createStore(context)
+
+    /** The store's rebuild control plane: a store without one skips the tests of it. */
+    internal val SnapshotStore.rebuild: SnapshotRebuildStore
+        get() = rebuilds.also { assumeTrue(it != null, "The store has no rebuild control plane.") }!!
+
+    protected fun snapshot(
+        id: String,
+        version: Int,
+        tenant: String = "tenant",
+        aggregate: AggregateType = type,
+        scope: Scope = Scope("owner", "space"),
+        deleted: Boolean = false,
+        access: Map<String, Any?> = mapOf(
+            "region" to "east",
+            "level" to 2L,
+            "teams" to listOf("a", "b"),
+            "lead" to null
+        ),
+        operator: Operator? = Operator("bob", tenant),
+        firstOperator: Operator? = Operator("alice ü", "home", actedElsewhere = true),
+        schedules: Map<String, ScheduleRule> = mapOf(
+            "pay-timeout" to ScheduleRule.After(1_800_000),
+            "report" to ScheduleRule.Cron("0 0 9 * * *", "Asia/Shanghai", Misfire.CATCH_UP),
+            "remind" to ScheduleRule.At(FIRST_EVENT_TIME + 60_000),
+        ),
+    ) = SnapshotRecord(
+        ref = aggregate.ref(tenant, id),
+        version = version,
+        schemaFingerprint = "fingerprint-$version",
+        state = """{"id":"$id","version":$version,"text":"ü \" é","items":[{"sku":"a","quantity":2}],"note":null}""",
+        scope = scope,
+        deleted = deleted,
+        firstEventTime = FIRST_EVENT_TIME,
+        lastEventTime = FIRST_EVENT_TIME + version,
+        access = access,
+        operator = operator,
+        firstOperator = firstOperator,
+        schedules = schedules,
+    )
+
+    internal fun SnapshotRecord?.assertSameAs(expected: SnapshotRecord) {
+        this.assert().isNotNull()
+        val loaded = checkNotNull(this)
+        // A backend may store the state as JSON and give it back reformatted: compare it as JSON.
+        ExactJson.of(loaded.state).assert().isEqualTo(ExactJson.of(expected.state))
+        loaded.copyWith(state = expected.state).assert().isEqualTo(expected)
+    }
+
+    /**
+     * Removes [aggregate]'s table, its index, table or collection, under its record, as an operator would; false when
+     * the store cannot, which skips the cases that need it. A store whose spec does not override it is not checked for
+     * a table removed under its record (`SnapshotRebuildStore`'s contract): its spec says how its structure is removed.
+     */
+    protected open suspend fun removeTable(aggregate: AggregateType): Boolean = false
+
+    /**
+     * Whether the store renews a table ([SnapshotRebuildStore.renew]). A store whose spec does not say so, as one that
+     * keeps the SPI's default, is not checked for it; a store that tells a table removed renews it, or keeps it removed
+     * for good.
+     */
+    protected open val renews: Boolean = false
+
+    internal companion object {
+        private const val CONTEXT_SUFFIX = 12
+        private const val FIRST_EVENT_TIME = 1_700_000_000_000L
+        const val CONCURRENT_VERSIONS = 32
+    }
+}

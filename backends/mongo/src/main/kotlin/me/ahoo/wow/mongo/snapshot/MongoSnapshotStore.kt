@@ -384,7 +384,10 @@ class MongoSnapshotStore(
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
         require(type.context == context) { "$type is not in context $context." }
         // Each round reads whether the collection is still there: an insert recreates a dropped one, without its index.
-        tables.checked(collectionName(context, type.name))?.also { if (it.removed) removed += type.name }
+        // And whether it was renewed, here or by another node: then it is served again.
+        tables.checked(collectionName(context, type.name))?.also {
+            if (it.removed) removed += type.name else removed -= type.name
+        }
     }
 
     override suspend fun claim(
@@ -399,6 +402,22 @@ class MongoSnapshotStore(
         collectionOf(type.name)
         tables.claim(collectionName(context, type.name), revision, fill, lower)
     }
+
+    /**
+     * Makes [type]'s collection and its indexes when missing, then resets its record while its generation is below
+     * [generation] (`SnapshotRebuildStore.renew`); the record after, or null when it has none.
+     */
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.mongo {
+        require(type.context == context) { "$type is not in context $context." }
+        tables.renew(collectionName(context, type.name), generation) { ensure(type.name) }
+            ?.also { if (!it.removed) removed -= type.name }
+    }
+
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        dispatcher.mongo {
+            require(type.context == context) { "$type is not in context $context." }
+            tables.markBackfilled(collectionName(context, type.name), revision, generation)
+        }
 
     override suspend fun mark(
         type: AggregateType,

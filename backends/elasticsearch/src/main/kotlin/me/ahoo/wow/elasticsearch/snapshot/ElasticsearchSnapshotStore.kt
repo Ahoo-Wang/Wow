@@ -16,15 +16,11 @@ package me.ahoo.wow.elasticsearch.snapshot
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.FieldValue
-import co.elastic.clients.elasticsearch._types.OpType
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch._types.SortOptions
 import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.elasticsearch.core.BulkRequest
-import co.elastic.clients.elasticsearch.core.GetRequest
-import co.elastic.clients.elasticsearch.core.IndexRequest
-import co.elastic.clients.elasticsearch.core.MgetRequest
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -42,7 +38,6 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STATE_R
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -97,6 +92,7 @@ class ElasticsearchSnapshotStore internal constructor(
 
     private val indexes =
         ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, store, ::removedUnder)
+    private val documents = ElasticsearchGuardedDocuments(client, refresh, indexes::forget)
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -150,7 +146,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val index = indexes.tables()
         val alias = names.snapshots(context, aggregate)
         var marked = false
-        decide(index, alias) { stored ->
+        documents.decide(index, alias) { stored ->
             val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
             if (table == null || table.removed) {
                 Decision.Keep(true)
@@ -173,7 +169,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val aggregate = snapshot.ref.type.name
         val index = indexes.of(aggregate) ?: return false
         val id = ElasticsearchNames.documentId(snapshot.ref)
-        return unlessRemoved(aggregate, false) { decide(index, id) { stored -> saveOver(snapshot, stored) } }
+        return unlessRemoved(aggregate, false) { documents.decide(index, id) { stored -> saveOver(snapshot, stored) } }
     }
 
     /** What a save of [snapshot] decides over [stored]: the version guard, a stale mark for a higher state revision. */
@@ -236,7 +232,7 @@ class ElasticsearchSnapshotStore internal constructor(
         var pending = indexes
         repeat(MAX_ATTEMPTS) {
             val ids = pending.map { ElasticsearchNames.documentId(batch[it].ref) }
-            val stored = readAll(index, ids)
+            val stored = documents.readAll(index, ids)
             val writes = ArrayList<BulkWrite>(pending.size)
             pending.forEachIndexed { at, position ->
                 when (val decision = saveOver(batch[position], stored[at])) {
@@ -260,31 +256,6 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /** One write of a batch: the snapshot's [position] in it, its document [id], what was decided over [stored]. */
     private class BulkWrite(val position: Int, val id: String, val decision: Decision.Write, val stored: Stored?)
-
-    /**
-     * Reads the documents [ids] of [index] in real time with one request, each as [read] does; a document the request
-     * could not read is read alone.
-     */
-    private suspend fun readAll(index: String, ids: List<String>): List<Stored?> {
-        val request = MgetRequest.of { it.index(index).ids(ids).realtime(true) }
-        val docs = whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
-        return docs.mapIndexed { at, item ->
-            if (item.isResult) {
-                val result = item.result()
-                if (result.found()) {
-                    Stored(
-                        checkNotNull(result.source()),
-                        checkNotNull(result.seqNo()),
-                        checkNotNull(result.primaryTerm())
-                    )
-                } else {
-                    null
-                }
-            } else {
-                read(index, ids[at])
-            }
-        }
-    }
 
     /**
      * Writes [writes] with one `_bulk` request, their outcomes into [outcomes]; returns the positions of those another
@@ -338,7 +309,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val index = indexes.of(aggregate) ?: return false
         val id = ElasticsearchNames.documentId(snapshot.ref)
         return unlessRemoved(aggregate, false) {
-            decide(index, id) { stored ->
+            documents.decide(index, id) { stored ->
                 when {
                     stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot), true)
                     ElasticsearchSnapshotDocuments.versionOf(stored.source) > snapshot.version -> Decision.Keep(false)
@@ -361,7 +332,7 @@ class ElasticsearchSnapshotStore internal constructor(
     }
 
     private suspend fun markStaleIn(index: String, ref: AggregateRef): Boolean {
-        return decide(index, ElasticsearchNames.documentId(ref)) { stored ->
+        return documents.decide(index, ElasticsearchNames.documentId(ref)) { stored ->
             if (stored == null) {
                 Decision.Keep(false)
             } else {
@@ -375,7 +346,7 @@ class ElasticsearchSnapshotStore internal constructor(
     override suspend fun load(ref: AggregateRef): SnapshotRecord? {
         checkContext(ref)
         val index = indexes.of(ref.type.name) ?: return null
-        val stored = read(index, ElasticsearchNames.documentId(ref)) ?: return null
+        val stored = documents.read(index, ElasticsearchNames.documentId(ref)) ?: return null
         return ElasticsearchSnapshotDocuments.snapshot(ref.type, stored.source)
     }
 
@@ -417,13 +388,15 @@ class ElasticsearchSnapshotStore internal constructor(
 
     override suspend fun table(type: AggregateType): SnapshotTable? {
         require(type.context == context) { "$type is not in context $context." }
-        val stored = read(indexes.tables(), names.snapshots(context, type.name)) ?: return null
+        val stored = documents.read(indexes.tables(), names.snapshots(context, type.name)) ?: return null
         val table = ElasticsearchSnapshotTables.tableOf(stored.source)
         // A record says removed whatever is behind the alias now: an index put back is not served.
         if (table.removed) {
             indexes.removed(type.name)
             return table
         }
+        // Renewed, by this node or another: served again.
+        indexes.served(type.name)
         // Its index is made sure of once it has a record: one found missing records it removed.
         return if (indexes.of(type.name) != null) table else table.copyWith(removed = true)
     }
@@ -435,7 +408,7 @@ class ElasticsearchSnapshotStore internal constructor(
         indexes.of(type.name)
         val index = indexes.tables()
         val id = names.snapshots(context, type.name)
-        decide(index, id) { stored ->
+        documents.decide(index, id) { stored ->
             when {
                 stored == null -> {
                     val created = SnapshotTable(revision, rebuilding = revision != 1, backfilled = false, fill = fill)
@@ -453,7 +426,58 @@ class ElasticsearchSnapshotStore internal constructor(
                 }
             }
         }
-        return ElasticsearchSnapshotTables.tableOf(checkNotNull(read(index, id)).source)
+        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
+    }
+
+    /**
+     * Makes [type]'s index when it is missing, then resets its record while its generation is below [generation]
+     * (`SnapshotRebuildStore.renew`), guarded by the read as every write of the registry is; the record after, or null
+     * when it has none.
+     */
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? {
+        require(type.context == context) { "$type is not in context $context." }
+        val index = indexes.tables()
+        val id = names.snapshots(context, type.name)
+        val recorded = documents.read(index, id)?.source?.let(ElasticsearchSnapshotTables::tableOf) ?: return null
+        if (recorded.generation >= generation) {
+            return recorded
+        }
+        // The index before the record, as at a first claim: a reset record never stands over a missing index.
+        indexes.make(type.name)
+        documents.decide(index, id) { stored ->
+            val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            if (table == null || table.generation >= generation) {
+                Decision.Keep(true)
+            } else {
+                val renewed = table.copyWith(
+                    backfilled = false,
+                    fill = SnapshotFill.BACKFILL,
+                    removed = false,
+                    generation = generation,
+                )
+                Decision.Write(ElasticsearchSnapshotTables.document(renewed), true)
+            }
+        }
+        indexes.served(type.name)
+        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
+    }
+
+    /** Marks [type]'s table backfilled while its record is at [revision] and [generation], guarded by the read. */
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? {
+        require(type.context == context) { "$type is not in context $context." }
+        val index = indexes.tables()
+        val id = names.snapshots(context, type.name)
+        var marked: SnapshotTable? = null
+        documents.decide(index, id) { stored ->
+            val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            marked = claimed?.takeIf { it.revision == revision && it.generation == generation }?.copyWith(backfilled = true)
+            when {
+                marked == null -> Decision.Keep(false)
+                marked == claimed -> Decision.Keep(true)
+                else -> Decision.Write(ElasticsearchSnapshotTables.document(checkNotNull(marked)), true)
+            }
+        }
+        return marked
     }
 
     override suspend fun mark(
@@ -466,7 +490,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val index = indexes.tables()
         val id = names.snapshots(context, type.name)
         var marked: SnapshotTable? = null
-        decide(index, id) { stored ->
+        documents.decide(index, id) { stored ->
             val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
             if (claimed == null || claimed.revision != revision) {
                 marked = null
@@ -511,89 +535,6 @@ class ElasticsearchSnapshotStore internal constructor(
         require(ref.type.context == context) { "$ref is not in context $context." }
     }
 
-    /** A document as read: its source and the sequence number and primary term a guarded write of it names. */
-    private class Stored(val source: ObjectNode, val seqNo: Long, val primaryTerm: Long)
-
-    /** What a write decides over the stored document: [Write] a document, or [Keep] the stored one; each its result. */
-    private sealed interface Decision {
-        val result: Boolean
-
-        class Write(val document: ObjectNode, override val result: Boolean) : Decision
-
-        class Keep(override val result: Boolean) : Decision
-    }
-
-    /**
-     * Reads the document [id] of [index] in real time, lets [decide] choose, and writes what it chose guarded by the
-     * read ([Stored.seqNo]); a write another one beat is read and decided again. The decision's result.
-     */
-    private suspend fun decide(index: String, id: String, decide: (Stored?) -> Decision): Boolean {
-        repeat(MAX_ATTEMPTS) {
-            val stored = read(index, id)
-            when (val decision = decide(stored)) {
-                is Decision.Keep -> return decision.result
-                is Decision.Write -> if (write(index, id, decision.document, stored)) return decision.result
-            }
-        }
-        throw IllegalStateException(
-            "The document [$id] of [$index] kept changing over $MAX_ATTEMPTS attempts to write it."
-        )
-    }
-
-    private suspend fun read(index: String, id: String): Stored? = whenShardReady { readNow(index, id) }
-
-    private suspend fun readNow(index: String, id: String): Stored? {
-        val response = try {
-            client.get(
-                GetRequest.of { it.index(index).id(id).realtime(true) },
-                ObjectNode::class.java
-            ).awaitElasticsearch()
-        } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) return null
-            throw failure
-        }
-        if (!response.found()) return null
-        return Stored(
-            checkNotNull(response.source()),
-            checkNotNull(response.seqNo()),
-            checkNotNull(response.primaryTerm())
-        )
-    }
-
-    /** Writes [document] in place of [stored], or creates it when [stored] is null; false when another write beat it. */
-    private suspend fun write(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean =
-        whenShardReady { writeNow(index, id, document, stored) }
-
-    private suspend fun writeNow(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean {
-        val request = IndexRequest.of<ObjectNode> { request ->
-            request.index(index).requireAlias(true).id(id).document(document).refresh(refresh)
-            if (stored == null) {
-                request.opType(OpType.Create)
-            } else {
-                request.ifSeqNo(stored.seqNo).ifPrimaryTerm(stored.primaryTerm)
-            }
-            request
-        }
-        return try {
-            client.index(request).awaitElasticsearch()
-            true
-        } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.CONFLICT)) {
-                return false
-            }
-            throw when {
-                ElasticsearchFailures.isIndexNotFound(failure) -> {
-                    indexes.forget(index)
-                    missingAlias(index)
-                }
-                // A document Elasticsearch cannot take (a field name it refuses, say) is refused as a value.
-                ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.BAD_REQUEST) ->
-                    StorageRefusedException("Elasticsearch refused the document [$id] of [$index].", failure)
-                else -> failure
-            }
-        }
-    }
-
     internal companion object {
         /** [writesInFlight] with `refresh: wait_for`. */
         const val WAIT_FOR_WRITES_IN_FLIGHT = 4
@@ -606,4 +547,4 @@ class ElasticsearchSnapshotStore internal constructor(
 private val logger = KotlinLogging.logger {}
 
 /** A write to [index], whose alias does not exist. */
-private class MissingAliasException(index: String) : IllegalStateException(ElasticsearchIndices.missingAlias(index))
+internal class MissingAliasException(index: String) : IllegalStateException(ElasticsearchIndices.missingAlias(index))

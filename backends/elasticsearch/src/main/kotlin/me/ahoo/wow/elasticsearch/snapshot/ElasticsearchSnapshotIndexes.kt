@@ -24,8 +24,9 @@ import java.util.concurrent.ConcurrentHashMap
  * tables ([tables]), each made sure of on its first use, as [ddl] says.
  *
  * An aggregate type's index missing under its table's record was removed ([removedUnder] says so, and records it):
- * it is created no more, and [of] answers null for it from then on (`SnapshotRebuildStore`'s **A table removed under
- * its record**). One with no record yet is created, as at a first claim.
+ * it is created no more, and [of] answers null for it until a renewal resets its record ([make], then [served]),
+ * (`SnapshotRebuildStore`'s **A table removed under its record**). One with no record yet is created, as at a first
+ * claim.
  */
 internal class ElasticsearchSnapshotIndexes(
     private val indices: ElasticsearchIndices,
@@ -74,6 +75,28 @@ internal class ElasticsearchSnapshotIndexes(
     fun removed(aggregate: String) {
         removed += aggregate
         ensured -= names.snapshots(context, aggregate)
+    }
+
+    /**
+     * [aggregate]'s table is recorded not removed: renewed ([ElasticsearchSnapshotStore.renew]), here or by another
+     * node, its index is served again, made sure of at its next use.
+     */
+    fun served(aggregate: String) {
+        removed -= aggregate
+    }
+
+    /**
+     * Makes [aggregate]'s index when it is missing, as the DDL mode says, for a renewal of its table: the one moment
+     * beside a first claim that one removed under its record is made, before its record is reset.
+     */
+    suspend fun make(aggregate: String) {
+        indices.ensure(
+            names.snapshots(context, aggregate),
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            ddl,
+        )
     }
 
     /** The snapshot table registry's index, made sure of as the DDL mode says. */

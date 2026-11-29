@@ -26,14 +26,16 @@ import java.util.UUID
  * collection and its documents kept (#7251). The index is the store's mark of its collection, which it creates with it
  * before the first claim records the table, so the next maintenance round takes the table as removed under its record
  * (Operate › MongoDB): its queries are refused by name, the type's commands still run from the log, and no aggregate
- * is parked for a snapshot the store then does not write.
+ * is parked for a snapshot the store then does not write, until the table's generation is raised
+ * (`snapshot.generation`), which makes its index again and fills it from the log.
  */
 class MongoSnapshotTableRemovedTest {
     private val database = "removed_" + UUID.randomUUID().toString().take(SUFFIX)
+    private val sources = listOf(HostTestApp::class.java, MongoClientConfiguration::class.java)
 
     @Test
     fun `a collection whose owner index was dropped should be refused by name at the next round and park nothing`() {
-        startHost(*properties(), sources = listOf(HostTestApp::class.java, MongoClientConfiguration::class.java))
+        val id = startHost(*properties(), sources = sources)
             .use { host ->
                 val id = host.open()
                 host.eventually { host.query().status == OK && host.listed() == listOf(id) }
@@ -47,12 +49,29 @@ class MongoSnapshotTableRemovedTest {
                 host.mongo().getCollection(LEDGER).countDocuments().assert().isZero()
                 // The documents stay where they were: the store only serves them no more.
                 host.collection().countDocuments().assert().isEqualTo(1L)
+                id
             }
+        // A node that starts again finds the record: still refused, its kept document at the version before the deposits.
+        startHost(*properties(), sources = sources).use { host ->
+            host.refused()
+            host.keptVersion().assert().isEqualTo(1)
+        }
+        // The table's generation raised: its index made again and the table filled from the log, its queries answer.
+        startHost(*properties(), GENERATION to 2, sources = sources).use { host ->
+            // Only the backfill writes the deposits' version: nothing is committed at this start.
+            host.eventually { host.keptVersion() == 1 + DEPOSITS }
+            host.eventually { host.query().status == OK && host.listed() == listOf(id) }
+            host.node.snapshotStatus.removedFrom(ACCOUNT).assert().isNull()
+            host.collection().listIndexes().map { it.getString("name") }.toList().assert().contains(OWNER_INDEX)
+        }
     }
 
     private fun Host.mongo() = context.getBean(MongoClient::class.java).getDatabase(database)
 
     private fun Host.collection() = mongo().getCollection(COLLECTION)
+
+    /** The version of the one snapshot document the collection keeps. */
+    private fun Host.keptVersion(): Int = (collection().find().first()!!["version"] as Number).toInt()
 
     private fun Host.open(): String {
         val opened = post("/bank/account/open-account", """{"owner":"removed"}""")
@@ -95,6 +114,7 @@ class MongoSnapshotTableRemovedTest {
     private companion object {
         val ACCOUNT = AggregateType(BANK, "account")
         const val COLLECTION = "wow_snapshot__bank__account"
+        const val GENERATION = "wow.aggregates.[$BANK.account].snapshot.generation"
         const val OWNER_INDEX = "owner_ix"
         const val LEDGER = "wow_failure_ledger"
         const val OK = 200
