@@ -21,6 +21,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.call.DecidingCommand
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
@@ -51,8 +52,7 @@ internal class Preparation(
     private fun purityBaseline(state: Any, version: Int): String? = try {
         codec.stateText(state)
     } catch (failure: JacksonException) {
-        val unassigned = generateSequence<Throwable>(failure) { it.cause }
-            .any { it is UninitializedPropertyAccessException }
+        val unassigned = causesOf(failure).any { it is UninitializedPropertyAccessException }
         if (version == 0 && unassigned) null else throw failure
     }
 

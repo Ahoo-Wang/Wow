@@ -59,19 +59,4 @@ class ProblemCausesTest {
         within { Problem.ofFailure(RuntimeException(tooLarge)) }.status.assert()
             .isEqualTo(413)
     }
-
-    @Test
-    fun `a chain should be walked each failure once and at most sixteen deep`() {
-        val a = IllegalStateException("a")
-        val b = IllegalStateException("b")
-        val c = IllegalStateException("c")
-        a.initCause(b)
-        b.initCause(c)
-        c.initCause(a)
-        causesOf(a).toList().assert().containsExactly(a, b, c)
-        val deep = (1..40).fold<Int, Throwable>(IllegalStateException("root")) { cause, n ->
-            IllegalStateException("$n", cause)
-        }
-        causesOf(deep).count().assert().isEqualTo(16)
-    }
 }

@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.json.JsonReadFailures
 import tools.jackson.core.JacksonException
 import tools.jackson.core.exc.InputCoercionException
@@ -83,8 +84,8 @@ internal class CommandBodies(private val mapper: JsonMapper) {
     }
 
     /** Whether [this] or a cause is the stream's own failure: a duplicate, not a number out of its type's range. */
-    private fun JacksonException.readsStrictly(): Boolean = generateSequence<Throwable>(this) { it.cause }
-        .any { it is StreamReadException && it !is InputCoercionException }
+    private fun JacksonException.readsStrictly(): Boolean =
+        causesOf(this).any { it is StreamReadException && it !is InputCoercionException }
 
     private fun readerOf(type: Class<*>): ObjectReader =
         readers.computeIfAbsent(type) {

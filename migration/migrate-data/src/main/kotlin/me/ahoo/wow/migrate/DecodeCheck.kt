@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventRecord
 import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
@@ -206,7 +207,7 @@ internal class DecodeCheck(
  */
 internal fun reasonOf(failure: Throwable): String {
     val line = failure.message?.lineSequence()?.first() ?: failure.javaClass.name
-    val path = generateSequence(failure) { it.cause }.filterIsInstance<JacksonException>().firstOrNull()
+    val path = causesOf(failure).filterIsInstance<JacksonException>().firstOrNull()
         ?.pathReference?.takeIf { it.isNotEmpty() }
     return if (path == null) line else "$line (at $path)"
 }

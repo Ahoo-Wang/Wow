@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
@@ -25,7 +26,10 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
+import java.time.Duration
 
 class KernelHooksTest {
     data class Open(val by: String)
@@ -327,6 +331,36 @@ class KernelHooksTest {
     /** A fresh state Jackson cannot write for another reason than an unassigned `lateinit`. */
     class Broken(val id: String) {
         val total: Int get() = error("not computable")
+    }
+
+    /** A fresh state whose writing fails with a failure whose causes loop: A caused by B caused by A (#7338). */
+    class Looping(val id: String) {
+        val total: Int
+            get() {
+                val first = IllegalStateException("a")
+                first.initCause(IllegalArgumentException("b", first))
+                throw first
+            }
+    }
+
+    @Test
+    fun `a state whose writing fails with causes that loop should fail when purity is verified, the walk ending`() {
+        val looping = aggregate<Looping>("test", "looping") {
+            initial { Looping(it.id) }
+            decide<Open>(Creation.REQUIRED) { _, command -> Decision.events(Opened(command.by)) }
+            evolve<Opened> { }
+        }
+        val kernel = Kernel(InMemoryEventLog(), options = KernelOptions(verifyDecidePurity = true))
+        // Bounded on the test's side alone, so a walk that does not end fails the test instead of hanging the suite.
+        val failure = assertTimeoutPreemptively(
+            Duration.ofSeconds(10),
+            ThrowingSupplier {
+                runBlocking {
+                    runCatching { kernel.execute(looping, commandOf(looping, Open("me"))) }.exceptionOrNull()
+                }
+            },
+        )
+        failure.assert().isNotNull()
     }
 
     @Test
