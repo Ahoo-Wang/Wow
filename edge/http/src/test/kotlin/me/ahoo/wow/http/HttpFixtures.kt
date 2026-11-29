@@ -33,6 +33,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
@@ -41,7 +42,9 @@ import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
@@ -71,11 +74,15 @@ import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.wait.HeldDeadlines
 import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitDeadlines
@@ -127,6 +134,9 @@ const val CART_EMPTY = "cart.empty"
 /** A domain rejection no table lists: 422. */
 const val CART_CLOSED = "cart.closed"
 
+/** A rejection with an event: a checkout of a locked cart records the attempt. */
+const val CART_LOCKED = "cart.locked"
+
 val cartModel = cartModel(CopyOnWriteArrayList())
 
 /** The cart model, recording the commands it decides into [commands], with [ImportCart] mounted when [mounted]. */
@@ -148,6 +158,8 @@ fun cartModel(commands: MutableList<Command<*>>, mounted: Boolean = false) = agg
         commands += command
         when {
             body.note == "closed" -> Decision.reject(CART_CLOSED, "The cart is closed.")
+            body.note == "locked" ->
+                Decision.reject(CART_LOCKED, "The cart is locked.", events = listOf(ItemAdded("attempt", 0)))
             body.note == "throw" -> throw UnsupportedOperationException("secret jdbc:postgresql://db-internal:5432")
             // A call the decision bounded that did not answer in time: a cancellation of its own, the caller waits.
             body.note == "cancelled" -> throw CancellationException("secret: the call timed out")
@@ -302,9 +314,19 @@ class HttpNode(
     private val deadlines: HeldDeadlines? = null,
     /** The application's problem mappers, in order (#6510). */
     mappers: List<ProblemMapper> = emptyList(),
+    /** The subscriptions of the node's log, which [startSubscriptions] starts; with any, they are its waits' hops. */
+    subscriptions: List<Subscription> = emptyList(),
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
     val log = InMemoryEventLog(partitions = 2)
+
+    /** While set, a command's settlement reaches its wait only once it completes, after what a subscription signalled. */
+    @Volatile
+    var settleGate: CompletableDeferred<Unit>? = null
+
+    /** While set, told of each signal of the node's subscriptions, once its wait took it. */
+    @Volatile
+    var signalTaken: ((WaitSignal) -> Unit)? = null
 
     /** While set, every append waits for it: the commands stay in flight, as on a store that slowed down. */
     @Volatile
@@ -381,16 +403,31 @@ class HttpNode(
     private val waits: ExecutorService? = deadlines?.let {
         Executors.newSingleThreadExecutor { task -> Thread(task, "http-node-waits").apply { isDaemon = true } }
     }
+    private val signals = LocalSignalSender(origin.node, registry).let { local ->
+        SignalSender { to, signal, deadline ->
+            local.send(to, signal, deadline)
+            signalTaken?.invoke(signal)
+        }
+    }
+    private val subscriptionRuntime = subscriptions.takeIf { it.isNotEmpty() }?.let {
+        SubscriptionRuntime(CONTEXT, log, InMemoryCheckpointStore(), InMemoryFailureLedger(), it, signals = signals)
+    }
     private val coordinator = WaitCoordinator(
         Executor(kernel, limit = inFlight),
         registry,
-        auditDirectory,
-        LocalSignalSender(origin.node, registry),
+        subscriptionRuntime ?: auditDirectory,
+        signals,
         origin,
         WaitOptions(maxTimeout = 30.seconds, defaultTimeout = defaultWaitTimeout),
         executionContext = waits?.asCoroutineDispatcher() ?: Dispatchers.Default,
+        router = CommandRouter { _, _, _, local -> local().also { settleGate?.await() } },
         deadlines = deadlines ?: WaitDeadlines.SHARDED,
     )
+
+    /** Starts the node's [subscriptions] on both partitions of its log; [stopSubscriptions] stops them. */
+    suspend fun startSubscriptions() = checkNotNull(subscriptionRuntime).start(setOf(0, 1))
+
+    suspend fun stopSubscriptions() = subscriptionRuntime?.stop()
 
     /**
      * Passes the held [deadlines] once [appended] completed and the command that appended has settled: on the waits'

@@ -28,6 +28,11 @@ import me.ahoo.wow.api.result.Stage
  * the final result is the saga hop's, marked [CommandResult.chainEnded], with the hops not reached as
  * [CommandResult.pending]. A failure of any command of the current generation fails the wait at once.
  *
+ * A rejection with events ends the wait at once too, by whichever of two results arrives first, which are the same
+ * result ([rejectedResult]): the command's own at COMMITTED, from the node that ran it, and the signal of the
+ * subscription the wait waits for, which handled the rejection's stream. So no buffering waits for the commit: the
+ * answer depends neither on their order nor on the second arriving at all (#7288).
+ *
  * Each command's result at the hop its generation waits for is emitted as it applies, so a hop of N commands emits N
  * results, the last of them completing it; the stream of a chain shows each derived command as it settles.
  *

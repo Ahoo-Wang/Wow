@@ -26,6 +26,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -114,7 +115,16 @@ abstract class WaitCoordinatorFixtures {
     protected val ledger = InMemoryFailureLedger()
     protected val registry = WaitRegistry()
     protected val origin = Origin("shop", "node-1", "127.0.0.1:9090")
-    protected val signals = LocalSignalSender(origin.node, registry)
+
+    /** While not null, told of each signal this node's subscriptions and forwards send, once its wait took it. */
+    @Volatile
+    protected var signalTaken: ((WaitSignal) -> Unit)? = null
+    protected val signals: SignalSender = LocalSignalSender(origin.node, registry).let { local ->
+        SignalSender { to, signal, deadline ->
+            local.send(to, signal, deadline)
+            signalTaken?.invoke(signal)
+        }
+    }
     protected val sequence = AtomicInteger()
 
     /** While not null, the snapshot subscription holds every entry until it completes. */

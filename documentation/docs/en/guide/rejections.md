@@ -102,7 +102,7 @@ fun onCommand(command: Unlock): Unlocked =
 - **The caller still gets the rejection**, with its code and status. The result's `version` is the one the events reached. A rejection without events writes nothing, and its `version` is the one the decision saw.
 - **What the refused decision set up is undone.** Its schedules are not committed, and its reservations are released, with the other compensations registered by `onAppendFailure`, as for a rejection without events.
 - **A retry is answered with the same rejection.** Sending the command again with the same request id answers the rejection the stream recorded, as a duplicate, at the same version.
-- **A wait ends at the rejection.** A caller that waits for a snapshot or a saga is answered once the rejection is committed.
+- **A wait ends at the rejection.** A caller that waits for a snapshot, a projection or a saga is answered once the rejection is committed, with the rejection at `committed` (an event stream's `committed` event), whichever reaches its wait first: the node that ran the command, or a subscription the wait names that handled the rejection's events, which answers the same rejection. Its saga's commands derived from those events still run; the wait does not follow them.
 - **A creation cannot carry events.** Its aggregate does not exist, so a creation rejected with events writes nothing and has no version; the node warns once per command type, and a test of it fails, naming the command. Reject a creation without events.
 
 ## Reject in a transformer
