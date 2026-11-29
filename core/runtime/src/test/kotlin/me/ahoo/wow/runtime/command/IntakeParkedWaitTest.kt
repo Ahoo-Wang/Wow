@@ -125,6 +125,24 @@ class IntakeParkedWaitTest {
             signalled.assert().isEmpty()
         }
 
+    @Test
+    fun `a command held behind a parked one ends its wait failed parked, saying it was not executed and runs later`():
+        Unit = runBlocking {
+        // #7324: nothing else tells it, its own hops coming only once the parked command is retried or skipped.
+        val held = checkNotNull(intake.subscription.held)
+        held(entry(waiting()))
+        val result = signalled.single().result
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.error!!.code.assert().isEqualTo(ResultCodes.SUBSCRIPTION_PARKED)
+        result.error!!.message.assert().contains("not executed", "held behind", "retried or skipped", "same request id")
+        result.hop.assert().isEqualTo(Hop.committed())
+        signalled.clear()
+        held(entry(null))
+        held(entry(waiting(deadline = NOW - 1)))
+        held(entry(waiting(), message = null))
+        signalled.assert().isEmpty()
+    }
+
     private companion object {
         const val NOW = 1_000_000L
     }

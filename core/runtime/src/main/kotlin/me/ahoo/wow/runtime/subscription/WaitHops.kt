@@ -36,6 +36,9 @@ internal class WaitHops(
     private val signals: SignalSender,
     private val clock: Clock,
 ) {
+    /** Whether the subscription is told of each entry its aggregate's park holds ([Subscription.held]). */
+    val toldOfHeld: Boolean get() = subscription.held != null
+
     /** Whether a wait on [entry] waits for this subscription next. */
     fun waitsHere(entry: SourcedEntry): Boolean {
         val hop = entry.transport?.wait?.nextHandled ?: return false
@@ -53,10 +56,14 @@ internal class WaitHops(
      * A stream that holds a rejection's events answers its command's rejection instead, whatever the subscription made
      * of it: the result the node that ran the command answers at COMMITTED ([rejectedResult]), so the wait ends with
      * the same result whichever of the two reaches it first, and with it even when the other never does (#7288).
+     *
+     * An entry that waits for no hop of this subscription and that its aggregate's park holds ([parked]) is told to a
+     * subscription that asks ([held]): the command intake, whose waits name the hops after it, not its own.
      */
     @Suppress("TooGenericExceptionCaught") // A signal is best effort: whatever fails, the entry is done with.
     suspend fun signal(entry: SourcedEntry, handled: Result<HandledEntry>, parked: Boolean = false) {
         if (!waitsHere(entry)) {
+            if (parked) held(entry)
             return
         }
         val wait = checkNotNull(entry.transport?.wait)
@@ -107,6 +114,19 @@ internal class WaitHops(
             handled.getOrNull()?.derived.orEmpty(),
             error,
         ).let { if (rejection != null) it.copyWith(status = CommandResult.Status.REJECTED) else it }
+    }
+
+    /** Tells the subscription of [entry], held behind its aggregate's park ([Subscription.held]); a side path. */
+    @Suppress("TooGenericExceptionCaught") // A signal is best effort: whatever fails, the entry is held.
+    private suspend fun held(entry: SourcedEntry) {
+        val told = subscription.held ?: return
+        try {
+            told(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            logger.warn(failed) { "Failed to tell ${subscription.name} of ${entry.stream.ref} held behind its park." }
+        }
     }
 
     /**

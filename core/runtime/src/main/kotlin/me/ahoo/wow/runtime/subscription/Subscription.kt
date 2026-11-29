@@ -116,6 +116,12 @@ class Subscription private constructor(
      * command intake answers the wait of the command it gave up on. Quick, and never throwing; nothing when not given.
      */
     internal val parked: (suspend (SourcedEntry, Throwable) -> Unit)? = null,
+    /**
+     * What the subscription does with each entry its aggregate's park holds, passed over until the parked entry is
+     * retried or skipped: the command intake answers the wait of a command held so (#7324). Quick, and never throwing;
+     * nothing when not given.
+     */
+    internal val held: (suspend (SourcedEntry) -> Unit)? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -354,6 +360,7 @@ class Subscription private constructor(
             context: String,
             start: StartFrom = StartFrom.BEGINNING,
             parked: (suspend (SourcedEntry, Throwable) -> Unit)? = null,
+            held: (suspend (SourcedEntry) -> Unit)? = null,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -368,6 +375,7 @@ class Subscription private constructor(
             },
             takesAll = true,
             parked = parked,
+            held = held,
         )
     }
 }
