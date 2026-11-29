@@ -128,7 +128,9 @@ class ElasticsearchSnapshotQueriesTest {
         )
         val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(none))
         none.binding(type).backend.countBounded(counted).count.assert().isEqualTo(0L)
-        store.table(type)!!.removed.assert().isFalse()
+        // Nothing was recorded: a store under none reads the record as it was.
+        ElasticsearchFixture.store(Ddl.NONE).snapshots(type.context).rebuilds!!.table(type)!!.removed
+            .assert().isFalse()
     }
 
     @Test

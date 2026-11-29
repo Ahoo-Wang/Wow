@@ -294,9 +294,14 @@ class MongoSnapshotQueryStorageTest {
         database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
             .dropIndex(MongoSnapshotStore.OWNER_INDEX)
         // Under ddl none the store cannot tell a removed collection: nothing is concluded from the missing index.
-        val none =
-            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, storeDdl = Ddl.NONE)
-        none.manageIndexes(indexes).created.assert().containsExactly(STATUS_INDEX.name)
+        val none = MongoSnapshotQueryStorage(
+            MongoLogFixture.client,
+            MongoLogFixture.DATABASE,
+            type.context,
+            storeDdl = Ddl.NONE,
+        )
+        // Not skipped: the declared index is made (and the owner index with the collection's own, as ever).
+        none.manageIndexes(indexes).created.assert().contains(STATUS_INDEX.name)
     }
 
     @Test
