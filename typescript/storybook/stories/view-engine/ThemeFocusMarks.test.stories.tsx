@@ -14,7 +14,7 @@
 import type { CSSProperties } from 'react';
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
-import { transitionsSettled as settled } from './recordWorkbenchTest.js';
+import { settled } from './recordWorkbenchTest.js';
 import { converter, parse } from 'culori';
 import { FOCUS_CARD, FOCUS_PANEL, FOCUS_ROW } from '@/ui/kit/frames';
 import displayMeta, {

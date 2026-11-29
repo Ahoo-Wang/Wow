@@ -67,7 +67,10 @@ import {
   typeBox,
   valueLabels,
 } from './chartDom.js';
-import { showViewList } from './recordWorkbenchTest.js';
+import {
+  settled as settledValue,
+  showViewList,
+} from './recordWorkbenchTest.js';
 import {
   AggregationDateUnit,
   AggregationFunction,
@@ -2110,6 +2113,9 @@ export const TrayFolds: Story = {
     await waitFor(() =>
       expect(apply).toHaveAttribute('data-emphasis', 'primary'),
     );
+    // Its fill once `transition-all` has carried it there, not a frame on
+    // the way, which no other button would share (#7388).
+    await settledValue(() => getComputedStyle(apply).backgroundColor);
     const fill = getComputedStyle(apply).backgroundColor;
     const sharing = [
       ...canvasElement.querySelectorAll<HTMLElement>('[data-slot="button"]'),
@@ -2540,6 +2546,9 @@ export const TrayReadsClearly: Story = {
     await waitFor(() =>
       expect(apply).toHaveAttribute('data-emphasis', 'primary'),
     );
+    // Read once `transition-all` has run: read at once, the fill was the
+    // transition's first frame, white (`oklab(1 0 0)`) in WebKit (#7388).
+    await settledValue(() => getComputedStyle(apply).backgroundColor);
     await expect(getComputedStyle(apply).backgroundColor).toBe(primary);
     // And the footer says why nothing runs on its own now, in the row
     // itself (D71: never only in a tip).

@@ -34,7 +34,7 @@
 
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
-import { transitionsSettled as settled } from './recordWorkbenchTest.js';
+import { settled } from './recordWorkbenchTest.js';
 import { converter, parse } from 'culori';
 import { Button } from '@/ui/components/button';
 import { Checkbox } from '@/ui/components/checkbox';

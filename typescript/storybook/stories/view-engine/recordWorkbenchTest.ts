@@ -216,26 +216,16 @@ export function listItem(
 }
 
 /**
- * Resolves once a transitioning value has stopped changing: two reads 50ms
- * apart that agree. A value with no transition agrees at once.
- */
-export async function settled(read: () => string): Promise<void> {
-  await waitFor(async () => {
-    const before = read();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    if (read() !== before) throw new Error('The value is still moving.');
-  });
-}
-
-/**
  * Resolves once a transitioning value has stopped changing: the page's
  * transitions over, then two reads 50ms apart that agree (the vendored
- * controls carry `transition-all`). Two reads alone are not enough where
- * the browser paints rarely: Playwright's Linux WebKit drew about one frame
- * a second, a transition stood still at its first frame between the reads,
- * and a neutral grey passed for the brand's violet (2026-09-30).
+ * controls carry `transition-all`, a table row `transition-colors`). A
+ * value with no transition agrees at once. Two reads alone are not enough
+ * where the browser paints rarely: a transition stood still at its first
+ * frame between them, and the start colour passed for the end one — a
+ * neutral grey for the brand's violet on Linux WebKit (2026-09-30), and a
+ * selected row read white on the macOS runner's WebKit (#7388).
  */
-export async function transitionsSettled(read: () => string): Promise<void> {
+export async function settled(read: () => string): Promise<void> {
   await waitFor(() => {
     const moving = document
       .getAnimations()
