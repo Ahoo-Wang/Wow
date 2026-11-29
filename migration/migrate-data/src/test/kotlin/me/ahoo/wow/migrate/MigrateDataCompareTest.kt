@@ -117,10 +117,17 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
         )
             .contains(
                 "FAILED 1 instances of [example-service.cart] have no V10 snapshot, each printed above: fix them, then " +
-                    "run snapshot again, which walks every instance of those aggregates again, or reads again what " +
-                    "the log changed when it was catching up, and passes over the snapshots written.",
+                    "run snapshot again, which writes those instances first and then catches up on what the V10 log " +
+                    "changed since (past 1000 of an aggregate, it walks every instance again), and passes over the " +
+                    "snapshots written.",
             )
             .doesNotContain("Snapshots done.")
+        // The next run writes it first, and fails again, naming it, while it still fails (#7319).
+        run("snapshot", "--config", config).assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains(
+            "example-service.cart snapshots caught up: 1 instances, 1 that an earlier run could not write and those " +
+                "the V10 log changed since, 0 V10 snapshots written, 0 already there, 1 failed: (0)/cart-null",
+        )
     }
 
     @Test

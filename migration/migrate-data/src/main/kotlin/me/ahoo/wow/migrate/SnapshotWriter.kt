@@ -39,8 +39,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 
 /**
  * The snapshot writing of one 9.x aggregate since it started: [written] V10 snapshots written, [skipped] already in the
- * store at their version, and the instances whose snapshot [failed]; when [caughtUp], those of one catch-up of a
- * completed walk alone: the instances the V10 log changed since.
+ * store at their version, and the instances whose snapshot [failed], named in [failedInstances] (null when more than
+ * [SnapshotWriter.MAX_FAILED] did); when [caughtUp], those of one run of a completed walk alone: the [retried]
+ * instances an earlier run could not write, then those the V10 log changed since.
  */
 internal data class SnapshotProgress(
     val aggregate: NineXAggregate,
@@ -49,16 +50,29 @@ internal data class SnapshotProgress(
     val done: Boolean,
     val failed: Long = 0,
     val caughtUp: Boolean = false,
+    val failedInstances: List<NineXAggregateId>? = emptyList(),
+    val retried: Long = 0,
 ) {
     fun render(): String {
         val count = written + skipped + failed
         val instances = when {
+            caughtUp && retried > 0 ->
+                " caught up: $count instances, $retried that an earlier run could not write and those the V10 log " +
+                    "changed since"
             caughtUp -> " caught up: $count instances the V10 log changed since"
             done -> " done: $count instances"
             else -> ": $count instances"
         }
-        return "$aggregate snapshots$instances, $written V10 snapshots written, $skipped already there" +
-            if (failed > 0) ", $failed failed" else ""
+        return "$aggregate snapshots$instances, $written V10 snapshots written, $skipped already there" + failures()
+    }
+
+    /** The instances that failed, by name; past the record, what the next run does instead. */
+    private fun failures(): String = when {
+        failed == 0L -> ""
+        failedInstances == null ->
+            ", $failed failed, more than ${SnapshotWriter.MAX_FAILED}, too many to record: the next run walks every " +
+                "instance again, then catches up from where this walk started"
+        else -> ", $failed failed: ${failedInstances.joinToString(", ")}"
     }
 }
 
@@ -93,11 +107,13 @@ internal data class SnapshotProgress(
  *   append in flight leaves behind (MongoDB's head may count a sequence above one still landing) only makes
  *   the host replay that instance's log after it. A completed walk without heads (an earlier version's) is walked
  *   again.
- * - **Every failure reported.** An instance whose state does not rebuild, an event its model does not read or an
- *   instance missing from the log, which 9.x wrote after the import and the tail brings in, is [report]ed with the
- *   reason, and the walk goes on. A walk that met any ends
- *   without completing ([SnapshotProgress.failed]), and starts from the first instance at the next run, which passes
- *   over the snapshots written.
+ * - **Every failure reported, and written first next time.** An instance whose state does not rebuild, an event its
+ *   model does not read or an instance missing from the log, which 9.x wrote after the import and the tail brings in,
+ *   is [report]ed with the reason, and the walk goes on. A walk that met any completes all the same, keeping its heads,
+ *   and records each one ([SnapshotCheckpoint.failedInstances], up to [MAX_FAILED]): its outcome names them
+ *   ([SnapshotProgress.failed]), and the next run writes them first, each once, then catches up from the heads. One
+ *   that fails again stays recorded, and so does one the catch-up fails. Past [MAX_FAILED] the walk records none, and
+ *   the next run walks every instance again from the same heads.
  *
  * The full import of the aggregate must be complete. The host still claims and backfills the snapshot tables:
  * its snapshot subscription then finds each snapshot written and passes over it.
@@ -135,34 +151,30 @@ internal class SnapshotWriter(
             storeOf(aggregatePlan.target.context),
         )
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
-        if (saved?.completed == true) {
-            saved.heads?.let { return catchUp(target, saved, it).also(progress) }
-            report(
-                "$aggregate: its snapshots were written by an earlier version, which recorded no position of the V10 " +
-                    "log to catch up from, so every instance is walked again.",
-            )
+        val heads = saved?.heads
+        if (saved?.completed == true && heads != null && saved.failedInstances != null) {
+            return catchUp(target, saved, heads).also(progress)
         }
-        var checkpoint = saved?.takeUnless { it.completed } ?: target.log.heads().let { SnapshotCheckpoint(heads = it) }
+        var checkpoint = walkFrom(aggregate, saved) ?: target.log.heads().let { SnapshotCheckpoint(heads = it) }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
             val page = blocking {
                 source.aggregateIds(aggregate, checkpoint.after, options.pageSize)
             }
             if (page.isEmpty()) {
-                if (checkpoint.failed > 0) {
-                    // The next run walks every instance again: it passes over the snapshots written.
-                    checkpoints.update { it.with(aggregate, SnapshotCheckpoint()) }
-                    return progressOf(aggregate, checkpoint).also(progress)
-                }
+                // Completed with its failures recorded, if any: the next run writes them first, then catches up.
                 checkpoint = checkpoint.copy(completed = true)
                 checkpoints.update { it.with(aggregate, checkpoint) }
             } else {
-                val written = writePage(target, page.filterNot { plan.excludes(aggregate, it.id) }, permits)
+                val ids = page.filterNot { plan.excludes(aggregate, it.id) }
+                val written = writePage(target, ids, permits)
+                val failed = ids.filterIndexed { index, _ -> written[index] == null }
                 checkpoint = checkpoint.copy(
                     after = page.last(),
                     written = checkpoint.written + written.count { it?.saved == true },
                     skipped = checkpoint.skipped + written.count { it?.saved == false },
-                    failed = checkpoint.failed + written.count { it == null },
+                    failed = checkpoint.failed + failed.size,
+                    failedInstances = checkpoint.failedInstances.recording(failed),
                 )
                 checkpoints.update { it.with(aggregate, checkpoint) }
                 progress(progressOf(aggregate, checkpoint))
@@ -172,37 +184,67 @@ internal class SnapshotWriter(
     }
 
     /**
-     * Writes the snapshots of the instances of [target] the V10 log holds entries of after [recorded], [checkpoint]'s
-     * heads, up to the heads read first, [ImportOptions.concurrency] at a time, then records those heads. One that
-     * fails is reported and leaves the heads where they were, so the next run reads the same entries again.
+     * Where a walk of [aggregate] starts from [saved], its checkpoint: where a walk stopped half-way stands; the heads of
+     * a completed walk that failed too many instances to record them, which is walked again; none for a new walk, or
+     * one in place of a completed walk an earlier version recorded without heads.
+     */
+    private fun walkFrom(aggregate: NineXAggregate, saved: SnapshotCheckpoint?): SnapshotCheckpoint? {
+        if (saved?.completed != true) {
+            return saved
+        }
+        val heads = saved.heads
+        if (heads == null) {
+            report(
+                "$aggregate: its snapshots were written by an earlier version, which recorded no position of the " +
+                    "V10 log to catch up from, so every instance is walked again.",
+            )
+            return null
+        }
+        report(
+            "$aggregate: the last walk could not write the snapshots of more than $MAX_FAILED instances, too many " +
+                "to record, so every instance is walked again; the catch-up then starts where that walk started.",
+        )
+        return SnapshotCheckpoint(heads = heads)
+    }
+
+    /**
+     * Writes the snapshots of the instances an earlier run of [target] could not write, [checkpoint]'s
+     * [SnapshotCheckpoint.failedInstances], then those of the instances the V10 log holds entries of after [recorded],
+     * [checkpoint]'s heads, up to the heads read before any write, but those just written, each once,
+     * [ImportOptions.concurrency] at a time; then records those heads and the instances that failed, which the next run
+     * writes first. Past [MAX_FAILED] failed it records none and leaves the heads where they were: the next run walks
+     * every instance again.
      */
     private suspend fun catchUp(
         target: Target,
         checkpoint: SnapshotCheckpoint,
         recorded: Map<Int, Long>,
     ): SnapshotProgress {
+        val retried = checkpoint.failedInstances.orEmpty()
+        // Before any write: an entry the tail appends while the run writes is after these heads, so the next run reads
+        // it, a retried instance's too, which the changed instances below leave out.
         val heads = target.log.heads()
-        val changed = target.log.changedSince(target.plan.target, recorded, heads)
-            .filterNot { plan.excludes(target.aggregate, it.id) }
         val permits = Semaphore(options.concurrency)
-        // Every changed instance at once, as before the stamps; theirs are written together a page's worth at a time.
+        // Every instance of a step at once, as before the stamps; theirs are written together a page's worth at a time.
         val stamps = StampBuffer(target)
-        val written = coroutineScope {
-            changed.map { ref ->
-                async {
-                    permits.withPermit { write(target, NineXAggregateId(ref.id, ref.tenantId)) }
-                        ?.also { it.stamp?.let { stamp -> stamps.add(stamp) } }
-                }
-            }.awaitAll()
-        }
+        val rewritten = writeEach(target, retried, permits, stamps)
+        val changed = target.log.changedSince(target.plan.target, recorded, heads)
+            .map { NineXAggregateId(it.id, it.tenantId) }
+            .filterNot { plan.excludes(target.aggregate, it.id) || it in retried }
+        val ids = retried + changed
+        val written = rewritten + writeEach(target, changed, permits, stamps)
         stamps.flush()
+        val failed = ids.filterIndexed { index, _ -> written[index] == null }
+        val failedInstances = emptyList<NineXAggregateId>().recording(failed)
         val progress = SnapshotProgress(
             aggregate = target.aggregate,
             written = written.count { it?.saved == true }.toLong(),
             skipped = written.count { it?.saved == false }.toLong(),
             done = true,
-            failed = written.count { it == null }.toLong(),
+            failed = failed.size.toLong(),
             caughtUp = true,
+            failedInstances = failedInstances,
+            retried = retried.size.toLong(),
         )
         checkpoints.update {
             it.with(
@@ -210,11 +252,27 @@ internal class SnapshotWriter(
                 checkpoint.copy(
                     written = checkpoint.written + progress.written,
                     skipped = checkpoint.skipped + progress.skipped,
-                    heads = if (progress.failed == 0L) heads else recorded,
+                    failed = progress.failed,
+                    heads = if (failedInstances != null) heads else recorded,
+                    failedInstances = failedInstances,
                 ),
             )
         }
         return progress
+    }
+
+    /** Writes the snapshots of [ids], instances of [target], [permits] at a time, their stamps through [stamps]. */
+    private suspend fun writeEach(
+        target: Target,
+        ids: List<NineXAggregateId>,
+        permits: Semaphore,
+        stamps: StampBuffer,
+    ): List<Written?> = coroutineScope {
+        ids.map { id ->
+            async {
+                permits.withPermit { write(target, id) }?.also { it.stamp?.let { stamp -> stamps.add(stamp) } }
+            }
+        }.awaitAll()
     }
 
     /**
@@ -362,6 +420,21 @@ internal class SnapshotWriter(
         val stamps: AccessStamps? = log as? AccessStamps
     }
 
-    private fun progressOf(aggregate: NineXAggregate, checkpoint: SnapshotCheckpoint) =
-        SnapshotProgress(aggregate, checkpoint.written, checkpoint.skipped, checkpoint.completed, checkpoint.failed)
+    private fun progressOf(aggregate: NineXAggregate, checkpoint: SnapshotCheckpoint) = SnapshotProgress(
+        aggregate,
+        checkpoint.written,
+        checkpoint.skipped,
+        checkpoint.completed,
+        checkpoint.failed,
+        failedInstances = checkpoint.failedInstances,
+    )
+
+    /** These recorded failures and [failed], or null once they are more than [MAX_FAILED] or were already past it. */
+    private fun List<NineXAggregateId>?.recording(failed: List<NineXAggregateId>): List<NineXAggregateId>? =
+        this?.plus(failed)?.takeIf { it.size <= MAX_FAILED }
+
+    companion object {
+        /** The failed instances a checkpoint records at most, as a comparison records its differing ones. */
+        const val MAX_FAILED: Int = StateComparison.MAX_RECORDED
+    }
 }

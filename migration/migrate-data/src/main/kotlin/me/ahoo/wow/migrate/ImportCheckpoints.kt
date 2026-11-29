@@ -14,12 +14,9 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.wow.spi.json.WowJson
-import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 
@@ -94,11 +91,14 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
 
 /**
  * Where the snapshot writing of one 9.x aggregate stands (`snapshot`, `import --snapshots`): [after] is the last
- * instance whose V10 snapshot is written, in the import's id order, and [completed] is set once every one is. [failed]
- * counts the instances whose snapshot could not be written: a walk that ends with one is not completed, and starts
- * again from the first instance. [heads] is where the V10 log ended, by partition, when the walk started, or when the
- * last catch-up of a completed walk did: what the log holds after them is what a catch-up writes. A checkpoint an
- * earlier version wrote has none.
+ * instance the walk went past, in the import's id order, and [completed] is set once it has gone past every one,
+ * whether or not each snapshot was written. [heads] is where the V10 log ended, by partition, when the walk started, or
+ * when the last catch-up of a completed walk did: what the log holds after them is what a catch-up writes. A checkpoint
+ * an earlier version wrote has none.
+ *
+ * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
+ * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to
+ * record, and the next run then walks every instance again from the same [heads]. A checkpoint without it has none.
  */
 internal data class SnapshotCheckpoint(
     val after: NineXAggregateId? = null,
@@ -107,6 +107,7 @@ internal data class SnapshotCheckpoint(
     val skipped: Long = 0,
     val failed: Long = 0,
     val heads: Map<Int, Long>? = null,
+    val failedInstances: List<NineXAggregateId>? = emptyList(),
 )
 
 /**
@@ -258,13 +259,16 @@ internal class InMemoryCheckpointRepository(private var checkpoints: ImportCheck
  * - each save and [update] holds an exclusive lock on the sibling file `<file>.lock`, which other processes of the
  *   tool respect, and threads of one process wait for each other's, so that an [update] reads and writes the file as
  *   one step and two runs at once, the tail beside a comparison or a snapshot writing, never lose each other's;
- * - each writes a temporary file of its own beside it (`<file>.<random>.tmp`) and forces it to the disk before it
- *   moves it over the file, then forces the directory where the platform allows it, so that a crash leaves the old
- *   checkpoints or the new ones, not an empty file.
+ * - each replaces the file through [files] ([DurableFiles]): a temporary file of its own beside it
+ *   (`<file>.<random>.tmp`), forced to the disk before it moves over the file, then the directory forced, so that a
+ *   crash leaves the old checkpoints or the new ones, not an empty file.
  *
  * The lock file stays: it is empty and the next run takes it again.
  */
-internal class FileCheckpointRepository(path: Path) : CheckpointRepository {
+internal class FileCheckpointRepository(
+    path: Path,
+    private val files: DurableFiles = DurableFiles(),
+) : CheckpointRepository {
     private val file: Path = path.toAbsolutePath().normalize()
     private val lockFile: Path = file.resolveSibling("${file.fileName}.lock")
 
@@ -289,29 +293,10 @@ internal class FileCheckpointRepository(path: Path) : CheckpointRepository {
     }
 
     private fun write(checkpoints: ImportCheckpoints) {
-        val bytes = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(checkpoints)
-        val temporary = Files.createTempFile(file.parent, "${file.fileName}.", ".tmp")
-        try {
-            FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { channel ->
-                val buffer = ByteBuffer.wrap(bytes)
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer)
-                }
-                channel.force(true)
-            }
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
-        forceDirectory()
-    }
-
-    /** Forces the directory's entries, the move included, to the disk; not every platform opens a directory. */
-    private fun forceDirectory() {
-        try {
-            FileChannel.open(file.parent, StandardOpenOption.READ).use { it.force(true) }
-        } catch (_: IOException) {
-            // Windows does not open a directory as a channel; the move is as durable as the platform makes it.
+        val text = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(checkpoints)
+        files.replacing(file).use { replacement ->
+            replacement.writer.write(text)
+            replacement.commit()
         }
     }
 
