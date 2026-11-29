@@ -85,18 +85,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot (tenant_id, owner_id) WHERE NOT deleted",
         "CREATE INDEX IF NOT EXISTS \"$spaceIndex\" ON $snapshot (tenant_id, space_id) WHERE NOT deleted",
-        """
-        CREATE TABLE IF NOT EXISTS $TABLES (
-            structure text COLLATE "C" PRIMARY KEY,
-            revision integer NOT NULL,
-            rebuilding boolean NOT NULL,
-            backfilled boolean NOT NULL,
-            fill text NOT NULL,
-            removed boolean NOT NULL DEFAULT false,
-            generation integer NOT NULL DEFAULT 1
-        )
-        """.trimIndent(),
-    )
+    ) + REGISTRY
 
     private fun upsert(
         guard: String,
@@ -315,6 +304,13 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
+     * Makes sure of the registry on [connection], with the columns added to it within its format, as [ddl] says:
+     * before a first use reads a table's record, which reads them.
+     */
+    fun registry(connection: Connection, ddl: Ddl) =
+        PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
+
+    /**
      * Makes sure of this table and of the registry on [connection], as [ddl] says; refuses snapshots recorded in
      * another format version ([PostgresFormat]).
      */
@@ -387,6 +383,25 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
 
         /** The records of the snapshot tables' claimed state revisions. */
         const val TABLES = "wow_snapshot_table"
+
+        /**
+         * The registry of the snapshot tables. Whether a table was removed under its record, and the generation it
+         * was last filled at, are columns added within the format, as every later one is
+         * ([me.ahoo.wow.postgres.PostgresKeys]).
+         */
+        val REGISTRY: List<String> = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLES (
+                structure text COLLATE "C" PRIMARY KEY,
+                revision integer NOT NULL,
+                rebuilding boolean NOT NULL,
+                backfilled boolean NOT NULL,
+                fill text NOT NULL
+            )
+            """.trimIndent(),
+            "ALTER TABLE $TABLES ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false",
+            "ALTER TABLE $TABLES ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 1",
+        )
 
         /** The columns of a table's record, as [tableOf] reads them. */
         private const val RECORD = "revision, rebuilding, backfilled, fill, removed, generation"

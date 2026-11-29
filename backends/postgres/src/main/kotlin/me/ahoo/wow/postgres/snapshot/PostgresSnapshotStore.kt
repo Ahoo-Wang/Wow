@@ -124,6 +124,8 @@ class PostgresSnapshotStore(
     private fun tables(aggregateName: String): PostgresSnapshotTables = created.get(aggregateName) {
         PostgresSnapshotTables(context, aggregateName).also { tables ->
             dataSource.autoCommitted { connection ->
+                // The registry first, with its columns: the check below reads them.
+                tables.registry(connection, ddl)
                 // A table missing under its record was removed, and is not created again.
                 if (ddl.checks && tables.removedUnder(connection, store)) {
                     removed.found(aggregateName)
