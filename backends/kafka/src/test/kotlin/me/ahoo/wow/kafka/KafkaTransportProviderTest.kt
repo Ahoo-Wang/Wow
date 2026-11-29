@@ -20,8 +20,11 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.transport.TransportConfig
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.config.ConfigException
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.function.ThrowingSupplier
+import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -177,6 +180,19 @@ class KafkaTransportProviderTest {
             options,
             KafkaException(ConfigException("No resolvable bootstrap urls given in bootstrap.servers")),
         )!!.message.assert().contains("hosts localhost:9092 do not resolve")
+    }
+
+    @Test
+    fun `a failure whose causes loop should name no unresolved host, the walk of its causes ending`() {
+        val config = config("bootstrap-servers" to "localhost:9092")
+        val options = KafkaTransportProvider.options(config)
+        val first = KafkaException("a")
+        first.initCause(KafkaException("b", first))
+        // Bounded on the test's side alone, so a walk that does not end fails the test instead of hanging the suite.
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(10),
+            ThrowingSupplier { KafkaTransportProvider.unresolved(config, options, first) },
+        ).assert().isNull()
     }
 
     @Test

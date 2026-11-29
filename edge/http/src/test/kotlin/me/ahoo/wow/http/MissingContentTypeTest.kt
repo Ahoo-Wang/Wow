@@ -28,7 +28,7 @@ import java.net.http.HttpResponse
  * D485 ⑪: a body sent with no `Content-Type` is 415, as one of another type is (#6818's defence against a cross-site
  * request, which a browser sends without a preflight with no type at all), over a real Reactor Netty server: a body of
  * a known length and a chunked one on HTTP/1.1, and on HTTP/2, where a stream that carries data without a length is
- * given a `Transfer-Encoding` by Netty. A request without a body needs no type.
+ * given a `Transfer-Encoding` by Netty. A command's POST without a body needs its type too (#7331).
  */
 class MissingContentTypeTest {
     private val node = QueryNode()
@@ -84,10 +84,16 @@ class MissingContentTypeTest {
     }
 
     @Test
-    fun `a request with no body should need no Content-Type`() {
-        // Checkout takes no field: an empty body is its empty object, with no type to give.
-        post(http1, CHECKOUT, HttpRequest.BodyPublishers.noBody()).statusCode().assert().isNotEqualTo(415)
-        post(http1, CHECKOUT, fixed("")).statusCode().assert().isNotEqualTo(415)
+    fun `a command's POST with no body should need its Content-Type too, and the command not run without it`() {
+        // Checkout takes no field: an empty body is its empty object. A browser sends such a POST cross-site, with no
+        // type and no preflight, so the type is what refuses it (#7331).
+        post(http1, COMMAND, fixed(ITEM), type = "application/json").statusCode().assert().isEqualTo(200)
+        post(http1, CHECKOUT, HttpRequest.BodyPublishers.noBody()).assertRefused("A command")
+        post(http1, CHECKOUT, fixed("")).assertRefused("A command")
+        node.http.commands.assert().hasSize(1)
+        post(http1, CHECKOUT, HttpRequest.BodyPublishers.noBody(), type = "application/json; charset=utf-8")
+            .statusCode().assert().isEqualTo(200)
+        node.http.commands.assert().hasSize(2)
     }
 
     @Test

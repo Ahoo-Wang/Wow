@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import java.sql.SQLException
 import java.sql.SQLRecoverableException
 import java.sql.SQLTransientException
@@ -43,9 +44,7 @@ internal object PostgresFailures {
 
     /** Whether [failure], or an exception it was caused by, is a transient failure of the server or the connection. */
     fun isTransient(failure: SQLException): Boolean =
-        generateSequence<Throwable>(failure) { it.cause.takeIf { cause -> cause !== it } }
-            .filterIsInstance<SQLException>()
-            .any { it.transient }
+        causesOf(failure).filterIsInstance<SQLException>().any { it.transient }
 
     private val SQLException.transient: Boolean
         get() = this is SQLTransientException ||

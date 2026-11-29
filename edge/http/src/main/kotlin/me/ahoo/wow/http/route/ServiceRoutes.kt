@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.json.JsonReadFailures
+import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -127,10 +128,16 @@ internal class ServiceRouteHandling(
         handler: ServiceRouteHandler,
     ): ServerResponse {
         val acting = admit(request, context, route)
-        // As a command's: an Accept it cannot answer is 406, and a body it takes is JSON or 415 (#6818).
+        // As a command's: an Accept it cannot answer is 406, a body it takes is JSON or 415 (#6818), and a POST takes
+        // its type with no body too, which a cross-site page cannot send without a preflight (#7331).
         Negotiation.checkAcceptable(request, alsoEventStream = false)
-        if (route.request != null) {
-            Negotiation.checkJsonBody(request, "A route's body")
+        val post = request.method() == HttpMethod.POST
+        if (route.request != null || post) {
+            Negotiation.checkJsonBody(
+                request,
+                if (route.request != null) "A route's body" else "A POST to a service route",
+                typeRequired = post,
+            )
         }
         val body = if (route.request != null) request.awaitBytesOrNull() else null
         val call = Call(

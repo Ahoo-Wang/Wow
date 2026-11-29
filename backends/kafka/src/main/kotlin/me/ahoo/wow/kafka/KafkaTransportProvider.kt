@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.withTimeout
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
@@ -254,7 +255,7 @@ class KafkaTransportProvider : TransportProvider {
             options: KafkaOptions,
             failure: Throwable,
         ): WowConfigurationException? {
-            generateSequence(failure) { it.cause }.firstOrNull {
+            causesOf(failure).firstOrNull {
                 it is ConfigException && it.message.orEmpty().startsWith(UNRESOLVABLE)
             } ?: return null
             val hosts = options.bootstrapServers.split(',').map(String::trim).filter(String::isNotEmpty)

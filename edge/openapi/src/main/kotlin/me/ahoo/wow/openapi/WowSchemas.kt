@@ -46,6 +46,13 @@ internal object WowSchemas {
     const val QUERY_DESCRIPTOR: String = "wow.QueryDescriptor"
     const val DATASET_ENTRY: String = "wow.DatasetEntry"
     const val MANIFEST: String = "wow.Manifest"
+
+    /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
+    val NO_BODY: Map<String, Any?> = obj(
+        "type" to "object",
+        "description" to "The route reads no body: send `{}`, as `application/json`, the type a POST takes.",
+    )
+
     private const val AGGREGATE_TYPE = "wow.AggregateType"
     private const val AGGREGATE_REF = "wow.AggregateRef"
     private const val HOP = "wow.Hop"

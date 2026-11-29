@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -202,6 +201,10 @@ internal class SubscriptionWorker(
     /** Of a source whose aggregates' entries come at every version, the last version seen of each. Under the monitor. */
     private val gaps: VersionGaps? = if (source.contiguous) VersionGaps() else null
 
+    /** The retries of parked aggregates in their lanes, on the park state under this worker's monitor. */
+    private val retryRun =
+        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, parking, this)
+
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
 
@@ -267,7 +270,7 @@ internal class SubscriptionWorker(
         val passed = !subscription.takes(stream) || skippedOnAdmit(entry) || passesOverLive(entry)
         if (gap == null && passed) {
             complete(slot)
-            if (hops.waitsHere(entry)) {
+            if (hops.waitsHere(entry) || hops.toldOfHeld && parkedAt(entry)) {
                 val parked = parkedAt(entry)
                 lanes.launch { hops.signal(entry, Result.success(HandledEntry.NOTHING), parked) }
             }
@@ -315,7 +318,7 @@ internal class SubscriptionWorker(
         try {
             when (item) {
                 is LaneItem.Live -> runs?.live(item, lane) ?: runLive(item)
-                is LaneItem.Retry -> runRetry(ref, item)
+                is LaneItem.Retry -> retryRun.runRetry(ref, item)
                 is LaneItem.Skip -> runSkip(ref, item)
             }
         } finally {
@@ -478,85 +481,6 @@ internal class SubscriptionWorker(
             }
         }
         return result.await()
-    }
-
-    @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of retry; the aggregate stays parked.
-    private suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry) {
-        var parked = item.parked
-        try {
-            // A lower entry may have failed and been parked while this retry waited in the lane.
-            ledger.parked(subscription.id, ref)?.takeIf { source.ordinalOf(it) < source.ordinalOf(parked) }?.let {
-                parked = it
-            }
-            val scanned = try {
-                source.retryEntries(parked).toList()
-            } catch (gone: UnrecoverableException) {
-                writes.unrecoverable(parked, gone)
-                restoreParked(ref, item, parked)
-                item.result.complete(false)
-                return
-            }
-            // At every version, the entries run on from where they are expected, unless an operator accepts a gap.
-            val walk = RetryWalk(scanned, parked, gaps != null, item.acceptGaps, subscription.name)
-            var last: Long? = null
-            for (entry in walk.entries) {
-                val ordinal = source.ordinalOf(entry)
-                if (last != null && ordinal <= last) {
-                    // A copy the topic holds twice.
-                    continue
-                }
-                val failure = retried(entry, walk)
-                if (failure != null) {
-                    // Still failing: the entries before this one are handled, so the aggregate stays parked from
-                    // this one, with the new reason; a resolve that raced it leaves nothing to update.
-                    val from = (failure as? VersionGapException)?.missing ?: entry.stream.version
-                    val position = walk.positionFrom(entry, source::sourcePosition)
-                    parked = writes.repark(entry, failure, parked.partition, from, position)
-                    if (last != null) {
-                        // Copies of the entries handled here that the tail delivers later are skipped.
-                        synchronized(this) { parking.retried(ref, last) }
-                    }
-                    restoreParked(ref, item, parked)
-                    item.result.complete(false)
-                    return
-                }
-                last = ordinal
-            }
-            // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here.
-            if (!writes.resolve(ref, parked.partition)) {
-                restoreParked(ref, item, parked)
-                item.result.complete(false)
-                return
-            }
-            synchronized(this) {
-                parking.resolved(ref)
-                parking.retried(ref, last)
-            }
-            item.result.complete(true)
-        } catch (cancelled: CancellationException) {
-            restoreParked(ref, item, parked)
-            item.result.cancel(cancelled)
-            throw cancelled
-        } catch (failure: Exception) {
-            restoreParked(ref, item, parked)
-            item.result.completeExceptionally(failure)
-        }
-    }
-
-    /**
-     * Retries [entry]: what it failed with, the gap before it on [walk] or its handler's failure; null when it was
-     * handled, or is one the subscription does not take or passes over.
-     */
-    private suspend fun retried(entry: SourcedEntry, walk: RetryWalk): Throwable? {
-        walk.gapBefore(entry)?.let { return VersionGapException(it) }
-        if (!subscription.takes(entry.stream) || passesOver(entry)) {
-            return null
-        }
-        return handling.handle(entry).exceptionOrNull()
-    }
-
-    private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(this) {
-        parking.parkedAgain(ref, item.result, source.ordinalOf(parked))
     }
 
     /**

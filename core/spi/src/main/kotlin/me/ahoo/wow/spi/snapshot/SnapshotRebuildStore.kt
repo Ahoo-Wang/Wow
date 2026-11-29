@@ -92,11 +92,13 @@ interface SnapshotRebuildStore {
      * whose backfill the caller checked; returns the record after, or null when it is claimed at another revision or
      * generation, or not at all. A renewal between the check and the mark so leaves the renewed table unmarked.
      *
-     * The default marks at [revision] alone ([mark]), which holds for a store that does not [renew]: its tables stay
-     * at generation 1. A store that renews overrides it, with [generation] in its write's condition.
+     * The default marks at [revision] alone ([mark]) for generation 1, which holds for a store that does not [renew]:
+     * its tables stay at generation 1. Above it the default marks nothing and answers null, so a store that renews and
+     * does not override this leaves a renewed table visibly not caught up, never marked at a generation nobody checked.
+     * A store that renews overrides it, with [generation] in its write's condition.
      */
     suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
-        mark(type, revision, backfilled = true)
+        if (generation == 1) mark(type, revision, backfilled = true) else null
 
     /**
      * Fills [type]'s table again from the log's beginning at [generation], the operator's step for a table removed under
@@ -119,8 +121,8 @@ interface SnapshotRebuildStore {
      * it is harmless.
      *
      * The default cannot (null). A store that records a table [SnapshotTable.removed] and does not override this keeps
-     * that table removed for good: a store that tells removal renews. The TCK's `SnapshotStoreSpec` checks a store that
-     * renews.
+     * that table removed for good: a store that tells removal renews. The TCK's `SnapshotStoreSpec` checks every store
+     * whose renewal of a claimed table answers its record, asking the store itself.
      */
     suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = null
 }

@@ -303,7 +303,6 @@ public abstract class me/ahoo/wow/tck/sink/SinkSpec {
 public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
 	protected fun createGatedStore (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
 	protected abstract fun createStore (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
-	protected fun getRenews ()Z
 	protected fun removeTable (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun snapshot (Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public static synthetic fun snapshot$default (Lme/ahoo/wow/tck/snapshot/SnapshotStoreFixtures;Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;

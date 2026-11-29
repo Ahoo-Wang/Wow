@@ -21,7 +21,8 @@ import java.net.Socket
 
 /**
  * D485 ⑪ on a host's public port, with raw requests: a command's body sent with no `Content-Type`, of a known length
- * or chunked, is 415 and the command does not run; with its type, or with no body, it runs.
+ * or chunked, is 415 and the command does not run, and so is a POST with no body and no type (#7331); with its type,
+ * with a body or none, it runs.
  */
 class MissingContentTypeTest {
     private fun send(port: Int, vararg lines: String, body: String = ""): String = Socket().use { client ->
@@ -48,9 +49,12 @@ class MissingContentTypeTest {
             }
             send(port, JSON, length, body = opening).assert().startsWith("HTTP/1.1 200")
             send(port, JSON, chunked, body = chunked(opening)).assert().startsWith("HTTP/1.1 200")
-            // With no body there is no type to give: the command's body is its empty object.
-            send(port, "Content-Length: 0").assert().startsWith("HTTP/1.1 200")
-            send(port).assert().startsWith("HTTP/1.1 200")
+            // With no body, a POST takes its type too: a browser sends one cross-site with none (#7331). With it, the
+            // command's body is its empty object.
+            send(port, "Content-Length: 0").assert().startsWith("HTTP/1.1 415").contains(REFUSED)
+            send(port).assert().startsWith("HTTP/1.1 415").contains(REFUSED)
+            send(port, JSON, "Content-Length: 0").assert().startsWith("HTTP/1.1 200")
+            send(port, JSON).assert().startsWith("HTTP/1.1 200")
         }
     }
 

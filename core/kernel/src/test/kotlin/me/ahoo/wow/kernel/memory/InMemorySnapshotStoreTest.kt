@@ -18,6 +18,4 @@ import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 
 class InMemorySnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = InMemorySnapshotStore()
-
-    override val renews: Boolean = true
 }

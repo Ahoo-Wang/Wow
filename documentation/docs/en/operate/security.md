@@ -21,6 +21,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Only a service's own nodes, the services that send it commands, and ops write its command topic.
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
+- The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
 
 ## Authenticate callers
 
@@ -45,6 +46,19 @@ CoSec's guide describes how it authenticates a request and how it checks the app
 ## Record the client address
 
 Each command records the client's `User-Agent` and address (`user_agent`, `remote_ip`), each cut to 512 characters. A gateway sits in front of the public port, so the host takes the address from its `X-Forwarded-For`: it sets Spring Boot's `server.request.header.forwarded.strategy` to `web-server` unless the application sets it, and logs the strategy in effect at startup. The gateway must overwrite the header a client sends. Set the strategy to `none` to record the connection's address instead. An application that sets the key Spring Boot 4.2 deprecates, `server.forward-headers-strategy` (where `native` is `web-server`), keeps its value: the host then sets neither key, since Spring Boot does not start with both, and its startup line names the key to move to. Not `framework`: CoSec does not start under it, as Spring's forwarded-header transformer would make an address the client wrote its own ([Client IP behind proxies](https://cosec.ahoo.me/integration/web#client-ip-behind-proxies)); under `web-server`, CoSec reads `X-Forwarded-For` itself, one proxy deep (`cosec.authorization.remote-ip.max-trusted-index`).
+
+## Cross-site requests {#cross-site-requests}
+
+When the caller resolver authenticates a request by a cookie (CoSec's `cosec.pipeline.allow-cookie-token`, or a resolver of the application's own), a page of another site can make the user's browser send a request to the public port, cookies included, and act as the user: cross-site request forgery (CSRF). A browser sends a request cross-site without asking first only when it is a simple one: a `GET`, `HEAD` or `POST` that carries none but a few headers and, with a body, a `text/plain`, `application/x-www-form-urlencoded` or `multipart/form-data` one. Anything else is preceded by a preflight, an `OPTIONS` request that the CORS policy of the service, or of the gateway in front of it, answers; the browser sends the request only when the policy allows the page's origin.
+
+So the routes that change state take nothing a simple request can be:
+
+- **A `POST`** to a command (an aggregate's command, a lifecycle command, a job command) or to a service route takes `Content-Type: application/json` (or `application/<name>+json`), with a body or without one: without it, it is answered `415`. A `POST` that carries that type is no simple request. `POST` is the only method of the three that changes state, which is why the rule is the `POST`'s.
+- **A body** of another type, or with no type, is `415` on every route that takes one.
+- **`PUT`, `PATCH` and `DELETE`** always get a preflight, so their body-less requests need no type: `DELETE` of an aggregate stays as it is.
+- **`GET`** is a read, and a page can always make a browser send one (an image, a link). A service route's `GET` handler must not change state.
+
+Keep the CORS policy to your own pages' origins. Wow's clients send the type on every `POST`, generated ones included; a client of your own does so too.
 
 ## Authorize commands
 

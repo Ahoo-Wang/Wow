@@ -1,0 +1,172 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.subscription
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** The retry of a parked aggregate in its lane ([ParkedRetryRun]), where it starts from and how a stop ends it. */
+class ParkedRetryRunTest {
+    private val log = InMemoryEventLog(partitions = 2)
+    private val appender = Appender(log)
+    private val inner = InMemoryFailureLedger()
+    private val handled = Handled()
+    private val failing = AtomicBoolean(true)
+    private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
+
+    /** The ledger as the runtime reads it, with a hook on each read of `x`'s entry. */
+    private var onRead: suspend (Int) -> Unit = {}
+    private val reads = AtomicInteger()
+    private val ledger = object : FailureLedger by inner {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            if (ref == cart("x")) onRead(reads.incrementAndGet())
+            return inner.parked(subscription, ref)
+        }
+    }
+
+    /** A subscription of [filter] that fails `x`'s version 2 while [failing]. */
+    private fun subscription(filter: SubscriptionFilter) = Subscription(NAME, filter) { entry ->
+        if (entry.ref.id == "x" && entry.version == 2 && failing.get()) error("x-2 is broken")
+        handled.record(entry)
+    }
+
+    private fun runtime(filter: SubscriptionFilter = SubscriptionFilter("shop")) = SubscriptionRuntime(
+        "group",
+        log,
+        InMemoryCheckpointStore(),
+        ledger,
+        listOf(subscription(filter)),
+        testOptions(maxAttempts = 1, stopTimeout = 100.milliseconds),
+    ).also { started += it }
+
+    @AfterEach
+    fun stop(): Unit = runBlocking {
+        started.forEach { it.stop() }
+    }
+
+    /** x1 x2 x3 and [more], `x` parked from version 2 on [runtime]. */
+    private suspend fun parkedFromTwo(runtime: SubscriptionRuntime, more: suspend () -> Unit = {}) {
+        repeat(3) { appender.append("x") }
+        more()
+        runtime.start(setOf(0, 1))
+        eventually { inner.parked(ID, cart("x")) != null }
+        failing.set(false)
+    }
+
+    @Test
+    fun `a retry starts from the lowest version the ledger parks when it runs, not the one it was queued for`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            handled.versionsOf("x").assert().containsExactly(1)
+            // The retry reads the entry three times: the runtime, looking up the worker of its partition; the worker,
+            // as it queues the retry; and the run, in the lane. Before the third, a lower version of the aggregate
+            // parks it, as one that failed while the retry waited would.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    inner.repark(checkNotNull(inner.parked(ID, cart("x"))).copyWith(fromVersion = 1))
+                }
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(true)
+
+            handled.versionsOf("x").assert().containsExactly(1, 1, 2, 3)
+        }
+
+    @Test
+    fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
+        val runtime = runtime()
+        parkedFromTwo(runtime)
+        val entered = CompletableDeferred<Unit>()
+        // Held at the run's own read of the entry, in the lane (the third read): the stop cancels it there.
+        reads.set(0)
+        onRead = { read ->
+            if (read == 3) {
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+
+        val retrying = async { runCatching { runtime.retry(NAME, cart("x")) } }
+        entered.await()
+        runtime.stop()
+
+        retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        inner.parked(ID, cart("x")).assert().isNotNull()
+        handled.versionsOf("x").assert().containsExactly(1)
+    }
+
+    @Test
+    fun `a retry whose run fails answers the failure, and its aggregate's lane goes on`(): Unit = runBlocking {
+        val runtime = runtime()
+        parkedFromTwo(runtime)
+        // The run's own read of the entry, in the lane (the third read), fails once.
+        reads.set(0)
+        onRead = { read ->
+            if (read == 3) {
+                throw IllegalStateException("the ledger is unavailable")
+            }
+        }
+
+        runCatching { runtime.retry(NAME, cart("x")) }.exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java).hasMessage("the ledger is unavailable")
+        inner.parked(ID, cart("x")).assert().isNotNull()
+
+        // Bounded: a lane that ended would leave the next retry waiting.
+        withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) }.assert().isEqualTo(true)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `a retry passes over a stream the subscription does not take, and handles those after it`(): Unit =
+        runBlocking {
+            val runtime = runtime(SubscriptionFilter("shop", events = setOf("$CART.Added")))
+            // x4 is an event the subscription does not take; x5 one it does.
+            parkedFromTwo(runtime) {
+                appender.append("x", events = listOf(EventRecord("$CART.Removed", 1, "{}")))
+                appender.append("x")
+            }
+            handled.versionsOf("x").assert().containsExactly(1)
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(true)
+
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3, 5)
+        }
+
+    private companion object {
+        const val NAME = "retrying"
+        val ID = SubscriptionId("shop", NAME)
+    }
+}

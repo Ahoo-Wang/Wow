@@ -174,6 +174,9 @@ class OpenApiPathsTest {
         schemaOf(delete["requestBody"]).assert().isEqualTo("#/components/schemas/wow.lifecycle.DeleteAggregate")
         val transfer = operation("post", "/shop/cart/{id}/wow.lifecycle.transfer-space")
         schemaOf(transfer["requestBody"]).assert().isEqualTo("#/components/schemas/wow.lifecycle.TransferSpace")
+        // A POST takes application/json with no body too (#7331); a DELETE gets a preflight, and takes none.
+        (transfer["requestBody"] as Map<*, *>)["required"].assert().isEqualTo(true)
+        (delete["requestBody"] as Map<*, *>)["required"].assert().isEqualTo(false)
         responses(transfer)["409"].assert().isEqualTo(ref("responses", "wow.command.409"))
         responses(transfer).keys.assert().doesNotContain("422")
         @Suppress("UNCHECKED_CAST")
