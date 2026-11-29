@@ -35,6 +35,16 @@ fun interface SignalSender {
     /** Delivers [signal] to [origin], while its wait lasts: until [deadline], in epoch milliseconds. */
     suspend fun send(origin: Origin, signal: WaitSignal, deadline: Long)
 
+    /**
+     * Delivers [signals] to [origin] together and in their order, while their wait lasts: results a wait must take in
+     * that order, such as the hop a duplicate reached before its commit, which ends its wait (#7324). A sender that
+     * crosses the network sends them in one request, so two requests cannot reorder them; by default, one after the
+     * other.
+     */
+    suspend fun sendAll(origin: Origin, signals: List<WaitSignal>, deadline: Long) {
+        signals.forEach { send(origin, it, deadline) }
+    }
+
     @InternalWowApi
     companion object {
         /** Sends nothing: no one waits on this node's signals. */
@@ -60,12 +70,22 @@ class LocalSignalSender(
     private val remote: SignalSender = DROP,
 ) : SignalSender {
     override suspend fun send(origin: Origin, signal: WaitSignal, deadline: Long) {
-        if (origin.node == node && (service == null || origin.service == service)) {
+        if (isHere(origin)) {
             registry.signal(signal)
         } else {
             remote.send(origin, signal, deadline)
         }
     }
+
+    override suspend fun sendAll(origin: Origin, signals: List<WaitSignal>, deadline: Long) {
+        if (isHere(origin)) {
+            signals.forEach { registry.signal(it) }
+        } else {
+            remote.sendAll(origin, signals, deadline)
+        }
+    }
+
+    private fun isHere(origin: Origin): Boolean = origin.node == node && (service == null || origin.service == service)
 
     private companion object {
         val logger = KotlinLogging.logger {}
