@@ -158,6 +158,21 @@ class ServiceRoleTest {
     }
 
     @Test
+    fun `the update should allow a break when the flag is given with no value or true, and not when false or absent`() {
+        // `wow.manifest.allowBreaking=` is what `-Pwow.manifest.allowBreaking`, with no value, gives: the empty string.
+        fun allows(name: String, value: String?): Boolean {
+            val dir = File(directory, name).apply { mkdirs() }
+            value?.let { File(dir, "gradle.properties").writeText("${WowPlugin.ALLOW_BREAKING_PROPERTY}=$it\n") }
+            val update = wowProject(dir, true, WowPlugin.SERVICE_ID).tasks.getByName(WowPlugin.UPDATE_BASELINE_TASK)
+            return (update as UpdateManifestBaseline).allowBreaking.get()
+        }
+        allows("empty", "").assert().isTrue()
+        allows("true", "true").assert().isTrue()
+        allows("false", "false").assert().isFalse()
+        allows("absent", null).assert().isFalse()
+    }
+
+    @Test
     fun `assemble should write the chart's values, so a build always leaves them`() {
         val project = project()
         val values = project.tasks.getByName(WowPlugin.HELM_VALUES_TASK)

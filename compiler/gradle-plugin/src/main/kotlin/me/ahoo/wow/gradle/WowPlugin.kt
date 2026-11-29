@@ -273,8 +273,8 @@ class WowApiPlugin : Plugin<Project> {
  *   line (the service's major; a later major, or a pre-release of a major's first version, may break it), and when the
  *   baseline does not record this build's Manifest; [WowPlugin.UPDATE_BASELINE_TASK] ([UpdateManifestBaseline])
  *   records the merged Manifest, without its version, on the line of its major, refusing a break within the line
- *   unless [WowPlugin.ALLOW_BREAKING_PROPERTY] is set. The service publishes no Manifest: its contract is the committed
- *   baseline;
+ *   unless [WowPlugin.ALLOW_BREAKING_PROPERTY] is given with no value or `true` (`=false` refuses). The service
+ *   publishes no Manifest: its contract is the committed baseline;
  * - registers the test suite [WowPlugin.INTEGRATION_TEST] for the tests that run on containers, outside `check`, unless
  *   the build set up a suite or a source set of that name before.
  *

@@ -130,10 +130,12 @@ internal object ServiceRole {
             task.classpath.from(merge.map { it.classpath })
             task.tools.from(tools)
             task.baseline.set(extension.manifestBaseline)
+            // Given with no value (`-Pwow.manifest.allowBreaking`, as the pages and the refusal spell it), a Gradle
+            // property is the empty string, which says yes; `=false` says no.
             task.allowBreaking.set(
-                project.providers.gradleProperty(
-                    WowPlugin.ALLOW_BREAKING_PROPERTY
-                ).map(String::toBoolean).orElse(false),
+                project.providers.gradleProperty(WowPlugin.ALLOW_BREAKING_PROPERTY)
+                    .map { it.isEmpty() || it.toBoolean() }
+                    .orElse(false),
             )
             task.owner.set("project '${project.path}'")
             task.report.set(project.layout.buildDirectory.file("wow/manifest-baseline.txt"))
