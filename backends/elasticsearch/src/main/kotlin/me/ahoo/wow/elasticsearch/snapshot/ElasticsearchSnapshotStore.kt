@@ -395,6 +395,8 @@ class ElasticsearchSnapshotStore internal constructor(
             indexes.removed(type.name)
             return table
         }
+        // Renewed, by this node or another: served again.
+        indexes.served(type.name)
         // Its index is made sure of once it has a record: one found missing records it removed.
         return if (indexes.of(type.name) != null) table else table.copyWith(removed = true)
     }
@@ -424,6 +426,39 @@ class ElasticsearchSnapshotStore internal constructor(
                 }
             }
         }
+        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
+    }
+
+    /**
+     * Makes [type]'s index when it is missing, then resets its record while its generation is below [generation]
+     * (`SnapshotRebuildStore.renew`), guarded by the read as every write of the registry is; the record after, or null
+     * when it has none.
+     */
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? {
+        require(type.context == context) { "$type is not in context $context." }
+        val index = indexes.tables()
+        val id = names.snapshots(context, type.name)
+        val recorded = documents.read(index, id)?.source?.let(ElasticsearchSnapshotTables::tableOf) ?: return null
+        if (recorded.generation >= generation) {
+            return recorded
+        }
+        // The index before the record, as at a first claim: a reset record never stands over a missing index.
+        indexes.make(type.name)
+        documents.decide(index, id) { stored ->
+            val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            if (table == null || table.generation >= generation) {
+                Decision.Keep(true)
+            } else {
+                val renewed = table.copyWith(
+                    backfilled = false,
+                    fill = SnapshotFill.BACKFILL,
+                    removed = false,
+                    generation = generation,
+                )
+                Decision.Write(ElasticsearchSnapshotTables.document(renewed), true)
+            }
+        }
+        indexes.served(type.name)
         return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
     }
 
