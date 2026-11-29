@@ -67,6 +67,31 @@ fun interface TenantPolicy {
     fun tenantOf(type: AggregateType, caller: Caller, target: TargetScope? = null): String =
         target?.tenantId?.let { tenantOf(type, it, null) } ?: tenantOf(type, null, caller.tenantId)
 
+    /**
+     * The targets this service reserves (#7333, [me.ahoo.wow.api.caller.ReservedTargets], which the host unites here):
+     * those any caller its resolver gives may name in `Wow-Scope` beyond its own scope, such as the view store's owner
+     * `(shared)` of the caller's tenant and owner `(system)` of the tenant `(platform)`. Admission (`CallerAdmission`)
+     * and the read side (`QueryTargets`) take a request naming one, exactly, as they take a cross-scope caller's. Naming one is all it grants: who may write there is the authorizer's, and
+     * who is let in at all the resolver's, so in development the anonymous caller reads there and its writes are
+     * refused, and behind CoSec there is no anonymous caller. It gives no reach: [reaches] and [confinedTo] read
+     * [Caller.crossScope] alone, so naming one reaches no other tenant and no other target. None by default.
+     */
+    val reservedTargets: Set<TargetScope> get() = emptySet()
+
+    /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
+    fun withReserved(targets: Collection<TargetScope>): TenantPolicy {
+        if (targets.isEmpty()) {
+            return this
+        }
+        val base = this
+        val reserved = base.reservedTargets + targets
+        return object : TenantPolicy {
+            override fun fixedTenant(type: AggregateType): String? = base.fixedTenant(type)
+
+            override val reservedTargets: Set<TargetScope> = reserved
+        }
+    }
+
     @InternalWowApi
     companion object {
         /**

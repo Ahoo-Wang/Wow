@@ -27,6 +27,7 @@ The two lists below are generated from the sources of the published modules: the
 | Declaration | Kind | Module |
 | --- | --- | --- |
 | `me.ahoo.wow.api.caller.PlatformRoles` | class | `wow-api` |
+| `me.ahoo.wow.api.caller.ReservedTargets` | class | `wow-api` |
 | `me.ahoo.wow.api.read.DatasetName` | class | `wow-api` |
 | `me.ahoo.wow.api.read.QueryModels.datasets` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.RowQueries.aggregate` | fun | `wow-api` |
@@ -119,6 +120,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spring.cloud.WowInstanceMetadata` | object | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowRegistrationMetadata` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
+| `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
 
 ## SPI declarations
 

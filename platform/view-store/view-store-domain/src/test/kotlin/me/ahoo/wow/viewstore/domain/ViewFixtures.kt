@@ -37,14 +37,13 @@ object ViewFixtures {
 
     /**
      * [caller] as the view store's server admits a request of theirs whose `Wow-Scope` names the reserved [scope]
-     * (`ReservedScopeCallers`): acting as that owner, across scopes. A specification names [scope] beside it, as the
-     * request names it.
+     * (`ReservedScopeCallers`): acting as that owner, not across scopes, the target being one the service reserves
+     * (#7333), which the specification reserves too. A specification names [scope] beside it, as the request names it.
      */
     fun reserved(caller: Caller, scope: Scope): Caller = Caller.of(
         tenantId = caller.tenantId,
         scope = scope,
         subject = caller.subject,
-        crossScope = true,
         attributes = caller.attributes,
         service = caller.service,
     )

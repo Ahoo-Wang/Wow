@@ -16,7 +16,10 @@ package me.ahoo.wow.viewstore.domain.view
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.ReservedTargets
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.OwnerTransferred
@@ -79,8 +82,13 @@ class ViewSpec {
         id = ID,
         caller = caller,
         tenantId = tenantId,
-        block = block,
-    )
+    ) {
+        // The view store's reserved targets, which its callers name without acting across scopes (#7333).
+        @OptIn(ExperimentalWowApi::class)
+        val shared = TargetScope.of(tenantId, SHARED)
+        reserve(ReservedTargets.of(shared, TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, SYSTEM)))
+        block()
+    }
 
     /** The view, created by no user in [ownerId]'s scope from the application, or by [caller] in [scope]. */
     private fun AggregateSpec<ViewState>.created(

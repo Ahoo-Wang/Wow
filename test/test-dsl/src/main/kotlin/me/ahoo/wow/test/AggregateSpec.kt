@@ -19,8 +19,10 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.ReservationTenancy
@@ -109,6 +111,16 @@ class AggregateSpec<S : Any> private constructor(
      * callers' tenants by default.
      */
     internal var tenants: TenantPolicy = TenantPolicy.CALLERS
+
+    /**
+     * Reserves [targets] for the specification, as the service declares them ([ReservedTargets], #7333): a command
+     * sent in one is admitted from a caller that does not act across scopes. Each is the target a command's `scope`
+     * gives, in the specification's aggregate's tenant.
+     */
+    @ExperimentalWowApi
+    fun reserve(targets: ReservedTargets) {
+        tenants = tenants.withReserved(targets.targets)
+    }
 
     /**
      * The access policy the service registers for the aggregate ([aggregateSpec]'s `policy`), which the kernel decides

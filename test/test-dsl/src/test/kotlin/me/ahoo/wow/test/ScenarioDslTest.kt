@@ -19,6 +19,8 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.ReservedTargets
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -302,6 +304,16 @@ class ScenarioDslTest {
                 expectScope(Scope("alice"))
                 expectEventEnvelope<Reserved> { operator.assert().isEqualTo(Operator("admin", "ops", true)) }
             }
+        }
+    }
+
+    @Test
+    fun `a target the specification reserves should be named by a caller that does not cross scopes (#7333)`() {
+        val alice = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")
+        aggregateSpec(plenty, caller = alice) {
+            givenCommands(Open("alice"))
+            reserve(ReservedTargets.of(TargetScope.of("acme", Scope("alice"))))
+            whenCommand(Reserve("hat", 1), scope = Scope("alice")) { expectScope(Scope("alice")) }
         }
     }
 

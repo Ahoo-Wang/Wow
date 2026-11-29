@@ -27,6 +27,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | 声明 | 种类 | 模块 |
 | --- | --- | --- |
 | `me.ahoo.wow.api.caller.PlatformRoles` | class | `wow-api` |
+| `me.ahoo.wow.api.caller.ReservedTargets` | class | `wow-api` |
 | `me.ahoo.wow.api.read.DatasetName` | class | `wow-api` |
 | `me.ahoo.wow.api.read.QueryModels.datasets` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.RowQueries.aggregate` | fun | `wow-api` |
@@ -119,6 +120,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spring.cloud.WowInstanceMetadata` | object | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowRegistrationMetadata` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
+| `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
 
 ## SPI 声明 {#spi-declarations}
 

@@ -462,6 +462,8 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 - **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
 - **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 
+服务也可以保留目标（`ReservedTargets`，`@ExperimentalWowApi`），例如视图存储保留它的所有者 `(shared)` 和 `(platform)` 的系统视图：服务的解析器给出的任何调用方都可以在 `Wow-Scope` 里指明它们。保留目标授予的仅此而已：它不带来到达范围（只有跨作用域的调用方能到达每个租户，在运维路由上也是如此），也不带来别的目标；谁能在那里写入由授权器决定。
+
 ## 租户 {#tenants}
 
 一个系统的所有服务共用一个租户空间：一个租户 ID 在每个服务里都指同一个客户，并原样跨服务传递。在每个服务里都以同样的方式解析调用方的租户。可以给聚合类型指定一个固定租户 `wow.aggregates.[<context>.<aggregate>].tenant`，无论调用方是谁，它的所有命令和读都落在那个租户里，saga、定时器和作业发出的命令也一样。这时它的所有者只按 ID 比较，所以所有者 ID 必须在调用方的各个租户之间唯一（[固定的租户](../guide/ownership#a-fixed-tenant)）。

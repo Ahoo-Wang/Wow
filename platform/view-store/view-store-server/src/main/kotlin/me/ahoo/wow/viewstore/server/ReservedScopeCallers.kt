@@ -22,9 +22,16 @@ import org.springframework.web.reactive.function.server.ServerRequest
 /**
  * The view store's reserved owners behind another resolver, CoSec's or the host's development callers' (roadmap
  * P.15): a caller whose `Wow-Scope` names the owner `(shared)`, or the tenant `(platform)` with the owner `(system)`,
- * acts as that owner ([ViewStoreRoles.reservedTarget]), as 9.x had it from the path `…/owner/(shared)/…`. Every authenticated caller
- * reads there; the [ViewStoreAuthorizer] decides who writes, by the roles [decorated] gave it. Any other `Wow-Scope` is
- * left to [decorated] and admission: a user does not act as another one.
+ * acts as that owner ([ViewStoreRoles.reservedTarget]), as 9.x had it from the path `…/owner/(shared)/…`.
+ *
+ * Naming the target is the service's reserved targets' to grant ([ViewStoreRoles.RESERVED], declared in
+ * [ViewStoreConfiguration]): admission and the reads take it from any caller [decorated] gives, which then reaches
+ * nothing else (#7333). What this resolver still does is the owner: it makes the reserved owner the caller's own
+ * scope, since the preferences are found by their caller's own owner ([PreferencesTarget], and the rule in
+ * [ViewStoreAuthorizer] that writes them in the caller's own scope alone), so a write of the shared preferences finds
+ * the shared ones. It never touches [Caller.crossScope] nor the caller's tenant: the tenant stays the caller's, which
+ * the edge's platform roles and the kernel's backstop read (#7346). The [ViewStoreAuthorizer] decides who writes, by the
+ * roles [decorated] gave. Any other `Wow-Scope` is left to [decorated] and admission: a user does not act as another.
  */
 class ReservedScopeCallers(override val decorated: CallerResolver) : DecoratingCallerResolver {
     override suspend fun resolve(request: ServerRequest): Caller? {
@@ -36,7 +43,7 @@ class ReservedScopeCallers(override val decorated: CallerResolver) : DecoratingC
             tenantId = caller.tenantId,
             scope = reserved.scopeFor(caller.scope),
             subject = caller.subject,
-            crossScope = true,
+            crossScope = caller.crossScope,
             attributes = caller.attributes,
             service = caller.service,
         )

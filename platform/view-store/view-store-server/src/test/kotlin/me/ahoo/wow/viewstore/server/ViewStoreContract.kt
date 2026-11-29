@@ -152,8 +152,12 @@ abstract class ViewStoreContract {
         val id = create(ADMIN.system, definition)
         list(ALICE.system, definition).assert().containsExactly(id)
         list(ALICE_ELSEWHERE.system, definition).assert().containsExactly(id)
+        // The anonymous caller of development names the reserved owners too, and reads there (#7333).
+        list(Who.ANONYMOUS.system, definition).assert().containsExactly(id)
+        // A caller of another tenant naming the system views writes nothing there: the kernel's backstop (#7346).
         store.post(VIEWS, """{"definitionId":"$definition","title":"Mine","config":$RECORD}""", ALICE.system)
-            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString().assert()
+            .startsWith("A caller of tenant (0) may not send a command into tenant (platform)")
         store.post("/view-store/view/$id/share-view", "{}", ADMIN.system)
             .assertProblem(FORBIDDEN, ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
     }
@@ -194,6 +198,9 @@ abstract class ViewStoreContract {
         store.post("/view-store/view/$id/wow.lifecycle.transfer-owner", """{"ownerId":"bob"}""", ALICE)
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
         // Nobody signed in reads the shared views, and writes none.
+        val shared = create(CAROL.shared, definition())
+        store.post(VIEW_QUERY, """{"kind":"single","filter":{"op":"id","value":"$shared"}}""", Who.ANONYMOUS.shared)
+            .assertOk()
         store.post(VIEWS, """{"definitionId":"d","title":"Anyone's","config":$RECORD}""", Who.ANONYMOUS.shared)
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
             .json["detail"].asString().assert().startsWith("An anonymous caller")

@@ -93,7 +93,8 @@ class CallerAdmission private constructor(
          * The admission of a command of [type] that [caller] sends, acting in [target] when it names one, to an
          * aggregate whose ref names the tenant [named] (null for none), or why it is refused:
          *
-         * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]):
+         * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]) or the service
+         *   reserves it ([TenantPolicy.reservedTargets], which any caller names and which reaches nothing else):
          *   [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous call ([called]) names its root's scope, which
          *   is checked apart;
          * - the tenant is [tenants]' ([TenantPolicy.tenantOf]): a target naming another than the type's fixed one is
@@ -120,7 +121,9 @@ class CallerAdmission private constructor(
             called: Boolean = false,
             acting: String? = null,
         ): CallerAnswer {
-            if (!called && target != null && !caller.crossScope) {
+            // A target only a cross-scope caller names: one the service does not reserve.
+            val elsewhere = target != null && !caller.crossScope && target !in tenants.reservedTargets
+            if (!called && elsewhere) {
                 return Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
             }
             val tenantId = try {

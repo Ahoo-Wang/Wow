@@ -17,6 +17,7 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
@@ -66,6 +67,14 @@ import org.springframework.context.annotation.Configuration
 class ViewStoreConfiguration {
     @Bean
     fun viewStoreAuthorizer(): CommandAuthorizer = ViewStoreAuthorizer()
+
+    /**
+     * The reserved owners' targets, which any caller names ([ReservedScopeCallers]) and which reach nothing else: the
+     * service's policy, the same on every node (#7333).
+     */
+    @Bean
+    @OptIn(ExperimentalWowApi::class)
+    fun viewStoreReservedTargets(): ReservedTargets = ReservedTargets.of(ViewStoreRoles.RESERVED)
 
     /** The system writer, a declared platform role: the edge refuses a caller of another tenant that holds it. */
     @Bean

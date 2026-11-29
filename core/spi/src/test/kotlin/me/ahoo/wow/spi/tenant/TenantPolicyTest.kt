@@ -16,6 +16,9 @@ package me.ahoo.wow.spi.tenant
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -25,6 +28,26 @@ class TenantPolicyTest {
     private val cart = AggregateType("shop", "cart")
     private val order = AggregateType("shop", "order")
     private val fixed = TenantPolicy.fixed(mapOf(cart to "shared"))
+
+    @Test
+    fun `reserved targets are added to a policy, which keeps its tenants, and give no reach (#7333)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val system = TargetScope.of("(platform)", Scope("(system)"))
+        TenantPolicy.CALLERS.reservedTargets.assert().isEmpty()
+        TenantPolicy { null }.reservedTargets.assert().isEmpty()
+        TenantPolicy.CALLERS.withReserved(emptyList()).assert().isSameAs(TenantPolicy.CALLERS)
+        val fixed = TenantPolicy.fixed(mapOf(cart to "t0"))
+        val reserved = fixed.withReserved(listOf(shared)).withReserved(listOf(system))
+        reserved.reservedTargets.assert().containsExactlyInAnyOrder(shared, system)
+        reserved.fixedTenant(cart).assert().isEqualTo("t0")
+        reserved.tenantOf(cart, null, "acme").assert().isEqualTo("t0")
+        // Reach is a cross-scope caller's alone: a caller that names a reserved target reaches its own tenant.
+        val user = Caller.of(tenantId = "acme", subject = "alice")
+        TenantPolicy.reaches(user, "other").assert().isFalse()
+        TenantPolicy.reaches(user, "acme").assert().isTrue()
+        TenantPolicy.confinedTo(user).assert().isEqualTo("acme")
+        TenantPolicy.confinedTo(Caller.of(tenantId = "acme", crossScope = true)).assert().isNull()
+    }
 
     @Test
     fun `a type of no fixed tenant is in the tenant named, else the acting one`() {
