@@ -477,8 +477,6 @@ fun `the binding index should name the context and the fragment and build the or
     provider.processors(ports).map { it.name }.assert().containsExactlyInAnyOrder(
         "OrderProcessSaga.onOrderSubmitted",
         "OrderProcessSaga.onOrderAwaitingValidation",
-        "OrderProcessSaga.onOrderCancelled",
-        "OrderProcessSaga.onOrderShipped",
         "OrderSummaryProjection.onEvent",
         "ShipmentNotifier.onOrderShipped",
     )

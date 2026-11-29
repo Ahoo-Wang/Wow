@@ -38,8 +38,6 @@ class OrderingDomainModelProviderTest {
         provider.processors(ports).map { it.name }.assert().containsExactlyInAnyOrder(
             "OrderProcessSaga.onOrderSubmitted",
             "OrderProcessSaga.onOrderAwaitingValidation",
-            "OrderProcessSaga.onOrderCancelled",
-            "OrderProcessSaga.onOrderShipped",
             "OrderSummaryProjection.onEvent",
             "ShipmentNotifier.onOrderShipped",
         )
@@ -55,8 +53,12 @@ class OrderingDomainModelProviderTest {
         val order = context["aggregates"].single()
         order["schedules"].values().map { it.asString() }.assert().containsExactly("eshop-ordering.order.CancelOrder")
         val subscriptions = context["subscriptions"].values().associateBy { it["name"].asString() }
-        subscriptions.getValue("OrderProcessSaga.onOrderAwaitingValidation")["derives"].single().asString()
-            .assert().endsWith("ReserveStock")
+        // One subscription of the order's stock steps (#7427): it reads the three events and sends the three commands.
+        val stock = subscriptions.getValue("OrderProcessSaga.onOrderAwaitingValidation")
+        stock["source"]["events"].values().map { it.asString() }.assert()
+            .containsExactly("OrderAwaitingValidation", "OrderCancelled", "OrderShipped")
+        stock["derives"].values().map { it.asString().substringAfterLast('.') }.assert()
+            .containsExactlyInAnyOrder("CommitReservation", "ReleaseReservation", "ReserveStock")
         // Decision D192: the success receipts of the reservations go to the saga's @OnCommitted handler.
         val committed = subscriptions.getValue("OrderProcessSaga.onReserveCommitted")
         committed["committed"].single().asString().assert().endsWith("ReserveStock")
