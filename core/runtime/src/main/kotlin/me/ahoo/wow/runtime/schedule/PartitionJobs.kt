@@ -39,7 +39,11 @@ import kotlin.coroutines.CoroutineContext
  * The bringing-in-line of a context's [JobScope.SYSTEM] and [JobScope.SHARDED] jobs, partition by partition (#7351):
  * as the node acquires a partition, it sends each job instance that lies in it the command the host's configuration
  * asks for ([ScheduleJobRuntime.startup]), each retried until it settles ([ScheduleJobRuntime.send]); the partition's
- * hand-off or loss cancels what it has not sent yet, so a node never sends for a partition it no longer holds.
+ * hand-off cancels what it has not sent yet before its lease is released, so a node never sends as the owner of a
+ * partition it handed off. A partition whose gate a fence or a renewal closed before its start ended starts no send, or
+ * cancels the one it started once the start ends. A loss of the lease cancels it at the reconcile the loss wakes, as
+ * [PartitionWork] says: what it sends until then is forwarded, the partition's gate being closed, to its next owner,
+ * which decides it by its own definition.
  *
  * So the node that owns an instance's partition brings it in line by its own definition of the job: a job a release
  * adds is enabled once a node of that release acquires the partition, and a changed default applies then. A node of an

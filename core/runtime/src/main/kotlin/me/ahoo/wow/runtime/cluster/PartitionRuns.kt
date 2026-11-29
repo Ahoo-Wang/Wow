@@ -45,7 +45,8 @@ import kotlin.time.TimeSource
  *
  * Each step it finishes for one partition, an acquisition started or given up, a hand-off or a drop, is reported to
  * [progressed]: the ownership takes a reconcile with no step for its reconcile timeout as stuck. A lease it takes while
- * the ownership is [fenced] is marked lost at once, so it is never renewed.
+ * the ownership is [fenced] is marked lost at once, so it is never renewed. A partition whose gate is lost before its
+ * start ends, to a fence or a renewal, starts no timer ([PartitionWork]), or stops those it started once it ends.
  */
 internal class PartitionRuns(
     private val group: LeaseGroup,
@@ -102,7 +103,11 @@ internal class PartitionRuns(
             partitionChanged(partition)
             runtimes.forEach { it.startPartition(partition, reads) }
             intake?.startPartition(partition, reads)
-            timers.forEach { it.startPartition(partition) }
+            // The timers and the jobs send commands as the partition's owner: never under a gate already lost.
+            closeIfFenced(gate)
+            if (!gate.lost) {
+                timers.forEach { it.startPartition(partition) }
+            }
         } catch (cancelled: CancellationException) {
             // A start cancelled from within takes the same way out, then goes on up: no gate is left behind.
             failedStart(partition, gate, cancelled)
@@ -116,7 +121,9 @@ internal class PartitionRuns(
         // again once the gate is open, and closed at once.
         closeIfFenced(gate)
         if (gate.lost) {
-            // Lost while it started: the next reconcile stops it, as any partition whose lease was lost.
+            // Lost while it started, to a fence or a renewal: its timers and jobs, should they have started, stop now;
+            // the next reconcile stops the rest, as any partition whose lease was lost.
+            stopTimers(partition)
             logger.warn { "$node lost the lease of partition $partition of $group while starting it." }
         } else {
             logger.info { "$node acquired partition $partition of $group." }
