@@ -24,6 +24,7 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
+import { filterNumbers } from './filterNumbers.js';
 import { FrameworkErrorCodes, WowProblemError } from './problem.js';
 import type {
   CountQuery,
@@ -334,7 +335,20 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     };
   }
 
-  /** Posts a query of `kind`, its answer's exact numbers `numbers`. */
+  /** The marks of a query's body: its filter's exact operands. */
+  private queryNumbers(query: object): TextNumbers | undefined {
+    const filter = filterNumbers(
+      (query as { filter?: unknown }).filter,
+      this.textNumbers,
+    );
+    return filter === undefined ? undefined : { filter };
+  }
+
+  /**
+   * Posts a query of `kind`, its answer's exact numbers `numbers`: the
+   * filter's operands on a field the records hold as exact text are written
+   * as the numbers they spell (`filterNumbers`).
+   */
   private post(
     kind: string,
     query: object,
@@ -348,7 +362,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       path: this.path,
       headers: { Accept: accept, [WowHeaders.LAST_EVENT_ID]: lastEventId },
       body: { ...query, kind },
-      numbers: { answer: numbers },
+      numbers: { body: this.queryNumbers(query), answer: numbers },
       options,
     });
   }
