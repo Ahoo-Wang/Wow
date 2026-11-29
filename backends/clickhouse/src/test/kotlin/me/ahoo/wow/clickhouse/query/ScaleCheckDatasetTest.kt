@@ -34,7 +34,7 @@ import kotlin.io.path.nameWithoutExtension
 /**
  * Holds the access scale check's dataset (`test/benchmarks/harness/measure/transfer.account_rows.json`, which
  * `bench.sh measure` serves over a ClickHouse table it fills by hand) to this version's dataset checks, as
- * [me.ahoo.wow.clickhouse.sink.ScaleCheckDdlTest] holds its warehouse to the Sink (#7426). The file is read as a node
+ * [me.ahoo.wow.clickhouse.sink.ScaleCheckDdlTest] holds its warehouse to the Sink (#7424). The file is read as a node
  * reads a dataset file and served as a node serves it over the ClickHouse dataset backend, whose sources know the
  * Sink's tables alone. Until it declared `"lineage": "none"`, its node served it unavailable (`source unknown`), every
  * timed query of the suite was answered 409, and the suite measured nothing: a key the checks come to require fails

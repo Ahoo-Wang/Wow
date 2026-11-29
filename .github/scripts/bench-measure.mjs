@@ -108,7 +108,7 @@ export function readMeasure(dir) {
  * Why the timed queries of a `measure` run's results ([measured], as [readMeasure] reads them) do not hold, one entry a
  * query: how many of its timed queries were answered other than 200, by status, or that none was timed; empty when
  * every timed query was answered 200. A run with any is a failed run, never one whose figures are of the answers that
- * happened to succeed: a dataset its node refused (409) answered every query so, measured nothing, and passed (#7426).
+ * happened to succeed: a dataset its node refused (409) answered every query so, measured nothing, and passed (#7424).
  */
 export function failedQueries(measured) {
   return Object.entries(measured.shapes).flatMap(([name, shape]) => {

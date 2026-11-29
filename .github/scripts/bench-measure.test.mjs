@@ -348,7 +348,7 @@ test('a measure run whose timed queries were answered other than 200 fails, nami
     fraction: 0.8,
     out: join(dir, 'results', 'access-dataset-ch'),
   });
-  // #7426: the policy's runs answered a list query 409; they fail, and the suite with them, instead of passing.
+  // #7424: the policy's runs answered a list query 409; they fail, and the suite with them, instead of passing.
   assert.deepEqual(
     suite.runs.map(run => [run.name, run.status]),
     [
