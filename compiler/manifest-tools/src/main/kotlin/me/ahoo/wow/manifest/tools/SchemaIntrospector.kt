@@ -302,11 +302,14 @@ internal class SchemaIntrospector(
     }
 
     /**
-     * The Jackson module, also taking a property's name from Jackson's own view of the bean, and keeping, of the
-     * methods, the getters of the computed properties ([computed]).
+     * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
+     * methods, the getters of the computed properties ([computed]), and naming an unwrapped member's properties as
+     * Jackson writes them ([UnwrappedMembers]).
      */
     private class JacksonNames(vararg options: JacksonOption) : JacksonSchemaModule(*options) {
         override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
+            // A class's unwrapped members with their names as Jackson writes them, ahead of the module's own.
+            builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
             super.applyToConfigBuilder(builder)
             builder.forMethods().withIgnoreCheck { computed(it) == null }
             builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
