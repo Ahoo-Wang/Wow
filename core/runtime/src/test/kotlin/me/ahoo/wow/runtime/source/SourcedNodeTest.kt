@@ -47,7 +47,6 @@ import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
-import me.ahoo.wow.runtime.node.ParkedSubscription
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.SourcedSubscription
@@ -71,6 +70,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A node whose annotated handlers read another context's published stream (decisions D134, D138, D140): the bindings
@@ -82,6 +82,9 @@ class SourcedNodeTest {
     private val channel = LoopbackClusterChannel()
     private val seen = CopyOnWriteArrayList<StateEvent<OrderTotal?>>()
     private val decided = CopyOnWriteArrayList<String>()
+
+    /** The orders whose events `Board` fails on, so that it parks them. */
+    private val failing = CopyOnWriteArrayList<String>()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
 
     /** The subscriber's own view of the published order state. */
@@ -98,7 +101,10 @@ class SourcedNodeTest {
         OrderTotal::class.java,
         aggregates = listOf("sales.order"),
         nullableState = true,
-    ) { event, _ -> seen += event }
+    ) { event, _ ->
+        check(event.ref.id !in failing) { "Board fails on ${event.ref.id}." }
+        seen += event
+    }
 
     private val payout = ProcessorBinding.saga<OrderTotal?>(
         "Payout",
@@ -264,19 +270,58 @@ class SourcedNodeTest {
                 .assert().containsExactly("wow.incarnation#$INCARNATION")
 
             val names = listOf("Board.onOrder", "Payout.onOrder")
-            val counts = names.associate { ParkedSubscription(group, it) to 1 }
-            val parked = NodeSample(0, emptyMap(), counts, null, emptySet(), emptySet())
-            val view = node.subscriptionsView(parked, maxParked = 10)
+            val view = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
             view.subscriptions.filter { it.source == SubscriptionView.Source.TOPIC }.map { it.id.name }
                 .assert().containsExactlyInAnyOrder(*names.toTypedArray())
             view.subscriptions.filter { it.source == SubscriptionView.Source.TOPIC }.forEach {
                 it.group.assert().isEqualTo(group)
-                it.parked.assert().isEqualTo(1)
             }
             view.orphans.assert().isEmpty()
             // The progress and backlog read the runtime's subscriptions and the checkpoints of its group: no marker.
             runtime.subscriptionIds.map { it.name }.assert().containsExactlyInAnyOrder(*names.toTypedArray())
             runtime.saved().map { it.subscription }.distinct().assert().containsExactlyInAnyOrder(*names.toTypedArray())
+        }
+
+    @Test
+    fun `a topic subscription's parked entries are counted, shown and listed under its incarnation's group, across a re-join`(): Unit =
+        runBlocking {
+            val told = object : PartitionedSource by topics {
+                @Volatile
+                var incarnation = INCARNATION
+
+                override suspend fun incarnation(topic: String): String = incarnation
+            }
+            failing += "o-2"
+            val node = node(topics = SourceTopics(told, PREFIX, partitionRefreshInterval = 20.milliseconds))
+            val sampler = NodeSampler(node)
+            val health = NodeHealth(node, sampler, HealthOptions(storeDownAfter = Duration.ZERO, parkedDegradedAt = 1))
+            val subscriptions = node.topicSubscriptions.getValue(TOPIC)
+            node.start()
+            subscriptions.awaitStarted()
+            topics.publish(orderRecord("o-2", 1), topic = TOPIC)
+            val board = SubscriptionId(BANK, "Board.onOrder")
+            eventually { subscriptions.ledger.count(board, 10) == 1 }
+
+            /** What an operator reads of `Board`'s parked entries, sampled as the node samples, in [group]. */
+            suspend fun readsParkedIn(group: String) {
+                val sample = sampler.sample()
+                node.subscriptionsView(sample, maxParked = 10).subscriptions.single { it.id == board }.let {
+                    it.group.assert().isEqualTo(group)
+                    it.parked.assert().isEqualTo(1)
+                }
+                val component = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.component(group)!!
+                    .component(board.name)!!
+                component.status.assert().isEqualTo(HealthStatus.DEGRADED)
+                component.details["parked"].assert().isEqualTo(1)
+                node.parked.list(board).entries.single().group.assert().isEqualTo(group)
+            }
+            readsParkedIn("${subscriptions.group.name}#$INCARNATION")
+
+            // The topic created again while the node runs: the next refresh joins it, in the new incarnation's group.
+            told.incarnation = OTHER_INCARNATION
+            val rejoined = "${subscriptions.group.name}#$OTHER_INCARNATION"
+            eventually { subscriptions.runtime?.group == rejoined }
+            readsParkedIn(rejoined)
         }
 
     @Test
@@ -480,6 +525,7 @@ class SourcedNodeTest {
         const val PREFIX = "test."
         const val TOPIC = PREFIX + ORDER_TOPIC
         const val INCARNATION = "1f0c6a2e-0000-4000-8000-000000000001"
+        const val OTHER_INCARNATION = "1f0c6a2e-0000-4000-8000-000000000002"
         val ACCOUNT = AggregateType(BANK, "account")
 
         /** The sales service publishes its orders without their state. */

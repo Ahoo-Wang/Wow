@@ -378,10 +378,15 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                     runtime.skip(subscription, ref)
             }
 
+            /**
+             * The entries of [topic]'s subscriptions, in the group they run in now ([TopicSubscriptions.runtimeGroup]),
+             * that of the incarnation its runtime reads: a node builds its scopes each time it is asked, so the group
+             * follows a join of another incarnation.
+             */
             fun of(topic: TopicSubscriptions, options: ParkedRetryOptions): Scope {
                 val ids = topic.subscriptions.mapTo(HashSet()) { it.id }
                 return Scope(
-                    topic.group.name,
+                    topic.runtimeGroup,
                     { ids },
                     topic.ledger,
                     options,
