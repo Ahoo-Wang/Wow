@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.spi.Ddl
@@ -77,6 +78,8 @@ data class MongoQueryIndexReport(
  * owner_ix: {tenant_id: 1, owner_id: 1}, partialFilterExpression: {deleted: false}
  * space_ix: {tenant_id: 1, space_id: 1}, partialFilterExpression: {deleted: false}
  * <name>:   {tenant_id: 1, <key>: 1, ..., _id: 1}, partialFilterExpression: {deleted: false}   (each x-wow-index entry)
+ * access_<attribute>: {tenant_id: 1, access.<attribute>: 1, _id: 1},
+ *           partialFilterExpression: {deleted: false, access.<attribute>: {$exists: true}}   (#7425, measured)
  * ```
  *
  * Every index leads with the tenant, which admission adds to every query, and is partial on the snapshots that are not
@@ -94,6 +97,8 @@ data class MongoQueryIndexReport(
 @InternalWowApi
 object MongoQueryIndexes {
     private val log = LoggerFactory.getLogger(MongoQueryIndexes::class.java)
+
+    private const val ACCESS_PATH = "access."
 
     /** The index names the store keeps for itself. */
     private val RESERVED = setOf(MongoSnapshotDocuments.ID + "_")
@@ -125,9 +130,23 @@ object MongoQueryIndexes {
                 val physical = key.physicalField
                 MongoSnapshotDocuments.checked(physical.path)
             } + MongoSnapshotDocuments.tieBreakers
-            MongoQueryIndex(context, aggregate, index.name, paths.distinct())
+            MongoQueryIndex(context, aggregate, index.name, paths.distinct(), partial = partialOf(index.name, paths))
         }
         return scope + declared
+    }
+
+    /**
+     * #7425, measured on the M5 Max (DO NOT MERGE): the partial filter of a planned snapshot index. An access
+     * attribute's index ([QueryIndexDeclaration.ACCESS_PREFIX], one key `access.<name>`) holds the snapshots that have
+     * the attribute's key, so that its null key is an explicit null and nothing else, and the planner keeps it for a
+     * policy's `is null` (`$exists` and `null`) where stamps without the key exist; every other comparison of the
+     * attribute implies the key's existence and still uses it. Any other index: the snapshots not deleted.
+     */
+    private fun partialOf(name: String, paths: List<String>): Document {
+        val attribute = paths.singleOrNull { it.startsWith(ACCESS_PATH) }
+            ?.takeIf { name.startsWith(QueryIndexDeclaration.ACCESS_PREFIX) }
+            ?: return MongoSnapshotStore.notDeleted()
+        return MongoSnapshotStore.notDeleted().append(attribute, Document("\$exists", true))
     }
 
     /**

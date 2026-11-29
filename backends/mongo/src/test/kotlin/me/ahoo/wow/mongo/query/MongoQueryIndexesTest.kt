@@ -45,6 +45,17 @@ class MongoQueryIndexesTest {
     }
 
     @Test
+    fun `an access attribute's index holds the snapshots that have its key (#7425, measured)`() {
+        plan(QueryIndexDeclaration("access_region", listOf("access.region"))).last().toString().assert().isEqualTo(
+            """wow_snapshot__shop__order.access_region {"tenant_id": 1, "access.region": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false, "access.region": {"${'$'}exists": true}}""",
+        )
+        // An index of another name keyed by the attribute is a declared index, over the snapshots not deleted.
+        plan(QueryIndexDeclaration("ix_region", listOf("access.region"))).last().partialFilter()
+            .assert().isEqualTo(Document("deleted", false))
+    }
+
+    @Test
     fun `a log's index leads with the tenant over the streams, a multi-valued key alone`() {
         fun planLog(vararg declarations: QueryIndexDeclaration) =
             MongoQueryIndexes.planLog("shop", "order", QueryIndexPlan.of(schema, declarations.toList()))
