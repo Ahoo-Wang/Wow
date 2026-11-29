@@ -11,17 +11,20 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.http.problem
+package me.ahoo.wow.spi
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * [failure] and its causes, each at most once and at most [MAX_CAUSES] of them: the one walk of a cause chain on the
- * answering path. It ends on a chain that loops, which `initCause` allows (A caused by B caused by A), as on one too
- * long to be worth walking (#7316). Each call walks anew; the sequence it returns is iterated once.
+ * [failure] and its causes, each at most once and at most [MAX_CAUSES] of them: the walk of a cause chain wherever a
+ * caller is answered, a command decided or a node started. It ends on a chain that loops, which `initCause` allows (A
+ * caused by B caused by A), as on one too long to be worth walking (#7316, #7338); `:architecture` refuses a walk of
+ * causes that is not bounded. Each call walks anew; the sequence it returns is iterated once.
  */
-internal fun causesOf(failure: Throwable): Sequence<Throwable> {
+@InternalWowApi
+fun causesOf(failure: Throwable): Sequence<Throwable> {
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
     return generateSequence(failure) { it.cause }.takeWhile { seen.add(it) }.take(MAX_CAUSES)
 }

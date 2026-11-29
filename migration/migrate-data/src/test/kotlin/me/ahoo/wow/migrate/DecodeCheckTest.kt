@@ -17,7 +17,10 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
+import java.time.Duration
 
 class DecodeCheckTest {
     private val order = NineXAggregate("example-service", "order")
@@ -142,6 +145,12 @@ class DecodeCheckTest {
     fun `a reason should be one line, its class when the failure says nothing`() {
         reasonOf(IllegalStateException("first\nsecond")).assert().isEqualTo("first")
         reasonOf(IllegalStateException()).assert().isEqualTo(IllegalStateException::class.java.name)
+        // A failure whose causes loop (A caused by B caused by A, #7338): bounded on the test's side alone, so a walk
+        // that does not end fails the test instead of hanging the suite.
+        val first = IllegalStateException("looping")
+        first.initCause(IllegalArgumentException("back", first))
+        assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { reasonOf(first) }).assert()
+            .isEqualTo("looping")
     }
 
     @Test

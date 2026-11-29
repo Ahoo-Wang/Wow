@@ -16,8 +16,11 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
 
 /**
  * How admission reads a command's body ([CommandBodies]): a property given twice at any depth, and one the command
@@ -38,6 +41,25 @@ class CommandBodiesTest {
     }
 
     private val bodies = CommandBodies(WowJson.mapper)
+
+    /** A command whose constructor fails with a failure whose causes loop: A caused by B caused by A (#7338). */
+    class Looping(val sku: String) {
+        init {
+            val first = IllegalStateException("a")
+            first.initCause(IllegalArgumentException("b", first))
+            throw first
+        }
+    }
+
+    @Test
+    fun `a body whose reading fails with causes that loop should be refused, the walk of its causes ending`() {
+        // Bounded on the test's side alone, so a walk that does not end fails the test instead of hanging the suite.
+        val read = assertTimeoutPreemptively(
+            Duration.ofSeconds(10),
+            ThrowingSupplier { bodies.decode(CommandBody.Bytes("""{"sku":"a"}""".toByteArray()), Looping::class.java) },
+        )
+        read.assert().isInstanceOf(Undecodable::class.java)
+    }
 
     private fun violations(json: String): List<Violation> =
         (bodies.decode(CommandBody.Bytes(json.toByteArray()), PlaceOrder::class.java) as Undecodable).violations

@@ -32,17 +32,30 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.function.ThrowingSupplier
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
 import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
+import java.time.Duration
 import javax.sql.DataSource
 
 /** A transient failure of PostgreSQL is the SPI's retryable [StorageUnavailableException]; a defect stays the driver's. */
 class PostgresFailuresTest {
     private val cart = AggregateType("shop", "cart")
+
+    @Test
+    fun `a failure whose causes loop should be classified, the walk of its causes ending`() {
+        // A caused by B caused by A (#7338): bounded on the test's side alone, so a walk that does not end fails the
+        // test instead of hanging the suite.
+        val first = SQLException("a", "22001")
+        first.initCause(SQLException("b", "22001", first))
+        assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { PostgresFailures.isTransient(first) })
+            .assert().isFalse()
+    }
 
     @Test
     fun `a connection the server ended or that failed should be transient`() {
