@@ -29,4 +29,8 @@ tasks.test {
     val codecCheck = rootProject.file("test/benchmarks/harness/measure/clickhouse-codecs.sql")
     inputs.file(codecCheck).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("codecCheckSql")
     systemProperty("wow-test.clickhouse.codec-check-sql", codecCheck.absolutePath)
+    // ScaleCheckDatasetTest holds the scale check's dataset file to the dataset checks (#7424).
+    val scaleCheckDataset = rootProject.file("test/benchmarks/harness/measure/transfer.account_rows.json")
+    inputs.file(scaleCheckDataset).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("scaleCheckDataset")
+    systemProperty("wow-test.clickhouse.scale-check-dataset", scaleCheckDataset.absolutePath)
 }

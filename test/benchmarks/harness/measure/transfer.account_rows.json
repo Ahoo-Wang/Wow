@@ -4,6 +4,7 @@
   "eventTime": "created_at",
   "scope": { "tenant": "tenant_id", "access": { "aggregate": "transfer.account", "id": "account_id" } },
   "storage": { "table": "account_rows" },
+  "lineage": "none",
   "fields": {
     "id": { "types": ["string"], "nullable": false },
     "tenant_id": { "types": ["string"], "nullable": false },

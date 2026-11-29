@@ -17,7 +17,6 @@ import {
   readJsonIfThere,
   roundOrder,
   spread,
-  withProps,
 } from './bench-common.mjs';
 import {
   renderSink,
@@ -32,95 +31,19 @@ import {
   runIdle,
 } from './bench-idle-suites.mjs';
 import { RAW_PROGRAMS, rawAnomalies, renderRaw, runRaw } from './bench-raw.mjs';
+import { WALK, walkTables } from './bench-walk.mjs';
+
+export {
+  WALK,
+  armsOfRuns,
+  walkRuns,
+  walkShareRuns,
+  walkTables,
+} from './bench-walk.mjs';
 
 // The `measure` kind of bench.mjs's suites, run through bench.sh's `measure` command: its programs' settings, runs,
-// results, tables and anomalies. It imports bench-common.mjs, bench-sink.mjs and bench-raw.mjs, never bench.mjs, which
-// imports it.
-
-// kind `measure`, measure `walk` (bench.sh measure --program=walk, AccessWalkBench): the access walk of the data set's
-// accounts of `streams` streams each under `rate` E1 deposits a second, open loop, over `warmUp` and `measure` seconds;
-// the shares of the share suites, and the aggregate counts the walk's measured rate extrapolates to.
-export const WALK = {
-  streams: 10,
-  rate: 200,
-  warmUp: 10,
-  measure: 40,
-  shares: [0.05, 0.1, 0.25],
-  extrapolate: [100000, 1000000, 10000000],
-  // A p99 this much above the highest run with nothing to walk is no harm: the larger of the two.
-  noHarmMs: 1,
-  noHarmShare: 0.1,
-};
-
-/**
- * A run of a walk suite: [arm] (the build and its properties), whether the second node has anything to [walk], the
- * deposits a second, and more of bench.sh's options. The node that seeds the history walks what it seeded at the
- * baseline's pace, or, on the head's build, with the whole share, so that the measured walk starts from it at once.
- */
-function walkRun(arm, id, props, walk, more = {}) {
-  return {
-    arm: withProps(arm, id, props),
-    walk,
-    rate: WALK.rate,
-    ...(arm.install === 'head' ? { seed: { 'wow.access.walk-share': 1 } } : {}),
-    ...more,
-  };
-}
-
-/**
- * The runs that choose the walk's default share: four runs of the baseline's build with nothing to walk among them
- * (main's A/A band), the baseline's walk at its default pace, and the head's walk at each of WALK.shares.
- */
-export function walkShareRuns(head, base) {
-  const shared = WALK.shares.map(share =>
-    walkRun(
-      head,
-      `share-${Math.round(share * 100)}`,
-      { 'wow.access.walk-share': share },
-      true,
-    ),
-  );
-  return [
-    walkRun(base, 'none-1', {}, false),
-    walkRun(base, 'base', {}, true),
-    shared[0],
-    walkRun(base, 'none-2', {}, false),
-    shared[1],
-    shared[2],
-    walkRun(base, 'none-3', {}, false),
-    walkRun(base, 'none-4', {}, false),
-  ];
-}
-
-/**
- * The runs that judge the head's walk at its defaults, ABBA among four runs of the baseline's build with nothing to
- * walk (main's A/A band), every deposit into an account that keeps its attributes, so the walk is the only stamping:
- * the baseline's walk and the head's, twice each. Then, reported beside the verdict: the head's depositing into the
- * accounts it stamps first (`targets: first`), the same aggregates at once; both builds' depositing into accounts not
- * stamped (`targets: all`), each of which the `wow.access` subscription also stamps at its first deposit, as after a
- * change of the access schema; and the head's walk without deposits.
- */
-export function walkRuns(head, base) {
-  return [
-    walkRun(base, 'none-1', {}, false),
-    walkRun(base, 'base-1', {}, true),
-    walkRun(head, 'head-1', {}, true),
-    walkRun(base, 'none-2', {}, false),
-    walkRun(head, 'head-2', {}, true),
-    walkRun(base, 'base-2', {}, true),
-    walkRun(base, 'none-3', {}, false),
-    walkRun(base, 'none-4', {}, false),
-    walkRun(head, 'head-same', {}, true, { targets: 'first' }),
-    walkRun(head, 'head-follower', {}, true, { targets: 'all' }),
-    walkRun(base, 'base-follower', {}, true, { targets: 'all' }),
-    walkRun(head, 'head-idle', {}, true, { rate: 0 }),
-  ];
-}
-
-/** The distinct arms of [runs], by id. */
-export const armsOfRuns = runs => [
-  ...new Map(runs.map(run => [run.arm.id, run.arm])).values(),
-];
+// results, tables and anomalies. It imports bench-common.mjs, bench-sink.mjs, bench-raw.mjs and bench-walk.mjs (the
+// walk suites' settings, runs and table, which it re-exports), never bench.mjs, which imports it.
 
 // kind `measure`: rounds of one run of each arm, ABBA, through bench.sh's `measure` command, each sending every query
 // `warmUpRuns` times untimed, then `runs` times timed; a difference within the A/A band (the spread of an arm's two
@@ -129,8 +52,9 @@ export const MEASURE = { runs: 200, warmUpRuns: 20, rounds: 2 };
 
 /**
  * A `measure` run's results from bench.sh's --out [dir] (measure.json and the files it names): per query, each timed
- * answer's milliseconds and HTTP status, the answer's size (rows, the count, groups), and ClickHouse's query log of
- * the timed queries; undefined when measure.json is missing.
+ * answer's milliseconds and HTTP status (`statuses`: how many were answered with each status other than 200), the
+ * answer's size (rows, the count, groups), and ClickHouse's query log of the timed queries; undefined when
+ * measure.json is missing. The percentiles are of the 200s alone: [failedQueries] says whether they hold.
  */
 export function readMeasure(dir) {
   const manifest = readJsonIfThere(join(dir, 'measure.json'));
@@ -147,6 +71,9 @@ export function readMeasure(dir) {
       return { code: Number(code), ms: Number(seconds) * 1000 };
     });
     const ok = timed.filter(it => it.code === 200).map(it => it.ms);
+    const statuses = {};
+    for (const it of timed)
+      if (it.code !== 200) statuses[it.code] = (statuses[it.code] ?? 0) + 1;
     const answer = readJsonIfThere(join(dir, `${shape}.json`));
     const log = existsSync(join(dir, `${shape}.log.jsonl`))
       ? readFileSync(join(dir, `${shape}.log.jsonl`), 'utf8')
@@ -158,6 +85,7 @@ export function readMeasure(dir) {
     shapes[shape] = {
       timed: timed.length,
       failed: timed.length - ok.length,
+      statuses,
       p50: quantile(ok, 0.5),
       p95: quantile(ok, 0.95),
       p99: quantile(ok, 0.99),
@@ -176,150 +104,23 @@ export function readMeasure(dir) {
   return { runs: manifest.runs, warmUpRuns: manifest.warmUpRuns, shapes };
 }
 
-/** [seconds] as a duration of seconds, minutes, hours or days. */
-const duration = seconds =>
-  !Number.isFinite(seconds)
-    ? '-'
-    : seconds < 120
-      ? `${num(seconds, 0)} s`
-      : seconds < 7200
-        ? `${num(seconds / 60, 0)} min`
-        : seconds < 172800
-          ? `${num(seconds / 3600, 1)} h`
-          : `${num(seconds / 86400, 1)} d`;
-
 /**
- * A walk suite's table: each run's walk (its share, how many it stamped over the measured window and at what rate, and
- * how long that rate takes to stamp each of WALK.extrapolate's counts), the E1 deposits' latencies under it, and what
- * the store's sessions waited on and the pool's peak over the window; then the verdict. Main's A/A band is the p99s of
- * the baseline's runs with nothing to walk; a run does no harm when its p99 is less than WALK.noHarmMs or
- * WALK.noHarmShare above the band's top, whichever is larger. A share suite
- * names the largest share within the band; the other suites judge the head's runs at their defaults.
+ * Why the timed queries of a `measure` run's results ([measured], as [readMeasure] reads them) do not hold, one entry a
+ * query: how many of its timed queries were answered other than 200, by status, or that none was timed; empty when
+ * every timed query was answered 200. A run with any is a failed run, never one whose figures are of the answers that
+ * happened to succeed: a dataset its node refused (409) answered every query so, measured nothing, and passed (#7424).
  */
-export function walkTables(suite) {
-  const ok = suite.runs.filter(run => run.status === 'ok');
-  const band = ok
-    .filter(run => run.measure.walks === false)
-    .map(run => run.measure.e1?.latencyMs?.p99)
-    .filter(Number.isFinite);
-  const top = band.length > 1 ? Math.max(...band) : undefined;
-  // What is no harm: at most the larger of WALK.noHarmMs and WALK.noHarmShare above the band's top.
-  const allowed =
-    top === undefined
-      ? undefined
-      : top + Math.max(WALK.noHarmMs, top * WALK.noHarmShare);
-  const p99Of = run => run.measure.e1?.latencyMs?.p99;
-  const within = run =>
-    allowed !== undefined &&
-    Number.isFinite(p99Of(run)) &&
-    p99Of(run) <= allowed;
-  const rateOf = walk =>
-    walk?.windowPerSecond > 0
-      ? walk.windowPerSecond
-      : walk?.aggregatesPerSecond;
-  const counts = WALK.extrapolate.map(count =>
-    count >= 1000000 ? `${count / 1000000}M` : `${count / 1000}k`,
-  );
-  const lines = [
-    `| Run | Build | Share | Walked in the window | Aggregates/s | ${counts.join(' | ')} | E1/s | p50 | p99 | p99.9 | Failed | Within main's A/A band | Waits (samples) | Pool peak | CPU (JVM, store cores) |`,
-    `| --- | --- | --- | --- | --- | ${counts.map(() => '---').join(' | ')} | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
-  ];
-  const arms = new Map(suite.arms.map(arm => [arm.id, arm]));
-  for (const run of suite.runs) {
-    const install = arms.get(run.arm)?.install ?? '';
-    if (run.status !== 'ok') {
-      lines.push(
-        `| ${run.name} | ${install} | **${run.status}** |${' |'.repeat(counts.length + 13)}`,
-      );
-      continue;
-    }
-    const m = run.measure;
-    const walk = m.walks ? m.walk : undefined;
-    const latency = m.e1?.latencyMs ?? {};
-    const failed = Object.values(m.e1?.failed ?? {}).reduce(
-      (sum, n) => sum + n,
-      0,
-    );
-    const rate = rateOf(walk);
-    const share = !m.walks
-      ? 'nothing to walk'
-      : m.walkShare
-        ? `${num(Number(m.walkShare) * 100, 0)}%`
-        : install === 'base'
-          ? 'none (walk-rate)'
-          : 'default';
-    const shareText = `${share}${{ first: ', same aggregates', all: ', deposits follow unstamped' }[m.targets] ?? ''}${m.rate === 0 ? ', no deposits' : ''}`;
-    const walked = !walk
-      ? ''
-      : walk.completed
-        ? `completed: ${num(walk.walked ?? 0, 0)} in ${num(walk.seconds, 1)} s`
-        : `${num(walk.windowWalked ?? 0, 0)} in ${num(walk.windowSeconds, 1)} s`;
-    const verdict =
-      !m.e1 || !m.walks
-        ? ''
-        : top === undefined
-          ? 'no band'
-          : within(run)
-            ? 'yes'
-            : `**no** (${ms(p99Of(run))} > ${ms(allowed)}, ×${num(p99Of(run) / top, 1)})`;
-    const waits = Object.entries(m.waits?.events ?? {})
-      .slice(0, 3)
-      .map(([wait, count]) => `${wait} ${count}`)
-      .join(' · ');
-    const pool = m.waits?.poolMax
-      ? `${m.waits.poolMax.active ?? '-'} in use, ${m.waits.poolMax.pending ?? '-'} waiting of ${m.waits.poolMax.total ?? '-'}`
-      : '';
-    const gc = Number.isFinite(m.cpu?.gcMillis)
-      ? ` (GC ${num(m.cpu.gcMillis, 0)} ms)`
-      : '';
-    const cpu = Number.isFinite(m.cpu?.jvmCores)
-      ? `${num(m.cpu.jvmCores, 2)}, ${num(m.cpu.storeCores, 2)}${gc}`
-      : '';
-    const times = WALK.extrapolate.map(count =>
-      walk && rate > 0 ? duration(count / rate) : '',
-    );
-    lines.push(
-      `| ${run.name} | ${install} | ${shareText} | ${walked} | ${walk ? num(rate, 0) : ''} | ${times.join(' | ')} | ${m.rate || ''} | ${m.e1 ? ms(latency.p50) : ''} | ${m.e1 ? ms(p99Of(run)) : ''} | ${m.e1 ? ms(latency.p999) : ''} | ${m.e1 ? failed : ''} | ${verdict} | ${waits ? `${waits} (${m.waits.samples})` : ''} | ${pool} | ${cpu} |`,
-    );
-  }
-  lines.push('');
-  if (top === undefined) {
-    lines.push('No verdict: the runs with nothing to walk did not both pass.');
-    return lines;
-  }
-  lines.push(
-    `Main's A/A band: E1 p99 ${band.map(ms).join(', ')} with nothing to walk. A p99 less than ${WALK.noHarmMs} ms or ${num(WALK.noHarmShare * 100, 0)}% above its top, whichever is larger, is no harm: at most ${ms(allowed)}.`,
-  );
-  const live = ok.filter(
-    run =>
-      run.measure.walks &&
-      run.measure.e1 &&
-      arms.get(run.arm)?.install === 'head',
-  );
-  if (suite.name.startsWith('access-walk-share')) {
-    const passing = live
-      .filter(run => run.measure.targets === 'stamped' && within(run))
-      .map(run => Number(run.measure.walkShare))
-      .filter(Number.isFinite);
-    lines.push(
-      passing.length > 0
-        ? `Default share: ${num(Math.max(...passing) * 100, 0)}%, the largest within the band.`
-        : '**No share is within the band.**',
-    );
-  } else {
-    const judged = live.filter(
-      run => run.measure.targets === 'stamped' && run.measure.rate > 0,
-    );
-    const worst = Math.max(...judged.map(p99Of).filter(Number.isFinite));
-    lines.push(
-      judged.length > 0 && judged.every(within)
-        ? `Verdict: the head's walk keeps E1 p99 within main's A/A band (${judged.map(run => ms(p99Of(run))).join(', ')}).`
-        : judged.length > 0
-          ? `Verdict: **outside** main's A/A band, by ${ms(worst - allowed)} at worst (${judged.map(run => ms(p99Of(run))).join(', ')} against at most ${ms(allowed)}).`
-          : 'No verdict: no run of the head walked under deposits.',
-    );
-  }
-  return lines;
+export function failedQueries(measured) {
+  return Object.entries(measured.shapes).flatMap(([name, shape]) => {
+    if (shape.timed === 0) return [`${name}: no timed query`];
+    if (shape.failed === 0) return [];
+    const statuses = Object.entries(shape.statuses ?? {})
+      .map(([code, count]) => `${code} (${count})`)
+      .join(', ');
+    return [
+      `${name}: ${shape.failed} of ${shape.timed} timed queries answered ${statuses}`,
+    ];
+  });
 }
 
 /**
@@ -418,18 +219,24 @@ export function measureAnomalies(suite) {
     return rows;
   }
   if (suite.kind === 'measure') {
-    // A query answered other than 200: its times are not the query's, which the tables leave out.
-    for (const run of suite.runs.filter(it => it.status === 'ok')) {
-      for (const [shape, measured] of Object.entries(run.measure.shapes)) {
-        if (measured.failed > 0) {
-          rows.push({
-            suite: labelOf(suite),
-            run: run.name,
-            context: shape,
-            kind: 'failed queries',
-            detail: `${measured.failed} of ${measured.timed} answered other than 200`,
-          });
-        }
+    // A run that failed: bench.sh, or its timed queries (any answered other than 200, or none timed), which fail the
+    // run ([failedQueries]); the tables are of the runs that held.
+    for (const run of suite.runs.filter(it => it.status === 'failed')) {
+      const row = (context, kind, detail) =>
+        rows.push({
+          suite: labelOf(suite),
+          run: run.name,
+          context,
+          kind,
+          detail,
+        });
+      if (!run.measure) {
+        row('measure', 'run failed', 'bench.sh failed; see the job log');
+        continue;
+      }
+      for (const failure of failedQueries(run.measure)) {
+        const [shape, detail] = failure.split(/: (.*)/s);
+        row(shape, 'failed queries', detail);
       }
     }
     return rows;
@@ -581,10 +388,12 @@ export function runMeasure(
         );
         const run = { name: runName, arm: arm.id, round, status: 'failed' };
         const measured = status === 0 ? readMeasure(dir) : undefined;
-        if (measured) {
+        const failed = measured ? failedQueries(measured) : [];
+        if (measured) run.measure = measured;
+        if (measured && failed.length === 0) {
           run.status = 'ok';
-          run.measure = measured;
         } else {
+          if (failed.length > 0) run.failure = failed.join('; ');
           suite.failures++;
         }
         suite.runs.push(run);
