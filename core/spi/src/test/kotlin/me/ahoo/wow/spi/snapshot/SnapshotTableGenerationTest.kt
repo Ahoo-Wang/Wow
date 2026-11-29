@@ -22,8 +22,10 @@ import org.junit.jupiter.api.assertThrows
 
 /** A snapshot table's generation (#7251): 1 or more, and a store that does not renew answers that it cannot. */
 class SnapshotTableGenerationTest {
-    /** A control plane that implements what it must and nothing more. */
+    /** A control plane that implements what it must and nothing more; its marks are kept. */
     private object Minimal : SnapshotRebuildStore {
+        val marks = mutableListOf<List<Any?>>()
+
         override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = error("not asked")
 
         override suspend fun markStale(ref: AggregateRef): Boolean = error("not asked")
@@ -45,12 +47,21 @@ class SnapshotTableGenerationTest {
             revision: Int,
             rebuilding: Boolean?,
             backfilled: Boolean?,
-        ): SnapshotTable? = error("not asked")
+        ): SnapshotTable? = SnapshotTable.of(revision, fill = SnapshotFill.BACKFILL).also {
+            marks += listOf(type, revision, rebuilding, backfilled)
+        }
     }
 
     @Test
     fun `a store that does not renew should answer that it cannot`(): Unit = runBlocking {
         Minimal.renew(AggregateType("shop", "order"), 2).assert().isNull()
+    }
+
+    @Test
+    fun `a store that does not renew should mark a backfill at its revision alone`(): Unit = runBlocking {
+        val order = AggregateType("shop", "order")
+        Minimal.markBackfilled(order, 2, 1).assert().isEqualTo(SnapshotTable.of(2, fill = SnapshotFill.BACKFILL))
+        Minimal.marks.assert().containsExactly(listOf(order, 2, null, true))
     }
 
     @Test

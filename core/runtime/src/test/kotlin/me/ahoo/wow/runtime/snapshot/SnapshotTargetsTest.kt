@@ -117,6 +117,11 @@ class SnapshotTargetsTest {
             .isEqualTo(SnapshotTable(2, fill = BACKFILL))
         router.rebuilds!!.renew(order, 3).assert()
             .isEqualTo(SnapshotTable(2, backfilled = false, fill = BACKFILL, generation = 3))
+        router.rebuilds!!.markBackfilled(
+            order,
+            2,
+            3
+        ).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL, generation = 3))
         a.table(order).assert().isNull()
         router.save(snapshot(cart, "c")).assert().isTrue()
         a.load(cart.ref("tenant", "c")).assert().isNotNull()
