@@ -50,7 +50,9 @@ import kotlin.time.toJavaDuration
  *
  * A partition that does not hold the offset its reader is to read from, when it joins or later (the retention deleted
  * what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]' policy:
- * that reader alone fails with an [OffsetGapException], or reads on from the earliest offset retained.
+ * that reader alone fails with an [OffsetGapException], or reads on from the earliest offset retained. A record at a
+ * lower leader epoch than the one before it ends that reader alone with a [RecreatedTopicException], whatever the
+ * policy: the topic was created again while it was read ([deliver]).
  *
  * Each run of the coroutine is a [Session] of its own: the last [leave] ends the session at once, so a partition that
  * joins right after it starts a new session, with a consumer of its own, instead of reviving the one stopping, which
@@ -84,6 +86,15 @@ internal class SharedTopicConsumer(
 
         /** Whether the consumer was sought to [next] since the partition joined: assigned again, it keeps its place. */
         internal var placed = false
+
+        /**
+         * The leader epoch of the last record moved into [pending] since the reader was placed, null before any or for
+         * records that carry none. A later record at a lower epoch is of another incarnation of the topic ([deliver]).
+         */
+        internal var epoch: Int? = null
+
+        /** Why the read ends once what [pending] holds is handed on: a record of another incarnation was met. */
+        internal var ending: Exception? = null
 
         @Volatile
         internal var left = false
@@ -238,7 +249,7 @@ internal class SharedTopicConsumer(
         val partitions = placing.map { TopicPartition(topic, it.partition) }
         val starts = consumer.beginningOffsets(partitions)
         val ends = consumer.endOffsets(partitions)
-        val failed = ArrayList<Pair<Reader, OffsetGapException>>()
+        val failed = ArrayList<Pair<Reader, Exception>>()
         placing.forEach { reader ->
             val partition = TopicPartition(topic, reader.partition)
             try {
@@ -251,17 +262,28 @@ internal class SharedTopicConsumer(
                 )
                 consumer.seek(partition, reader.next)
                 reader.placed = true
+                // Sought, possibly back: the epochs it reads from here on are compared with each other alone.
+                reader.epoch = null
             } catch (gap: OffsetGapException) {
                 failed += reader to gap
             }
         }
+        fail(consumer, assigned, failed)
+    }
+
+    /** Ends each of [failed]'s readers with its failure, alone: it leaves the assignment, the others read on. */
+    private fun fail(
+        consumer: Consumer<String, ByteArray>,
+        assigned: HashMap<Int, Reader>,
+        failed: List<Pair<Reader, Exception>>,
+    ) {
         if (failed.isEmpty()) {
             return
         }
-        failed.forEach { (reader, gap) ->
+        failed.forEach { (reader, failure) ->
             assigned.remove(reader.partition, reader)
             synchronized(lock) { readers.remove(reader.partition, reader) }
-            reader.channel.close(gap)
+            reader.channel.close(failure)
         }
         consumer.assign(assigned.keys.map { TopicPartition(topic, it) })
     }
@@ -309,11 +331,27 @@ internal class SharedTopicConsumer(
         }
     }
 
+    /**
+     * Moves each partition's new records into its reader's [Reader.pending]. A record at a lower leader epoch than the
+     * one its reader took before it ends that read as a gap ([OffsetGaps.recreated]) once what it took before is handed
+     * on ([flush]), the record and what follows it not handed on: the topic was created again while it was read, and
+     * the new partition already held the read's offset, which the client's own validation (KIP-320) finds only when
+     * the new partition is shorter. A record carrying no epoch is handed on and compares nothing.
+     */
     private fun deliver(records: ConsumerRecords<String, ByteArray>, assigned: Map<Int, Reader>) {
         for (partition in records.partitions()) {
-            val reader = assigned[partition.partition()] ?: continue
+            val reader = assigned[partition.partition()]?.takeIf { it.ending == null } ?: continue
             for (record in records.records(partition)) {
                 if (record.offset() >= reader.next) {
+                    val epoch = record.leaderEpoch().orElse(null)
+                    val previous = reader.epoch
+                    if (epoch != null && previous != null && epoch < previous) {
+                        reader.ending = gaps.recreated(topic, reader.partition, record.offset(), epoch, previous)
+                        break
+                    }
+                    if (epoch != null) {
+                        reader.epoch = epoch
+                    }
                     reader.pending += sourceMessageOf(record)
                     reader.next = record.offset() + 1
                 }
@@ -321,16 +359,26 @@ internal class SharedTopicConsumer(
         }
     }
 
-    /** Moves what fits into each channel; pauses the partitions that keep some, resumes the others. */
-    private fun flush(consumer: Consumer<String, ByteArray>, assigned: Map<Int, Reader>) {
+    /**
+     * Moves what fits into each channel; pauses the partitions that keep some, resumes the others. A reader that is
+     * [Reader.ending] is ended once it holds nothing more, its partition paused until then.
+     */
+    private fun flush(consumer: Consumer<String, ByteArray>, assigned: HashMap<Int, Reader>) {
         val full = ArrayList<TopicPartition>()
         val free = ArrayList<TopicPartition>()
+        val ended = ArrayList<Pair<Reader, Exception>>()
         assigned.values.forEach { reader ->
             while (reader.pending.isNotEmpty() && reader.channel.trySend(reader.pending.first()).isSuccess) {
                 reader.pending.removeFirst()
             }
-            (if (reader.pending.isEmpty()) free else full) += TopicPartition(topic, reader.partition)
+            val ending = reader.ending
+            when {
+                ending != null && reader.pending.isEmpty() -> ended += reader to ending
+                ending != null || reader.pending.isNotEmpty() -> full += TopicPartition(topic, reader.partition)
+                else -> free += TopicPartition(topic, reader.partition)
+            }
         }
+        fail(consumer, assigned, ended)
         consumer.pause(full)
         consumer.resume(free)
     }

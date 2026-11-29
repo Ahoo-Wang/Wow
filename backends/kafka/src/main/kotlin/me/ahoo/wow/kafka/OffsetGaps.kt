@@ -59,6 +59,24 @@ class OffsetGapException(
     },
 )
 
+/**
+ * Partition [partition] of [topic] gave its read the record at [offset] at leader epoch [epoch], below [previous], the
+ * epoch of the record the read took before it. A partition's leader epochs never decrease along its offsets, so the
+ * topic was deleted and created again under its name while it was read, and the new partition already held the offset
+ * (#7399). Whatever the [OffsetGapPolicy], the read ends: nothing of the topic it read is left to go on from, and the
+ * topic it is now is read from its start once its subscriptions join it.
+ */
+class RecreatedTopicException(
+    val topic: String,
+    val partition: Int,
+    val offset: Long,
+    val epoch: Int,
+    val previous: Int,
+) : IllegalStateException(
+    "Partition $partition of $topic gave offset $offset at leader epoch $epoch, below the epoch $previous of the " +
+        "record before it: the topic was created again while it was read.",
+)
+
 /** Applies [policy] to the offsets reads start from, counting the gaps met and telling [observer] of each. */
 internal class OffsetGaps(
     private val policy: OffsetGapPolicy = OffsetGapPolicy.FAIL,
@@ -95,6 +113,21 @@ internal class OffsetGaps(
                 start
             }
         }
+    }
+
+    /**
+     * A read of [partition] of [topic] met the record at [offset] at leader epoch [epoch], below [previous]: counted
+     * and told as a gap, logged, and answered as the [RecreatedTopicException] that ends the read, whatever the policy.
+     */
+    fun recreated(topic: String, partition: Int, offset: Long, epoch: Int, previous: Int): RecreatedTopicException {
+        gaps.incrementAndGet()
+        observer.observed(ObservedEvent.OffsetGap(topic, partition))
+        val gap = RecreatedTopicException(topic, partition, offset, epoch, previous)
+        logger.error(
+            "{} The read ends; the topic it is now is read from its start once its subscriptions join it.",
+            gap.message,
+        )
+        return gap
     }
 
     private companion object {

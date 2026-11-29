@@ -125,10 +125,13 @@ class KafkaRecreatedTopicTest {
 
     /**
      * A node reading the topic as it is deleted and created again. Its running read goes on fetching at its position
-     * by the topic's name: the client raises an out-of-range offset once the new partition is shorter than that
-     * position, and the source meets it as an offset gap, which ends the read; every read placed again is refused, as
-     * of another incarnation, until the refresh round joins the new one. Between the recreation and the round nothing
-     * of the new topic is handed to the old incarnation's subscriptions, nor saved under its checkpoints.
+     * by the topic's name: the client's validation raises an out-of-range offset while the new partition is shorter
+     * than that position, and the source meets it as an offset gap, which ends the read; every read placed again is
+     * refused, as of another incarnation, until the refresh round joins the new one. The new topic's records are
+     * published only once every partition met the gap, so between the recreation and the round nothing of it is
+     * handed to the old incarnation's subscriptions, nor saved under its checkpoints. A partition that already holds
+     * the position when the read fetches it is read on, unless its leader epoch is lower (#7399): the source's
+     * `RecreatedTopicReadTest` and the runtime's `TopicRecreatedTest` hold that case.
      */
     @Test
     fun `a topic created again while it is read is followed at the next refresh, nothing of it skipped`(): Unit =
@@ -143,11 +146,13 @@ class KafkaRecreatedTopicTest {
             val old = groupOf(topic)
             eventually { checkpoints.list(old).sumOf { it.position } == 6L }
 
-            recreate(topic)
             val recreated = idsOf(topic, "n", 5)
-            publish(topic, recreated)
-            // Each partition's running read met the new partition as an offset gap: it is over, before any round.
+            recreate(topic)
+            // Each partition's running read meets the new, empty partition as an offset gap: it is over, before any
+            // round. The new records come only then, past the old positions: a partition that held a position when
+            // its read fetched it would be read on instead (#7399).
             eventually { source.offsetGaps >= PARTITIONS }
+            publish(topic, recreated)
             handled.size.assert().isEqualTo(6)
             checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
 

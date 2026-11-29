@@ -103,6 +103,15 @@ public final class me/ahoo/wow/kafka/OffsetGapPolicy : java/lang/Enum {
 	public static fun values ()[Lme/ahoo/wow/kafka/OffsetGapPolicy;
 }
 
+public final class me/ahoo/wow/kafka/RecreatedTopicException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;IJII)V
+	public final fun getEpoch ()I
+	public final fun getOffset ()J
+	public final fun getPartition ()I
+	public final fun getPrevious ()I
+	public final fun getTopic ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/kafka/TopicDurability {
 	public static final field Companion Lme/ahoo/wow/kafka/TopicDurability$Companion;
 	public static final field DURABLE I
