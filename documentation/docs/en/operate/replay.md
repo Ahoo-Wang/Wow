@@ -51,10 +51,31 @@ A store creates an aggregate type's snapshot table (an Elasticsearch index, a Po
 - **Its queries are refused** with `wow.query.dataset-unavailable` (409), which names the type and the store and says why. Nothing is answered from it.
 - **Its loads read the log**, so the type's commands and state reads go on, each replaying the aggregate's history.
 - **Nothing is written to it.** The store's snapshot subscription passes the type's entries over and parks none: they are the log's. A [rebuild request](#snapshots-rebuild-some-on-request) or a raised state revision writes nothing to it either, and never marks it rebuilt.
-- **The node logs an error** at its start and when it finds the table removed, naming the type, the store and what restores it. The table's record says `removed` from then on, for every node.
-- **Putting the table back does not serve it**, from a backup or by hand: once recorded, it stays removed until it is filled again from the log's beginning.
+- **The node logs an error** at its start and when it finds the table removed, naming the type, the store and the key whose raise fills it again ([below](#fill-it-again-raise-its-generation)). The table's record says `removed` from then on, for every node.
+- **Putting the table back does not serve it**, from a backup or by hand: once recorded, it stays removed until its generation is raised, which fills it again from the log's beginning.
 
 A store finds it at its first use of the table after a start. On a running node, Elasticsearch and PostgreSQL find it at the first statement that misses the index or the table, whichever comes first: a write, which then writes nothing and fails nothing, a query, which is then refused, and on PostgreSQL a load too; a load that misses reads the log on both. No aggregate is parked for it, and nothing is created for it. MongoDB finds it at its next maintenance round (`wow.snapshot.maintenance-interval`). Until that round a write recreates the collection, as MongoDB does for any write, and the type's queries answer from what was written since. On MongoDB the mark of a collection is its owner index, `owner_ix`, which the store creates with the collection before it records the table: a collection whose `owner_ix` alone was dropped, its documents kept, is taken as removed too ([MongoDB](./mongodb#the-collections)). A store under `ddl: none` cannot tell, and concludes nothing; a table emptied in place (a delete by query, a `TRUNCATE`, a `deleteMany`) is not missing.
+
+### Fill it again: raise its generation
+
+Each snapshot table has a generation in its record, 1 from its first claim. Raising it fills the table again from the log's beginning, by a backfill of that generation, `wow.snapshot[:<store>]#<aggregate>@<n>` (generation 1's is `…#<aggregate>`):
+
+1. **Delete the table, or leave it deleted.** One kept is written over. One restored from a backup is not a way out on its own: the nodes passed the type's entries over while it was refused ([Backup and restore](./backup#what-to-back-up)).
+2. **Raise its key** above the generation in the error: `wow.aggregates.[<context>.<aggregate>].snapshot.generation` for the type's own table, `.query.snapshot.generation` for its query copy. Both are 1 by default, so the first time it is 2.
+3. **Restart the nodes one by one.** The first node that starts at the raised generation makes the table again, as a first claim does, then resets its record: not removed, filled by a backfill, at the new generation. The revision, and whether it is rebuilding, stay as they were. Until the backfill catches up, the type's queries answer `rebuilding`.
+4. **It is finished** when every node runs at the raised generation and the type's queries answer again. A node started at a lower generation warns once that the record's stands, naming both: those warnings name the nodes not restarted yet.
+
+What it assumes and what it leaves:
+
+- **The nodes share `wow.snapshot.maintenance-interval`.** A node not restarted yet still holds the table as removed. Its snapshot subscription passes the type's entries over until its next maintenance round reads the record; from then on it writes them. The backfill covers that window: a node does not mark the table caught up before the second round after the one in which it first saw the new generation, and checks it against log heads read in a round after that one. Every node on the same interval has read the record by then, so the backfill reads past every entry a node passed over.
+- **A node whose next round comes later than that**, on a longer interval or paused, can pass entries over after those heads. The aggregates of those entries are stale in the table until their next event or a [rebuild request](#snapshots-rebuild-some-on-request) by id.
+- **Loads are never affected:** a missing or older snapshot is completed from the log.
+- **The earlier generation's backfill checkpoints stay.** A start names them while the new backfill runs, as it names a sink's earlier generation.
+- **A lowered generation is not refused.** The record's stands and the table is not filled again; each such node warns once at its start, naming both. Only raise it.
+- **A store that cannot renew a table** (`SnapshotRebuildStore.renew`) leaves its record as it is, and the node warns once that the key is not applied. Wow's stores renew.
+- **A table first claimed under a raised key**, after a store changed while the key stays raised, is claimed at 1, then renewed: one more pass of a backfill over the type's log, which writes what the store's subscription writes.
+- **A table emptied in place** (a delete by query, a `TRUNCATE`, a `deleteMany`) is filled again by the same step: the store cannot tell it from an empty one, so nothing tells you to.
+- **Under `ddl: validate`** the renewal refuses a missing table as a first use does, naming how to create it; create it, then restart. **Under `ddl: none`** the store makes nothing: create the table before you raise the key.
 
 ## Access attributes
 
