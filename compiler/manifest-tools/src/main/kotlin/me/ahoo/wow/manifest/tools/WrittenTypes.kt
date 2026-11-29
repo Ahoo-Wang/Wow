@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
@@ -29,19 +31,26 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
     /**
      * A class the walk meets: its [type], the [path] to it, and the [property] whose value, or whose container's
      * element, key or value, it is, as `<declaring class>#<name>` (`wow { schemaOverrides }`'s key of a property); null
-     * for the root and a polymorphic type's subtype.
+     * for the root and a polymorphic type's subtype. On the property's own step, the type id the property declares
+     * itself ([typeId], `@JsonTypeInfo` on the property) and whether it lists subtypes ([listsSubtypes]).
      */
-    data class Step(val type: Class<*>, val path: String, val property: String?)
+    data class Step(
+        val type: Class<*>,
+        val path: String,
+        val property: String?,
+        val typeId: JsonTypeInfo?,
+        val listsSubtypes: Boolean,
+    )
 
     private val seen = HashSet<JavaType>()
 
     /** Walks what is written of [root], its paths starting at [path]. */
     fun walk(root: Class<*>, path: String = root.name) = walk(StateJson.mapper.constructType(root), path, null)
 
-    private fun walk(type: JavaType, path: String, property: String?) {
+    private fun walk(type: JavaType, path: String, property: String?, written: Written? = null) {
         val rawClass = type.rawClass
         when {
-            visit(Step(rawClass, path, property)) -> Unit
+            visit(Step(rawClass, path, property, written?.typeId, written?.listsSubtypes == true)) -> Unit
             type.isArrayType || type.isCollectionLikeType -> walk(type.contentType, "$path[]", property)
             type.isMapLikeType -> {
                 walk(type.keyType, "$path{key}", property)
@@ -54,17 +63,24 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
 
             else -> {
                 for (subtype in PolymorphicTypes.subtypesOf(rawClass)) {
-                    walk(StateJson.mapper.constructType(subtype), "$path<${subtype.simpleName}>", null)
+                    // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
+                    val specialized = StateJson.mapper.typeFactory.constructSpecializedType(type, subtype)
+                    walk(specialized, "$path<${subtype.simpleName}>", null)
                 }
                 propertiesOf(type).forEach { (name, written) ->
-                    walk(written.type, "$path.$name", "${written.declaring.name}#$name")
+                    walk(written.type, "$path.$name", "${written.declaring.name}#$name", written)
                 }
             }
         }
     }
 
-    /** A property's [type], and the class that declares it. */
-    private data class Written(val type: JavaType, val declaring: Class<*>)
+    /** A property's [type], the class that declares it, and the type id and subtypes it declares itself. */
+    private data class Written(
+        val type: JavaType,
+        val declaring: Class<*>,
+        val typeId: JsonTypeInfo?,
+        val listsSubtypes: Boolean,
+    )
 
     /** The properties Wow's state mapper writes of [type], with their types; none when it is no object. */
     private fun propertiesOf(type: JavaType): Map<String, Written> {
@@ -75,17 +91,24 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
                 override fun expectObjectFormat(type: JavaType): JsonObjectFormatVisitor =
                     object : JsonObjectFormatVisitor.Base(context) {
                         override fun property(prop: BeanProperty) {
-                            properties[prop.name] = Written(prop.type, prop.member.declaringClass)
+                            properties[prop.name] = writtenOf(prop)
                         }
 
                         override fun optionalProperty(prop: BeanProperty) {
-                            properties[prop.name] = Written(prop.type, prop.member.declaringClass)
+                            properties[prop.name] = writtenOf(prop)
                         }
                     }
             },
         )
         return properties
     }
+
+    private fun writtenOf(prop: BeanProperty): Written = Written(
+        prop.type,
+        prop.member.declaringClass,
+        prop.getAnnotation(JsonTypeInfo::class.java),
+        prop.getAnnotation(JsonSubTypes::class.java) != null,
+    )
 
     private companion object {
         val UNWALKED_PACKAGES = listOf("java.", "javax.", "kotlin.", "tools.jackson.")

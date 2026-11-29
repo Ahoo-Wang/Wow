@@ -290,7 +290,9 @@ internal class SchemaIntrospector(
         // requiredness and nullability stay its Kotlin type's, which the module's own checks, asked after them, do
         // not override.
         builder.with(JakartaValidationModule(JakartaValidationOption.INCLUDE_PATTERN_EXPRESSIONS))
-        return SchemaGenerator(builder.build())
+        // A type id found where Jackson finds it, an interface's superinterfaces among the places ([TypeIdContext]).
+        val config = builder.build()
+        return SchemaGenerator(config, TypeIdContext(config))
     }
 
     private fun parse(type: String, schema: String): ObjectNode {
@@ -458,7 +460,7 @@ internal class SchemaIntrospector(
             } else {
                 context.generatorConfig.createObjectNode().apply {
                     putArray(if (alternatives.size == 1) "allOf" else "anyOf").apply {
-                        alternatives.forEach { add(context.createDefinitionReference(context.typeContext.resolve(it))) }
+                        alternatives.forEach { add(context.createDefinitionReference(subtypeOf(type, it, context))) }
                     }
                 }
             }
@@ -469,6 +471,18 @@ internal class SchemaIntrospector(
                 CustomDefinition.AttributeInclusion.NO
             )
         }
+
+        /**
+         * The [subclass] of [type] with [type]'s arguments bound, as the Jackson module resolves a listed subtype: a
+         * `Result<Money>` is an `Ok<Money>`, not an `Ok<T>` erased; a subclass whose declaration fixes them, a
+         * `Failed : Result<Nothing>`, as it is declared.
+         */
+        private fun subtypeOf(type: ResolvedType, subclass: Class<*>, context: SchemaGenerationContext): ResolvedType =
+            try {
+                context.typeContext.resolveSubtype(type, subclass)
+            } catch (_: IllegalArgumentException) {
+                context.typeContext.resolve(subclass)
+            }
     }
 
     /** Definitions keyed by the JVM binary name of their type, so the fragment's references find them. */

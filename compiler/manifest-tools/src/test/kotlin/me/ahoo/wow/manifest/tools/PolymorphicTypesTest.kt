@@ -34,7 +34,7 @@ class PolymorphicTypesTest {
         data class Only(val x: Int) : Single
     }
 
-    /** A sealed type of a type id written beside the value, which no schema of its subclasses can name. */
+    /** A sealed type of a type id written beside the value, which no schema can name. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXTERNAL_PROPERTY, property = "kind")
     sealed interface External {
         data class Only(val x: Int) : External
@@ -57,6 +57,14 @@ class PolymorphicTypesTest {
         data class Closed(val x: Int) : Branching
     }
 
+    /** A sealed class with an open subclass, which a class elsewhere may extend. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed class Opening {
+        open class Ajar : Opening()
+
+        data class Shut(val x: Int) : Opening()
+    }
+
     data class Holder(val single: Single)
 
     @Test
@@ -69,13 +77,17 @@ class PolymorphicTypesTest {
         PolymorphicTypes.problemOf(Untyped::class.java).assert().isNull()
         PolymorphicTypes.problemOf(Listed::class.java).assert().isNull()
         PolymorphicTypes.problemOf(Branching::class.java).assert().isEqualTo(
-            "its subclass ${Branching.Open::class.java.name} is abstract and not sealed, so the classes its values are " +
-                "written as cannot be known",
+            "its subclass ${Branching.Open::class.java.name} is not final and not sealed, so the classes its values " +
+                "are written as cannot be known",
+        )
+        PolymorphicTypes.problemOf(Opening::class.java).assert().isEqualTo(
+            "its subclass ${Opening.Ajar::class.java.name} is not final and not sealed, so the classes its values " +
+                "are written as cannot be known",
         )
         PolymorphicTypes.problemOf(External::class.java).assert()
             .isEqualTo(
-                "its type id (use = NAME, include = EXTERNAL_PROPERTY) is one no schema of its subclasses can name: " +
-                    "declare use = NAME or CLASS",
+                "its type id (use = NAME, include = EXTERNAL_PROPERTY) is one no schema can name: declare use = NAME " +
+                    "or CLASS",
             )
     }
 

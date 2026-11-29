@@ -119,18 +119,18 @@ class SealedTypeSchemasTest {
         assertThrows<IllegalStateException> { complete(Ledger::class.java) }.message.assert().isEqualTo(
             "Polymorphic types no schema can describe: ${Ledger::class.java.name}.payments[] " +
                 "(${Payment::class.java.name}): " +
-                "it declares a type id (@JsonTypeInfo) and no subtypes, so Jackson writes the class of each value, " +
-                "which this build cannot know. Declare the classes a value is written as with @JsonSubTypes, make the " +
+                "it declares a type id (@JsonTypeInfo) and lists no subtypes of its own, so Jackson writes the class " +
+                "of each value, which this build cannot know. Declare the classes a value is written as with @JsonSubTypes, make the " +
                 "type a sealed class or interface, or declare its schema in wow { schemaOverrides.put(\"<the class's " +
                 "binary name>\", \"<JSON Schema>\") }.",
         )
         assertThrows<IllegalStateException> { complete(Tariff::class.java) }.message.assert().contains(
             "${Tariff::class.java.name}.fee (${Fee::class.java.name}): its subclass ${Fee.Custom::class.java.name} is " +
-                "abstract and not sealed",
+                "not final and not sealed",
         )
         assertThrows<IllegalStateException> { complete(Basket::class.java) }.message.assert().contains(
             "${Basket::class.java.name}.coupon (${Coupon::class.java.name}): its type id (use = MINIMAL_CLASS, " +
-                "include = PROPERTY) is one no schema of its subclasses can name: declare use = NAME or CLASS",
+                "include = PROPERTY) is one no schema can name: declare use = NAME or CLASS",
         )
     }
 
