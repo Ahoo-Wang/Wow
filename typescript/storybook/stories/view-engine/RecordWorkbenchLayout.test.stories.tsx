@@ -208,11 +208,17 @@ export const ColumnsKeepTheirWidthAndRowsFillTheFrame: Story = {
     await expect(amount.dataset.pin).toBe('right');
     await expect(port.hasAttribute('data-overflowing')).toBe(false);
     await expect(getComputedStyle(amount).boxShadow).toBe('none');
+    const DIAG_L = filler.getBoundingClientRect().left;
+    const DIAG_R = amount.getBoundingClientRect().right;
+    console.log(
+      `DIAG layout filler.left=${DIAG_L} amount.right=${DIAG_R} diff=${DIAG_L - DIAG_R}`,
+    );
     await expect(
       Math.round(
         filler.getBoundingClientRect().left -
           amount.getBoundingClientRect().right,
       ),
+      `DIAG filler.left=${DIAG_L} amount.right=${DIAG_R}`,
     ).toBe(0);
 
     // And the names survive it. The sort button carries `max-w-full`, which

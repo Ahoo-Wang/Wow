@@ -1026,8 +1026,12 @@ export const PublishAsSystemView: Story = {
       within(managerRow(title)).getByRole('button', {
         name: zhCN['label.manage.delete'],
       });
+    const DIAG_A = deleteOf('我盯的大额单').getBoundingClientRect().x;
+    const DIAG_B = deleteOf('待出库订单').getBoundingClientRect().x;
+    console.log(`DIAG views a=${DIAG_A} b=${DIAG_B} diff=${DIAG_A - DIAG_B}`);
     await expect(
       Math.round(deleteOf('我盯的大额单').getBoundingClientRect().x),
+      `DIAG a=${DIAG_A} b=${DIAG_B}`,
     ).toBe(Math.round(deleteOf('待出库订单').getBoundingClientRect().x));
     // Nothing to publish on a system row.
     await expect(managerRow('全员待出库').querySelector('[data-publish]')).toBe(
