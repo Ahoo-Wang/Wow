@@ -98,7 +98,6 @@ public final class me/ahoo/wow/viewstore/api/ViewKind$Companion {
 }
 
 public final class me/ahoo/wow/viewstore/api/ViewStoreContext {
-	public static final field APP_ID_HEADER Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/viewstore/api/ViewStoreContext;
 	public static final field NAME Ljava/lang/String;
 	public static final field SHARED_OWNER_ID Ljava/lang/String;

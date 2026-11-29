@@ -1,0 +1,164 @@
+{
+  "source": "D484 ⑧: the cases api's NameRulesTest (Kotlin NameRules) and wow-generator's test/manifest/nameRules.test.ts (nameRules.ts) both hold, so the two definitions accept and refuse alike",
+  "name": {
+    "pattern": "[A-Za-z][A-Za-z0-9_-]*",
+    "accepted": [
+      "order",
+      "Order",
+      "a",
+      "A1",
+      "order-item",
+      "order_item",
+      "OrderItem",
+      "h_t_t_p_order",
+      "PlaceOrder",
+      "onOrderPlaced",
+      "V2Import",
+      "x-",
+      "x_",
+      "when",
+      "wait",
+      "wow"
+    ],
+    "refused": [
+      "",
+      " ",
+      ".",
+      "...",
+      "a.b",
+      "wow.snapshot",
+      "order item",
+      " order",
+      "order ",
+      "order\n",
+      "1st",
+      "2fa",
+      "-",
+      "_",
+      "-order",
+      "_order",
+      "é",
+      "café",
+      "订单",
+      "a٣",
+      "a/b",
+      "../x",
+      "a\\b",
+      "a\"b",
+      "on$placed"
+    ]
+  },
+  "code": {
+    "segmentPattern": "[A-Za-z0-9][A-Za-z0-9_-]*",
+    "accepted": [
+      "empty",
+      "invalid-item",
+      "A_B",
+      "404",
+      "404-not-found",
+      "invalidURLValue",
+      "item2Count",
+      "a.b",
+      "shop.404",
+      "shop.cart.out-of-stock",
+      "shop.order.x.y",
+      "analytics.catalog.name-taken",
+      "wow.request.malformed"
+    ],
+    "refused": [
+      "",
+      " ",
+      ".",
+      "..",
+      "shop.",
+      "shop.cart.",
+      ".closed",
+      "shop..closed",
+      "-",
+      "_",
+      "shop.-",
+      "shop._item",
+      "shop.a b",
+      "shop. cart",
+      "shop.cart\n",
+      "shop.é",
+      "a/b",
+      "shop.cart.a/b",
+      "shop.cart.a\"b"
+    ]
+  },
+  "frameworkName": {
+    "pattern": "wow(?:\\.[A-Za-z][A-Za-z0-9_-]*)+",
+    "accepted": [
+      "wow.snapshot",
+      "wow.queryable",
+      "wow.timers",
+      "wow.reservation",
+      "wow.lifecycle.DeleteAggregate",
+      "wow.snapshot.RebuildSnapshot",
+      "wow.schedule.EnableJob"
+    ],
+    "refused": [
+      "",
+      "wow",
+      "wow.",
+      "wow..x",
+      "wow.lifecycle.",
+      "wow.1st",
+      "wow.life cycle.X",
+      "wowx.lifecycle.X",
+      "Wow.lifecycle.X",
+      "shop.lifecycle.X",
+      "PlaceOrder",
+      " wow.snapshot",
+      "wow.snapshot\n"
+    ]
+  },
+  "aggregatesOfOneName": {
+    "source": "the pairs of aggregates of one context that give one generated name: manifest-tools' ContractNameCollisionsTest (the Kotlin contract's object) and wow-generator's test/manifest/nameRules.test.ts (checkGeneratedNames) both refuse the pairs of collide and generate the pairs of apart",
+    "collide": [
+      ["order-item", "order_item"],
+      ["order", "Order"],
+      ["order-item", "OrderItem"],
+      ["h_t_t_p", "HTTP"],
+      ["errors", "errors-aggregate"],
+      ["Wait-Aggregate", "wait"],
+      ["NAME", "NAME_aggregate"]
+    ],
+    "apart": [
+      ["order", "orders"],
+      ["errors", "wait"],
+      ["errors", "error"],
+      ["order", "order2"],
+      ["order-item", "order-items"]
+    ]
+  },
+  "apartOnlyByCase": {
+    "source": "the pairs of aggregates of one context whose generated names are apart only by case, by where the two are files a file system that folds case makes one: the Kotlin contract's objects (class files; manifest-tools' ContractCodesAndCaseTest) and the TypeScript client's directories, the names themselves (wow-generator's test/manifest/nameRules.test.ts). Each side refuses its own pairs and both's, and generates the other's",
+    "both": [
+      ["orderItem", "orderitem"],
+      ["HTTPLog", "HttpLog"]
+    ],
+    "kotlinOnly": [
+      ["order-item", "orderitem"],
+      ["order_item", "Orderitem"]
+    ],
+    "typeScriptOnly": [["name", "NAME"]]
+  },
+  "codesOfOneConstant": {
+    "source": "the pairs of error codes of the context shop, which holds the aggregate order, that give one constant of an Errors: manifest-tools' ContractCodesAndCaseTest and wow-generator's test/manifest/nameRules.test.ts both refuse the pairs of collide, naming both codes, and generate the pairs of apart",
+    "collide": [
+      ["shop.order.invalid-item", "shop.order.invalid_item"],
+      ["shop.order.wrongAmount", "shop.order.wrong-amount"],
+      ["shop.out-of-stock", "shop.outOfStock"],
+      ["shop.a.b", "shop.a__b"],
+      ["other.closed", "shop.other.closed"]
+    ],
+    "apart": [
+      ["shop.order.invalid-item", "shop.invalid-item"],
+      ["shop.order.closed", "shop.cart.closed"],
+      ["shop.a.b", "shop.a-b"],
+      ["shop.order.invalid-item", "shop.order.invalid-items"]
+    ]
+  }
+}

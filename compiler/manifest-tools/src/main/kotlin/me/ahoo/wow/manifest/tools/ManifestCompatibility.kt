@@ -60,9 +60,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
 /**
  * Compares two Manifests and classifies every difference of the wire contract as [ChangeKind.ADDITIVE] or
  * [ChangeKind.BREAKING]. Entries are matched by name: a removed context, aggregate, command, event,
- * route, lifecycle command, query model, subscription, published stream or error code is breaking, an added one
- * additive. A command or an event renamed with its former name in its `aliases` keeps matching: the rename is additive,
- * though the routes the old name gave are reported removed.
+ * route, lifecycle command, job command, query model, subscription, published stream or error code is breaking, an
+ * added one additive. A context's own commands ([ContextManifest.commands], those of its schedule jobs) are compared
+ * as an aggregate's are. A command or an event renamed with its former name in its `aliases` keeps matching: the
+ * rename is additive, though the routes the old name gave are reported removed.
  *
  * - An event removed and listed in the aggregate's `retired` events (`@AggregateRoot(retiredEvents)`) is
  *   retired, which is additive, when each of its stored names (its name and aliases) is retired; one removed without
@@ -73,7 +74,9 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   ([SchemaDirection.OUTPUT]): their readers (the query models' clients, the published stream's subscribers) read
  *   what the service writes now, so a field made optional or nullable, a type widened or an enum value added breaks
  *   an aggregate that has readers, whatever the revision, which only rebuilds or upgrades the service's own records. The state schema is the snapshot query's fields,
- *   so the same rules hold for it, and a field renamed with its old path in `x-wow-alias` is additive.
+ *   so the same rules hold for it. A field renamed with its old path in `x-wow-alias` (`@QueryAlias`) breaks as one
+ *   removed does: the stored and published JSON carries the new name, and the alias keeps only the queries that name
+ *   the old path.
  * - A revision covers only the service's own storage, never a contract others read. A state schema
  *   that breaks breaks the snapshot query's clients (its `state.*` fields) and the subscribers of the aggregate's
  *   published stream when it carries the state, whatever the state revision: raising it (`@AggregateRoot
@@ -83,11 +86,14 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   `@Upgrade` from each earlier one) only reads the service's own old records. A lowered revision
  *   breaks.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
- *   breaks; a parameter (named by where it is read from and its name, `query:limit`) removed, retyped or made required
- *   breaks, and so does a required one added; one moved between the path and the query is one removed and one added; its
- *   request is an input and its response an output ([SchemaDirection]); a route that no longer takes or answers a
- *   body, or newly does, breaks. Its refusal codes are documentation for a client that handles unknown codes, so a
- *   code added or removed is additive.
+ *   breaks. A path variable's name is the handler's and never on the wire: the paths are compared with their variables
+ *   unnamed, and a path variable is matched by its position in the path, so one renamed is no change, while variables
+ *   that trade places break (a caller fills the path by position). Any other parameter is matched by where it is read
+ *   from and its name (`query:limit`). A parameter removed, retyped (its schema) or made required breaks, and so does
+ *   a required one added; one moved between the path and the query is one removed and one added; its request is an
+ *   input and its response an output ([SchemaDirection]); a route that no longer takes or answers a body, or newly
+ *   does, breaks. Its refusal codes are documentation for a client that handles unknown codes, so a code added or
+ *   removed is additive.
  * - Command creation that accepts more (`NONE` or `REQUIRED` to `ALLOWED`) is additive, any other change breaking; a
  *   produced event removed breaks a client waiting for it.
  * - A command made internal (`@InternalCommand`) breaks: the public port no longer serves its routes, which its public
@@ -103,21 +109,32 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * - Disabling snapshots, changing the ownership, a published stream's topic, or dropping its state breaks; so does a
  *   subscription changing its kind, function or source stream, no longer deriving a command, or an `@OnRejected` /
  *   `@OnCommitted` handler no longer taking a command's receipts; a removed `@OnCommitted` handler is a removed
- *   subscription, and an added one additive.
+ *   subscription, and an added one additive. The commands a subscription refers to (`derives`, `calls`, `rejected`,
+ *   `committed`) are compared by their names on the wire, not by their classes ([ReferencedCommands]): a class moved
+ *   under the same name is no change, a name changed is one removed and one added, and a recorded name a command of
+ *   the service, or of a peer whose contract is on the build's class path, keeps as an alias is that command; a
+ *   recorded class reference is compared under the name those contracts give it. Of a context whose contract is not
+ *   there the gate cannot tell a rename from a removal, which the description says.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
  * - Descriptions, the state fingerprint (derived from the schema), query indexes, schedules, retry budgets and start
  *   positions are not contract and are not compared.
  */
 object ManifestCompatibility {
-    fun compare(baseline: Manifest, current: Manifest): CompatibilityReport {
-        val changes = Changes(SchemaCompatibility(baseline.defs, current.defs))
+    /**
+     * The changes from [baseline] to [current]. [peers] are the peer contracts on the build's class path, read for
+     * the commands a subscription refers to alone ([ReferencedCommands]): what a peer's contract itself changed is
+     * its own gate's to compare.
+     */
+    fun compare(baseline: Manifest, current: Manifest, peers: List<Manifest> = emptyList()): CompatibilityReport {
+        val changes =
+            Changes(SchemaCompatibility(baseline.defs, current.defs), ReferencedCommands(baseline, current, peers))
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
     }
 }
 
-internal class Changes(val schemas: SchemaCompatibility) {
+internal class Changes(val schemas: SchemaCompatibility, val commands: ReferencedCommands) {
     val list = mutableListOf<ManifestChange>()
 
     fun breaking(path: String, description: String) {
@@ -264,6 +281,16 @@ internal class Changes(val schemas: SchemaCompatibility) {
             this::comparePublished,
         )
         compareErrors("$path.errors", baseline.errors, current.errors)
+        // Its own commands, those of its schedule jobs, are sent by clients as an aggregate's are; a system
+        // command has no alias.
+        compareNamed(
+            "$path.commands",
+            baseline.commands,
+            current.commands,
+            { it.name },
+            "command",
+            this::compareContextCommand,
+        )
         compareNamed(
             "$path.routes",
             baseline.routes,

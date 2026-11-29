@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.accountModel
+import me.ahoo.wow.spi.SystemCommandGroups
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -135,6 +136,30 @@ class ManifestLoaderTest {
         )
         node.contexts.keys.assert().containsExactly("bank", "ledger")
         ManifestLoader(classLoader).load(NODE_SERVICE).service.assert().isEqualTo(ServiceInfo(NODE_SERVICE))
+    }
+
+    @Test
+    fun `a system command a saga's fragment refers to by its class should be served by its system name`() {
+        // The node names what the build names (ManifestAssembly): every system command a saga sends.
+        val sent = SystemCommandGroups.SENT_BY_A_SAGA.commands
+        val bank = accountManifest(null, "bank")
+        val saga = SubscriptionManifest(
+            name = "OpsSaga.onAccount",
+            kind = SubscriptionKind.SAGA,
+            source = SubscriptionSource("bank", listOf("account")),
+            function = FunctionManifest(FunctionKind.SAGA, "bank", "OpsSaga", "onAccount"),
+            derives = sent.values.map { Manifest.schemaRef(it.name) },
+        )
+        fragment(
+            "bank",
+            bank.copyWith(
+                contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(saga)) },
+                defs = bank.defs + sent.values.associate { it.name to mapOf("type" to "object") },
+            ),
+        )
+        val manifest = ManifestLoader(classLoader(BankModels::class.java)).load(ServiceInfo(NODE_SERVICE, "1.0.0"))
+        manifest.contexts.single().subscriptions.single().derives.assert().containsExactlyElementsOf(sent.keys.sorted())
+        manifest.defs.keys.assert().doesNotContainAnyElementsOf(sent.values.map { it.name })
     }
 
     @Test

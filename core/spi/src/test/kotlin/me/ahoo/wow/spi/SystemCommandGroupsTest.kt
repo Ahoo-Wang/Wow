@@ -55,6 +55,13 @@ class SystemCommandGroupsTest {
     }
 
     @Test
+    fun `a set should name its commands by their classes' binary names`() {
+        val sent = SystemCommandGroups.SENT_BY_A_SAGA
+        sent.namesByClass.assert().hasSameSizeAs(sent.commands)
+        sent.commands.forEach { (name, type) -> sent.namesByClass[type.name].assert().isEqualTo(name) }
+    }
+
+    @Test
     fun `each meaning should hold its groups`() {
         SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE.groups.assert()
             .containsExactlyInAnyOrder(Group.LIFECYCLE, Group.SCHEDULE)

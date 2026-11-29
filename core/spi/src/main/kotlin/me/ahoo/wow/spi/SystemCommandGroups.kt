@@ -127,6 +127,12 @@ class SystemCommandSet internal constructor(
 
     private val byClass: Map<Class<*>, String> = commands.entries.associate { (name, type) -> type to name }
 
+    /**
+     * The system names of the commands by the binary names of their classes: a module's fragment refers to a command
+     * its module does not decide by its class, and the assembly of a service's Manifest names it by this.
+     */
+    val namesByClass: Map<String, String> = commands.entries.associate { (name, type) -> type.name to name }
+
     /** The class of the command [name], or null when it is none of the set's. */
     fun classOf(name: String): Class<*>? = commands[name]
 

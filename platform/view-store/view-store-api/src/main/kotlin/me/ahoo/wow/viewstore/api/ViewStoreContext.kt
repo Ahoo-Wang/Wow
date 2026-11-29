@@ -38,15 +38,6 @@ object ViewStoreContext {
      */
     const val SYSTEM_TENANT_ID: String = "(platform)"
 
-    /**
-     * The request header a CoSec 7 client named its application in, which CoSec 8 reads no more. The service never
-     * takes the application from a header a client sends: its caller resolver authenticates it (CoSec's: the app of
-     * the scope CoSec resolved for the request, the one the token is issued for, behind the CoSec gateway the one the
-     * gateway decided the request in and forwarded), and the edge records it as the standard request fact `app_id`
-     * and the caller's attribute `app`, which the view store reads.
-     */
-    const val APP_ID_HEADER: String = "CoSec-App-Id"
-
     /** Whether [ownerId] is a reserved owner: one in parentheses, such as [SHARED_OWNER_ID]. */
     fun isReserved(ownerId: String): Boolean = ownerId.startsWith("(") && ownerId.endsWith(")")
 }

@@ -15,7 +15,12 @@ import { join } from 'node:path';
 import { relativeModuleSpecifier } from '../../emit/imports';
 import type { ModuleSet } from '../../emit/moduleBuilder';
 import type { AggregateModel, ContextModel } from '../../manifest/model';
-import { errorConstantName } from '../../manifest/names';
+import {
+  aggregateCodeOf,
+  contractMemberName,
+  errorConstantName,
+  sharedCodeName,
+} from '../../manifest/names';
 import { quoteStringLiteral } from '../../naming/naming';
 import { addStatement, doc, union, WOW_CLIENT } from './generatedModule';
 
@@ -23,57 +28,34 @@ import { addStatement, doc, union, WOW_CLIENT } from './generatedModule';
 type ErrorEntry = ContextModel['errors'][number];
 
 /**
- * The local name of `code` when it is a code of `aggregate` of `context`
- * (`context.aggregate.name`, with no further dot), as the Kotlin contract's
- * `aggregateCodeOf` reads it; `undefined` otherwise.
- */
-function aggregateCodeOf(
-  context: ContextModel,
-  aggregate: AggregateModel,
-  code: string,
-): string | undefined {
-  const prefix = `${context.name}.${aggregate.name}.`;
-  if (!code.startsWith(prefix)) return undefined;
-  const local = code.slice(prefix.length);
-  return local.includes('.') ? undefined : local;
-}
-
-/**
  * The errors of `aggregate`, its codes (`context.aggregate.name`), or,
  * without one, those the context shares: each by its constant, the name of
- * what follows its aggregate or its context ({@link errorConstantName}). Of
- * codes whose constants coincide (`wrong-amount` and `wrong_amount`), the
- * first keeps it and the others have none, as the Kotlin contract keeps them
- * (`distinctBy`); each is still among the context's error codes.
+ * what follows its aggregate or its context ({@link errorConstantName}). No
+ * two share a constant: `checkGeneratedNames` refuses a Manifest where two
+ * would (`wrong-amount` and `wrong_amount`), as the Kotlin contract does.
  */
 export function errorsOf(
   context: ContextModel,
   aggregate?: AggregateModel,
 ): { readonly member: string; readonly error: ErrorEntry }[] {
-  const contextPrefix = `${context.name}.`;
-  const named = context.errors.flatMap(error => {
+  const codes = new Set<string>();
+  return context.errors.flatMap(error => {
+    // One code listed twice is one constant.
+    if (codes.has(error.code)) return [];
+    codes.add(error.code);
     if (aggregate !== undefined) {
-      const local = aggregateCodeOf(context, aggregate, error.code);
-      return local === undefined ? [] : [{ local, error }];
+      const local = aggregateCodeOf(context.name, aggregate.name, error.code);
+      return local === undefined
+        ? []
+        : [{ member: errorConstantName(local), error }];
     }
-    if (
-      context.aggregates.some(
-        each => aggregateCodeOf(context, each, error.code) !== undefined,
-      )
-    ) {
-      return [];
-    }
-    const local = error.code.startsWith(contextPrefix)
-      ? error.code.slice(contextPrefix.length)
-      : error.code;
-    return [{ local, error }];
-  });
-  const members = new Set<string>();
-  return named.flatMap(({ local, error }) => {
-    const member = errorConstantName(local) || 'ERROR';
-    if (members.has(member)) return [];
-    members.add(member);
-    return [{ member, error }];
+    const ofAnAggregate = context.aggregates.some(
+      each =>
+        aggregateCodeOf(context.name, each.name, error.code) !== undefined,
+    );
+    if (ofAnAggregate) return [];
+    const local = sharedCodeName(context.name, error.code);
+    return [{ member: errorConstantName(local), error }];
   });
 }
 
@@ -88,29 +70,6 @@ export function errorsMember(
       `${doc([`${error.status}: ${error.description ?? error.code}`], `${indent}  `)}${indent}  ${member}: ${quoteStringLiteral(error.code)},`,
   );
   return `${indent}Errors: {\n${members.join('\n')}\n${indent}},\n`;
-}
-
-/**
- * The members a context's contract declares besides its aggregates, as the
- * Kotlin contract's object declares them: its name, its shared codes and its
- * hops (`Wait`).
- */
-const CONTRACT_MEMBERS: ReadonlySet<string> = new Set([
-  'NAME',
-  'Errors',
-  'Wait',
-]);
-
-/**
- * The member of `aggregate` in its context's contract: its type name, as the
- * Kotlin contract's object is named, or, for a name the contract's own
- * members take (an aggregate `errors` or `wait`), its constant's,
- * `ErrorsAggregate` or `WaitAggregate`, as the Kotlin contract names it (#6945).
- */
-function contractMember(aggregate: AggregateModel): string {
-  return CONTRACT_MEMBERS.has(aggregate.typeName)
-    ? `${aggregate.typeName}Aggregate`
-    : aggregate.typeName;
 }
 
 export function emitContract(
@@ -132,7 +91,7 @@ export function emitContract(
   }
   const aggregates = context.aggregates.map(
     aggregate =>
-      `  ${contractMember(aggregate)}: ${aggregate.typeName}Aggregate,\n`,
+      `  ${contractMemberName(aggregate.typeName)}: ${aggregate.typeName}Aggregate,\n`,
   );
   const hasSubscriptions = context.subscriptions.length > 0;
   const name = `${contract}.NAME`;

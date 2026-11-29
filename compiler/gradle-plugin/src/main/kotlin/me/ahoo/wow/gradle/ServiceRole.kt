@@ -127,6 +127,7 @@ internal object ServiceRole {
             task.group = GROUP_NAME
             task.description = "Records the merged Manifest as the baseline $CHECK_TASK compares with."
             task.manifest.set(merge.flatMap { it.outputFile })
+            task.classpath.from(merge.map { it.classpath })
             task.tools.from(tools)
             task.baseline.set(extension.manifestBaseline)
             task.allowBreaking.set(
@@ -142,6 +143,7 @@ internal object ServiceRole {
             task.description = "Fails when the merged Manifest breaks its baseline, or the baseline does not record it."
             task.baseline.set(extension.manifestBaseline)
             task.manifest.set(merge.flatMap { it.outputFile })
+            task.classpath.from(merge.map { it.classpath })
             task.tools.from(tools)
             // Recording the baseline and checking against it in one build checks the new baseline.
             task.mustRunAfter(update)

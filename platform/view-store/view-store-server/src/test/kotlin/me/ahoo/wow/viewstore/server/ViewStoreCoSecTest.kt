@@ -18,7 +18,6 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecIdentity
 import me.ahoo.wow.test.server.Answer
-import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -64,7 +63,7 @@ class ViewStoreCoSecTest {
     fun `a signed-in user should keep views in the app the gateway decided in, and read only its own`() {
         val definition = definition()
         // The app a client declares is not the one the gateway decided the request in.
-        val alice = signedIn("alice", USER_ROLE).with(ViewStoreContext.APP_ID_HEADER, "other-console")
+        val alice = signedIn("alice", USER_ROLE).with(APP_ID_HEADER, "other-console")
         val id = create(alice, definition).assertOk().id
         val view = store.post(VIEW_QUERY, """{"kind":"single","filter":{"op":"id","value":"$id"}}""", alice)
             .assertOk().json
@@ -98,7 +97,7 @@ class ViewStoreCoSecTest {
 
     @Test
     fun `an identity without an app should write and read nothing, whatever app the client declares`() {
-        val alice = signedIn("alice", USER_ROLE, app = "").with(ViewStoreContext.APP_ID_HEADER, APP)
+        val alice = signedIn("alice", USER_ROLE, app = "").with(APP_ID_HEADER, APP)
         create(alice, definition()).assertProblem(BAD_REQUEST, ViewStoreRejections.APP_REQUIRED)
         store.post(VIEW_QUERY, """{"kind":"list","filter":{"op":"match-all"}}""", alice)
             .assertProblem(BAD_REQUEST, "wow.query.malformed")
@@ -107,13 +106,18 @@ class ViewStoreCoSecTest {
 
     @Test
     fun `a request without an identity should be answered 401`() {
-        val app = Who(mapOf(ViewStoreContext.APP_ID_HEADER to APP))
+        val app = Who(mapOf(APP_ID_HEADER to APP))
         create(app, definition()).status.assert().isEqualTo(UNAUTHORIZED)
         list(app, definition()).status.assert().isEqualTo(UNAUTHORIZED)
         store.get(SYSTEM_VIEWS, app).status.assert().isEqualTo(UNAUTHORIZED)
     }
 
     private companion object {
+        /**
+         * The request header a CoSec 7 client named its application in, which CoSec 8 reads no more: the service
+         * takes the application from the caller its resolver authenticated, never from a header a client sends.
+         */
+        const val APP_ID_HEADER = "CoSec-App-Id"
         const val APP = "orders-console"
         const val USER_ROLE = "orders-user"
         const val VIEWS = "/view-store/view/create-view"

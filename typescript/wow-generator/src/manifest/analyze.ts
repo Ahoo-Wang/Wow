@@ -29,13 +29,15 @@ import {
   routingCommands,
 } from './aggregates';
 import type { ContextModel, ManifestModel, TypeModel } from './model';
+import { checkNames } from './nameRules';
 import {
   checkGeneratedNames,
+  contextDirectory,
   contextTypeName,
   generatedNames,
   memberName,
 } from './names';
-import { type Position, SchemaTypes } from './schemaTypes';
+import { type Position, SchemaTypes, wordsOf } from './schemaTypes';
 import { knownValues } from './knownValues';
 import { serviceRouteModel } from './serviceRoutes';
 import { TextNumbers } from './textNumbers';
@@ -55,6 +57,7 @@ export function analyzeManifest(document: ManifestDocument): {
   warnings: string[];
 } {
   const { manifest, warnings: unknown } = knownValues(document);
+  checkNames(manifest);
   checkGeneratedNames(manifest);
   const types = new SchemaTypes(manifest.$defs ?? {});
   const contexts = manifest.contexts;
@@ -170,8 +173,6 @@ function typeModel(
   const schema = types.schemaOf(key)!;
   const output = types.names.get(key)!;
   const name = position === 'input' ? types.inputNames.get(key)! : output;
-  const description =
-    typeof schema.description === 'string' ? schema.description : undefined;
   const references = [...types.namedReferences(schema)]
     .map(ref =>
       position === 'input'
@@ -183,7 +184,7 @@ function typeModel(
     key,
     name,
     file,
-    ...(description === undefined ? {} : { description }),
+    ...wordsOf(schema),
     ...(position === 'input' ? { inputOf: output } : {}),
     references: [...new Set(references)].sort(compareNames),
   };
@@ -259,7 +260,7 @@ function contextModel(
     ...(context.description ? { description: context.description } : {}),
     typeName: contextTypeName(context),
     constantName: upperSnakeCase(context.name),
-    directory: context.name,
+    directory: contextDirectory(context),
     errors: (context.errors ?? []).map(error => ({
       code: error.code,
       status: error.status,

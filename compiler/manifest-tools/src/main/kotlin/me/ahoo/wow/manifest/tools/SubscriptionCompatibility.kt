@@ -60,27 +60,51 @@ internal fun Changes.compareSubscription(path: String, baseline: SubscriptionMan
     if (oldSource.events.toSet() != newSource.events.toSet()) {
         additive("$path.source.events", "events changed from ${oldSource.events} to ${newSource.events}")
     }
-    val oldDerives = baseline.derives
-    val newDerives = current.derives
+    val oldDerives = baseline.derives?.let(commands::recorded)
+    val newDerives = current.derives?.let(commands::built)
     if (oldDerives != null && newDerives != null) {
-        compareValues("$path.derives", oldDerives, newDerives, "derived command")
+        compareCommands("$path.derives", oldDerives, newDerives, "derived command")
     } else if (oldDerives != newDerives) {
         additive(
             "$path.derives",
             if (newDerives == null) "derived commands no longer declared" else "derived commands declared"
         )
     }
-    val oldCalls = baseline.calls.orEmpty()
-    val newCalls = current.calls.orEmpty()
-    if (oldCalls != newCalls) {
-        compareValues("$path.calls", oldCalls, newCalls, "called command")
-    }
-    compareReceipts("$path.rejected", baseline.rejected, current.rejected, "rejections")
-    compareReceipts("$path.committed", baseline.committed, current.committed, "commits")
+    compareCommands(
+        "$path.calls",
+        commands.recorded(baseline.calls.orEmpty()),
+        commands.built(current.calls.orEmpty()),
+        "called command",
+    )
+    compareReceipts(
+        "$path.rejected",
+        baseline.rejected?.let(commands::recorded),
+        current.rejected?.let(commands::built),
+        "rejections",
+    )
+    compareReceipts(
+        "$path.committed",
+        baseline.committed?.let(commands::recorded),
+        current.committed?.let(commands::built),
+        "commits",
+    )
 }
 
 /**
- * The commands an `@OnRejected` or `@OnCommitted` handler takes the receipts of: null when
+ * The commands a list of a subscription refers to, each side's by its name on the wire ([ReferencedCommands]): one
+ * removed breaks, one added is additive. A name removed beside one added may be the same command under another name,
+ * which the description says where the gate cannot tell ([ReferencedCommands.hint]).
+ */
+private fun Changes.compareCommands(path: String, baseline: List<String>, current: List<String>, noun: String) {
+    val added = current - baseline.toSet()
+    (baseline - current.toSet()).forEach { removed ->
+        breaking(path, "$noun $removed removed${if (added.isEmpty()) "" else commands.hint(removed)}")
+    }
+    added.forEach { additive(path, "$noun $it added") }
+}
+
+/**
+ * The commands an `@OnRejected` or `@OnCommitted` handler takes the receipts of, by their names on the wire: null when
  * the handler takes none, empty for any command its saga derives. A handler that stops taking a kind of receipt,
  * or a command's, breaks; one that starts, or widens to any command, is additive.
  */
@@ -91,6 +115,6 @@ private fun Changes.compareReceipts(path: String, baseline: List<String>?, curre
         baseline == null -> additive(path, "handles $receipts")
         current.isEmpty() -> additive(path, "handles the $receipts of any derived command")
         baseline.isEmpty() -> breaking(path, "handles the $receipts of $current only, not of any derived command")
-        else -> compareValues(path, baseline, current, "command with handled $receipts")
+        else -> compareCommands(path, baseline, current, "command with handled $receipts")
     }
 }
