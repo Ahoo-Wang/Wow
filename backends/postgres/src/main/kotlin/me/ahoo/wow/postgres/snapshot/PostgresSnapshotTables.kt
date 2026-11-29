@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.slf4j.LoggerFactory
 import java.sql.Connection
+import java.sql.ResultSet
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -235,6 +239,13 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     /** The table's record. */
     val table = "SELECT revision, rebuilding, backfilled, fill, removed FROM $TABLES WHERE structure = ?"
 
+    /** The table's record on [connection], or null when it has none. */
+    fun recorded(connection: Connection): SnapshotTable? =
+        connection.prepareStatement(table).use { query ->
+            query.setString(1, base)
+            query.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
+        }
+
     /**
      * Records the table removed when it has a record and its own table is missing (the second parameter, its quoted
      * name); returns a row when it has a record so.
@@ -263,6 +274,19 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     companion object {
+        /** A row of [TABLES]: a table's record. */
+        fun tableOf(row: ResultSet) = SnapshotTable(
+            revision = row.getInt("revision"),
+            rebuilding = row.getBoolean("rebuilding"),
+            backfilled = row.getBoolean("backfilled"),
+            fill = checkNotNull(WireNames.entryOf<SnapshotFill>(row.getString("fill"))) {
+                // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
+                // refused, naming it.
+                "A snapshot table's fill ${row.getString("fill")} is not one this version of Wow reads."
+            },
+            removed = row.getBoolean("removed"),
+        )
+
         /** The version of this layout: the registry of the tables ([TABLES]) is keyed by code point (`COLLATE "C"`). */
         const val FORMAT = 1
 

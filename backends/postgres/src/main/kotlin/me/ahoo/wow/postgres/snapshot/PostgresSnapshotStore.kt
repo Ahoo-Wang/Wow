@@ -446,7 +446,7 @@ class PostgresSnapshotStore(
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         val tables = tables(type.name)
-        dataSource.autoCommitted { connection -> recorded(connection, tables) }?.also { table ->
+        dataSource.autoCommitted { connection -> tables.recorded(connection) }?.also { table ->
             // A record says removed whatever is there now: a table put back is not served.
             if (table.removed) removed.found(type.name)
         }
@@ -468,8 +468,8 @@ class PostgresSnapshotStore(
                 claim.setBoolean(3, revision != 1)
                 claim.setString(4, WireNames.of(fill))
                 claim.setBoolean(5, lower)
-                claim.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-            } ?: checkNotNull(recorded(connection, tables))
+                claim.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
+            } ?: checkNotNull(tables.recorded(connection))
         }
     }
 
@@ -487,28 +487,10 @@ class PostgresSnapshotStore(
                 mark.setNullableBoolean(2, backfilled)
                 mark.setString(3, tables.base)
                 mark.setInt(4, revision)
-                mark.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
+                mark.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
             }
         }
     }
-
-    private fun recorded(connection: Connection, tables: PostgresSnapshotTables): SnapshotTable? =
-        connection.prepareStatement(tables.table).use { query ->
-            query.setString(1, tables.base)
-            query.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-        }
-
-    private fun tableOf(row: ResultSet) = SnapshotTable(
-        revision = row.getInt("revision"),
-        rebuilding = row.getBoolean("rebuilding"),
-        backfilled = row.getBoolean("backfilled"),
-        fill = checkNotNull(WireNames.entryOf<SnapshotFill>(row.getString("fill"))) {
-            // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
-            // refused, naming it.
-            "A snapshot table's fill ${row.getString("fill")} is not one this version of Wow reads."
-        },
-        removed = row.getBoolean("removed"),
-    )
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
