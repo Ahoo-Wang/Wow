@@ -93,8 +93,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - **A removed table**: a table whose record says its structure was removed under it ([SnapshotTable.removed]) holds
  *   nothing the log committed before, and its store serves it no more. The maintenance neither rebuilds it nor checks
- *   or marks its backfill, so no revision's rebuild reports it rebuilt; it logs an error once a node meets it, naming
- *   the type, the store and what restores it, and queries of it are refused.
+ *   or marks its backfill, so no revision's rebuild reports it rebuilt: a run that finds it removed after a page or
+ *   before its last mark stops, marking nothing, and the round checks no backfill on that record. It logs an error once
+ *   a node meets it, naming the type, the store and what restores it, and queries of it are refused.
  * - **A table's generation** ([SnapshotGenerations]): a claim whose configured generation is above the record's renews
  *   the table, which a backfill named after the record's generation then fills from the log's beginning; a lowered one
  *   leaves the record's. A node that first sees a table's generation in round n (its [prepare] is round 0) checks its
@@ -285,28 +286,34 @@ class SnapshotMaintenance(
             types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
         }
         val heads = if (catchingUp) heads() else null
-        placed.forEach { (store, types) ->
-            types.forEach { type ->
-                val table = claim(store, type)
-                if (table.removed) {
-                    return@forEach
-                }
-                val revision = revisionOf(type)
-                if (table.revision == revision) {
-                    if (table.rebuilding) {
-                        val lease = rebuildGroup(store, type)
-                        rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
-                            tables[store to type] = it
-                        }
-                    }
-                } else if (!table.rebuilding) {
-                    // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
-                    rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
-                }
-                if (!table.backfilled) checkBackfill(store, type, table) else backfills.marked(store, type)
-            }
-        }
+        placed.forEach { (store, types) -> types.forEach { type -> maintainTable(store, type) } }
         previousHeads = heads?.let { round to it }
+    }
+
+    /** A round's work on [type]'s table in [store]: its claim, its rebuild or its mark, its backfill check. */
+    private suspend fun maintainTable(store: String, type: AggregateType) {
+        val table = claim(store, type)
+        if (table.removed) {
+            return
+        }
+        val revision = revisionOf(type)
+        if (table.revision == revision) {
+            if (table.rebuilding) {
+                val lease = rebuildGroup(store, type)
+                rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
+                    recorded(store, type, it)
+                }
+            }
+        } else if (!table.rebuilding) {
+            // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
+            rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { recorded(store, type, it) }
+        }
+        // The record as the round left it: a table found removed meanwhile is not checked or marked.
+        val now = tables.getValue(store to type)
+        if (now.removed) {
+            return
+        }
+        if (!now.backfilled) checkBackfill(store, type, now) else backfills.marked(store, type)
     }
 
     /** Checks [type]'s backfill in [store] against the last round's heads, read after every node saw its generation. */
@@ -515,6 +522,14 @@ class SnapshotMaintenance(
             generations.removed(store, type, claimed)
         }
         return claimed
+    }
+
+    /** Keeps [table], [type]'s record in [store] after a write or a read of a round, telling once of a removed one. */
+    private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
+        tables[store to type] = table
+        if (table.removed) {
+            generations.removed(store, type, table)
+        }
     }
 
     /**

@@ -425,6 +425,30 @@ class SnapshotClaimMovedTest {
             store.memory.table(type)!!.rebuilding.assert().isFalse()
         }
 
+    @Test
+    fun `a round's mark of another revision's table that matches nothing, claimed again since, records nothing`():
+        Unit = runBlocking {
+        val store = HookedStore()
+        commit("a")
+        val older = maintenance(1, store, "node-1")
+        older.prepare()
+        // A node of revision 2 claims the table and rebuilds it: a round of node-1 then marks it rebuilding again.
+        maintenance(2, store, "node-2").prepare()
+        store.memory.mark(type, 2, rebuilding = false).assert().isNotNull()
+        // A node of revision 3 claims it between node-1's read of the table and its mark at 2.
+        store.beforeMark = { revision -> if (revision == 2) store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION) }
+        older.maintain()
+        store.memory.table(type)!!.let {
+            it.revision.assert().isEqualTo(3)
+            it.rebuilding.assert().isTrue()
+        }
+        // The mark matched nothing: the round keeps the record its claim read.
+        older.tables().getValue(SnapshotTargets.DEFAULT_STORE to type).let {
+            it.revision.assert().isEqualTo(2)
+            it.rebuilding.assert().isFalse()
+        }
+    }
+
     private companion object {
         const val CONTEXT = "shop"
         const val GROUP = "service/shop"
