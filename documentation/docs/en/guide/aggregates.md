@@ -96,7 +96,7 @@ data class ChangeBasketItemQuantity(
 )
 ```
 
-The command's schema then holds `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`. The generated TypeScript client writes the two as the property's doc comment, the OpenAPI document carries them in the command's component, and the state view a peer generates from the contract writes a state's as KDoc.
+The command's schema then holds `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`. The generated TypeScript client writes the two as the property's doc comment, the OpenAPI document carries them in the command's component, and the state view a peer generates from the contract writes a state's as KDoc. A state property's words also reach the query model's descriptor, as the field's `title` and `description`.
 
 The annotations stand on a Kotlin property, declared in the constructor or in the body, or computed; on its field (`@field:Summary`); and on a Java field, which a record's component is. A property of a named type keeps its own words beside the reference to that type, whose words stay with the type. Wording is no part of the contract: a changed summary or description is no change for the [compatibility check](./manifest#the-compatibility-check) and moves no state's fingerprint.
 

@@ -96,7 +96,7 @@ data class ChangeBasketItemQuantity(
 )
 ```
 
-于是命令的 schema 中有 `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`。生成的 TypeScript 客户端把两者写成该属性的文档注释，OpenAPI 文档在命令的组件中带上它们，对端从契约生成的状态视图把状态的写成 KDoc。
+于是命令的 schema 中有 `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`。生成的 TypeScript 客户端把两者写成该属性的文档注释，OpenAPI 文档在命令的组件中带上它们，对端从契约生成的状态视图把状态的写成 KDoc。状态属性的文字还会到达查询模型的描述符，成为字段的 `title` 与 `description`。
 
 这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性）、标在它的字段上（`@field:Summary`），也可以标在 Java 字段上，record 的组件即是。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
 

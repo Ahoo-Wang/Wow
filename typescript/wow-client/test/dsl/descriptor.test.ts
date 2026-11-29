@@ -113,6 +113,7 @@ const FIELD_MEMBERS = [
   'nullable',
   'semantic',
   'enum',
+  'title',
   'description',
   'sensitivity',
   'project',
