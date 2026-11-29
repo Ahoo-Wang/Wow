@@ -1,0 +1,74 @@
+{
+  "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas" : {
+    "type" : "object",
+    "properties" : {
+      "figures" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+        }
+      },
+      "main" : {
+        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+      }
+    },
+    "required" : [ "figures", "main" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas"
+  },
+  "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure" : {
+    "anyOf" : [ {
+      "allOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "radius" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "radius" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Circle"
+      }, {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "const" : "SealedTypeSchemasTest$Figure$Circle"
+          }
+        },
+        "required" : [ "kind" ]
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Circle"
+    }, {
+      "allOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "label" : {
+            "type" : "string",
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          },
+          "side" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "label", "side" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
+      }, {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "const" : "SealedTypeSchemasTest$Figure$Square"
+          }
+        },
+        "required" : [ "kind" ]
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
+    } ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+  }
+}
