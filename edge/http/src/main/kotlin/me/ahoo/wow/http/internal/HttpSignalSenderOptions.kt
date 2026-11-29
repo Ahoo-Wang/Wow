@@ -21,11 +21,13 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * The tuning of an [HttpSignalSender]:
  *
- * - [queueCapacity]: the signals each origin's queue holds; one more is dropped.
+ * - [queueCapacity]: the signals each origin's queue holds, those of one [HttpSignalSender.sendAll] counted as one;
+ *   one more is dropped.
  * - [concurrency]: the requests sent from one origin's queue at a time, its share of the streams of the one
  *   connection to the origin ([InternalHttp.MAX_CONCURRENT_STREAMS]).
  * - [idleTimeout]: how long an origin's queue lives without signals.
- * - [maxBatch]: the most signals one request carries to an origin.
+ * - [maxBatch]: the most signals one request carries to an origin. The signals of one [HttpSignalSender.sendAll] are
+ *   never split across requests, so a request may carry more, by that group's size less one.
  * - [retryBackoff]: the wait before a failed request is sent again the first time, doubled each time after, up to
  *   [HttpSignalSender.MAX_RETRY_BACKOFF].
  * - [maxAttempts]: the most times a request is sent, the first included.

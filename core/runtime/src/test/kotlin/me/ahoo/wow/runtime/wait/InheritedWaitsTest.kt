@@ -189,6 +189,8 @@ class InheritedWaitsTest {
         signalled.assert().isEmpty()
         refusing = CancellationException("The node stops.")
         assertThrows<CancellationException> { inherited.signal(waitFor(Hop.committed("shop")), settlement.committed) }
+        // A forward's results go together (#7324): the cancellation of their send is not swallowed either.
+        assertThrows<CancellationException> { inherited.forward(model, command, waitFor(Hop.committed("shop"))) }
     }
 
     @Test

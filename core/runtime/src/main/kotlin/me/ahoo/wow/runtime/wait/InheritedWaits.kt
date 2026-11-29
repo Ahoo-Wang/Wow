@@ -92,14 +92,11 @@ internal class InheritedWaits(
         val hop = leading.firstOrNull { it.stage == Stage.COMMITTED } ?: Hop.committed(context)
         val committed = settlement.committed.copyWith(hop = hop)
         // A command that changed nothing, or a duplicate whose subscription is past it: no entry signals them. A
-        // duplicate's goes before its commit, which ends its wait ([WaitState]); the waiting node buffers it until then.
-        if (committed.duplicate) {
-            settlement.reached.forEach { signal(wait, it) }
-            signal(wait, committed)
-        } else {
-            signal(wait, committed)
-            settlement.reached.forEach { signal(wait, it) }
-        }
+        // duplicate's goes before its commit, which ends its wait ([WaitState]); the waiting node buffers it until
+        // then. They go together, so that across nodes the commit cannot overtake the hop (#7324).
+        val results =
+            if (committed.duplicate) settlement.reached + committed else listOf(committed) + settlement.reached
+        signalAll(wait, results)
         return settlement
     }
 
@@ -200,6 +197,23 @@ internal class InheritedWaits(
             }
         }
         return true
+    }
+
+    /**
+     * Signals [results] to the node that waits on [wait], together and in their order ([SignalSender.sendAll]), best
+     * effort: a failure is logged and the waiter times out.
+     */
+    @Suppress("TooGenericExceptionCaught") // A signal is best effort: whatever fails, the command's results stand.
+    private suspend fun signalAll(wait: WaitContext, results: List<CommandResult>) {
+        try {
+            signals.sendAll(wait.origin, results.map { WaitSignal(waitId = wait.waitId, result = it) }, wait.deadline)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) {
+                "Failed to signal wait ${wait.waitId} at ${results.last().hop}; the waiter will time out."
+            }
+        }
     }
 
     /**
