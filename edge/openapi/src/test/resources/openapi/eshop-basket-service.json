@@ -4546,7 +4546,7 @@
         }
       },
       "wow.dataset-query.409" : {
-        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names (it needs revision).",
+        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4705,7 +4705,7 @@
         }
       },
       "wow.dataset-descriptor.409" : {
-        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names (it needs revision).",
+        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store.",
         "content" : {
           "application/problem+json" : {
             "schema" : {

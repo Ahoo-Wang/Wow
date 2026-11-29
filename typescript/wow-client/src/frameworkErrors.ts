@@ -99,7 +99,7 @@ export const FrameworkErrorCodes = {
   QUERY_MIN_VERSION_NOT_REACHED: 'wow.query.min-version-not-reached',
   /** 429 Query busy: The query was not run: its store has as many queries running as it allows; retry later. */
   QUERY_BUSY: 'wow.query.busy',
-  /** 409 Dataset unavailable: The dataset is served but cannot be queried now, for the reason the problem names (it needs revision). */
+  /** 409 Dataset unavailable: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store. */
   QUERY_DATASET_UNAVAILABLE: 'wow.query.dataset-unavailable',
   /** 403 Call forbidden: The calling service may not call this command: its wow.callers.<service>.commands do not list it. */
   CALL_COMMAND_FORBIDDEN: 'wow.call.command-forbidden',
