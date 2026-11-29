@@ -30,7 +30,12 @@ import java.util.concurrent.ConcurrentHashMap
  * It keeps the round in which this node first saw each table's generation ([seen]): a table's backfill is checked only
  * against heads read in a later round ([checkable]). A node not yet restarted when another renewed the table passed
  * the type's entries over until its next round, so heads read before then may come before entries no backfill wrote;
- * with the nodes on one maintenance interval, every node has seen the generation by the round after.
+ * with the nodes on one maintenance interval, every node has seen the generation by the round after, unless a round
+ * of its runs long: the in-place rebuild of a raised state revision runs inside the round, up to
+ * [SnapshotOptions.rebuildMaxPages] pages of [SnapshotOptions.rebuildPageSize] rewrites for each table it rebuilds, and
+ * the node reads the record again only at its next round. An entry it passes over after the heads stays out of the
+ * table until its aggregate's next event: Operate › Rebuild and Replay asks that a generation be raised while no
+ * revision is rebuilt in place.
  */
 internal class SnapshotGenerations(private val targets: SnapshotTargets) {
     private val told: MutableSet<Any> = ConcurrentHashMap.newKeySet()

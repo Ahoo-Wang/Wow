@@ -295,9 +295,13 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
 
     /**
      * Makes the node a member of each context's access walks before it joins the lease groups and so accepts commands:
-     * a node of another schema reads it among them before it appends.
+     * a node of another schema reads it among them before it appends. And of each context's snapshot state revisions,
+     * kept one in [background] from now until it stops, the join included (a node on standby is not, until then).
      */
-    private suspend fun enterWalks() = contexts.values.forEach { it.accessWalking?.enter() }
+    private suspend fun enterWalks() = contexts.values.forEach {
+        it.accessWalking?.enter()
+        it.snapshotMaintenance?.enter(background)
+    }
 
     /**
      * Starts the snapshot maintenance and the access walks, in the background. The jobs' instances are brought in line

@@ -51,13 +51,16 @@ class RenamedOptionsTest {
     }
 
     @Test
-    fun `the rebuild lease and the revision membership should outlive the maintenance interval`() {
+    fun `the rebuild lease should outlive the maintenance interval, and the revision membership last a positive time`() {
         refused { SnapshotOptions(maintenanceInterval = 10.seconds, leaseTtl = 10.seconds) }
             .assert().isEqualTo("The rebuild lease outlives the interval between runs.")
-        refused { SnapshotOptions(maintenanceInterval = 10.seconds, memberTtl = 10.seconds) }
-            .assert().isEqualTo("A revision membership outlives the interval between runs.")
-        SnapshotOptions(maintenanceInterval = 10.seconds, leaseTtl = 11.seconds, memberTtl = 11.seconds)
-            .leaseTtl.assert().isEqualTo(11.seconds)
+        refused { SnapshotOptions(memberTtl = Duration.ZERO) }
+            .assert().isEqualTo("A revision membership lasts a positive time.")
+        // Its heartbeats come every third of it, whatever the interval between runs.
+        SnapshotOptions(maintenanceInterval = 10.seconds, leaseTtl = 11.seconds, memberTtl = 10.seconds).let {
+            it.leaseTtl.assert().isEqualTo(11.seconds)
+            it.memberTtl.assert().isEqualTo(10.seconds)
+        }
     }
 
     @Test

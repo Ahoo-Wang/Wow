@@ -22,14 +22,17 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The tuning of each context's [SnapshotMaintenance]: it runs every [maintenanceInterval]; an in-place rebuild
  * rewrites [rebuildPageSize] snapshots a page, at most [rebuildMaxPages] pages a run, under a lease of [leaseTtl]; a
- * node stays a member of its state revision for [memberTtl] after its last run, so a rollback waits that long after the
- * last node of the higher revision is gone (none when it leaves gracefully). The snapshot subscriptions write at most
- * [writeBatch] snapshots of a partition with one [me.ahoo.wow.spi.snapshot.SnapshotStore.saveAll]. A command's cache
- * miss, and a shared state's, waits at most [loadTimeout] for a snapshot before it replays the log
- * ([me.ahoo.wow.kernel.KernelOptions.snapshotLoadTimeout]). With [writesInFlight], the subscriptions run that many
- * writes at once over the store's own [me.ahoo.wow.spi.snapshot.SnapshotStore.writesInFlight]: a seam for measuring
- * the count, bound to no configuration and internal like the constructor; null, the store's. Once the writes follow
- * their backlog it fixes the count, steady and behind alike.
+ * node is a member of its state revision from when it is ready to join until it stops, heartbeated every third of
+ * [memberTtl] whatever its runs take, and stays one for [memberTtl] after its last heartbeat, so a rollback waits up to
+ * that long after the last node of the higher revision is gone (none when it leaves gracefully). A node on standby has
+ * its prepare's one heartbeat only: [memberTtl] after its start, a node of a lower revision rolls its claim back. The
+ * snapshot subscriptions write at most [writeBatch] snapshots of a partition with one
+ * [me.ahoo.wow.spi.snapshot.SnapshotStore.saveAll]. A command's cache miss, and a shared state's, waits at most
+ * [loadTimeout] for a snapshot before it replays the log ([me.ahoo.wow.kernel.KernelOptions.snapshotLoadTimeout]).
+ * With [writesInFlight], the subscriptions run that many writes at once over the store's own
+ * [me.ahoo.wow.spi.snapshot.SnapshotStore.writesInFlight]: a seam for measuring the count, bound to no configuration
+ * and internal like the constructor; null, the store's. Once the writes follow their backlog it fixes the count,
+ * steady and behind alike.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -50,7 +53,7 @@ class SnapshotOptions @InternalWowApi constructor(
         require(rebuildPageSize >= 1) { "A rebuild rewrites at least one snapshot a page." }
         require(rebuildMaxPages >= 1) { "A rebuild rewrites at least one page a run." }
         require(leaseTtl > maintenanceInterval) { "The rebuild lease outlives the interval between runs." }
-        require(memberTtl > maintenanceInterval) { "A revision membership outlives the interval between runs." }
+        require(memberTtl.isPositive()) { "A revision membership lasts a positive time." }
         require(writeBatch >= 1) { "A snapshot write holds at least one snapshot." }
         require(loadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
         require(writesInFlight == null || writesInFlight >= 1) { "The snapshot writes run at least one at a time." }

@@ -55,7 +55,8 @@ import java.util.concurrent.ConcurrentHashMap
  * every [SnapshotOptions.maintenanceInterval]:
  *
  * - **State revision claims**: each node is a member of its state revision of each snapshotted type (in the lease
- *   group `<group>#snapshot/<aggregate>@<revision>`), and claims each target's table ([SnapshotRebuildStore.claim]) at its
+ *   group `<group>#snapshot/<aggregate>@<revision>`), heartbeated on a timer of its own from [enter] until [stop],
+ *   whatever a round takes ([SnapshotMembership]), and claims each target's table ([SnapshotRebuildStore.claim]) at its
  *   revision: a higher revision at once (a new deployment, the start of a rolling upgrade), a lower one only once no
  *   member of the claimed revision is left (a rollback). Its snapshot subscriptions write at its revision whatever the
  *   claim; the store keeps a node of a lower revision from overwriting the higher one and marks those snapshots stale.
@@ -142,6 +143,16 @@ class SnapshotMaintenance(
     /** The tables' generations: renewed as configured, and told of. */
     private val generations = SnapshotGenerations(targets)
 
+    /** This node's membership in its revision of each type. */
+    private val membership = SnapshotMembership(
+        group,
+        node,
+        this.models.mapValues { it.value.stateRevision },
+        leases,
+        options.memberTtl,
+        address,
+    )
+
     /** The in-place rebuild of the tables claimed at this node's revision, a run of a table at a time. */
     private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref -> recordOf(model, ref) }
 
@@ -184,11 +195,14 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Claims every target's table at this node's revisions, and gives the subscriptions that backfill the targets
-     * whose store subscription is already past the beginning of the log: register them before the node starts.
+     * Makes this node a member of its revision of each type, with one heartbeat; claims every target's table at this
+     * node's revisions, and gives the subscriptions that backfill the targets whose store subscription is already past
+     * the beginning of the log: register them before the node starts. A node that waits on standby keeps no more than
+     * that heartbeat until [enter]: it rebuilds nothing meanwhile, so after [SnapshotOptions.memberTtl] the nodes of a
+     * lower revision roll its claim back, and its activation raises it again.
      */
     suspend fun prepare(): List<SnapshotSubscription> {
-        heartbeat()
+        membership.heartbeat()
         (stored - placed.keys).forEach { (store, types) ->
             logger.warn {
                 "The snapshot store $store cannot rebuild its snapshots in place: the snapshots of ${types.joinToString()} " +
@@ -212,6 +226,16 @@ class SnapshotMaintenance(
         return backfills.prepared(store, type, table, empty = { heads().isEmpty() }) { marked(store, type, table) }
     }
 
+    /**
+     * Keeps this node a member of its revision of each type from now until [stop], heartbeated in [scope] at once and
+     * then every third of [SnapshotOptions.memberTtl], whatever a round takes: call it once the node is ready to join,
+     * at its start or at its activation from standby, so the join is covered.
+     */
+    suspend fun enter(scope: CoroutineScope) {
+        membership.heartbeat()
+        membership.keep(scope, "snapshot state revision memberships of $context")
+    }
+
     /** Runs [maintain] every interval in [scope], the first one an interval after [prepare], until [stop]. */
     fun start(scope: CoroutineScope) {
         loop = scope.launchLoop("snapshot maintenance of $context") {
@@ -230,26 +254,27 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Stops the runs and leaves this node's revision memberships, so a rollback need not wait for them to expire. Call
-     * it once the node's subscriptions stopped: a table claimed at another revision than this node's is marked
-     * rebuilding once more, for the stale marks its last refused saves left; a removed one is left as its record says.
+     * Stops the runs and the memberships' heartbeats, and leaves this node's revision memberships, so a rollback need
+     * not wait for them to expire. Call it once the node's subscriptions stopped: a table claimed at another revision
+     * than this node's is marked rebuilding once more, for the stale marks its last refused saves left; a removed one is
+     * left as its record says. A stop cut short before it leaves heartbeats no more, so the memberships expire.
      */
     suspend fun stop() {
         loop?.cancel()
         loop = null
+        membership.endHeartbeats()
         tables.forEach { (key, table) ->
             val (store, type) = key
             if (table.revision != revisionOf(type) && !table.removed) {
                 rebuildsOf(store).mark(type, table.revision, rebuilding = true)
             }
         }
-        models.values.forEach { leases.leave(memberGroup(it.type, it.stateRevision), node) }
+        membership.leave()
     }
 
     /** One run: claims, rebuilds, backfill checks; see the class. */
     suspend fun maintain() {
         round++
-        heartbeat()
         skips?.refresh()
         // The heads serve the backfill checks alone: read while a target has not caught up, or before its table is known
         // (Once every target caught up, a run reads no partition counter.)
@@ -465,18 +490,6 @@ class SnapshotMaintenance(
         }
     }
 
-    /** Keeps this node a member of its revision of each type. */
-    private suspend fun heartbeat() {
-        models.values.forEach {
-            leases.heartbeat(
-                memberGroup(it.type, it.stateRevision),
-                node,
-                address(),
-                options.memberTtl
-            )
-        }
-    }
-
     /** Claims [type]'s table in [store] at this node's revision, as the class says; the record after. */
     private suspend fun claim(store: String, type: AggregateType): SnapshotTable {
         val revision = revisionOf(type)
@@ -485,7 +498,7 @@ class SnapshotMaintenance(
         val recorded = when {
             table == null -> snapshots.claim(type, revision, backfills.firstFill(store))
             revision > table.revision -> snapshots.claim(type, revision, table.fill)
-            revision < table.revision && leases.members(memberGroup(type, table.revision)).isEmpty() -> {
+            revision < table.revision && membership.noneLeft(type, table.revision) -> {
                 logger.info { "No node of state revision ${table.revision} of $type is left: rolling back to $revision." }
                 snapshots.claim(type, revision, table.fill, lower = true)
             }
@@ -564,8 +577,6 @@ class SnapshotMaintenance(
         )
 
     private fun revisionOf(type: AggregateType): Int = models.getValue(type).stateRevision
-
-    private fun memberGroup(type: AggregateType, revision: Int): String = "$group#snapshot/${type.name}@$revision"
 
     private fun rebuildGroup(store: String, type: AggregateType): String = "$group#snapshot-rebuild/$store/${type.name}"
 
