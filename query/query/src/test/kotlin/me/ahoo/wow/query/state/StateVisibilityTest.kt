@@ -103,7 +103,10 @@ class StateVisibilityTest {
                 .isEqualTo("""{"phone":"13812345678","email":"a@b.c","password":"******"}""")
             StateVisibility.admitted(null, QueryCaller.IN_PROCESS, stateOf(), masks)!!.toString().assert()
                 .isEqualTo("""{"phone":"138****5678","email":"[redacted]","password":"******"}""")
-            // A state of the history is masked whole.
-            StateVisibility.masked(null, stateOf(), masks).path("phone").stringValue().assert().isEqualTo("138****5678")
+            // A state of the history is masked as the latest state is, for the same caller (#7300).
+            StateVisibility.masked(null, revealing, stateOf(), masks).toString().assert()
+                .isEqualTo("""{"phone":"13812345678","email":"a@b.c","password":"******"}""")
+            StateVisibility.masked(null, QueryCaller.IN_PROCESS, stateOf(), masks).toString().assert()
+                .isEqualTo("""{"phone":"138****5678","email":"[redacted]","password":"******"}""")
         }
 }

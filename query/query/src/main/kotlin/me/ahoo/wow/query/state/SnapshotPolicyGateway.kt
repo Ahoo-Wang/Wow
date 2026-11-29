@@ -60,7 +60,8 @@ class SnapshotPolicyGateway(
     override suspend fun admitRecord(selection: FilterExpression, record: ObjectNode, caller: QueryCaller): ObjectNode? =
         admission.admitRecord(selection, record, schemaProvider.schema(), caller)
 
-    override suspend fun maskRecord(record: ObjectNode): ObjectNode = schemaProvider.schema().maskRecord(record)
+    override suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode =
+        schemaProvider.schema().maskRecord(record, caller.revealsDisplay)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 

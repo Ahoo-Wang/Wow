@@ -173,11 +173,11 @@ sms.send(customer.state.phone, text)
 
 - **仍然脱敏的。**
   - 每个 `CONFIDENTIAL` 值。
-  - 聚合历史中的状态（按版本或时间读取的状态）以及轨迹。
   - 调用方的查询 `of(caller)`，它没有 `revealed()`，所以为用户做的读取永远不会揭示，不论由谁转发。
   - 策略或缓存加载器在查询内部发起的查询。状态视图缓存里存的是普通读取返回的值（[通过 CoCache 共享状态](./extensions/cocache)）。
 - **可以组合。** `revealed().unbounded()` 与 `unbounded().revealed()` 是同一组查询，处理函数的 `revealed().trusted()` 也会揭示。
 - **数据集也一样。** 数据集的查询共用同样的遮蔽，所以揭示读取会返回数据集中受 `DISPLAY` 保护的列的原值。
+- **历史也一样。** 聚合历史中的状态（按版本或时间读取的状态）与同一读取的最新状态一样遮蔽，轨迹中的状态和事件体也是如此：揭示最新状态 `DISPLAY` 值的读取，也揭示它们的 `DISPLAY` 值。
 - **不调用策略。** 被揭示的值不会调用自定义的 `MaskStrategy`。
 - **对端。** 处理函数的 `revealed()` 查询也会向对端要 `DISPLAY` 值（`Wow-Reveal`，在对端的内部端口上）。对端返回原值，除非它关掉了 `wow.query.sensitivity.display-shared`，那时它以 403 拒绝，而不是返回脱敏值；以用户模式访问的对端是为终端用户读取，会拒绝。Wow 不在内部端口上认证服务，所以能访问它的任何工作负载都能这样要（[内部端口上的 `DISPLAY` 值](../operate/security#display-values-on-the-internal-port)）。
 - **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出。

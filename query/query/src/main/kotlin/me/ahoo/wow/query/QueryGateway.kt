@@ -153,10 +153,11 @@ interface QueryGateway {
     suspend fun admitRecord(selection: FilterExpression, record: ObjectNode, caller: QueryCaller): ObjectNode? = record
 
     /**
-     * [record], the snapshot-shaped record of one aggregate, masked as this model's records are and admitted by no
-     * policy: a state of the history of an aggregate [admitRecord] admitted, read as the aggregate is now.
+     * [record], the snapshot-shaped record of one aggregate, masked as this model's records are for [caller], its
+     * `DISPLAY` values raw for one that reveals them ([QueryCaller.revealsDisplay]), and admitted by no policy: a state
+     * of the history of an aggregate [admitRecord] admitted for [caller], read as the aggregate is now.
      */
-    suspend fun maskRecord(record: ObjectNode): ObjectNode = record
+    suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode = record
 
     /**
      * The schema [admitRecord] and [maskRecord] mask a record by, whose masked fields a state read's audit names
@@ -259,7 +260,8 @@ class DefaultQueryGateway(
     override suspend fun admitRecord(selection: FilterExpression, record: ObjectNode, caller: QueryCaller): ObjectNode? =
         admission.admitRecord(selection, record, schemaProvider.schema(), caller)
 
-    override suspend fun maskRecord(record: ObjectNode): ObjectNode = schemaProvider.schema().maskRecord(record)
+    override suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode =
+        schemaProvider.schema().maskRecord(record, caller.revealsDisplay)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 

@@ -169,9 +169,9 @@ internal class StateHandler(
                 }
                 commits.map { commit ->
                     commit.copy(
-                        state = facade.history(commit.committed(ref, latest)),
+                        state = facade.history(reader.caller, commit.committed(ref, latest)),
                         events = commit.events.map {
-                            it.copy(body = facade.event(type, it.name, it.revision, it.body))
+                            it.copy(body = facade.event(reader.caller, type, it.name, it.revision, it.body))
                         }
                     )
                 }
@@ -234,7 +234,7 @@ internal class StateHandler(
          */
         suspend fun history(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> {
             val state = load() ?: throw StateNotFoundException(ref, Reason.MISSING)
-            return state to facade.history(state)
+            return state to facade.history(caller, state)
         }
 
         /**
