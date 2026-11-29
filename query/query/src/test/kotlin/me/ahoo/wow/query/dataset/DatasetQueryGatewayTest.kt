@@ -360,14 +360,14 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
                 .count(CountQuery(city), QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP))
                 .assert().isEqualTo(CountResult(1, exact = true))
         }
-        count(QueryDatasetScope.PLATFORM_TENANT)
+        count(Caller.DEFAULT_TENANT)
         ((backend.admitted.last().query as CountQuery).filter).assert().isEqualTo(city)
         count("t1")
         ((backend.admitted.last().query as CountQuery).filter).assert().isSameAs(MatchNoneFilter)
 
         // A tenant filter naming the platform tenant matches every record of a platform-level dataset.
         val pinned = QueryCaller(entry = QueryEntry.HTTP).withScope(
-            QueryScope(authenticated = TenantIdFilter(QueryDatasetScope.PLATFORM_TENANT)),
+            QueryScope(authenticated = TenantIdFilter(Caller.DEFAULT_TENANT)),
         )
         gateway(backend, platform).count(CountQuery(MatchAllFilter), pinned)
             .assert().isEqualTo(CountResult(1, exact = true))

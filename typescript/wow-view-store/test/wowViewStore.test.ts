@@ -32,6 +32,7 @@ import {
   WowViewStoreErrorCodes,
   type WowViewStoreOptions,
 } from '../src/index.js';
+import { SYSTEM_TENANT_ID } from '../src/paths.js';
 import { SHARED_SCOPE, SYSTEM_SCOPE } from '../src/wire.js';
 import { clientOptions } from '../src/wowViewStore.js';
 import { listAll } from './conformance/wowViewStoreService.js';
@@ -45,9 +46,10 @@ import {
   type Caller,
 } from './support.js';
 
+// Both writer roles: the system writer counts in `(platform)` alone.
 const ALICE: Caller = {
   user: 'alice',
-  tenant: 't1',
+  tenant: SYSTEM_TENANT_ID,
   roles: WRITER_ROLES,
   app: 'console',
 };

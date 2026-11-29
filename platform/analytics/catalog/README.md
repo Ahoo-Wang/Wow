@@ -59,6 +59,8 @@ The internal commands (`@InternalCommand`) are the catalog's own: its watcher, i
 
 Roles: `analytics.catalog.admin` (connections, trusted writers), `analytics.catalog.approver` (reviews and
 sensitivity changes), `analytics.catalog.editor` (an analyst's own sources), `analytics.catalog.viewer` (reads).
+They are platform roles: they count only for a caller of the tenant `(platform)`, and a caller of another tenant that
+holds one is refused on every request (Operate › Security, Platform roles).
 
 ## Run
 

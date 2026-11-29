@@ -31,8 +31,15 @@ export const SYSTEM_VIEW_DEFINITION = 'conformance-system';
 
 /** The role that writes the owner `(shared)` and the tenant's dataset wording. */
 export const SHARED_WRITER = 'view-store.shared-writer';
-/** The role that writes the stored system views. */
+/**
+ * The role that writes the stored system views: a platform role, which counts
+ * only for a caller of {@link PLATFORM_TENANT}; held elsewhere, every request
+ * is refused.
+ */
 export const SYSTEM_WRITER = 'view-store.system-writer';
+
+/** The platform's tenant, where the stored system views live. */
+export const PLATFORM_TENANT = '(platform)';
 
 /** Who a request comes from. */
 export interface Caller {

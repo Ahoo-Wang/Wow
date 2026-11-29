@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.http
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -50,6 +51,7 @@ import me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.bind.Binder
@@ -294,6 +296,24 @@ internal class NodePublicPort {
     }
 
     internal companion object {
+        /**
+         * Unites every [PlatformRoles] bean, each service's declaration and an integration's, into the edge's options
+         * ([WowHttpOptions.platformRoles]), whoever defines them: a caller of another tenant than the platform's that
+         * holds one is refused on every route (#7346).
+         */
+        @Bean
+        @JvmStatic
+        @InternalWowApi
+        fun wowPlatformRoles(roles: ObjectProvider<PlatformRoles>): BeanPostProcessor = object : BeanPostProcessor {
+            override fun postProcessAfterInitialization(bean: Any, beanName: String): Any {
+                if (bean !is WowHttpOptions) {
+                    return bean
+                }
+                val declared = roles.orderedStream().toList().fold(bean.platformRoles, PlatformRoles::plus)
+                return bean.copyWith(platformRoles = declared)
+            }
+        }
+
         /** Spring Boot's key of the public server's request line limit, and its default: Reactor Netty's. */
         const val MAX_INITIAL_LINE_LENGTH: String = "server.netty.max-initial-line-length"
         private val DEFAULT_MAX_INITIAL_LINE_LENGTH: DataSize =

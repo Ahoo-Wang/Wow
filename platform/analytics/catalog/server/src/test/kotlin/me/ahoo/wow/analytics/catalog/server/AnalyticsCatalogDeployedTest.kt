@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.cosec.CoSecIdentity
 import org.junit.jupiter.api.Test
@@ -42,13 +43,27 @@ class AnalyticsCatalogDeployedTest {
         }
     }
 
+    @Test
+    fun `a catalog role held in another tenant than the platform's should be refused, naming the rule (#7346)`() {
+        startCatalog(*DEPLOYED, profiles = listOf("cosec")).use { node ->
+            AnalyticsCatalogRoles.READERS.forEach { role ->
+                val elsewhere = signedIn("mallory", role, tenant = CoSecIdentity.DEFAULT_TENANT)
+                node.sources(elsewhere).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
+                    .assert().describedAs(role).contains("holds $role, a platform role")
+                node.command("warehouse:db:refused", "draft-source", "{}", elsewhere)
+                    .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+                node.sources(signedIn("mallory", role)).assertOk()
+            }
+        }
+    }
+
     /**
-     * [id] of CoSec's default tenant with [roles], as the CoSec gateway forwards it after verifying its credential: the
-     * service holds no secret and verifies nothing, it believes the header.
+     * [id] of [tenant], the platform's by default, with [roles], as the CoSec gateway forwards it after verifying its
+     * credential: the service holds no secret and verifies nothing, it believes the header.
      */
     @OptIn(ExperimentalWowApi::class) // wow-cosec is experimental in 10.0
-    private fun signedIn(id: String, vararg roles: String): Who =
-        Who(CoSecIdentity(id, roles.toList()).headers())
+    private fun signedIn(id: String, vararg roles: String, tenant: String = AnalyticsCatalogContext.TENANT_ID): Who =
+        Who(CoSecIdentity(id, roles.toList(), tenant).headers())
 
     private companion object {
         const val FORBIDDEN = 403

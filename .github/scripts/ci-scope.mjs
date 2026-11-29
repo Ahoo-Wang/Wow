@@ -219,7 +219,8 @@ const RULES = [
   // test "every source a TypeScript test reads selects its job" finds them):
   // wow-client's query error codes are held to :query-api's QueryErrorCodes.kt,
   // view-engine's store limits to the view store service's ViewConfigs.kt, and
-  // wow-view-store's reserved ids to its ViewStoreContext.kt.
+  // wow-view-store's reserved ids to its ViewStoreContext.kt and to :api's
+  // Caller.kt, whose platform tenant ViewStoreContext.kt names.
   [
     /^api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/QueryErrorCodes\.kt$/,
     [SDK],
@@ -230,6 +231,10 @@ const RULES = [
   ],
   [
     /^platform\/view-store\/view-store-api\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/api\/ViewStoreContext\.kt$/,
+    [SDK],
+  ],
+  [
+    /^api\/api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/caller\/Caller\.kt$/,
     [SDK],
   ],
   // The Manifest of computed inputs: edge/openapi's InputComponentsTest and
@@ -350,6 +355,10 @@ const UNIT_RULES = [
   ],
   [
     /^platform\/view-store\/view-store-(?:server\/manifest\/baseline\.json|api\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/api\/ViewStoreContext\.kt)$/,
+    () => ['wow-view-store'],
+  ],
+  [
+    /^api\/api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/caller\/Caller\.kt$/,
     () => ['wow-view-store'],
   ],
   [

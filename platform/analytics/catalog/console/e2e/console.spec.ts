@@ -80,6 +80,8 @@ async function datasetState(
       headers: {
         [DevelopmentCallerHeaders.USER]: EDITOR.user,
         [DevelopmentCallerHeaders.ROLES]: EDITOR.roles[0],
+        // The catalog's roles are platform roles: they count in (platform) alone.
+        [DevelopmentCallerHeaders.TENANT]: "(platform)",
       },
     },
   );
@@ -175,7 +177,14 @@ test("an approver marks the source reviewed", async ({ page, request }) => {
     .poll(async () => {
       const state = await request.get(
         `/analytics-catalog/source/${encodeURIComponent(source)}/state`,
-        { headers: { [DevelopmentCallerHeaders.USER]: APPROVER.user, [DevelopmentCallerHeaders.ROLES]: APPROVER.roles[0] } },
+        {
+          headers: {
+            [DevelopmentCallerHeaders.USER]: APPROVER.user,
+            [DevelopmentCallerHeaders.ROLES]: APPROVER.roles[0],
+            // The catalog's roles are platform roles: they count in (platform) alone.
+            [DevelopmentCallerHeaders.TENANT]: "(platform)",
+          },
+        },
       );
       return ((await state.json()) as { state: { status: string } }).state
         .status;

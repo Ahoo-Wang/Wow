@@ -22,7 +22,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * facts an access policy ([me.ahoo.wow.api.access.AccessPolicy]) compares and a read authorizer (`ReadAuthorizer`)
  * decides by. Commands and queries share it: the edge resolves one per request.
  *
- * - [tenantId] is the caller's tenant; a principal without one is in [DEFAULT_TENANT].
+ * - [tenantId] is the caller's tenant; a principal without one is in [DEFAULT_TENANT]. A platform role
+ *   ([PlatformRoles]) counts only for a caller of [PLATFORM_TENANT].
  * - [scope] is the caller's owner and space: the scope it acts in.
  * - [subject] is the principal's opaque id, for authorizers, logs and the [Operator] of what it commits; null for an
  *   anonymous caller.
@@ -108,6 +109,13 @@ class Caller @InternalWowApi constructor(
     companion object {
         /** The tenant of a principal that has none. */
         const val DEFAULT_TENANT: String = "(0)"
+
+        /**
+         * The platform's own tenant, reserved for the platform's callers, as CoSec reserves it: a platform role
+         * ([PlatformRoles]) counts only for a caller of this tenant, and a type fixed to it takes commands only from
+         * callers of this tenant and from the service's own code (#7346). It is not [DEFAULT_TENANT].
+         */
+        const val PLATFORM_TENANT: String = "(platform)"
 
         /** The standard attribute naming the caller's [app]. */
         const val APP: String = "app"

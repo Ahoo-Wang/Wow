@@ -22,12 +22,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WriteOptions } from '@ahoo-wang/wow-view-engine';
 import { WowViewStore } from '../src/index.js';
 import { problem } from './support/fakeViewStore.js';
-import { actingAs, installFake, WRITER_ROLES, type Caller } from './support.js';
+import {
+  actingAs,
+  installFake,
+  SHARED_WRITER,
+  type Caller,
+} from './support.js';
 
 const ALICE: Caller = {
   user: 'alice',
   tenant: 't1',
-  roles: WRITER_ROLES,
+  roles: [SHARED_WRITER],
   app: 'console',
 };
 

@@ -103,4 +103,4 @@ Dataset queries run under their own bulkhead, `wow.query.dataset.max-concurrent`
 | `analytics.catalog.editor` | Draft and revise sources and datasets, publish, roll back and retire |
 | `analytics.catalog.viewer` | Read the catalog |
 
-Querying a dataset needs none of them, only the node's query policies. The catalog's configuration is under `wow.analytics.catalog.*`; its [README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog) lists every key. Moving 9.x's dataset registry to the catalog is part of [Platform Services](../migrate/platform).
+They are platform roles: they count only for a caller of the platform's tenant, `(platform)`, and one of another tenant that holds one is refused ([Platform roles](../operate/security#platform-roles)). Querying a dataset needs none of them, only the node's query policies. The catalog's configuration is under `wow.analytics.catalog.*`; its [README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog) lists every key. Moving 9.x's dataset registry to the catalog is part of [Platform Services](../migrate/platform).

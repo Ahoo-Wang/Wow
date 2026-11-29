@@ -15,6 +15,7 @@ package me.ahoo.wow.cosec
 
 import me.ahoo.cosec.runtime.http.CoSecParameters
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -35,7 +36,10 @@ class CoSecEdgeTest {
     private val node = CoSecNode(
         callers = CoSecCallerResolver(CoSecCallerOptions(crossScopeRoles = setOf("admin"))),
         cosec = cosec,
-        options = CoSecRequestIds.addTo(WowHttpOptions(requestFacts = setOf("X-Trace"))),
+        // The cross-scope role as a platform role, as the host contributes CoSec's (#7346).
+        options = CoSecRequestIds.addTo(
+            WowHttpOptions(requestFacts = setOf("X-Trace"), platformRoles = PlatformRoles.of("admin")),
+        ),
         transformers = listOf(
             object : CommandTransformer {
                 override val input = CommandType("$CONTEXT.cart.OpenCart", OpenCart::class.java)
@@ -100,14 +104,19 @@ class CoSecEdgeTest {
     }
 
     @Test
-    fun `Wow-Scope is forbidden without the cross-scope role and honoured with it`() {
+    fun `Wow-Scope is forbidden without the cross-scope role, honoured with it in the platform tenant alone`() {
         val opened = node.post("/shop/cart/open-cart", headers = token("alice;acme")).assertSucceeded()
         val id = opened["ref"]["id"].asString()
-        val scope = mapOf(WowHeaders.SCOPE to """owner="alice"""")
+        val scope = mapOf(WowHeaders.SCOPE to """tenant="acme", owner="alice"""")
         node.post("/shop/cart/$id/add-item", """{"sku":"apple"}""", scope + token("bob;acme"))
             .assertProblem(403, FrameworkCodes.AUTH_FORBIDDEN)
-        node.post("/shop/cart/$id/add-item", """{"sku":"apple"}""", scope + token("root;acme;admin"))
+        node.post("/shop/cart/$id/add-item", """{"sku":"apple"}""", scope + token("root;(platform);admin"))
             .assertSucceeded()["version"].asInt().assert().isEqualTo(2)
+        // Held in another tenant, the cross-scope role is a platform role the edge refuses, naming the rule (#7346).
+        node.post("/shop/cart/$id/add-item", """{"sku":"apple"}""", scope + token("root;acme;admin")).let {
+            it.assertProblem(403, FrameworkCodes.AUTH_FORBIDDEN)
+            it.second!!["detail"].asString().assert().contains("holds admin, a platform role")
+        }
         // Without Wow-Scope, bob acts as himself: alice's cart is out of his reach, as if it did not exist.
         node.post("/shop/cart/$id/add-item", """{"sku":"pear"}""", token("bob;acme"))
             .assertProblem(404, FrameworkCodes.AGGREGATE_NOT_FOUND)

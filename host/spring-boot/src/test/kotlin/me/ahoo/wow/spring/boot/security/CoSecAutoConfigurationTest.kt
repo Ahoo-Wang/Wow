@@ -21,6 +21,7 @@ import me.ahoo.cosec.runtime.http.ProblemRenderer
 import me.ahoo.cosec.webflux.ServerWebExchanges
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecCallerOptions
 import me.ahoo.wow.cosec.CoSecCallerResolver
@@ -107,6 +108,18 @@ class CoSecAutoConfigurationTest {
                 CoSecCallerOptions("home", setOf("admin", "ops"), tenantRoles = setOf("employee", "staff")),
             )
             context.getBeansOfType(CommandAuthorizer::class.java).assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `CoSec's cross-scope roles are platform roles while CoSec is on, whoever resolves the callers`() {
+        runner.withPropertyValues("wow.cosec.cross-scope.roles=admin, ops").run { context ->
+            context.getBean(PlatformRoles::class.java).assert().isEqualTo(PlatformRoles.of("admin", "ops"))
+        }
+        runner.withUserConfiguration(Application::class.java).withPropertyValues("wow.cosec.cross-scope.roles=admin")
+            .run { context -> context.getBean(PlatformRoles::class.java).names.assert().containsExactly("admin") }
+        runner.withPropertyValues("wow.cosec.cross-scope.roles=admin", "cosec.enabled=false").run { context ->
+            context.getBeansOfType(PlatformRoles::class.java).assert().isEmpty()
         }
     }
 

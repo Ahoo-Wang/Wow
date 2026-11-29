@@ -476,7 +476,6 @@ public abstract interface class me/ahoo/wow/query/dataset/QueryDatasetProvider {
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetScope {
 	public static final field Companion Lme/ahoo/wow/query/dataset/QueryDatasetScope$Companion;
-	public static final field PLATFORM_TENANT Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Lme/ahoo/wow/query/dataset/QueryDatasetAccess;
 	public final fun getFields ()Ljava/util/List;

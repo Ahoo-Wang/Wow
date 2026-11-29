@@ -391,6 +391,14 @@ export function fakeViewStore(
           .filter(Boolean)
       : [];
     const app = headers.get(DevelopmentCallerHeaders.APP)?.trim() || null;
+    // As the edge: the system writer is a platform role, which counts only for
+    // a caller of the platform's tenant; held elsewhere, every request is refused.
+    if (tenant !== PLATFORM && roles.includes(SYSTEM_WRITER))
+      fail(
+        403,
+        'wow.auth.forbidden',
+        `The caller of tenant ${tenant} holds ${SYSTEM_WRITER}, a platform role, which counts only for a caller of tenant ${PLATFORM}.`,
+      );
     const scope = headers.get(WowHeaders.SCOPE);
     if (scope !== null) {
       const members = Object.fromEntries(

@@ -14,6 +14,8 @@
 package me.ahoo.wow.http
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -40,6 +42,9 @@ import tools.jackson.databind.json.JsonMapper
  * - [filterCodes] are the framework codes a filter an integration puts before the routes may answer any request with,
  *   such as CoSec's 429 `wow.request.rate-limited` and 503 `wow.auth.unavailable`. The routes never answer them; the
  *   OpenAPI document lists them on every operation, beside the request facts and the request id headers.
+ * - [platformRoles] are the roles the services declare platform-wide power by ([PlatformRoles]): a caller of another
+ *   tenant than [Caller.PLATFORM_TENANT] that holds one is refused with 403 `wow.auth.forbidden` on every route, before
+ *   the route reads its request (#7346). The host unites the services' declarations.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -52,6 +57,7 @@ class WowHttpOptions @InternalWowApi constructor(
     val clientFacts: Boolean = true,
     val requestIdHeaders: List<String> = listOf(WowHeaders.REQUEST_ID),
     val filterCodes: List<String> = emptyList(),
+    val platformRoles: PlatformRoles = PlatformRoles.NONE,
 ) {
     init {
         val reserved = requestFacts.filter { it.startsWith("wow-", ignoreCase = true) || it.startsWith("wow.") }
@@ -81,6 +87,7 @@ class WowHttpOptions @InternalWowApi constructor(
         clientFacts: Boolean = this.clientFacts,
         requestIdHeaders: List<String> = this.requestIdHeaders,
         filterCodes: List<String> = this.filterCodes,
+        platformRoles: PlatformRoles = this.platformRoles,
     ): WowHttpOptions = WowHttpOptions(
         requestFacts,
         errorStatuses,
@@ -89,6 +96,7 @@ class WowHttpOptions @InternalWowApi constructor(
         clientFacts,
         requestIdHeaders,
         filterCodes,
+        platformRoles,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -99,7 +107,7 @@ class WowHttpOptions @InternalWowApi constructor(
     override fun toString(): String =
         "WowHttpOptions(requestFacts=$requestFacts, errorStatuses=$errorStatuses, " +
             "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, clientFacts=$clientFacts, " +
-            "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes)"
+            "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes, platformRoles=$platformRoles)"
 
     private fun valueFields(): List<Any?> =
         listOf(
@@ -110,6 +118,7 @@ class WowHttpOptions @InternalWowApi constructor(
             clientFacts,
             requestIdHeaders,
             filterCodes,
+            platformRoles,
         )
 }
 

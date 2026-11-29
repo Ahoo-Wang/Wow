@@ -16,6 +16,7 @@ package me.ahoo.wow.query.dataset
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -180,7 +181,7 @@ class QueryDatasetTest {
         dataset.scope.platform.assert().isTrue()
         dataset.scope.tenant.assert().isNull()
         dataset.scope.fields.assert().isEmpty()
-        dataset.profile.fixedTenantId.assert().isEqualTo(QueryDatasetScope.PLATFORM_TENANT)
+        dataset.profile.fixedTenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
         dataset.profile.systemField(SystemField.TENANT_ID).assert().isNull()
         assertThrows<IllegalArgumentException> {
             QueryDataset.of(ORDERS) { field("sku") { types(QueryValueType.STRING) } }

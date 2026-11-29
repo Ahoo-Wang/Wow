@@ -106,11 +106,13 @@ class CoSecCallerResolverTest {
     }
 
     @Test
-    fun `a configured role lets the principal act across scopes`() {
-        callerOf("root;acme;admin")!!.crossScope.assert().isTrue()
-        callerOf("alice;acme;editor")!!.crossScope.assert().isFalse()
+    fun `a configured role lets a principal of the platform tenant act across scopes, of no other tenant`() {
+        callerOf("root;(platform);admin")!!.crossScope.assert().isTrue()
+        callerOf("alice;(platform);editor")!!.crossScope.assert().isFalse()
         // A role in another space is not the principal's in this request's scope.
-        callerOf("root;acme;admin@s1")!!.crossScope.assert().isFalse()
+        callerOf("root;(platform);admin@s1")!!.crossScope.assert().isFalse()
+        // Held in another tenant, it grants nothing, even where no edge refuses it first (#7346).
+        callerOf("root;acme;admin")!!.crossScope.assert().isFalse()
     }
 
     @Test

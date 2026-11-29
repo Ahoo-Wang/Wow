@@ -409,6 +409,7 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public static final field APP Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/api/caller/Caller$Companion;
 	public static final field DEFAULT_TENANT Ljava/lang/String;
+	public static final field PLATFORM_TENANT Ljava/lang/String;
 	public static final field ROLES Ljava/lang/String;
 	public static final field SERVICE_SUBJECT_PREFIX Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
@@ -479,6 +480,24 @@ public final class me/ahoo/wow/api/caller/Operator$Companion {
 	public final fun system (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Operator;
 	public final fun system (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/caller/Operator;
 	public static synthetic fun system$default (Lme/ahoo/wow/api/caller/Operator$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/caller/Operator;
+}
+
+public final class me/ahoo/wow/api/caller/PlatformRoles {
+	public static final field Companion Lme/ahoo/wow/api/caller/PlatformRoles$Companion;
+	public static final field NONE Lme/ahoo/wow/api/caller/PlatformRoles;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNames ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun heldBy (Lme/ahoo/wow/api/caller/Caller;)Ljava/util/List;
+	public static final fun of (Ljava/util/Collection;)Lme/ahoo/wow/api/caller/PlatformRoles;
+	public static final fun of ([Ljava/lang/String;)Lme/ahoo/wow/api/caller/PlatformRoles;
+	public final fun plus (Lme/ahoo/wow/api/caller/PlatformRoles;)Lme/ahoo/wow/api/caller/PlatformRoles;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/caller/PlatformRoles$Companion {
+	public final fun of (Ljava/util/Collection;)Lme/ahoo/wow/api/caller/PlatformRoles;
+	public final fun of ([Ljava/lang/String;)Lme/ahoo/wow/api/caller/PlatformRoles;
 }
 
 public final class me/ahoo/wow/api/caller/TargetScope {

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.viewstore.api
 
+import me.ahoo.wow.api.caller.Caller
+
 /**
  * The view store context: the view engine's saved views, view preferences and the wording a tenant
  * sets over the datasets it reads, ported from the 9.x view store. Commands and events are named
@@ -33,10 +35,10 @@ object ViewStoreContext {
     const val SYSTEM_OWNER_ID: String = "(system)"
 
     /**
-     * The one tenant stored system views live under: CoSec's platform tenant, by value. It is not the default tenant
-     * `(0)` of a deployment without tenants.
+     * The one tenant stored system views live under: the platform's ([Caller.PLATFORM_TENANT]), which takes commands
+     * only from callers of that tenant. It is not the default tenant `(0)` of a deployment without tenants.
      */
-    const val SYSTEM_TENANT_ID: String = "(platform)"
+    const val SYSTEM_TENANT_ID: String = Caller.PLATFORM_TENANT
 
     /** Whether [ownerId] is a reserved owner: one in parentheses, such as [SHARED_OWNER_ID]. */
     fun isReserved(ownerId: String): Boolean = ownerId.startsWith("(") && ownerId.endsWith(")")

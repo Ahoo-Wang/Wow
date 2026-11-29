@@ -44,6 +44,11 @@ export interface TokenOptions {
   app?: string | null;
   /** Its id, unique by default; {@link REVOKED_JTI} for one the gateway revoked. */
   jti?: string;
+  /**
+   * The person's tenant: the platform's, `(platform)`, where the catalog's
+   * roles count; another for a person whose catalog role is refused.
+   */
+  tenantId?: string;
 }
 
 function part(value: object): string {
@@ -51,20 +56,26 @@ function part(value: object): string {
 }
 
 /**
- * A CoSec access token of the person `sub` with `roles`, in CoSec's default
+ * A CoSec access token of the person `sub` with `roles`, in the platform's
  * tenant, as the enterprise's CoSec issues it for an app: HS256-signed, valid
  * for an hour, for the console's app, unless `options` says otherwise.
  */
 export function accessToken(
   sub: string,
   roles: string[],
-  { validFor = 3600, secret = COSEC_SECRET, app = APP, jti }: TokenOptions = {},
+  {
+    validFor = 3600,
+    secret = COSEC_SECRET,
+    app = APP,
+    jti,
+    tenantId = "(platform)",
+  }: TokenOptions = {},
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const unsigned = `${part({ alg: "HS256", typ: "JWT" })}.${part({
     jti: jti ?? `e2e-${sub}-${now}`,
     sub,
-    tenantId: "(0)",
+    tenantId,
     roles,
     "cosec.kind": "person",
     ...(app === null ? {} : { aud: app }),

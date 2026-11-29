@@ -32,11 +32,18 @@ export interface Caller {
   app?: string;
 }
 
-/** Both writer roles of the service as shipped. */
-export const WRITER_ROLES = [
-  'view-store.shared-writer',
-  'view-store.system-writer',
-] as const;
+/** The role that writes the owner `(shared)`: a tenant's own. */
+export const SHARED_WRITER = 'view-store.shared-writer';
+
+/**
+ * The role that writes the stored system views: a platform role, which
+ * counts only for a caller of `(platform)`; held elsewhere, every request is
+ * refused.
+ */
+export const SYSTEM_WRITER = 'view-store.system-writer';
+
+/** Both writer roles of the service as shipped, held together in `(platform)`. */
+export const WRITER_ROLES = [SHARED_WRITER, SYSTEM_WRITER] as const;
 
 /**
  * A Fetcher on {@link BASE_URL} that asks as `caller`, by default the owner

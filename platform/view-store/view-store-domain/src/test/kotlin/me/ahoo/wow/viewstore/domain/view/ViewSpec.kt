@@ -51,6 +51,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.nobody
 import me.ahoo.wow.viewstore.domain.ViewFixtures.owner
 import me.ahoo.wow.viewstore.domain.ViewFixtures.recordConfig
 import me.ahoo.wow.viewstore.domain.ViewFixtures.reserved
+import me.ahoo.wow.viewstore.domain.ViewFixtures.system
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.Test
@@ -249,10 +250,10 @@ class ViewSpec {
     @Test
     fun `a stored system view should be global and never move audience`() = viewSpec(
         ViewStoreContext.SYSTEM_TENANT_ID,
-        caller = reserved(nobody(), SYSTEM),
+        caller = system(nobody()),
     ) {
         // Every command names the tenant `(platform)` through its reserved scope, as the server's requests do.
-        created(ViewStoreContext.SYSTEM_OWNER_ID, caller = reserved(nobody(), SYSTEM), scope = SYSTEM)
+        created(ViewStoreContext.SYSTEM_OWNER_ID, caller = system(nobody()), scope = SYSTEM)
         whenCommand(SaveView(dashboardConfig("v1")), scope = SYSTEM) {
             expectEventTypes(ViewSaved::class)
             expectState { audience.assert().isEqualTo(ViewAudience.SYSTEM) }
@@ -260,7 +261,7 @@ class ViewSpec {
         whenCommand(ShareView, scope = SYSTEM) {
             expectRejected(ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
         }
-        whenCommand(ClaimView, caller = reserved(user(BOB), SYSTEM), scope = SYSTEM) {
+        whenCommand(ClaimView, caller = system(user(BOB)), scope = SYSTEM) {
             expectRejected(ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
         }
         // A caller of another tenant naming the system view, in the platform tenant, is refused by the gateway as
@@ -269,7 +270,7 @@ class ViewSpec {
         assertThrownBy<IllegalArgumentException> {
             whenCommand(SaveView(recordConfig()), caller = user(ALICE)) { }
         }.hasMessageContaining(FrameworkCodes.COMMAND_MALFORMED)
-        whenCommand(DeleteAggregate(), caller = reserved(nobody(app = null), SYSTEM), scope = SYSTEM) {
+        whenCommand(DeleteAggregate(), caller = system(nobody(app = null)), scope = SYSTEM) {
             expectEvents(AggregateDeleted())
         }
     }

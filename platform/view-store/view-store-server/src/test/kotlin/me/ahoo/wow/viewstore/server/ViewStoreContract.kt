@@ -15,6 +15,7 @@ package me.ahoo.wow.viewstore.server
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -155,6 +156,22 @@ abstract class ViewStoreContract {
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
         store.post("/view-store/view/$id/share-view", "{}", ADMIN.system)
             .assertProblem(FORBIDDEN, ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
+    }
+
+    @Test
+    fun `the system writer held in another tenant than the platform's should be refused on every request (#7346)`() {
+        val elsewhere = Who.user("mallory", null, ViewStoreRoles.SYSTEM_WRITER)
+        val definition = definition()
+        store.post(VIEWS, """{"definitionId":"$definition","title":"Everyone","config":$RECORD}""", elsewhere.system)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString().assert()
+            .contains("holds ${ViewStoreRoles.SYSTEM_WRITER}, a platform role")
+        // Refused whatever it asks, its own views too: the role is refused, not dropped.
+        store.post(VIEWS, """{"definitionId":"$definition","title":"Mine","config":$RECORD}""", elsewhere)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        list(ALICE.system, definition).assert().isEmpty()
+        // A tenant's shared writer still writes its tenant's shared views, which its tenant reads.
+        val shared = create(CAROL.shared, definition)
+        list(ALICE.shared, definition).assert().containsExactly(shared)
     }
 
     @Test
@@ -410,7 +427,9 @@ abstract class ViewStoreContract {
         val ALICE_SHARING = Who.user("alice", null, ViewStoreRoles.SHARED_WRITER)
         val BOB = Who.user("bob")
         val CAROL = Who.user("carol", null, ViewStoreRoles.SHARED_WRITER)
-        val ADMIN = Who.user("admin", null, ViewStoreRoles.SYSTEM_WRITER)
+
+        /** The system writer, a platform role: of the platform's tenant, where it counts (#7346). */
+        val ADMIN = Who.user("admin", ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreRoles.SYSTEM_WRITER)
         val ALICE_ELSEWHERE = Who.user("alice", "tenant-2")
         val CAROL_ELSEWHERE = Who.user("carol", "tenant-2", ViewStoreRoles.SHARED_WRITER)
         const val BAD_REQUEST = 400

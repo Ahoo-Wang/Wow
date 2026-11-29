@@ -23,6 +23,7 @@
 
 import { beforeEach } from 'vitest';
 import { WowViewStore } from '../src/index.js';
+import { SYSTEM_TENANT_ID } from '../src/paths.js';
 import {
   describeViewStoreConformance,
   type ViewStoreConformance,
@@ -66,7 +67,8 @@ const V10: ViewStoreConformance = {
       new WowViewStore({
         fetcher: actingAs({
           user: owner,
-          tenant: 't1',
+          // Both writer roles: the system writer counts in `(platform)` alone.
+          tenant: SYSTEM_TENANT_ID,
           roles: WRITER_ROLES,
           app: 'conformance',
         }),

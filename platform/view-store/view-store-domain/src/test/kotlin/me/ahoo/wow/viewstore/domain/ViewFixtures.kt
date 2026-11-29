@@ -49,6 +49,19 @@ object ViewFixtures {
         service = caller.service,
     )
 
+    /**
+     * [caller], of the platform's tenant, acting as the owner `(system)` there ([reserved]): the stored system views
+     * take commands only from a caller of that tenant (#7346).
+     */
+    fun system(caller: Caller): Caller = reserved(
+        Caller.of(
+            tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
+            subject = caller.subject,
+            attributes = caller.attributes,
+        ),
+        SYSTEM,
+    )
+
     /** The user [id] of [TENANT], in their own scope from [app], allowed to act across scopes (an operator's). */
     fun crossing(id: String, app: String? = APP): Caller =
         Caller.of(tenantId = TENANT, scope = owner(id), subject = id, crossScope = true, attributes = appOf(app))

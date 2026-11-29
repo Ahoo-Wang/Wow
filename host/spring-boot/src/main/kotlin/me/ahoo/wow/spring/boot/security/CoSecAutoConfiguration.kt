@@ -19,6 +19,7 @@ import me.ahoo.cosec.runtime.AuthorizationChecker
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.cosec.CoSecActions
 import me.ahoo.wow.cosec.CoSecCallerOptions
 import me.ahoo.wow.cosec.CoSecCallerResolver
@@ -87,6 +88,17 @@ class CoSecAutoConfiguration {
     @InternalWowApi
     fun wowCoSecCallerResolver(properties: WowProperties): CoSecCallerResolver =
         CoSecCallerResolver(callerOptions(properties))
+
+    /**
+     * CoSec's cross-scope roles (`wow.cosec.cross-scope.roles`) as platform roles, so that the edge refuses a caller of
+     * another tenant than the platform's that holds one (#7346). A configured name only adds a refusal, never removes
+     * one: a service's own platform roles stay declared in code.
+     */
+    @Bean
+    @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
+    @InternalWowApi
+    fun wowCoSecPlatformRoles(properties: WowProperties): PlatformRoles =
+        PlatformRoles.of(callerOptions(properties).crossScopeRoles)
 
     /**
      * Writes CoSec's refusals as Wow's problems when `wow.cosec.problems` is `wow` and the application declares no
