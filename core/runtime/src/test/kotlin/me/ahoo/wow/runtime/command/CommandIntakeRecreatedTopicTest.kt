@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.node.subscriptionsView
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -68,10 +69,32 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             stock.decided.assert().containsExactly("c-1", "c-2", "c-3", "c-4", "c-5")
             eventually { checkpointOf(second, B) == 3L }
             checkpointOf(second, A).assert().isEqualTo(2L)
+            // The intake's own checkpoints alone, never those the log subscriptions keep under the log group's name.
             warnings.list.single { "earlier incarnations" in it.formattedMessage }.formattedMessage.assert()
-                .contains(COMMANDS).contains("incarnation $B").contains("$A: ")
+                .contains(COMMANDS).contains("incarnation $B").contains("by incarnation: $A: ")
+                .endsWith(" (${CommandIntake.NAME}).")
             // The incarnations are recorded under the log group's name, whose report passes over Wow's own names.
             second.subscriptionsView(NodeSample.EMPTY, maxParked = 10).orphans.assert().isEmpty()
+        }
+
+    @Test
+    fun `a node that starts again on its unchanged command topic warns of no checkpoint of the log group`(): Unit =
+        runBlocking {
+            val warnings = warningsOf("me.ahoo.wow.runtime.command.IntakeIncarnation")
+            val first = reading("stock-1").also { it.start() }
+            send("c-1")
+            eventually { "c-1" in stock.decided }
+            val group = first.context(STOCK).group.name
+            // The log subscriptions keep their checkpoints under the log group's name, beside the intake's marker.
+            eventually { logCheckpoints(group).isNotEmpty() }
+            first.stop()
+            nodes -= first
+
+            reading("stock-2").start()
+            send("c-2")
+            // Taken: the intake resolved its incarnation, and told the earlier ones', before it placed its read.
+            eventually { "c-2" in stock.decided }
+            warnings.list.map { it.formattedMessage }.filter { "earlier incarnations" in it }.assert().isEmpty()
         }
 
     @Test
@@ -82,16 +105,18 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             eventually { "c-1" in stock.decided }
 
             commands.recreate(B)
-            send("c-2")
-            // Each read of the partition placed again asks the incarnation, and is refused.
-            eventually { commands.askedSince() >= 3 }
+            // The new topic holds commands at the offsets the intake reads on from.
+            send("c-2", "c-3", "c-4")
+            // Each read of the partition placed again asks the incarnation, and is refused; a read placed in the new
+            // topic would take its commands from the old checkpoint on, before that.
+            eventually { commands.askedSince() >= 3 || stock.decided.size > 1 }
             stock.decided.assert().containsExactly("c-1")
 
             running.stop()
             nodes -= running
             reading("stock-2").start()
-            eventually { "c-2" in stock.decided }
-            stock.decided.assert().containsExactly("c-1", "c-2")
+            eventually { "c-4" in stock.decided }
+            stock.decided.assert().containsExactly("c-1", "c-2", "c-3", "c-4")
         }
 
     private suspend fun send(vararg ids: String) {
@@ -110,6 +135,12 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
      */
     private suspend fun savedOf(node: ServiceNode): Long =
         maxOf(checkpointIn(node.context(STOCK).group.name), checkpointOf(node, A))
+
+    /** The checkpoints of [group] that are no intake's nor an incarnation's marker: the log subscriptions'. */
+    private suspend fun logCheckpoints(group: String): List<Checkpoint> =
+        stockBackends.backends(STOCK).checkpoints.list(group).filter {
+            it.subscription != CommandIntake.NAME && !it.subscription.startsWith("wow.incarnation#")
+        }
 
     private suspend fun checkpointIn(group: String): Long = stockBackends.backends(STOCK).checkpoints.load(
         group,

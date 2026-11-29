@@ -32,7 +32,8 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * and kept until the node stops: a command topic created again while the node runs is refused by name
  * ([source], [TopicIncarnations.guarded]) until the node starts again, and is then read from where the intake starts,
  * its beginning. The incarnation is recorded under [group]'s name ([TopicIncarnations.record]), whose orphan report
- * passes over Wow's own names, and the checkpoints of the incarnations before it are told once, at that start.
+ * passes over Wow's own names, and the checkpoints of the incarnations before it are told once, at that start: the
+ * intake's own ([READERS]) alone, never those every log subscription of the context keeps under [group]'s name.
  */
 internal class IntakeIncarnation(
     private val source: PartitionedSource,
@@ -40,7 +41,7 @@ internal class IntakeIncarnation(
     private val group: String,
     private val store: CheckpointStore,
 ) {
-    private val incarnations = TopicIncarnations(topic, group, store)
+    private val incarnations = TopicIncarnations(topic, group, store, READERS)
     private val lock = Mutex()
 
     @Volatile
@@ -101,5 +102,8 @@ internal class IntakeIncarnation(
 
         /** When the intake joins a new incarnation of its topic, as its refusals say. */
         const val JOINS = "when its node starts again"
+
+        /** The intake's subscriptions, the one of a node that takes commands and the one of the ledger's alone. */
+        val READERS = setOf(CommandIntake.NAME, CommandIntake.LEDGER_NAME)
     }
 }

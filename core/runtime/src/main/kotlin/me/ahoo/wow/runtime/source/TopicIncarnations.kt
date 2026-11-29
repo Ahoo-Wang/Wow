@@ -30,11 +30,20 @@ import me.ahoo.wow.spi.transport.SourceMessage
  * Each incarnation a node joins is recorded in the topic's lease group, [base], as the checkpoint of a marker
  * subscription ([MARKER] and the incarnation), so a node that starts after the topic was created again finds the
  * incarnations before it ([earlier]) and reports their checkpoints, which are kept and no longer read.
+ *
+ * The checkpoints it reports are only those of the topic's [readers]: every subscription's for a topic subscription,
+ * whose lease group nothing else writes under; the intake's alone for a context's command topic, whose [base] is the
+ * log group every log subscription of the context keeps its checkpoints in.
  */
 internal class TopicIncarnations(
     private val topic: String,
     private val base: String,
     private val checkpoints: CheckpointStore,
+    /**
+     * The subscriptions that read the topic, when [base] is a group other subscriptions keep their checkpoints in too;
+     * null when every checkpoint of [base] and of its incarnations' groups is of a subscription of the topic.
+     */
+    private val readers: Set<String>? = null,
 ) {
     /** The checkpoint group of [incarnation]: [base] itself for a source that cannot tell its incarnations. */
     fun groupOf(incarnation: String?): String = incarnation?.let { "$base$SEPARATOR$it" } ?: base
@@ -46,24 +55,30 @@ internal class TopicIncarnations(
     }
 
     /**
-     * The checkpoints left under incarnations other than [current], by incarnation: each one recorded ([record]) and
-     * the checkpoints of a source that told none (under [base], the empty name), those of a pre-release among them.
-     * Empty for a source that tells no incarnation, whose checkpoints are [base]'s own.
+     * The checkpoints of the topic's [readers] left under incarnations other than [current], by incarnation: each one
+     * recorded ([record]) and the checkpoints of a source that told none (under [base], the empty name), those of a
+     * pre-release among them. Empty for a source that tells no incarnation, whose checkpoints are [base]'s own.
      */
     suspend fun earlier(current: String?): Map<String, List<Checkpoint>> {
         current ?: return emptyMap()
         val recorded = checkpoints.list(base)
-        val (markers, unnamed) = recorded.partition { it.subscription.startsWith(MARKER) }
+        val (markers, rows) = recorded.partition { it.subscription.startsWith(MARKER) }
+        val unnamed = rows.filter(::ofReader)
         val others = markers.map { it.subscription.removePrefix(MARKER) }.filter { it != current }.distinct().sorted()
         return buildMap {
             if (unnamed.isNotEmpty()) {
                 put("", unnamed)
             }
             others.forEach { incarnation ->
-                checkpoints.list(groupOf(incarnation)).takeIf { it.isNotEmpty() }?.let { put(incarnation, it) }
+                checkpoints.list(groupOf(incarnation)).filter(::ofReader).takeIf { it.isNotEmpty() }?.let {
+                    put(incarnation, it)
+                }
             }
         }
     }
+
+    /** Whether [checkpoint] is of a subscription of the topic ([readers]). */
+    private fun ofReader(checkpoint: Checkpoint): Boolean = readers?.contains(checkpoint.subscription) ?: true
 
     /**
      * [source] as the subscriptions of [incarnation] read it: each read it places, each read of a partition's offsets

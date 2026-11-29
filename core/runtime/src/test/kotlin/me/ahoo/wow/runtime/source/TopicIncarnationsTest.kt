@@ -66,8 +66,10 @@ class TopicIncarnationsTest {
             write(3)
             told.incarnation = B
 
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).toList() } }
-                .hasMessageContaining("created again").hasMessageContaining(B).hasMessageContaining(A)
+            // Bounded: a read placed in the new incarnation finds nothing at its offset, and would wait for it.
+            assertThrownBy<TopicIncarnationException> {
+                runBlocking { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 10).toList() } }
+            }.hasMessageContaining("created again").hasMessageContaining(B).hasMessageContaining(A)
         }
 
     @Test
@@ -77,7 +79,8 @@ class TopicIncarnationsTest {
             told.incarnation = B
             write(15)
 
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).toList() } }
+            // Bounded, so that a read placed in the new incarnation ends with what it read instead of waiting for more.
+            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.readAt(TOPIC, 0, listOf(11L)) } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
@@ -164,6 +167,28 @@ class TopicIncarnationsTest {
     }
 
     @Test
+    fun `of a group other subscriptions share, only the readers' checkpoints are told, never the others'`(): Unit =
+        runBlocking {
+            val intake = TopicIncarnations(TOPIC, BASE, checkpoints, setOf(READER))
+            intake.record(A)
+            // The log subscriptions' checkpoints, under the group's name beside the marker.
+            checkpoints.save(BASE, "Board.onOrder", 0, 3)
+            checkpoints.save(BASE, "wow.snapshot", 0, 4)
+            intake.earlier(A).assert().isEmpty()
+
+            checkpoints.save(intake.groupOf(A), READER, 0, 7)
+            checkpoints.save(intake.groupOf(A), "Board.onOrder", 0, 8)
+            // Saved by an intake of a source that told no incarnation.
+            checkpoints.save(BASE, READER, 1, 2)
+            intake.record(B)
+            intake.earlier(B).assert().isEqualTo(
+                mapOf("" to listOf(Checkpoint.of(READER, 1, 2)), A to listOf(Checkpoint.of(READER, 0, 7))),
+            )
+            intake.earlierReport(B, left = null).assert().isNotNull().doesNotContain("Board.onOrder")
+                .doesNotContain("wow.snapshot").endsWith("by incarnation: none named: 1 ($READER); $A: 1 ($READER).")
+        }
+
+    @Test
     fun `an entry parked in another incarnation is neither re-scanned nor read again where its key maps, by either source`():
         Unit = runBlocking {
         write(3)
@@ -199,5 +224,6 @@ class TopicIncarnationsTest {
         const val BASE = "board-service/topic:wow.sales.order.state"
         const val A = "incarnation-a"
         const val B = "incarnation-b"
+        const val READER = "wow.commands"
     }
 }

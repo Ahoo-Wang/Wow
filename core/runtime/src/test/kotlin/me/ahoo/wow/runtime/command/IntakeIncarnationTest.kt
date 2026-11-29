@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.source.TopicIncarnationException
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -66,6 +67,8 @@ class IntakeIncarnationTest {
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
         intake.resolve().assert().isEqualTo(A)
         intake.guarded.read(TOPIC, 0, 0, 0).toList().assert().isEmpty()
+        // The new incarnation holds a command at the offset read: a read placed in it would end with it.
+        topics.send(TOPIC, listOf(TopicMessage.of("k", byteArrayOf(1), emptyMap(), 0)))
         told.incarnation = B
         assertThrownBy<TopicIncarnationException> { runBlocking { intake.guarded.read(TOPIC, 0, 0, 1).toList() } }
             .hasMessageContaining("incarnation $B now").hasMessageContaining("join $B, when its node starts again.")
@@ -75,7 +78,7 @@ class IntakeIncarnationTest {
         untold.checkpoints.save(GROUP, CommandIntake.NAME, 1, 2)
         untold.incarnation.assert().isNull()
         store.load(GROUP, CommandIntake.NAME, 1).assert().isEqualTo(2L)
-        untold.guarded.offsets(TOPIC, 0).end.assert().isEqualTo(0L)
+        untold.guarded.offsets(TOPIC, 0).end.assert().isEqualTo(1L)
     }
 
     private companion object {
