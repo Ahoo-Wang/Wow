@@ -278,10 +278,13 @@ internal object Negotiation {
      * `+json` suffix under another top-level type (`image/x+json`) is no JSON body. The 415 is the defence against a
      * cross-site request, which a browser sends without a preflight only as a simple type or with no type, so a
      * missing header is no way past it. A request without a body (no `Content-Length` above zero, no
-     * `Transfer-Encoding`, which Netty also gives an HTTP/2 stream that carries data) needs no `Content-Type`.
+     * `Transfer-Encoding`, which Netty also gives an HTTP/2 stream that carries data) needs no `Content-Type`, unless
+     * [typeRequired]: a `POST` that executes a command or a service route takes `application/json` with no body too
+     * (#7331). `POST` is the one method of a side effect a browser sends cross-site without a preflight, and it sends
+     * it with no type when there is no body, which the route would read as an empty object.
      */
-    fun checkJsonBody(request: ServerRequest, what: String = "A command") {
-        val type = contentType(request) ?: return checkNoBody(request, what)
+    fun checkJsonBody(request: ServerRequest, what: String = "A command", typeRequired: Boolean = false) {
+        val type = contentType(request) ?: return checkUntyped(request, what, typeRequired)
         val json = type.type == MediaType.APPLICATION_JSON.type &&
             (type.subtype == MediaType.APPLICATION_JSON.subtype || type.subtype.endsWith(JSON_SUFFIX))
         if (!json) {
@@ -303,9 +306,12 @@ internal object Negotiation {
         throw ProblemException(Problem.ofStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type does not parse."))
     }
 
-    /** Fails with 415 when [request], which gives no `Content-Type`, announces a body; [what] names what it is. */
-    private fun checkNoBody(request: ServerRequest, what: String) {
-        if (hasBody(request)) {
+    /**
+     * Fails with 415 when [request], which gives no `Content-Type`, announces a body, or whatever it announces when the
+     * type is [required]; [what] names what it is.
+     */
+    private fun checkUntyped(request: ServerRequest, what: String, required: Boolean) {
+        if (required || hasBody(request)) {
             throw ProblemException(
                 Problem.ofStatus(
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE,

@@ -90,7 +90,7 @@ internal class ErrorResponses(
             }
             entries += FrameworkErrors.DOMAIN_REJECTION_STATUS to Entry(null, DOMAIN_REJECTION)
         }
-        http(body).forEach { (status, description) -> entries += status to Entry(null, description) }
+        http(body, typed = false).forEach { (status, description) -> entries += status to Entry(null, description) }
         val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
         return entries.groupBy({ it.first }, { it.second }).toSortedMap()
             .entries.associateTo(LinkedHashMap()) { (status, listed) ->
@@ -100,7 +100,8 @@ internal class ErrorResponses(
 
     /**
      * The responses of the service route [name] of [context]: the framework's answers to a route ([ROUTE], the public
-     * port's among them, with 406, and 413 and 415 when it takes a [body]), in a route's words, and the statuses of the
+     * port's among them, with 406, 413 and 415 when it takes a [body], and 415 when it is [typed], a `POST`), in a
+     * route's words, and the statuses of the
      * codes it refuses with, its [errors], each with the codes of that status
      * alone. A status the framework's codes alone answer is the shared `wow.route.<status>`; one that carries a code of
      * the route's is the route's own, `<context>.route.<name>.<status>`. A route refuses with its codes' statuses, so
@@ -110,12 +111,12 @@ internal class ErrorResponses(
      * @throws IllegalStateException naming the route and the code, for a code neither the context's table nor the
      * framework's declares: the guard of a Manifest that was never merged, since the merger refuses such a route.
      */
-    fun ofRoute(context: String, name: String, errors: List<String>, body: Boolean): Map<String, Any?> {
+    fun ofRoute(context: String, name: String, errors: List<String>, body: Boolean, typed: Boolean): Map<String, Any?> {
         // A route is one of its context's, which the Manifest lists.
         val table = byContext.getValue(context).associateBy { it.code }
         val answers = (ROUTE + PUBLIC + filterCodes).distinct().map(framework::getValue)
             .map { status(it) to Entry(it.code, routeWords(it)) } +
-            http(body).map { (status, description) -> status to Entry(null, description) }
+            http(body, typed).map { (status, description) -> status to Entry(null, description) }
         val own = errors.map { code ->
             val error = checkNotNull(table[code] ?: framework[code]) {
                 "Service route $context.$name refuses with $code, which neither its context nor the framework declares."
@@ -132,11 +133,13 @@ internal class ErrorResponses(
 
     /**
      * The statuses without a Wow code a route answers: 406, the server's own 414 and 431, met before any route reads
-     * the request, and 413 and 415 when it reads a [body].
+     * the request, 413 and 415 when it reads a [body], and 415 when it is [typed], a `POST` taking `application/json`
+     * with no body too (#7331).
      */
-    private fun http(body: Boolean): List<Pair<Int, String>> =
+    private fun http(body: Boolean, typed: Boolean): List<Pair<Int, String>> =
         listOf(NOT_ACCEPTABLE, URI_TOO_LONG, HEADERS_TOO_LARGE) +
-            if (body) listOf(CONTENT_TOO_LARGE, UNSUPPORTED_MEDIA_TYPE) else emptyList()
+            (if (body) listOf(CONTENT_TOO_LARGE) else emptyList()) +
+            (if (body || typed) listOf(UNSUPPORTED_MEDIA_TYPE) else emptyList())
 
     /** What a framework code means for a service route, which sends no command. */
     private fun routeWords(error: ErrorManifest): String? = ROUTE_WORDS[error.code] ?: error.description
@@ -308,7 +311,8 @@ internal class ErrorResponses(
         /** A body larger than the server takes in memory (`spring.http.codecs.max-in-memory-size`). */
         val CONTENT_TOO_LARGE: Pair<Int, String> = 413 to "Content Too Large: the body is larger than this server takes."
 
-        /** A body sent as another type than JSON, or with no Content-Type. */
-        val UNSUPPORTED_MEDIA_TYPE: Pair<Int, String> = 415 to "Unsupported Media Type: the body is sent with Content-Type application/json."
+        /** A body sent as another type than JSON, or with no Content-Type, and a `POST` with no type (#7331). */
+        val UNSUPPORTED_MEDIA_TYPE: Pair<Int, String> = 415 to "Unsupported Media Type: the body is sent with " +
+            "Content-Type application/json, and so is a POST to a command or a service route with no body."
     }
 }

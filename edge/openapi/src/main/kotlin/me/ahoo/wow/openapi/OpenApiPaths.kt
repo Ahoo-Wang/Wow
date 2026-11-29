@@ -204,6 +204,7 @@ internal class OpenApiPaths(
                 )
             }
             val noBody = obj("204" to obj("description" to "The route answers no body."))
+            val post = route.route.method == POST
             val answer = route.response?.let { response ->
                 obj("200" to obj("description" to "The route's answer.", "content" to json(schemas.inline(response)))) +
                     if (route.responseOptional) noBody else emptyMap()
@@ -220,15 +221,10 @@ internal class OpenApiPaths(
                     // The scope it acts in and the request id of its call, which its handler reads.
                     "parameters" to parameters + listOf(Http.SCOPE_HEADER, Http.REQUEST_ID_HEADER)
                         .map(OpenApiParameters::ref),
-                    "requestBody" to route.request?.let {
-                        obj("required" to true, "content" to json(schemas.inlineInput(it)))
-                    },
-                    "responses" to answer + errors.ofRoute(
-                        context.name,
-                        route.name,
-                        route.errors,
-                        body = route.request != null,
-                    ),
+                    "requestBody" to (route.request?.let(schemas::inlineInput) ?: WowSchemas.NO_BODY.takeIf { post })
+                        ?.let { obj("required" to true, "content" to json(it)) },
+                    "responses" to answer +
+                        errors.ofRoute(context.name, route.name, route.errors, route.request != null, typed = post),
                     "x-wow-route" to obj("name" to route.name, "errors" to route.errors.ifEmpty { null }),
                 ),
             )
@@ -275,6 +271,7 @@ internal class OpenApiPaths(
             },
             "parameters" to commandParameters(byId),
             "requestBody" to body(
+                route,
                 when {
                     key in WowSchemas.LIFECYCLE && key in manifest.defs -> schemas.input(command.schema)
                     key in WowSchemas.SYSTEM_COMMANDS -> schemaRef(key)
@@ -301,7 +298,7 @@ internal class OpenApiPaths(
             "description" to commandDescription(type, command, byId, owned),
             "operationId" to if (byId) type else "$type.$WITHOUT_ID",
             "parameters" to commandParameters(byId),
-            "requestBody" to body(schemas.input(command.schema)),
+            "requestBody" to body(route, schemas.input(command.schema)),
             "responses" to commandResponses(context, domain = true),
             "x-wow-command" to obj(
                 "type" to type,
@@ -358,9 +355,10 @@ internal class OpenApiPaths(
         OpenApiParameters.host(options).forEach { host -> add(host.key?.let(OpenApiParameters::ref) ?: host.parameter) }
     }
 
-    private fun body(schema: Map<String, Any?>): Map<String, Any?> = obj(
-        "description" to "The command's body; an empty body is `{}`.",
-        "required" to false,
+    // A POST takes `application/json` with no body too (#7331): its body is required.
+    private fun body(route: RouteManifest, schema: Map<String, Any?>): Map<String, Any?> = obj(
+        "description" to "The command's body; `{}` for a command whose properties all have defaults.",
+        "required" to (route.method == POST),
         "content" to json(schema),
     )
 

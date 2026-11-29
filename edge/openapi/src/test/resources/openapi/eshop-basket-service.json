@@ -386,8 +386,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -488,8 +488,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -592,8 +592,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -694,8 +694,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -798,8 +798,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -900,8 +900,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1004,8 +1004,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1106,8 +1106,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1210,8 +1210,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1312,8 +1312,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1416,7 +1416,7 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
           "required" : false,
           "content" : {
             "application/json" : {
@@ -1510,7 +1510,7 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
           "required" : false,
           "content" : {
             "application/json" : {
@@ -1606,8 +1606,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1700,8 +1700,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1796,8 +1796,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1890,8 +1890,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -1984,8 +1984,8 @@
           "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
-          "description" : "The command's body; an empty body is `{}`.",
-          "required" : false,
+          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
+          "required" : true,
           "content" : {
             "application/json" : {
               "schema" : {
@@ -4588,7 +4588,7 @@
         }
       },
       "wow.dataset-query.415" : {
-        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json.",
+        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json, and so is a POST to a command or a service route with no body.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4931,7 +4931,7 @@
         }
       },
       "eshop-basket.command.415" : {
-        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json.",
+        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json, and so is a POST to a command or a service route with no body.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -5133,7 +5133,7 @@
         }
       },
       "wow.command.415" : {
-        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json.",
+        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json, and so is a POST to a command or a service route with no body.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -5408,7 +5408,7 @@
         }
       },
       "wow.query.415" : {
-        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json.",
+        "description" : "Unsupported Media Type: the body is sent with Content-Type application/json, and so is a POST to a command or a service route with no body.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
