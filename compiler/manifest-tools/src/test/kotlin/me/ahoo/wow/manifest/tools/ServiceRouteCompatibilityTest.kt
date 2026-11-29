@@ -110,16 +110,22 @@ class ServiceRouteCompatibilityTest {
     }
 
     @Test
-    fun `a renamed path variable should be no change, matched by its position in the path`() {
+    fun `a path variable renamed at its position should break, since a caller fills it by its name`() {
         val renamed = route {
             it.copyWith(
                 route = RouteManifest("GET", "/shop/summaries/{date}"),
                 parameters = it.parameters.map { p -> if (p.name == "day") p.copyWith(name = "date") else p },
             )
         }
-        routeChanges(renamed).assert().isEmpty()
-        ManifestCompatibility.compare(renamed, routeBaseline).changes.assert().isEmpty()
-        // Renamed and retyped: the variable at that position no longer takes what its callers put there.
+        routeChanges(renamed).assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].parameters[path:day]: path variable {day} renamed to {date} in " +
+                "GET /shop/summaries/{date}: a caller fills it by its name, as the OpenAPI document names it",
+        )
+        ManifestCompatibility.compare(renamed, routeBaseline).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].parameters[path:date]: path variable {date} renamed to {day} in " +
+                "GET /shop/summaries/{day}: a caller fills it by its name, as the OpenAPI document names it",
+        )
+        // Renamed and retyped: matched by its position, both are reported.
         val retyped = route {
             it.copyWith(
                 route = RouteManifest("GET", "/shop/summaries/{date}"),
@@ -129,9 +135,54 @@ class ServiceRouteCompatibilityTest {
             )
         }
         routeChanges(retyped).assert().containsExactly(
-            "BREAKING contexts[shop].routes[summary].parameters[path:day]: parameter schema changed from " +
-                "{type=string} to {type=integer}",
+            "BREAKING contexts[shop].routes[summary].parameters[path:day]: type narrowed from [string] to [integer]",
+            "BREAKING contexts[shop].routes[summary].parameters[path:day]: path variable {day} renamed to {date} in " +
+                "GET /shop/summaries/{date}: a caller fills it by its name, as the OpenAPI document names it",
         )
+    }
+
+    @Test
+    fun `a parameter's schema should be compared as an input, widened additive and narrowed breaking`() {
+        val long = mapOf("type" to "integer", "format" to "int64")
+        val int = mapOf("type" to "integer", "format" to "int32")
+        val status = mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED"))
+        val more = mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED", "ARCHIVED"))
+        fun typed(day: Map<String, Any?>, limit: Map<String, Any?>) = route {
+            it.copyWith(
+                parameters = listOf(it.parameters[0].copyWith(schema = day), it.parameters[1].copyWith(schema = limit)),
+            )
+        }
+        val parameters = "contexts[shop].routes[summary].parameters"
+        // A query parameter: a number widened and an enum case added accept what callers sent, and more.
+        ManifestCompatibility.compare(typed(status, int), typed(more, long)).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "ADDITIVE $parameters[path:day]: enum value ARCHIVED added",
+                "ADDITIVE $parameters[query:limit]: format changed from int32 to int64",
+            )
+        // Narrowed, the parameter refuses what callers sent.
+        ManifestCompatibility.compare(typed(more, long), typed(status, int)).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "BREAKING $parameters[path:day]: enum value ARCHIVED removed",
+                "BREAKING $parameters[query:limit]: format changed from int64 to int32",
+            )
+    }
+
+    @Test
+    fun `a parameter's schema that refers to a definition should be compared through it`() {
+        val status = mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED"))
+        val more = mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED", "ARCHIVED"))
+        val byRef = route {
+            it.copyWith(parameters = listOf(it.parameters[0].copyWith(schema = Manifest.refSchema("shop.Status"))))
+        }
+        // The reference is written the same on both sides; the enum it names lost a case, which callers sent.
+        ManifestCompatibility.compare(byRef.def("shop.Status", more), byRef.def("shop.Status", status)).changes
+            .map { it.toString() }.assert()
+            .containsExactly(
+                "BREAKING contexts[shop].routes[summary].parameters[path:day]: enum value ARCHIVED removed",
+            )
+        ManifestCompatibility.compare(byRef.def("shop.Status", status), byRef.def("shop.Status", more)).changes
+            .map { it.toString() }.assert()
+            .containsExactly("ADDITIVE contexts[shop].routes[summary].parameters[path:day]: enum value ARCHIVED added")
     }
 
     @Test
@@ -156,9 +207,9 @@ class ServiceRouteCompatibilityTest {
         )
         // The first variable was a string and is an integer.
         traded(INTEGER).assert().containsExactly(
-            "BREAKING $parameters[path:store]: parameter schema changed from {type=string} to {type=integer}",
+            "BREAKING $parameters[path:store]: type narrowed from [string] to [integer]",
             "BREAKING $parameters[path:store]: its position in the path now takes {day}: $moved",
-            "BREAKING $parameters[path:day]: parameter schema changed from {type=integer} to {type=string}",
+            "BREAKING $parameters[path:day]: type narrowed from [integer] to [string]",
             "BREAKING $parameters[path:day]: its position in the path now takes {store}: $moved",
         )
         // A name that moves beside a new one is no rename either.
@@ -212,7 +263,7 @@ class ServiceRouteCompatibilityTest {
             "BREAKING contexts[shop].routes[summary].parameters[query:limit]: parameter removed",
             "ADDITIVE contexts[shop].routes[summary].parameters[query:size]: parameter added",
         )
-        // A literal segment is the route: changed beside a renamed variable, it still breaks.
+        // A literal segment is the route: changed beside a renamed variable, both break.
         routeChanges(
             route {
                 it.copyWith(
@@ -223,6 +274,8 @@ class ServiceRouteCompatibilityTest {
         ).assert().containsExactly(
             "BREAKING contexts[shop].routes[summary].route: route changed from GET /shop/summaries/{day} to " +
                 "GET /shop/days/{date}",
+            "BREAKING contexts[shop].routes[summary].parameters[path:day]: path variable {day} renamed to {date} in " +
+                "GET /shop/days/{date}: a caller fills it by its name, as the OpenAPI document names it",
         )
     }
 
@@ -287,8 +340,8 @@ class ServiceRouteCompatibilityTest {
             }
         )
             .assert().contains(
-                "BREAKING contexts[shop].routes[summary].parameters[query:limit]: parameter schema changed from " +
-                    "{type=integer} to {type=string}",
+                "BREAKING contexts[shop].routes[summary].parameters[query:limit]: type narrowed from [integer] to " +
+                    "[string]",
             )
         routeChanges(route { it.copyWith(request = null) }).assert()
             .containsExactly("BREAKING contexts[shop].routes[summary].request: body removed")

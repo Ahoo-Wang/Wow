@@ -86,14 +86,14 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   `@Upgrade` from each earlier one) only reads the service's own old records. A lowered revision
  *   breaks.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
- *   breaks. A path variable's name is the handler's and never on the wire: the paths are compared with their variables
- *   unnamed, and a path variable is matched by its position in the path, so one renamed is no change, while variables
- *   that trade places break (a caller fills the path by position). Any other parameter is matched by where it is read
- *   from and its name (`query:limit`). A parameter removed, retyped (its schema) or made required breaks, and so does
- *   a required one added; one moved between the path and the query is one removed and one added; its request is an
- *   input and its response an output ([SchemaDirection]); a route that no longer takes or answers a body, or newly
- *   does, breaks. Its refusal codes are documentation for a client that handles unknown codes, so a code added or
- *   removed is additive.
+ *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
+ *   path: one renamed there breaks, since a caller that fills the path by name and the OpenAPI document use its name,
+ *   and variables that trade places break (a caller that fills the path by position means another thing). Any other
+ *   parameter is matched by where it is read from and its name (`query:limit`). A parameter removed or made required
+ *   breaks, and so does a required one added; one moved between the path and the query is one removed and one added; a
+ *   parameter's schema and the route's request are inputs and its response an output ([SchemaDirection]); a route that
+ *   no longer takes or answers a body, or newly does, breaks. Its refusal codes are documentation for a client that
+ *   handles unknown codes, so a code added or removed is additive.
  * - Command creation that accepts more (`NONE` or `REQUIRED` to `ALLOWED`) is additive, any other change breaking; a
  *   produced event removed breaks a client waiting for it.
  * - A command made internal (`@InternalCommand`) breaks: the public port no longer serves its routes, which its public

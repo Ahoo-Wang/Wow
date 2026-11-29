@@ -302,7 +302,7 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 **Manifest 的 JSON Schema 按语法约束名称与错误码。** `META-INF/wow/manifest.schema.json` 以及 OpenAPI 文档的 `wow.Manifest` 现在为聚合、命令、事件和订阅的名称以及上下文的错误码携带 `pattern`。它们正是 Wow 编译器和两个契约生成器原本就执行的规则，所以 Wow 写出的 Manifest 依然有效。指南 › Manifest 与兼容 给出格式的每一种语法：名称、码、`$defs` 的键和可为 null 的引用。
 
-**兼容检查：带 `@QueryAlias` 的状态字段改名同样是破坏，作业命令纳入比较，路径变量改名不算改变。** `checkWowManifest` 现在把用 `@QueryAlias` 改名的状态字段判为破坏：别名只让按旧路径写的查询继续可用，而存储的快照、快照查询的应答和发布的事件流带的是新名字。请保留旧字段直到读者迁移完，或在服务的下一个主版本改名。上下文的调度作业命令（`wow.schedule.EnableJob`、`RescheduleJob`、`DisableJob`）像聚合的命令一样比较；在上下文运行作业之前记录的基线会把它们报告为一次增量改变，运行 `updateWowManifestBaseline` 即可。服务路由的路径变量按它在路径中的位置对应：只改变量名不再让检查失败，同一位置换了类型或两个变量互换位置仍然失败。
+**兼容检查：带 `@QueryAlias` 的状态字段改名同样是破坏，作业命令纳入比较，服务路由的参数接受得更多是增量的。** `checkWowManifest` 现在把用 `@QueryAlias` 改名的状态字段判为破坏：别名只让按旧路径写的查询继续可用，而存储的快照、快照查询的应答和发布的事件流带的是新名字。请保留旧字段直到读者迁移完，或在服务的下一个主版本改名。上下文的调度作业命令（`wow.schedule.EnableJob`、`RescheduleJob`、`DisableJob`）像聚合的命令一样比较；在上下文运行作业之前记录的基线会把它们报告为一次增量改变，运行 `updateWowManifestBaseline` 即可。服务路由的参数与路由的请求体一样按输入比较：数字放宽或枚举新增取值不再让检查失败，收窄仍然失败。路径变量改名或两个变量互换位置仍让检查失败，现在各自按此报告：按名字填路径的客户端（`@ahoo-wang/wow-client` 的 `ServiceRoutes.call`）与 OpenAPI 文档都用变量的名字。
 
 **Manifest 用线上的名字指称 Saga 发送的命令。** 服务的 Manifest 原先用类（`#/$defs/<二进制名>`）列出 Saga 派生、调用或接收其回执的其他上下文的命令，并保留它的 schema。现在列的是命令在线上的名字 `<上下文>.<聚合>.<命令>`（由类路径上对方上下文的契约给出），或系统命令的名字（`wow.lifecycle.TransferOwner`），schema 则留给决定这条命令的上下文。`checkWowManifest` 比较这些名字：对端移动命令的类不算改变，命令在线上改名则是删除一个并新增一个。它读取构建类路径上的对端契约，一是为了对端命令保留的别名，所以对端改名并用 `@Alias` 保留旧名不算破坏；二是为了基线里仍按类列出的命令现在的名字。升级后，检查会要求基线记录这些名字一次：运行 `updateWowManifestBaseline`，它在兼容线内就能记录。
 
