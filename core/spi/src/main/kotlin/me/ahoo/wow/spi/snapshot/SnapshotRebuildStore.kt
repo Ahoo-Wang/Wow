@@ -107,6 +107,11 @@ interface SnapshotRebuildStore {
      * record's to keep, and renewals of one generation by several nodes are one). It returns the record after, or null
      * when the table has no record (a first claim comes first) or the store cannot renew.
      *
+     * It empties nothing: a raised key never deletes data. The backfill writes through the version-guarded save, so
+     * every aggregate of the log ends at its latest version over an older kept row, a kept row the log does not
+     * exceed stays as it is, and a row of an aggregate the log does not hold stays for good: a table that may hold
+     * what the log does not is removed before its generation is raised.
+     *
      * A fresh table under a generation above 1 (a store changed while its key stays raised) is so a claim, then a
      * renewal: one more pass of a backfill over the type's log, which writes what the store's subscription writes, so
      * it is harmless.

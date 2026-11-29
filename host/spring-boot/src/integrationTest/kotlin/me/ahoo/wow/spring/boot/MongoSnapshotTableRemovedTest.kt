@@ -51,10 +51,15 @@ class MongoSnapshotTableRemovedTest {
                 host.collection().countDocuments().assert().isEqualTo(1L)
                 id
             }
-        // A node that starts again finds the record: still refused.
-        startHost(*properties(), sources = sources).use { host -> host.refused() }
+        // A node that starts again finds the record: still refused, its kept document at the version before the deposits.
+        startHost(*properties(), sources = sources).use { host ->
+            host.refused()
+            host.keptVersion().assert().isEqualTo(1)
+        }
         // The table's generation raised: its index made again and the table filled from the log, its queries answer.
         startHost(*properties(), GENERATION to 2, sources = sources).use { host ->
+            // Only the backfill writes the deposits' version: nothing is committed at this start.
+            host.eventually { host.keptVersion() == 1 + DEPOSITS }
             host.eventually { host.query().status == OK && host.listed() == listOf(id) }
             host.node.snapshotStatus.removedFrom(ACCOUNT).assert().isNull()
             host.collection().listIndexes().map { it.getString("name") }.toList().assert().contains(OWNER_INDEX)
@@ -64,6 +69,9 @@ class MongoSnapshotTableRemovedTest {
     private fun Host.mongo() = context.getBean(MongoClient::class.java).getDatabase(database)
 
     private fun Host.collection() = mongo().getCollection(COLLECTION)
+
+    /** The version of the one snapshot document the collection keeps. */
+    private fun Host.keptVersion(): Int = (collection().find().first()!!["version"] as Number).toInt()
 
     private fun Host.open(): String {
         val opened = post("/bank/account/open-account", """{"owner":"removed"}""")

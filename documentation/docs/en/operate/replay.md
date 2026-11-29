@@ -60,10 +60,10 @@ A store finds it at its first use of the table after a start. On a running node,
 
 Each snapshot table has a generation in its record, 1 from its first claim. Raising it fills the table again from the log's beginning, by a backfill of that generation, `wow.snapshot[:<store>]#<aggregate>@<n>` (generation 1's is `…#<aggregate>`):
 
-1. **Delete the table, or leave it deleted.** One kept is written over. One restored from a backup is not a way out on its own: the nodes passed the type's entries over while it was refused ([Backup and restore](./backup#what-to-back-up)).
+1. **Delete the table, or leave it deleted.** On Elasticsearch, delete its concrete index `<name>--1`, which Elasticsearch deletes through no alias ([Elasticsearch](./elasticsearch#rebuild)). A kept table is not emptied: the backfill writes every aggregate of the log at its latest version over an older row, and leaves as it is a row the log does not exceed or one of an aggregate the log does not hold. Delete it when it may hold what the log does not: a log restored to an earlier point, a table copied from another environment. One restored from a backup is not a way out on its own: the nodes passed the type's entries over while it was refused ([Backup and restore](./backup#what-to-back-up)).
 2. **Raise its key** above the generation in the error: `wow.aggregates.[<context>.<aggregate>].snapshot.generation` for the type's own table, `.query.snapshot.generation` for its query copy. Both are 1 by default, so the first time it is 2.
 3. **Restart the nodes one by one.** The first node that starts at the raised generation makes the table again, as a first claim does, then resets its record: not removed, filled by a backfill, at the new generation. The revision, and whether it is rebuilding, stay as they were. Until the backfill catches up, the type's queries answer `rebuilding`.
-4. **It is finished** when every node runs at the raised generation. A node still configured lower says so in its own log at its start: it warns once that the record's generation stands, naming both.
+4. **The table answers again** once its backfill is marked caught up. **The procedure is finished** when every node runs at the raised generation. A node still configured lower says so in its own log, once, at its start or at its next round after another node renewed the table: the record's generation stands, naming both.
 
 What it assumes and what it leaves:
 
@@ -71,7 +71,7 @@ What it assumes and what it leaves:
 - **A node whose next round comes later than that**, on a longer interval or paused, can pass entries over after those heads. The aggregates of those entries are stale in the table until their next event or a [rebuild request](#snapshots-rebuild-some-on-request) by id.
 - **Loads are never affected:** a missing or older snapshot is completed from the log.
 - **The earlier generation's backfill checkpoints stay.** A start names them while the new backfill runs, as it names a sink's earlier generation.
-- **A lowered generation is not refused.** The record's stands and the table is not filled again; each such node warns once at its start, naming both. Only raise it.
+- **A lowered generation is not refused.** The record's stands and the table is not filled again; each such node warns once, at its start or at its next round after a renewal, naming both. Only raise it.
 - **A store that cannot renew a table** (`SnapshotRebuildStore.renew`) leaves its record as it is, and the node warns once that the key is not applied. Wow's stores renew.
 - **A table first claimed under a raised key**, after a store changed while the key stays raised, is claimed at 1, then renewed: one more pass of a backfill over the type's log, which writes what the store's subscription writes.
 - **A table emptied in place** (a delete by query, a `TRUNCATE`, a `deleteMany`) is filled again by the same step: the store cannot tell it from an empty one, so nothing tells you to.
