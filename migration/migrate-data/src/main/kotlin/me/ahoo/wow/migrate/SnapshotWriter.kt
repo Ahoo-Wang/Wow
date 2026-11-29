@@ -210,9 +210,10 @@ internal class SnapshotWriter(
     /**
      * Writes the snapshots of the instances an earlier run of [target] could not write, [checkpoint]'s
      * [SnapshotCheckpoint.failedInstances], then those of the instances the V10 log holds entries of after [recorded],
-     * [checkpoint]'s heads, up to the heads read first, but those just written, each once, [ImportOptions.concurrency]
-     * at a time; then records those heads and the instances that failed, which the next run writes first. Past
-     * [MAX_FAILED] failed it records none and leaves the heads where they were: the next run walks every instance again.
+     * [checkpoint]'s heads, up to the heads read before any write, but those just written, each once,
+     * [ImportOptions.concurrency] at a time; then records those heads and the instances that failed, which the next run
+     * writes first. Past [MAX_FAILED] failed it records none and leaves the heads where they were: the next run walks
+     * every instance again.
      */
     private suspend fun catchUp(
         target: Target,
@@ -220,11 +221,13 @@ internal class SnapshotWriter(
         recorded: Map<Int, Long>,
     ): SnapshotProgress {
         val retried = checkpoint.failedInstances.orEmpty()
+        // Before any write: an entry the tail appends while the run writes is after these heads, so the next run reads
+        // it, a retried instance's too, which the changed instances below leave out.
+        val heads = target.log.heads()
         val permits = Semaphore(options.concurrency)
         // Every instance of a step at once, as before the stamps; theirs are written together a page's worth at a time.
         val stamps = StampBuffer(target)
         val rewritten = writeEach(target, retried, permits, stamps)
-        val heads = target.log.heads()
         val changed = target.log.changedSince(target.plan.target, recorded, heads)
             .map { NineXAggregateId(it.id, it.tenantId) }
             .filterNot { plan.excludes(target.aggregate, it.id) || it in retried }

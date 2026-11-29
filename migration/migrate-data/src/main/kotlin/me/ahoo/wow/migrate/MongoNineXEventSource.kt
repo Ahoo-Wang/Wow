@@ -96,10 +96,16 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
      * A page of the walk in one scan ([walk]): an id's streams arrive together, version 1 first, so each id ends
      * where the next begins. Every stream the scan reads is its instance's, by its tenant: one that records none is
      * the empty tenant's, as [streams] reads it, and an instance with no version-1 stream is read from its first
-     * stream, which the import refuses as a gap. So no stream is passed over: the check names such an instance
-     * ([MongoNineXInventory]), and the map excludes it or the store is mended before the import. A stream that does
-     * not parse leaves its instance incomplete: the import reads the rest with [streams], which fails on it as it
-     * always has.
+     * stream, which the import refuses as a gap. A stream that does not parse leaves its instance incomplete: the
+     * import reads the rest with [streams], which fails on it as it always has.
+     *
+     * One case passes streams over: a page that reaches [maxStreams] inside an id ends there, its instances of that id
+     * incomplete, and the next page passes over the id's tenants up to the last one it listed. An instance of that id
+     * with no version-1 stream whose first stream comes after the page ended is listed by neither page when its tenant
+     * sorts before that last one: an id held by two tenants, one of them without a version-1 stream. The check names
+     * every instance with no version-1 stream all the same ([MongoNineXInventory]), and the map excludes it or the
+     * store is mended before the import, so an import the check passed meets none; only one written to 9.x after the
+     * check, in that order, is passed over.
      */
     override fun instances(
         aggregate: NineXAggregate,
@@ -153,7 +159,8 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
             if (!after.precedes(id, tenant)) {
                 current.tenants.putIfAbsent(tenant, ArrayList())
             }
-            // A tenant up to [after]'s, of its id, an earlier page read.
+            // A tenant up to [after]'s, of its id: an earlier page read it, unless that page ended before the first
+            // stream of an instance with no version-1 stream (the case [instances] states, which the check names).
             val held = current.tenants[tenant] ?: return true
             if (!first && read >= maxStreams) {
                 current.truncated = true

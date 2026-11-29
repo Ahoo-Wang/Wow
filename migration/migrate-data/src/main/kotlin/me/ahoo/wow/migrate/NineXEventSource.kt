@@ -69,7 +69,7 @@ internal interface NineXEventSource {
      * it can; this one reads the ids, then each instance's streams. An instance whose streams do not read is left
      * incomplete with none: the import reads them with [streams], which fails where it always has. A store that reads
      * a page in one scan lists, among them, an instance with no version-1 stream, from its first stream, which the
-     * import refuses as a gap: it passes over no stream it reads.
+     * import refuses as a gap; the one case it passes over is the page that ends inside an id, as that store states.
      */
     fun instances(
         aggregate: NineXAggregate,

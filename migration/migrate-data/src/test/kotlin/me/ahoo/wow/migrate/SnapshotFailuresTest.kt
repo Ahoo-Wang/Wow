@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -23,6 +24,8 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.node.ObjectNode
@@ -64,12 +67,12 @@ class SnapshotFailuresTest {
         importer.importAll(cart)
     }
 
-    private fun writer(source: NineXEventSource) = SnapshotWriter(
+    private fun writer(source: NineXEventSource, store: SnapshotStore? = null) = SnapshotWriter(
         source,
         NineXExample.plan,
         models,
         { log },
-        { InMemorySnapshotStore() },
+        { store ?: InMemorySnapshotStore() },
         checkpoints,
         ImportOptions(pageSize = 2),
         report = { printed += it },
@@ -122,6 +125,44 @@ class SnapshotFailuresTest {
                 it.failed.assert().isEqualTo(0)
                 it.heads.assert().isNotEqualTo(heads)
             }
+        }
+
+    @Test
+    fun `a stream the tail appends to a retried instance after its snapshot is written is caught up by the next run`() =
+        runTest {
+            imported(InMemoryNineXEventSource(streams))
+            val ahead = InMemoryNineXEventSource(streams + later(1))
+            writer(ahead).writeAll(order).failedInstances.assert().containsExactly(NineXAggregateId("later-1", "(0)"))
+            imported(ahead, ImportOptions(restart = true))
+            // The tail appends a stream to later-1 once its snapshot is written, before anything else of the run.
+            val origin = streams.first { it.aggregate == order }.aggregateId.id
+            var appended: EventStreamRecord? = null
+            val inner = InMemorySnapshotStore()
+            val store = object : SnapshotStore by inner {
+                override suspend fun save(snapshot: SnapshotRecord): Boolean {
+                    val saved = inner.save(snapshot)
+                    if (snapshot.ref.id == "later-1" && appended == null) {
+                        val second = log.read(AggregateRef(snapshot.ref.type, snapshot.ref.tenantId, origin), 2, 2)
+                            .toList().single()
+                        appended = second.copyWith(ref = snapshot.ref, commandId = "tail-c", requestId = "tail-r")
+                        log.append(appended!!)
+                    }
+                    return saved
+                }
+            }
+            writer(ahead, store).writeAll(order).also {
+                it.caughtUp.assert().isTrue()
+                it.retried.assert().isEqualTo(1)
+                it.failed.assert().isEqualTo(0)
+            }
+            appended.assert().isNotNull()
+            // The heads were read before the retried instance was written: the stream is after them, so the next run
+            // writes later-1 again, at its new version.
+            log.reads.clear()
+            val saved = InMemorySnapshotStore()
+            writer(ahead, saved).writeAll(order).written.assert().isEqualTo(1)
+            log.reads.assert().containsExactly("later-1")
+            saved.load(appended!!.ref)!!.version.assert().isEqualTo(2)
         }
 
     @Test
