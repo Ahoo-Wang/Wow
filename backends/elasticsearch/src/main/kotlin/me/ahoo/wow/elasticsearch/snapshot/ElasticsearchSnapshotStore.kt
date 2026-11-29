@@ -65,7 +65,8 @@ import tools.jackson.databind.node.ObjectNode
  * partial update, which would have Elasticsearch rewrite the `_source` and lose the state's exact numbers.
  *
  * The claimed state revision of each index is a document of the snapshot table index ([ElasticsearchNames.snapshotTables]),
- * keyed by the snapshot index, guarded the same way. Writes become visible to searches as [refresh] says: within the
+ * keyed by the snapshot index, guarded the same way and written over the record as read, so that a field a later
+ * version added is kept ([ElasticsearchSnapshotTables.document]). Writes become visible to searches as [refresh] says: within the
  * index's refresh interval by default, or, with `wait_for`, once the write returns.
  */
 @InternalWowApi
@@ -151,7 +152,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val table = ElasticsearchSnapshotTables.tableOf(checked.source)
         if (table.removed) return true
         if (ElasticsearchIndices(client).exists(alias)) return false
-        val marked = ElasticsearchSnapshotTables.document(table.copyWith(removed = true))
+        val marked = ElasticsearchSnapshotTables.document(checked, table.copyWith(removed = true))
         if (!documents.write(index, alias, marked, checked)) return removedUnder(aggregate)
         logger.warn {
             "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in [$index]: " +
@@ -408,14 +409,14 @@ class ElasticsearchSnapshotStore internal constructor(
             when {
                 stored == null -> {
                     val created = SnapshotTable(revision, rebuilding = revision != 1, backfilled = false, fill = fill)
-                    Decision.Write(ElasticsearchSnapshotTables.document(created), true)
+                    Decision.Write(ElasticsearchSnapshotTables.document(stored, created), true)
                 }
                 else -> {
                     val claimed = ElasticsearchSnapshotTables.tableOf(stored.source)
                     val changes = if (lower) claimed.revision != revision else claimed.revision < revision
                     if (changes) {
                         val raised = claimed.copyWith(revision = revision, rebuilding = true)
-                        Decision.Write(ElasticsearchSnapshotTables.document(raised), true)
+                        Decision.Write(ElasticsearchSnapshotTables.document(stored, raised), true)
                     } else {
                         Decision.Keep(true)
                     }
@@ -451,7 +452,7 @@ class ElasticsearchSnapshotStore internal constructor(
                     removed = false,
                     generation = generation,
                 )
-                Decision.Write(ElasticsearchSnapshotTables.document(renewed), true)
+                Decision.Write(ElasticsearchSnapshotTables.document(stored, renewed), true)
             }
         }
         indexes.served(type.name)
@@ -466,11 +467,13 @@ class ElasticsearchSnapshotStore internal constructor(
         var marked: SnapshotTable? = null
         documents.decide(index, id) { stored ->
             val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
-            marked = claimed?.takeIf { it.revision == revision && it.generation == generation }?.copyWith(backfilled = true)
+            val changed = claimed?.takeIf { it.revision == revision && it.generation == generation }
+                ?.copyWith(backfilled = true)
+            marked = changed
             when {
-                marked == null -> Decision.Keep(false)
-                marked == claimed -> Decision.Keep(true)
-                else -> Decision.Write(ElasticsearchSnapshotTables.document(checkNotNull(marked)), true)
+                changed == null -> Decision.Keep(false)
+                changed == claimed -> Decision.Keep(true)
+                else -> Decision.Write(ElasticsearchSnapshotTables.document(stored, changed), true)
             }
         }
         return marked
@@ -500,7 +503,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 if (changed == claimed) {
                     Decision.Keep(true)
                 } else {
-                    Decision.Write(ElasticsearchSnapshotTables.document(changed), true)
+                    Decision.Write(ElasticsearchSnapshotTables.document(stored, changed), true)
                 }
             }
         }

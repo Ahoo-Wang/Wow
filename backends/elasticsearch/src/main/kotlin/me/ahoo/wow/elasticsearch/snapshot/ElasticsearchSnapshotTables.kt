@@ -95,7 +95,16 @@ internal object ElasticsearchSnapshotTables {
         generation = source.path(GENERATION).asInt(1),
     )
 
-    fun document(table: SnapshotTable): ObjectNode = JsonNodeFactory.instance.objectNode()
+    /**
+     * The record to write for [table] in place of [stored], the record as read (null when there is none): [stored]'s
+     * source with [table]'s fields written over it. A field this version does not know, one a later version added, is
+     * so kept, as PostgreSQL and MongoDB keep a column or a field their writes do not name; the write is guarded by the
+     * read [stored] comes from, so what it keeps is the record as it stands.
+     */
+    fun document(stored: Stored?, table: SnapshotTable): ObjectNode =
+        (stored?.source?.deepCopy() ?: JsonNodeFactory.instance.objectNode()).setAll(fieldsOf(table))
+
+    private fun fieldsOf(table: SnapshotTable): ObjectNode = JsonNodeFactory.instance.objectNode()
         .put(REVISION, table.revision)
         .put(REBUILDING, table.rebuilding)
         .put(BACKFILLED, table.backfilled)

@@ -300,9 +300,11 @@ public abstract class me/ahoo/wow/tck/sink/SinkSpec {
 public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
 	protected fun createGatedStore (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
 	protected abstract fun createStore (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
+	protected fun recordField (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun removeTable (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun snapshot (Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public static synthetic fun snapshot$default (Lme/ahoo/wow/tck/snapshot/SnapshotStoreFixtures;Ljava/lang/String;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	protected fun writeRecordField (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/tck/snapshot/SnapshotTableCases {
@@ -336,6 +338,7 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/
 	public final fun a renewal should reset a table's record while its generation is lower, a removed table served again ()V
 	public final fun a table removed under its record should be served no more, its record saying removed from then on ()V
 	public final fun a table's first claim records it at the revision, not yet backfilled, with who fills it ()V
+	public final fun a table's record should keep a field a later version added through every write of it ()V
 	public final fun concurrent claims leave one revision ()V
 	public final fun concurrent first claims of two fills leave one, which every later claim reads ()V
 	public final fun two nodes that find a table removed at once should both serve it no more, a node after them writing nothing ()V

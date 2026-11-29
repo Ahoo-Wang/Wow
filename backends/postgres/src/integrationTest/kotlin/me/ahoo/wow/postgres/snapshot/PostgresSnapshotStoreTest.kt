@@ -52,6 +52,30 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         return true
     }
 
+    override suspend fun writeRecordField(aggregate: AggregateType, field: String, value: String): Boolean {
+        val tables = PostgresSnapshotTables.TABLES
+        PostgresFixture.dataSource.connection.use { connection ->
+            // A column a later version adds within the format, as it adds every one (PostgresKeys).
+            connection.createStatement().use { it.execute("ALTER TABLE $tables ADD COLUMN IF NOT EXISTS $field text") }
+            connection.prepareStatement("UPDATE $tables SET $field = ? WHERE structure = ?").use { update ->
+                update.setString(1, value)
+                update.setString(2, PostgresSnapshotTables(aggregate.context, aggregate.name).base)
+                return update.executeUpdate() == 1
+            }
+        }
+    }
+
+    override suspend fun recordField(aggregate: AggregateType, field: String): String? =
+        PostgresFixture.dataSource.connection.use { connection ->
+            // The row as JSON: a column no version has added yet reads as absent.
+            val query = "SELECT to_jsonb(recorded) ->> ? FROM ${PostgresSnapshotTables.TABLES} recorded WHERE structure = ?"
+            connection.prepareStatement(query).use {
+                it.setString(1, field)
+                it.setString(2, PostgresSnapshotTables(aggregate.context, aggregate.name).base)
+                it.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
+            }
+        }
+
     override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore =
         PostgresSnapshotStore(gated(PostgresFixture.dataSource, beforeRecordWrite), context).also { it.createSchema() }
 
