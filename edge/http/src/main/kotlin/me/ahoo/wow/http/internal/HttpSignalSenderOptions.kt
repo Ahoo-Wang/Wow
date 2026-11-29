@@ -26,8 +26,8 @@ import kotlin.time.Duration.Companion.minutes
  * - [concurrency]: the requests sent from one origin's queue at a time, its share of the streams of the one
  *   connection to the origin ([InternalHttp.MAX_CONCURRENT_STREAMS]).
  * - [idleTimeout]: how long an origin's queue lives without signals.
- * - [maxBatch]: the most signals one request carries to an origin, but for the signals of one
- *   [HttpSignalSender.sendAll], which stay together and may take a request past it.
+ * - [maxBatch]: the most signals one request carries to an origin. The signals of one [HttpSignalSender.sendAll] are
+ *   never split across requests, so a request may carry more, by that group's size less one.
  * - [retryBackoff]: the wait before a failed request is sent again the first time, doubled each time after, up to
  *   [HttpSignalSender.MAX_RETRY_BACKOFF].
  * - [maxAttempts]: the most times a request is sent, the first included.

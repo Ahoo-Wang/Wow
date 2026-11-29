@@ -58,7 +58,8 @@ import kotlin.time.toJavaDuration
  * carries what the queue holds then, up to [HttpSignalSenderOptions.maxBatch] signals: under a burst, one request per
  * batch instead of one per signal; a lone signal goes as before. [sendAll] puts its signals in the queue as one entry,
  * which one request carries, in their order, whatever it holds besides, so two requests in flight at once cannot
- * reorder them: the hop a duplicate reached and its commit (#7324). The origin applies a request's signals in order. A batch the origin refuses as malformed (HTTP 400),
+ * reorder them: the hop a duplicate reached and its commit (#7324). The origin applies a request's signals in order.
+ * A batch the origin refuses as malformed (HTTP 400),
  * one of its signals of a format it does not read among them, has each of its signals sent again alone, once, so that
  * one the origin cannot read costs only itself; the origin's next signals still go in batches, as every node of this
  * version reads them. A batch larger than the origin's internal port takes (HTTP 413) is sent again as its two halves,
@@ -117,28 +118,29 @@ class HttpSignalSender(
     val dropped: Long get() = drops.get()
 
     override suspend fun send(origin: Origin, signal: WaitSignal, deadline: Long) =
-        enqueue(origin, listOf(signal), deadline)
+        enqueue(origin, Pending(signal, deadline))
 
     override suspend fun sendAll(origin: Origin, signals: List<WaitSignal>, deadline: Long) {
-        if (signals.isNotEmpty()) {
-            enqueue(origin, signals, deadline)
+        when (signals.size) {
+            0 -> Unit
+            1 -> send(origin, signals.single(), deadline)
+            else -> enqueue(origin, Pending(signals[0], deadline, signals.drop(1).map { Pending(it, deadline) }))
         }
     }
 
-    /** Puts [signals] in [origin]'s queue as one entry, which one request carries. */
-    private fun enqueue(origin: Origin, signals: List<WaitSignal>, deadline: Long) {
-        val queued = Queued(signals.map { Pending(it, deadline) })
+    /** Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries. */
+    private fun enqueue(origin: Origin, pending: Pending) {
         while (!closed) {
             val outbox = outboxes.computeIfAbsent(origin.address) { Outbox(it) }
-            val offered = outbox.queue.trySend(queued)
+            val offered = outbox.queue.trySend(pending)
             when {
                 offered.isSuccess -> return
                 // The queue went idle and away meanwhile: take the origin's next one.
                 offered.isClosed -> continue
-                else -> return signals.forEach { drop(origin.address, it, Reason.QUEUE_FULL) }
+                else -> return pending.forEach { drop(origin.address, it.signal, Reason.QUEUE_FULL) }
             }
         }
-        signals.forEach { drop(origin.address, it, Reason.CLOSED) }
+        pending.forEach { drop(origin.address, it.signal, Reason.CLOSED) }
     }
 
     override fun close() {
@@ -155,16 +157,22 @@ class HttpSignalSender(
         if (count == 1L || count % WARN_EVERY == 0L) logger.warn(message) else logger.debug(message)
     }
 
-    /** A queued signal and the deadline of its wait. */
-    private class Pending(val signal: WaitSignal, val deadline: Long)
-
-    /** What one [send] or [sendAll] queued: signals that go in one request, in their order. */
-    private class Queued(val signals: List<Pending>)
+    /**
+     * A queued signal and the deadline of its wait; the first of a [sendAll]'s signals holds the others, its [group],
+     * which go in its request after it. A [send]'s holds none: it costs what a signal cost before groups.
+     */
+    private class Pending(val signal: WaitSignal, val deadline: Long, val group: List<Pending>? = null) {
+        /** This signal, then its group's. */
+        inline fun forEach(action: (Pending) -> Unit) {
+            action(this)
+            group?.forEach(action)
+        }
+    }
 
     /** The queue of one origin and the coroutine that sends from it. */
     private inner class Outbox(val address: String) {
-        val queue = Channel<Queued>(options.queueCapacity) { queued ->
-            queued.signals.forEach { drop(address, it.signal, Reason.CLOSED) }
+        val queue = Channel<Pending>(options.queueCapacity) { pending ->
+            pending.forEach { drop(address, it.signal, Reason.CLOSED) }
         }
         private val permits = Semaphore(options.concurrency)
 
@@ -189,11 +197,11 @@ class HttpSignalSender(
          * [first] and what the queue holds behind it, until [maxBatch] signals: an entry is never split, so the last
          * one may take a batch past it by the few signals of a [sendAll].
          */
-        private fun batch(first: Queued): List<Pending> {
-            val batch = ArrayList<Pending>(first.signals.size)
-            batch += first.signals
+        private fun batch(first: Pending): List<Pending> {
+            val batch = ArrayList<Pending>(1)
+            first.forEach { batch += it }
             while (batch.size < options.maxBatch) {
-                batch += (queue.tryReceive().getOrNull() ?: break).signals
+                (queue.tryReceive().getOrNull() ?: break).forEach { batch += it }
             }
             return batch
         }
