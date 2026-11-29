@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
@@ -98,6 +99,30 @@ class SinkNewerEventsTest {
             // The state's mask is taken with the sink; no event's mask was asked for.
             masks.asked.assert().containsExactly("state shop.order revealsDisplay=false")
         }
+
+    @Test
+    fun `a newer node's property at this revision is left out of what this node publishes`(): Unit = runBlocking {
+        // A newer node added `card` at the same revision; this node's model does not declare it (#7298).
+        val entry = entryOf(
+            EventRecord("shop.order.Priced", 2, """{"amount":1,"currency":"EUR","card":"$SECRET"}"""),
+        )
+        sink.subscription.handle(entry)
+        val payload = written.single().events.single().payload
+        payload.toString().assert().doesNotContain(SECRET)
+        payload.assert().isEqualTo(WowJson.mapper.readTree("""{"amount":1,"currency":"***"}"""))
+        // An event whose bodies are not masked goes out as this node declares it too.
+        written.clear()
+        val unmasked = SinkSubscription(
+            NAME,
+            type,
+            { written += it },
+            SharedStateReader(NAME, listOf(model), kernel, codec, views),
+            masks = RecordMasks(FieldMasks("currency", emptySet()), type, revealsDisplay = false),
+        )
+        unmasked.subscription.handle(entry)
+        written.single().events.single().payload.assert()
+            .isEqualTo(WowJson.mapper.readTree("""{"amount":1,"currency":"EUR"}"""))
+    }
 
     @Test
     fun `an event of a name the model does not know fails its entry, never masked nor written`(): Unit = runBlocking {

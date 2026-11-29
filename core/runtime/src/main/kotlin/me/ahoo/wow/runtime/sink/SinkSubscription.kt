@@ -61,7 +61,9 @@ import me.ahoo.wow.spi.state.StateEventRecord
  *   committed, else the nearest view or snapshot evolved with the log's tail, else the log replayed. It is mapped to
  *   the published form, a JSON tree with its schema's fingerprint ([PublishedState]).
  * - **Masks**: with [masks], the state and each event's body are masked as the masks give them before the sink writes
- *   them, parsed for it; a state or a body whose schema masks nothing is written as the codec's text, unparsed. Without
+ *   them, parsed for it; a state whose schema masks nothing is written as the codec's text, unparsed. Each event's body
+ *   is the node's own serialisation of the event, decoded through the model and encoded again, so it holds only what
+ *   the node's model declares: a property a newer node added at the same revision does not go out (#7298). Without
  *   them, every value is written as it was committed.
  * - **Transport**: the entry's wait context and trace go with the record, the trace of the sink's
  *   handling instead when it is observed; its reservations stay in the context.
@@ -229,15 +231,16 @@ internal class SinkSubscription(
     }
 
     /**
-     * [record] at its event type's current name and revision: as stored when it is, upgraded through the model else.
-     * Its text is the codec's own, the stored payload as Wow's mapper wrote it, so it is published as it is and parsed
-     * only by a sink that reads the tree, unless the event's bodies are masked, which parses it to mask it. An
-     * [imported] commit's payload is the one text this node's codec did not write (migrate-data's, from 9.x): it is
-     * parsed here, so a text that is not JSON fails its entry and is never written into an envelope.
+     * [record] at its event type's current name and revision: as stored when it is, upgraded through the model else;
+     * with [masks], always decoded through the model and encoded again, the node's own serialisation, which holds only
+     * the properties its model declares. Its text is the codec's own, so it is published as it is and parsed only by a
+     * sink that reads the tree, unless the event's bodies are masked, which parses it to mask it. An [imported]
+     * commit's payload is the one text this node's codec did not write (migrate-data's, from 9.x): it is parsed here,
+     * so a text that is not JSON fails its entry and is never written into an envelope.
      */
     private fun payloadOf(record: EventRecord, imported: Boolean): StateEventPayload {
         val current = model.eventType(record.name)
-        val text = if (record.name == current.name && record.revision == current.revision) {
+        val text = if (masks == null && record.name == current.name && record.revision == current.revision) {
             record.payload
         } else {
             codec.encode(model, codec.decode(model, record)).payload
