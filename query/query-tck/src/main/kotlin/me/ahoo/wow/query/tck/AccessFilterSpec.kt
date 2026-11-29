@@ -71,8 +71,15 @@ import java.util.UUID
  * Each record holds an aggregate's access attributes as its snapshot does: the built-in owner and space as [owner]
  * and [space] (`ownerId` and `spaceId`; an event stream's `access.owner` and `access.space`), each declared attribute
  * under [fieldOf] it, `access.<name>` by default, its value as stored ([accessTree]: a string, an enum by its name, an
- * integer as a long, a boolean, a multiple attribute a sorted array of distinct values), an absent one left out: a
- * record written before the attribute was declared. A record not yet stamped has a null `access`. On a store that keeps
+ * integer as a long, a boolean, a multiple attribute a sorted array of distinct values, an explicit null for one
+ * without a value), and no key for an attribute declared since it was stamped: a record written before the attribute
+ * was declared. A record not yet stamped has a null `access`.
+ *
+ * The rule of a missing key (#7370): a comparison of a declared attribute a record holds no key of holds neither way,
+ * `IS_NULL` included, as a comparison with a claim the caller does not hold ([AccessPredicate.Unknown]); the expected
+ * rows read each record so ([grants]). A state holds every declared attribute, so the kernel's evaluation of a state
+ * ([AccessPredicate.allows]) never meets one. The built-in owner and space have no such case: every stamp holds them,
+ * and a missing one is null. On a store that keeps
  * such records ([keepsUnstamped]) every filter is guarded by `IS_NOT_NULL` of [access], as the query assembly guards an
  * events query, so a record not stamped is never read, not even by a check of absence; on a snapshot store, whose
  * records are always stamped, there is no guard, as the assembly sends none for snapshots.
@@ -115,8 +122,8 @@ abstract class AccessFilterSpec {
 
     /**
      * An aggregate's access attributes: its [id], its [owner] and [space], and the [values] of its declared
-     * attributes by name, an absent one left out (a multiple one's a collection, an enum's its constant);
-     * [stamped] false for a record holding no attribute at all.
+     * attributes by name (a multiple one's a collection, an enum's its constant), null for one without a value, no key
+     * for one declared since the record was stamped; [stamped] false for a record holding no attribute at all.
      */
     class AccessRecord(
         val id: String,
@@ -128,12 +135,15 @@ abstract class AccessFilterSpec {
 
     /**
      * [record]'s declared attributes as its snapshot's `access` holds them: an integer a long, a multiple attribute
-     * its distinct values sorted; null for a record not stamped.
+     * its distinct values sorted, one without a value an explicit null, one declared since no key; null for a record
+     * not stamped.
      */
     protected fun accessTree(record: AccessRecord): ObjectNode? {
         if (!record.stamped) return null
         val tree = WowJson.mapper.createObjectNode()
-        record.values.filterValues { it != null }.forEach { (name, value) -> tree.set(name, treeOf(stored(value!!))) }
+        record.values.forEach { (name, value) ->
+            if (value == null) tree.putNull(name) else tree.set(name, treeOf(stored(value)))
+        }
         return tree
     }
 
@@ -166,9 +176,7 @@ abstract class AccessFilterSpec {
         val backend = binding(type).backend
         return CASES.map { (name, predicate) ->
             DynamicTest.dynamicTest(name) {
-                val expected = records.filter { record ->
-                    record.stamped && predicate.allows { valueOf(record, it) }
-                }.map { it.id }
+                val expected = records.filter { record -> grants(predicate, record) }.map { it.id }
                 val compiled = AccessFilters.compile(predicate, ::fieldOf)
                 val filter = if (keepsUnstamped) AndFilter(listOf(IsNotNullFilter(access), compiled)) else compiled
                 val actual = runBlocking {
@@ -185,13 +193,6 @@ abstract class AccessFilterSpec {
         AccessAttribute.OWNER -> owner
         AccessAttribute.SPACE -> space
         else -> fieldOf(attribute.name)
-    }
-
-    /** [attribute]'s value in [record], as the kernel derives it: null where the record lacks it. */
-    private fun valueOf(record: AccessRecord, attribute: AccessAttribute<*, *>): Any? = when (attribute) {
-        AccessAttribute.OWNER -> record.owner
-        AccessAttribute.SPACE -> record.space
-        else -> record.values[attribute.name]
     }
 
     private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema {
@@ -272,8 +273,20 @@ abstract class AccessFilterSpec {
                     "sharedWith" to setOf("bob"),
                 ),
             ),
-            // Its single attributes absent, no one shared with.
-            AccessRecord("d3", owner = "alice", values = mapOf("sharedWith" to emptySet<String>())),
+            // Its single attributes without a value, explicit nulls, no one shared with.
+            AccessRecord(
+                "d3",
+                owner = "alice",
+                values = mapOf(
+                    "department" to null,
+                    "org" to null,
+                    "level" to null,
+                    "pages" to null,
+                    "published" to null,
+                    "sharedWith" to emptySet<String>(),
+                ),
+            ),
+            // Written before its level, pages and published were declared: they are missing.
             AccessRecord(
                 "d4",
                 space = "s1",
@@ -292,6 +305,30 @@ abstract class AccessFilterSpec {
         )
 
         private fun treeOf(value: Any?): JsonNode = WowJson.mapper.valueToTree(value)
+
+        /**
+         * Whether [predicate] grants [record]: a stamped record, each comparison of an attribute it holds no key of
+         * read as one that holds neither way ([reading]), every other one as the kernel evaluates it.
+         */
+        fun grants(predicate: AccessPredicate, record: AccessRecord): Boolean =
+            record.stamped && predicate.reading(record).allows { valueOf(record, it) }
+
+        /** This predicate as [record]'s stamp reads it: a comparison of a declared attribute it holds no key of [Unknown]. */
+        private fun AccessPredicate.reading(record: AccessRecord): AccessPredicate = when (this) {
+            is Comparison ->
+                if (attribute.name !in AccessAttribute.BUILT_IN && attribute.name !in record.values) Unknown else this
+            is Not -> Not(predicate.reading(record))
+            is AllOf -> AllOf(predicates.map { it.reading(record) })
+            is AnyOf -> AnyOf(predicates.map { it.reading(record) })
+            else -> this
+        }
+
+        /** [attribute]'s value in [record], as the kernel derives it: null where the record holds none. */
+        private fun valueOf(record: AccessRecord, attribute: AccessAttribute<*, *>): Any? = when (attribute) {
+            AccessAttribute.OWNER -> record.owner
+            AccessAttribute.SPACE -> record.space
+            else -> record.values[attribute.name]
+        }
 
         /** [value] as an access record stores it: an integer a long, several values distinct and sorted. */
         fun stored(value: Any): Any = when (value) {
@@ -322,9 +359,11 @@ abstract class AccessFilterSpec {
             "starts with" to Comparison(Attributes.ORG, AccessOperator.STARTS_WITH, listOf("/acme")),
             "not starts with" to Not(Comparison(Attributes.ORG, AccessOperator.STARTS_WITH, listOf("/acme/sales"))),
             "is null: unstamped never" to Comparison(Attributes.DEPARTMENT, AccessOperator.IS_NULL),
-            "is null of a missing attribute" to Comparison(Attributes.ORG, AccessOperator.IS_NULL),
+            "is null: a declared null, a missing attribute never" to Comparison(Attributes.ORG, AccessOperator.IS_NULL),
+            "is null of an attribute missing from some" to Comparison(Attributes.LEVEL, AccessOperator.IS_NULL),
             "not eq of a missing attribute never" to Not(eq(Attributes.ORG, "/acme/hr")),
             "not is null" to Not(Comparison(Attributes.DEPARTMENT, AccessOperator.IS_NULL)),
+            "not is null: a missing attribute never" to Not(Comparison(Attributes.LEVEL, AccessOperator.IS_NULL)),
             "contains" to SHARED_WITH_BOB,
             "not contains: missing and unstamped never" to Not(SHARED_WITH_BOB),
             "contains any" to Comparison(Attributes.SHARED_WITH, AccessOperator.CONTAINS_ANY, listOf("carol", "dave")),

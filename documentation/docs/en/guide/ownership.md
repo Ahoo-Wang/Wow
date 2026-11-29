@@ -192,7 +192,7 @@ A predicate compares the aggregate's attributes, through the references of `<Sta
 | --- | --- |
 | `A eq value`, `A isIn values` | The single attribute `A` is the value, or one of the values |
 | `A startsWith prefix` | The single string attribute `A` starts with the prefix: a level of a materialized path, such as `/acme/sales` |
-| `A.isNull()` | The aggregate has no value of the single attribute `A` |
+| `A.isNull()` | The aggregate has no value of the single attribute `A`: a stream or a snapshot stamped with `A` as null; one stamped before `A` was declared holds no `A`, and grants neither this nor its negation |
 | `M contains value`, `M containsAny values` | The values of the multiple attribute `M` hold the value, or one of the values |
 | `M.isEmpty()` | The multiple attribute `M` holds no value |
 | `allOf(…)`, `anyOf(…)`, `not(p)` | Each predicate holds (always, of none), one holds (never, of none), `p` does not hold of a value the aggregate has |
@@ -201,7 +201,7 @@ A predicate compares the aggregate's attributes, through the references of `<Sta
 
 The caller is the one the host resolved for the request ([Authenticate callers](../operate/security#authenticate-callers)). A policy reads `caller.subject`, `caller.app` and `caller.scope`, and its claims by name: `caller.claim("org")` is a claim's first value or null, `caller.claims("departments")` its values or none, and `caller.hasRole("auditor")` whether its roles (`caller.roles`, the attribute `Caller.ROLES`) hold the role.
 
-**What is missing denies.** A comparison with a claim the caller does not hold, null or no values, holds neither way, and so does a comparison of a value the aggregate does not have. `not` holds only of a value the aggregate has, so neither an absent value nor a missing claim ever grants, however the predicate negates it. Public data is said in the policy: `allowAll()`, or `A.isNull()` within an `anyOf`. On PostgreSQL and MongoDB an `isNull` branch reads by no index, so a policy that holds one reads every stream of the tenant: a model with much public data gives it a value of its own, an attribute such as `visibility` of value `public`, which `eq` reads by its index.
+**What is missing denies.** A comparison with a claim the caller does not hold, null or no values, holds neither way, and so does a comparison of a value the aggregate does not have. `not` holds only of a value the aggregate has, so neither an absent value nor a missing claim ever grants, however the predicate negates it. A stream or a snapshot holds every attribute its model declared when it was stamped, one without a value as null; an attribute declared since is missing from it until the access walk stamps it again ([Rebuild and Replay](../operate/replay#access-attributes)), and a comparison of it holds neither way there, `isNull()` included: while a walk runs, a policy that reads a new attribute grants less, never more. Public data is said in the policy: `allowAll()`, or `A.isNull()` within an `anyOf`. On PostgreSQL and MongoDB an `isNull` branch reads by no index, so a policy that holds one reads every stream of the tenant: a model with much public data gives it a value of its own, an attribute such as `visibility` of value `public`, which `eq` reads by its index.
 
 A policy of documents that their department reads and changes, shared with some users, owned by one and audited by a role:
 

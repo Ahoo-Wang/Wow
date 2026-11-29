@@ -79,8 +79,14 @@ class ElasticsearchEventSinkAccessTest {
         }
     }
 
-    /** The attributes each document of [ref] holds as present ([ElasticsearchAccessPresence]), in version order. */
-    private fun presence(ref: AggregateRef = this.ref): List<Set<String>?> = runBlocking {
+    /**
+     * The attributes each document of [ref] holds as present ([ElasticsearchAccessPresence]), or under [field] as
+     * declared, in version order.
+     */
+    private fun presence(
+        ref: AggregateRef = this.ref,
+        field: String = ElasticsearchAccessPresence.FIELD,
+    ): List<Set<String>?> = runBlocking {
         val index = ElasticsearchFixture.names.events(type.context, type.name)
         ElasticsearchFixture.client.indices().refresh { it.index(index) }.await()
         val response = ElasticsearchFixture.client.search({ search ->
@@ -89,7 +95,7 @@ class ElasticsearchEventSinkAccessTest {
                 .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
         }, ObjectNode::class.java).await()
         response.hits().hits().map { hit ->
-            checkNotNull(hit.source()).get(ElasticsearchAccessPresence.FIELD)?.properties()?.map { it.key }?.toSet()
+            checkNotNull(hit.source()).get(field)?.properties()?.map { it.key }?.toSet()
         }
     }
 
@@ -100,16 +106,37 @@ class ElasticsearchEventSinkAccessTest {
         val unshared = mapOf("owner" to "alice", "space" to null, "sharedWith" to emptyList<String>())
         sink.write(listOf(record(1, null, null), record(2, null, null)))
         presence().assert().containsExactly(null, null)
+        declared().assert().containsExactly(null, null)
         // The wow.access follower's stamp of a change.
         sink.stamp(ref, shared, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
         presence().assert().containsExactly(setOf("owner", "sharedWith"), setOf("owner", "sharedWith"))
+        declared().assert().containsExactly(DECLARED, DECLARED)
         // The walk's page of stamps: the set is empty now, and still present.
         sink.stampAll(listOf(AccessStamp(ref, unshared, asOf = 3, from = 1, until = 3))).assert().isEqualTo(2)
         presence().assert().containsExactly(setOf("owner", "sharedWith"), setOf("owner", "sharedWith"))
+        declared().assert().containsExactly(DECLARED, DECLARED)
         // A stream the Sink writes with its attributes.
         sink.write(listOf(record(3, unshared)))
         presence().last().assert().isEqualTo(setOf("owner", "sharedWith"))
+        declared().last().assert().isEqualTo(DECLARED)
     }
+
+    /**
+     * #7370: the attributes each document of [ref] declares, a null one among them, in version order: what tells a
+     * policy's `is null` an attribute stamped null from one declared after the document was stamped.
+     */
+    private fun declared(ref: AggregateRef = this.ref) = presence(ref, ElasticsearchAccessPresence.DECLARED_FIELD)
+
+    @Test
+    fun `a stamp of a model that declared an attribute since replaces the attributes declared`(): Unit =
+        runBlocking {
+            val sink = sink()
+            sink.write(listOf(record(1, mapOf("owner" to "alice", "space" to null)), record(2, null, null)))
+            declared().first().assert().isEqualTo(setOf("owner", "space"))
+            val since = mapOf("owner" to "alice", "space" to null, "region" to null)
+            sink.stamp(ref, since, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
+            declared().assert().containsExactly(since.keys, since.keys)
+        }
 
     @Test
     fun `a record that changed the attributes stamps the earlier documents, and no older stamp writes over it`(): Unit =
@@ -199,5 +226,6 @@ class ElasticsearchEventSinkAccessTest {
 
     private companion object {
         const val MAX_HITS = 100
+        val DECLARED = setOf("owner", "space", "sharedWith")
     }
 }

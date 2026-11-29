@@ -15,6 +15,7 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -85,6 +86,14 @@ abstract class EventQueryFixtures internal constructor() {
 
     /** The events query backend of [type], with its storage adapter. */
     protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
+
+    /**
+     * Stamps [ref]'s streams of the versions from [from] until [until] with [access] as of [asOf], as the access walk
+     * stamps a history again (the store's `AccessStamps.stamp`); whether the store did. A store that keeps no stamps
+     * answers false, and the tests of a stamp again pass over that part.
+     */
+    protected open suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int):
+        Boolean = false
 
     /** The aggregate type of this test: a fresh context, so each test has its own log. */
     protected val type: AggregateType =

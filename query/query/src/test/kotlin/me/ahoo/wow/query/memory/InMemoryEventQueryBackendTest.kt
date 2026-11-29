@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.memory
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -32,4 +33,22 @@ class InMemoryEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(type)
+
+    /** The streams of [ref] in the range held again with [access] as of [asOf], as a log's stamp writes them. */
+    override suspend fun stamp(
+        ref: AggregateRef,
+        access: Map<String, Any?>,
+        asOf: Int,
+        from: Int,
+        until: Int,
+    ): Boolean {
+        streams.replaceAll { stream ->
+            if (stream.ref == ref && stream.version in from until until) {
+                stream.copyWith(access = access, accessVersion = asOf)
+            } else {
+                stream
+            }
+        }
+        return true
+    }
 }

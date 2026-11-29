@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.query
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
@@ -148,6 +149,8 @@ internal class ClickHouseDatasetAccess(
             }
             is IsNullFilter -> isNull(attributeOf(filter.field), true)
             is IsNotNullFilter -> isNull(attributeOf(filter.field), false)
+            // Whether the row's stamp holds the attribute, a null included: its key in `access` (#7370).
+            is ExistsFilter -> "JSONHas(access, ${attributeOf(filter.field).key})"
             else -> throw QueryViolation.StorageUnsupported("an access restriction's [${filter.operator}]").rejection()
         }
 

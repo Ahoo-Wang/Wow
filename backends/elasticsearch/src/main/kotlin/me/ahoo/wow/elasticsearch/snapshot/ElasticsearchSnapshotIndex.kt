@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.snapshot
 
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
+import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import java.io.StringReader
 
 /**
@@ -31,6 +32,14 @@ import java.io.StringReader
  * - The schema fingerprint is kept, not indexed.
  */
 internal object ElasticsearchSnapshotIndex {
+    /**
+     * The properties added within [FORMAT], each with its mapping: an index an earlier version created lacks them, and
+     * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
+     */
+    val ADDED: Map<String, String> = mapOf(
+        ElasticsearchAccessPresence.DECLARED_FIELD to """{ "type": "object", "dynamic": true }""",
+    )
+
     /** [MAPPINGS] as the client's mapping. */
     fun typeMapping(): TypeMapping = TypeMapping.of { it.withJson(StringReader(MAPPINGS)) }
 
@@ -68,6 +77,7 @@ internal object ElasticsearchSnapshotIndex {
               "deleted": { "type": "boolean" },
               "access": { "type": "object", "dynamic": true },
               "accessPresent": { "type": "object", "dynamic": true },
+              "accessDeclared": { "type": "object", "dynamic": true },
               "firstEventTime": { "type": "long" },
               "lastEventTime": { "type": "long" },
               "operator": {

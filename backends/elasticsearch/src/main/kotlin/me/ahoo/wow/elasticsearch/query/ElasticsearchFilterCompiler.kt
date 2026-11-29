@@ -182,8 +182,8 @@ internal object ElasticsearchFilterCompiler {
         }
         is IsNullFilter -> bool { it.mustNot(present(admitted.physicalPath(filter.field), nested)) }
         is IsNotNullFilter -> present(admitted.physicalPath(filter.field), nested)
-        is ExistsFilter -> present(admitted.physicalPath(filter.field), nested)
-        is NotExistsFilter -> bool { it.mustNot(present(admitted.physicalPath(filter.field), nested)) }
+        is ExistsFilter -> present(declared(admitted.physicalPath(filter.field)), nested)
+        is NotExistsFilter -> bool { it.mustNot(present(declared(admitted.physicalPath(filter.field)), nested)) }
         is ElementMatchFilter -> nested {
             val nestedPath = admitted.physicalPath(filter.field)
             it.path(nestedPath).query(compileNormalized(filter.predicate, admitted, nested = true))
@@ -230,6 +230,13 @@ internal object ElasticsearchFilterCompiler {
         val values = ElasticsearchAccessPresence.valuesOf(path) ?: return bool { it.mustNot(present(path, nested)) }
         return bool { it.must(exists { marker -> marker.field(path) }).mustNot(present(values, nested)) }
     }
+
+    /**
+     * The field whose presence says a document holds [path]'s attribute, a null one included, for the presence marker
+     * of an access attribute ([ElasticsearchAccessPresence.declaredOf], #7370); [path] for any other field. Elsewhere
+     * a key is there or not, null or not, as on the other stores.
+     */
+    private fun declared(path: String): String = ElasticsearchAccessPresence.declaredOf(path) ?: path
 
     private const val IGNORED_FIELD = "_ignored"
 

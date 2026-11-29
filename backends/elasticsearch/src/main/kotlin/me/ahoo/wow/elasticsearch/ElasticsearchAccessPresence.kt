@@ -25,10 +25,19 @@ import tools.jackson.databind.node.ObjectNode
  * presence of `access.<name>` reads `accessPresent.<name>` ([markerOf]), on a snapshot's document and on a stream's. A
  * document written before an attribute was declared lacks it there too, as the attribute is missing from it, until the
  * next write of its aggregate (a commit, or the access walk's rewrite) records it.
+ *
+ * [DECLARED_FIELD] holds `true` under each attribute the document's stamp holds, a null one included: the attributes
+ * its model declared when it was stamped (#7370). Elasticsearch indexes nothing for a null, so it alone tells an
+ * attribute declared without a value from one declared since, which a policy's `IS_NULL` grants and does not grant
+ * ([declaredOf]). A document written before it lacks it, and holds no attribute as declared until it is written again:
+ * an `IS_NULL` matches none of its attributes, less than it should, never more.
  */
 internal object ElasticsearchAccessPresence {
     /** The field of the attributes present. */
     const val FIELD = "accessPresent"
+
+    /** The field of the attributes declared: every attribute the document's stamp holds, null or not. */
+    const val DECLARED_FIELD = "accessDeclared"
 
     private const val ACCESS_PREFIX = "access."
 
@@ -40,6 +49,18 @@ internal object ElasticsearchAccessPresence {
     fun json(access: Map<String, Any?>): ObjectNode = JsonNodeFactory.instance.objectNode().also { node ->
         of(access).keys.forEach { name -> node.put(name, true) }
     }
+
+    /** The attributes of [access] declared, each `true`: every one it holds, null or not. */
+    fun declared(access: Map<String, Any?>): Map<String, Boolean> = access.keys.associateWith { true }
+
+    /** [declared] as the JSON object a document holds under [DECLARED_FIELD]. */
+    fun declaredJson(access: Map<String, Any?>): ObjectNode = JsonNodeFactory.instance.objectNode().also { node ->
+        access.keys.forEach { name -> node.put(name, true) }
+    }
+
+    /** The marker of whether `access.<name>` is declared, for [marker] its presence's; null for any other path. */
+    fun declaredOf(marker: String): String? =
+        valuesOf(marker)?.let { "$DECLARED_FIELD.${it.removePrefix(ACCESS_PREFIX)}" }
 
     /** The attribute `access.<name>` whose presence [marker] marks; null for a path that is no marker. */
     fun valuesOf(marker: String): String? {

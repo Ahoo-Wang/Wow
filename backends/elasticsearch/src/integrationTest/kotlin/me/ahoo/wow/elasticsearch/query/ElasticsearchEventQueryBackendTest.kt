@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch._types.Refresh
 import kotlinx.coroutines.future.await
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
@@ -68,6 +69,18 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> = queries.binding(type)
+
+    override suspend fun stamp(
+        ref: AggregateRef,
+        access: Map<String, Any?>,
+        asOf: Int,
+        from: Int,
+        until: Int,
+    ): Boolean {
+        ElasticsearchEventSinks.of(ElasticsearchFixture.store()).sinkOf(type.context, type.name)
+            .stamp(ref, access, asOf, from, until)
+        return true
+    }
 
     companion object {
         /** [stream] as the sink subscription hands it to a Sink, with the [transport] appended beside it. */

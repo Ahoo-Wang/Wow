@@ -27,6 +27,19 @@ class ElasticsearchAccessPresenceTest {
     }
 
     @Test
+    fun `every attribute a stamp holds is declared, a null one too, and each presence marker names its declared one`() {
+        ElasticsearchAccessPresence.declared(
+            mapOf("department" to "sales", "org" to null, "sharedWith" to emptyList<String>()),
+        ).assert().isEqualTo(mapOf("department" to true, "org" to true, "sharedWith" to true))
+        ElasticsearchAccessPresence.declaredJson(mapOf("level" to 2L, "org" to null)).toString()
+            .assert().isEqualTo("""{"level":true,"org":true}""")
+        ElasticsearchAccessPresence.declaredOf("accessPresent.org").assert().isEqualTo("accessDeclared.org")
+        listOf("accessPresent", "accessPresent.a.b", "access.org", "accessVersion").forEach {
+            ElasticsearchAccessPresence.declaredOf(it).assert().describedAs(it).isNull()
+        }
+    }
+
+    @Test
     fun `only an attribute directly under access has a marker, and only a marker names one`() {
         ElasticsearchAccessPresence.markerOf("access.sharedWith").assert().isEqualTo("accessPresent.sharedWith")
         listOf("access", "access.", "access.a.b", "state.access.a", "accessVersion").forEach {

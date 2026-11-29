@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
+import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import java.io.StringReader
 
@@ -43,6 +44,14 @@ internal object ElasticsearchEventIndex {
     /** The kind and the version of this layout, recorded in the mapping's `_meta`. */
     const val KIND = "events"
     const val FORMAT = 1
+
+    /**
+     * The properties added within [FORMAT], each with its mapping: an index an earlier version created lacks them, and
+     * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
+     */
+    val ADDED: Map<String, String> = mapOf(
+        ElasticsearchAccessPresence.DECLARED_FIELD to """{ "type": "object", "dynamic": true }""",
+    )
 
     /** The version of the stream whose access attributes a stream document holds; see the class. */
     const val ACCESS_VERSION = "accessVersion"
@@ -81,6 +90,7 @@ internal object ElasticsearchEventIndex {
               },
               "access": { "type": "object", "dynamic": true },
               "accessPresent": { "type": "object", "dynamic": true },
+              "accessDeclared": { "type": "object", "dynamic": true },
               "$ACCESS_VERSION": { "type": "integer" },
               "events": {
                 "type": "nested",

@@ -358,8 +358,9 @@ object WowMetrics {
     val ACCESS_WALK_PENDING: MetricSpec = MetricSpec.gauge(
         "wow.access.walk.pending",
         "1 while the access walk of a type has not completed, as its log records it, else 0. Until it completes, " +
-            "the streams it has not reached carry no current access attributes: an events query under an access " +
-            "policy leaves them out.",
+            "the streams it has not reached keep the access attributes they were stamped with, if any: an events " +
+            "query under an access policy leaves out those stamped with none, and a rule that reads an attribute " +
+            "declared since grants none of the others.",
         tags = listOf(CONTEXT, AGGREGATE),
     )
 

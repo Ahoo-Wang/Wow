@@ -111,6 +111,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 快照的文档和事件检索的文档还保存 `accessPresent`：聚合持有的每个访问属性下为 `true`，单值属性有值时，多值属性无论空或不空。Elasticsearch 不为空数组建立任何索引，所以访问策略从这里读出某个属性是否存在，在 Elasticsearch 上授予的聚合与在任何存储上、与状态读取时相同。属性声明之前写下的文档没有它，就像属性在其中缺失一样，直到聚合的下一次提交或访问遍历再次写它。
 
+它们还保存 `accessDeclared`：文档的盖章持有的每个属性下为 `true`，值为 null 的也算，即写下时其模型声明的属性。Elasticsearch 同样不为 null 建立索引，所以只有它能区分声明了却没有值的属性（策略的 `isNull()` 授予）和此后才声明的属性（正反都不授予）（[归属与访问](../guide/ownership)）。早先版本创建的索引在节点以 `ddl: auto` 启动时补上这个字段的映射；`validate` 则拒绝，并写明补上它的请求。此前写下的文档没有任何属性记为已声明，所以 `isNull()` 一个也不授予，比应有的少，绝不会多，直到它们被重新写下：事件索引靠其 Sink 的新一代，快照索引靠重建其快照（[重建](#rebuild)）。访问模式没有变的部署不会认领访问遍历，所以两者都不会重写它们。
+
 ## 全文检索 {#full-text-search}
 
 状态或事件 body 中的字符串字段映射为 `keyword`：按整个值匹配，等值、`contains`、`startsWith`、排序和分组都是这样匹配的。只有 schema 把它标为供人按词检索的文字时，它才可以按词检索：属性上的 `@QueryText`（[描述类型说明不了的东西](../guide/queries#describe-what-types-cannot)）、Manifest 中的 `x-wow-text`、代码中声明的 `text()`。标记过的字段会得到一个 `text` 子字段，由索引默认的分析器分析，能力描述符把它列入 `search` 可以指定的字段：`record.search.fields`，或它所在元素的。

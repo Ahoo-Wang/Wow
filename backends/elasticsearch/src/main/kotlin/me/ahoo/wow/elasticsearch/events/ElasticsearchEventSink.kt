@@ -178,6 +178,7 @@ class ElasticsearchEventSink internal constructor(
         val params = mapOf(
             ACCESS_PARAM to JsonData.of(access),
             PRESENT_PARAM to JsonData.of(ElasticsearchAccessPresence.of(access)),
+            DECLARED_PARAM to JsonData.of(ElasticsearchAccessPresence.declared(access)),
             AS_OF_PARAM to JsonData.of(asOf),
         )
         var written = 0
@@ -218,6 +219,7 @@ class ElasticsearchEventSink internal constructor(
             ref.id to mapOf(
                 ACCESS_PARAM to access,
                 PRESENT_PARAM to ElasticsearchAccessPresence.of(access),
+                DECLARED_PARAM to ElasticsearchAccessPresence.declared(access),
                 AS_OF_PARAM to group.first().asOf,
             )
         }.mapValues { (_, ids) -> ids.toMap() }
@@ -361,6 +363,8 @@ class ElasticsearchEventSink internal constructor(
         private const val AS_OF_PARAM = "asOf"
         private const val PRESENT_PARAM = "present"
         private const val PRESENT = ElasticsearchAccessPresence.FIELD
+        private const val DECLARED_PARAM = "declared"
+        private const val DECLARED = ElasticsearchAccessPresence.DECLARED_FIELD
         private const val ACCESS_VERSION = ElasticsearchEventIndex.ACCESS_VERSION
 
         private const val STAMPS_PARAM = "stamps"
@@ -375,6 +379,7 @@ class ElasticsearchEventSink internal constructor(
                 "(stamped == own.$AS_OF_PARAM && ctx._source.${EventStreamFields.ACCESS} != own.$ACCESS_PARAM)) " +
                 "{ ctx._source.${EventStreamFields.ACCESS} = own.$ACCESS_PARAM; " +
                 "ctx._source.$PRESENT = own.$PRESENT_PARAM; " +
+                "ctx._source.$DECLARED = own.$DECLARED_PARAM; " +
                 "ctx._source.$ACCESS_VERSION = own.$AS_OF_PARAM; } else { ctx.op = 'noop'; }"
 
         /** The guard of a stamp, again on the document it writes: see [stamp]. */
@@ -384,6 +389,7 @@ class ElasticsearchEventSink internal constructor(
                 "(stamped == params.$AS_OF_PARAM && ctx._source.${EventStreamFields.ACCESS} != params.$ACCESS_PARAM)) " +
                 "{ ctx._source.${EventStreamFields.ACCESS} = params.$ACCESS_PARAM; " +
                 "ctx._source.$PRESENT = params.$PRESENT_PARAM; " +
+                "ctx._source.$DECLARED = params.$DECLARED_PARAM; " +
                 "ctx._source.$ACCESS_VERSION = params.$AS_OF_PARAM; } else { ctx.op = 'noop'; }"
     }
 }

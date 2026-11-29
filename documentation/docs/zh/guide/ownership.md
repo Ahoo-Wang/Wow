@@ -192,7 +192,7 @@ fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
 | --- | --- |
 | `A eq value`、`A isIn values` | 单值属性 `A` 等于该值，或是其中之一 |
 | `A startsWith prefix` | 单值字符串属性 `A` 以该前缀开头：物化路径的一层，例如 `/acme/sales` |
-| `A.isNull()` | 聚合没有单值属性 `A` 的值 |
+| `A.isNull()` | 聚合没有单值属性 `A` 的值：按 `A` 为 null 盖章的流或快照；在 `A` 声明之前盖章的没有 `A`，这一项及其取反都不授予它 |
 | `M contains value`、`M containsAny values` | 多值属性 `M` 的值包含该值，或包含其中之一 |
 | `M.isEmpty()` | 多值属性 `M` 没有值 |
 | `allOf(…)`、`anyOf(…)`、`not(p)` | 每个谓词都成立（一个也没有时总成立）、有一个成立（一个也没有时从不成立）、`p` 对聚合已有的值不成立 |
@@ -201,7 +201,7 @@ fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
 
 调用方是宿主为请求解析出的那个（[认证调用方](../operate/security#authenticate-callers)）。策略读取 `caller.subject`、`caller.app` 和 `caller.scope`，并按名字读取它的声明：`caller.claim("org")` 是一项声明的第一个值或 null，`caller.claims("departments")` 是它的值或空，`caller.hasRole("auditor")` 是它的角色（`caller.roles`，即属性 `Caller.ROLES`）是否含有该角色。
 
-**缺失即拒绝。** 与调用方没有的声明（null 或没有值）比较，正反都不成立；与聚合没有的值比较也是如此。`not` 只对聚合已有的值成立，所以无论谓词怎样取反，缺失的值和缺失的声明都不会授予访问。公开的数据要在策略里说明：`allowAll()`，或者在 `anyOf` 中写 `A.isNull()`。在 PostgreSQL 和 MongoDB 上，`isNull` 分支不走任何索引，含有它的策略会读取该租户的每一个流：公开数据多的模型应给它一个自己的值，例如取值为 `public` 的 `visibility` 属性，`eq` 会通过它的索引读取。
+**缺失即拒绝。** 与调用方没有的声明（null 或没有值）比较，正反都不成立；与聚合没有的值比较也是如此。`not` 只对聚合已有的值成立，所以无论谓词怎样取反，缺失的值和缺失的声明都不会授予访问。流或快照带有盖章时其模型声明的每个属性，没有值的记为 null；此后声明的属性在访问遍历重新盖章之前都不在其上（[重建与重放](../operate/replay#access-attributes)），对它的比较正反都不成立，包括 `isNull()`：遍历进行期间，读新属性的策略授予得更少，绝不会更多。公开的数据要在策略里说明：`allowAll()`，或者在 `anyOf` 中写 `A.isNull()`。在 PostgreSQL 和 MongoDB 上，`isNull` 分支不走任何索引，含有它的策略会读取该租户的每一个流：公开数据多的模型应给它一个自己的值，例如取值为 `public` 的 `visibility` 属性，`eq` 会通过它的索引读取。
 
 一份文档的策略：它的部门读取并修改它，它共享给一些用户，由一个人所有，并由一个角色审计：
 
