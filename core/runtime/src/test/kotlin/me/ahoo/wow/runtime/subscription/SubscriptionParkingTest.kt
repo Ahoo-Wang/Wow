@@ -524,10 +524,10 @@ class SubscriptionParkingTest {
         runtime.retry("parking", cart("x")).assert().isFalse()
         runtime.skip("parking", cart("x")).assert().isFalse()
         runtime.stop()
-        runCatching { runtime.retry("parking", cart("x")) }.exceptionOrNull()
-            .assert().isInstanceOf(IllegalStateException::class.java)
+        // Not running the partition: neither acts, and nothing is resolved behind its owner, which takes a request.
+        runtime.retry("parking", cart("x")).assert().isNull()
         ledger.park(ParkedAggregate(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
-        runtime.skip("parking", cart("x")).assert().isTrue()
-        ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
+        runtime.skip("parking", cart("x")).assert().isFalse()
+        ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isTrue()
     }
 }

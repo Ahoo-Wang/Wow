@@ -38,7 +38,6 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -73,8 +72,8 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
         started += subscriptions
         subscriptions.start()
         subscriptions.runtime.assert().isNull()
-        assertThrows<IllegalStateException> { runBlocking { subscriptions.retry(BOARD, order("o-1")) } }
-        // Skipping needs no partition: the ledger entry is resolved.
+        // Not reading the topic yet: neither acts, and nothing is resolved behind its owner.
+        subscriptions.retry(BOARD, order("o-1")).assert().isNull()
         subscriptions.skip(BOARD, order("o-1")).assert().isFalse()
         empty.ready = true
         subscriptions.awaitStarted()
