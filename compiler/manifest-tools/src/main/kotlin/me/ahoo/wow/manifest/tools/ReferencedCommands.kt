@@ -12,6 +12,7 @@
  */
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.manifest.CommandReferences
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -66,12 +67,15 @@ internal class ReferencedCommands(baseline: Manifest, current: Manifest, peers: 
     /**
      * What a [removed] name may be when a name was added beside it, which the gate cannot tell: a reference written by
      * a class no Manifest names is another class now, and a command of a context whose contract is not on the class
-     * path may be renamed there with its old name kept as an alias. Empty for a command of a context that is read.
+     * path may be renamed there with its old name kept as an alias. Empty for a command of a context that is read, and
+     * for a system command (`wow.lifecycle.TransferOwner`), which belongs to no context and has no alias.
      */
     fun hint(removed: String): String = when {
         Manifest.isSchemaRef(removed) ->
             " (the recorded Manifest refers to it by its class: if a name added is that command, record the baseline " +
                 "anew)"
+
+        NameRules.isFrameworkName(removed) -> ""
 
         known.none { removed.startsWith("$it.") } ->
             " (no contract of its context is on the class path: if that context renamed it keeping this name as an " +

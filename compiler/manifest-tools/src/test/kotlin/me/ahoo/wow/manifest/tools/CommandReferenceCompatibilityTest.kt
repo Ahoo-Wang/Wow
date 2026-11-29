@@ -95,6 +95,16 @@ class CommandReferenceCompatibilityTest {
     }
 
     @Test
+    fun `a system command removed beside a name added should get no contract hint, belonging to no context`() {
+        val (former, _) = Lifecycle.COMMANDS.entries.first()
+        val (latter, _) = Lifecycle.COMMANDS.entries.last()
+        changes(BASELINE.deriving(former), BASELINE.deriving(latter)).assert().containsExactly(
+            "BREAKING $projector.derives: derived command $former removed",
+            "ADDITIVE $projector.derives: derived command $latter added",
+        )
+    }
+
+    @Test
     fun `a reference neither side can name should be compared as written`() {
         changes(BASELINE.deriving(ref("a.Shared")), BASELINE.deriving(ref("a.Shared"))).assert().isEmpty()
         changes(BASELINE.deriving(ref("a.Shared")), BASELINE.deriving(ref("b.Shared"))).assert().containsExactly(

@@ -40,11 +40,13 @@ internal fun Changes.compareServiceRoute(path: String, baseline: ServiceRouteMan
 }
 
 /**
- * The parameters of a route: a path variable is matched by its position in the path, since its name is the handler's
- * and never on the wire, so one renamed is no change; any other parameter by where it is read from and its name
- * ([parameter]). One removed, retyped (its schema) or made required breaks, and so does a required one added. A
- * position that takes a variable the other path names elsewhere is no rename: the variables moved, and a caller's
- * path, filled by position, means another thing.
+ * The parameters of a route: a path variable is matched by its position in the path, so that variables that trade
+ * places are told from a rename; any other parameter by where it is read from and its name ([parameter]). One removed
+ * or made required breaks, and so does a required one added. Its schema is an input, as the route's request is: one
+ * that accepts more is additive, one that accepts less breaks. A variable renamed at its position breaks: a caller
+ * that fills the path by name (`ServiceRoutes.call` of `@ahoo-wang/wow-client`) and the OpenAPI document's path
+ * parameter use its name. A position that takes a variable the other path names elsewhere is reported as moved: a
+ * caller's path, filled by position, means another thing.
  */
 private fun Changes.compareParameters(path: String, baseline: ServiceRouteManifest, current: ServiceRouteManifest) {
     val oldVariables = variables(baseline.route)
@@ -62,14 +64,19 @@ private fun Changes.compareParameters(path: String, baseline: ServiceRouteManife
         }
         matched += newKey(new)
         if (new.required && !old.required) breaking(entry, "parameter made required")
-        if (old.schema != new.schema) {
-            breaking(entry, "parameter schema changed from ${old.schema} to ${new.schema}")
-        }
-        if (old.name != new.name && (new.name in oldVariables || old.name in newVariables)) {
-            breaking(
+        list += schemas.compareInline(entry, old.schema, new.schema, SchemaDirection.INPUT)
+        when {
+            old.name == new.name -> Unit
+            new.name in oldVariables || old.name in newVariables -> breaking(
                 entry,
                 "its position in the path now takes {${new.name}}: the variables moved, and a caller fills the path " +
                     "by position",
+            )
+
+            else -> breaking(
+                entry,
+                "path variable {${old.name}} renamed to {${new.name}} in ${route(current.route)}: a caller fills it " +
+                    "by its name, as the OpenAPI document names it",
             )
         }
     }
