@@ -83,7 +83,11 @@ describe('a Manifest of a malformed shape', () => {
           },
         ],
         commands: [
-          { routes: [{ method: 'POST', path: '/c/wow.schedule/{id}/x' }] },
+          {
+            routes: [
+              { method: 'POST', path: '/c/schedule/{id}/wow.schedule.x' },
+            ],
+          },
           { name: 'wow.schedule.EnableJob', routes: [{}] },
         ],
       }),

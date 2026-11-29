@@ -24,9 +24,9 @@ export const EshopInventoryManifest: RoutingManifest = {
         },
       ],
       commands: [
-        { name: 'wow.schedule.EnableJob', routes: [{ method: 'POST', path: '/eshop-inventory/wow.schedule/{id}/enable-job' }] },
-        { name: 'wow.schedule.RescheduleJob', routes: [{ method: 'POST', path: '/eshop-inventory/wow.schedule/{id}/reschedule-job' }] },
-        { name: 'wow.schedule.DisableJob', routes: [{ method: 'POST', path: '/eshop-inventory/wow.schedule/{id}/disable-job' }] },
+        { name: 'wow.schedule.EnableJob', routes: [{ method: 'POST', path: '/eshop-inventory/schedule/{id}/wow.schedule.enable-job' }] },
+        { name: 'wow.schedule.RescheduleJob', routes: [{ method: 'POST', path: '/eshop-inventory/schedule/{id}/wow.schedule.reschedule-job' }] },
+        { name: 'wow.schedule.DisableJob', routes: [{ method: 'POST', path: '/eshop-inventory/schedule/{id}/wow.schedule.disable-job' }] },
       ],
     },
   ],

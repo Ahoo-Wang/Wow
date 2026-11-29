@@ -268,7 +268,7 @@ describe('CommandClient', () => {
     });
     expect(requests.slice(1).map(r => `${r.method} ${r.url}`)).toEqual([
       `POST ${BASE_URL}/eshop-catalog/product/wow.snapshot.rebuild-snapshot`,
-      `POST ${BASE_URL}/eshop-catalog/wow.schedule/report/enable-job`,
+      `POST ${BASE_URL}/eshop-catalog/schedule/report/wow.schedule.enable-job`,
     ]);
   });
 

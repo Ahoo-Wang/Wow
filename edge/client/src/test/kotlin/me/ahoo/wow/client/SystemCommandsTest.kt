@@ -107,9 +107,9 @@ class SystemCommandsTest {
     fun `a job's command should go to the job its id names, on the context's job aggregate`() {
         val jobs = AggregateType("mail", ScheduleJobs.AGGREGATE)
         sent(CommandRequest.of(DisableJob(), aggregateId = "sweep", type = jobs)).path
-            .assert().isEqualTo("/mail/wow.schedule/sweep/disable-job")
+            .assert().isEqualTo("/mail/schedule/sweep/wow.schedule.disable-job")
         sent(CommandRequest.of(EnableJob.of("sweep"), aggregateId = "sweep", type = jobs)).let {
-            it.path.assert().isEqualTo("/mail/wow.schedule/sweep/enable-job")
+            it.path.assert().isEqualTo("/mail/schedule/sweep/wow.schedule.enable-job")
             WowJson.mapper.readTree(it.body)["job"].asString().assert().isEqualTo("sweep")
         }
     }

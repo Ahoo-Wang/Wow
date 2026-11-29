@@ -196,7 +196,7 @@
       "creation" : "none",
       "routes" : [ {
         "method" : "POST",
-        "path" : "/eshop-inventory/wow.schedule/{id}/enable-job"
+        "path" : "/eshop-inventory/schedule/{id}/wow.schedule.enable-job"
       } ],
       "system" : true
     }, {
@@ -206,7 +206,7 @@
       "creation" : "none",
       "routes" : [ {
         "method" : "POST",
-        "path" : "/eshop-inventory/wow.schedule/{id}/reschedule-job"
+        "path" : "/eshop-inventory/schedule/{id}/wow.schedule.reschedule-job"
       } ],
       "system" : true
     }, {
@@ -216,7 +216,7 @@
       "creation" : "none",
       "routes" : [ {
         "method" : "POST",
-        "path" : "/eshop-inventory/wow.schedule/{id}/disable-job"
+        "path" : "/eshop-inventory/schedule/{id}/wow.schedule.disable-job"
       } ],
       "system" : true
     } ]

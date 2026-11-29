@@ -126,7 +126,7 @@ export const TEST_MANIFEST: Manifest = manifestOf([
     [
       system('wow.schedule.EnableJob', {
         method: 'POST',
-        path: '/eshop-catalog/wow.schedule/{id}/enable-job',
+        path: '/eshop-catalog/schedule/{id}/wow.schedule.enable-job',
       }),
     ],
   ),

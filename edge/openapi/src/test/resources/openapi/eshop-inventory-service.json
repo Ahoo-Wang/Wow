@@ -1860,7 +1860,7 @@
         }
       }
     },
-    "/eshop-inventory/wow.schedule/{id}/enable-job" : {
+    "/eshop-inventory/schedule/{id}/wow.schedule.enable-job" : {
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "EnableJob",
@@ -1956,7 +1956,7 @@
         }
       }
     },
-    "/eshop-inventory/wow.schedule/{id}/reschedule-job" : {
+    "/eshop-inventory/schedule/{id}/wow.schedule.reschedule-job" : {
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "RescheduleJob",
@@ -2052,7 +2052,7 @@
         }
       }
     },
-    "/eshop-inventory/wow.schedule/{id}/disable-job" : {
+    "/eshop-inventory/schedule/{id}/wow.schedule.disable-job" : {
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "DisableJob",
