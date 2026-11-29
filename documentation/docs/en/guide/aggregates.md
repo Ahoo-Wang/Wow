@@ -180,6 +180,8 @@ The compiler finds every non-private function annotated `@OnCommand`, or named `
 | An event, or a list of events | These events |
 | `Unit`, `null` or an empty list | Nothing changes |
 
+A handler belongs to its model, and the compiler binds none elsewhere. A function annotated `@OnCommand`, `@AfterCommand` or `@OnSourcing` that is no member of an aggregate root or of its state fails the build, naming it and the class it belongs in: one at the top level of a file, a local or an extension function, or one of another class, an object or a processor. So does a function annotated `@OnEvent`, `@OnSchedule`, `@OnRejected` or `@OnCommitted` that is no member of a processor. A function of an open or abstract class or of an interface is left to the classes that extend it, which another module may declare.
+
 A function that returns `Decision` does not tell the compiler which events it can produce, so it lists them in `@OnCommand(produces = [...])`. The Manifest publishes that list. A function whose return type already names its events, such as an event class or a sealed type of them, does not repeat them.
 
 A function that returns `Decision` (or `Any`, or a type parameter) and lists no `produces` compiles, with a warning: its events are not in the Manifest, so the kernel cannot refuse an event it was not meant to produce, and the clients and peers do not know what it commits. List them in `produces`. A function that only rejects or changes nothing has no event to list; `@Suppress("UnlistedEvents")` on it says so and silences the warning. A command function inherited from a library is not warned of in the module that subclasses it: its author lists what it produces.

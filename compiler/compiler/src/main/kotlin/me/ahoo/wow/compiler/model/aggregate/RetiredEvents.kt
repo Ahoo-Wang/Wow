@@ -62,9 +62,9 @@ internal object RetiredEvents {
         } + commands.flatMap { command ->
             val simpleName = AliasCheck.simpleName(command.type)
             (listOf(command.commandName ?: simpleName) + command.aliases).map { key(it) to "command $simpleName" }
-        } + mounted.map { command ->
+        } + mounted.flatMap { command ->
             val simpleName = AliasCheck.simpleName(command.type)
-            key(command.commandName ?: simpleName) to "mounted command $simpleName"
+            (listOf(command.commandName ?: simpleName) + command.aliases).map { key(it) to "mounted command $simpleName" }
         }
         val owners = named.groupBy({ it.first }, { it.second })
         val each = retired.distinct().mapNotNull { name ->

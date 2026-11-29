@@ -168,6 +168,8 @@ internal data class MountedBinding(
     val description: String? = null,
     /** Whether the command is `@InternalCommand`: only the platform sends it, the public port serves no route of it. */
     val internal: Boolean = false,
+    /** The command's `@Alias` former names: simple ones within the aggregate, or full type names. */
+    val aliases: List<String> = emptyList(),
 )
 
 internal data class SourcingBinding(

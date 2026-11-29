@@ -155,6 +155,9 @@ internal class ModelSymbolProcessor(
     /** Reads each aggregate root into its binding, claiming the upgrade functions it names. */
     private val analyzer = AggregateAnalyzer(upgrades, claimedUpgrades, ::mountedOf, contexts::context)
 
+    /** The module's handler functions, and those a model bound: the others are reported once KSP is done. */
+    private val unbound = UnboundHandlers()
+
     /** The module's `@MountedCommand`s, and those of them an aggregate of the module has claimed. */
     private val mountedCommands = mutableListOf<Pair<MountedBinding, KSClassDeclaration>>()
     private val claimedMounted = mutableSetOf<String>()
@@ -198,6 +201,7 @@ internal class ModelSymbolProcessor(
         }
         AggregateIdResolver.reportMisplaced(resolver, logger)
         val unread = contexts.collect(resolver)
+        unbound.collect(resolver)
         // The contexts' files in the order read: sources keeps its order, so a new one lands where collecting put it.
         sources += contexts.files
         if (unread.isNotEmpty()) {
@@ -222,6 +226,7 @@ internal class ModelSymbolProcessor(
         // Former names two types claim are found across the module, the aggregates of earlier rounds included.
         val duplicates = AliasCheck.duplicates(bindings + analyzed.map { it.second }, contexts.context())
         analyzed.forEach { (root, analyzedBinding) ->
+            unbound.bindAggregate(root)
             val publishers = analyzedBinding.commands.filter { it.reactor }.map { it.function } +
                 analyzedBinding.afters.filter { it.reactor }.map { it.function }
             val binding = analyzedBinding.copy(
@@ -289,7 +294,7 @@ internal class ModelSymbolProcessor(
     ): List<MountedBinding> {
         val mounted = mountedCommands.map { it.first }.filter { it.aggregate == aggregateName }
         claimedMounted += mounted.map { it.command }
-        mounted.forEach { problems += MountedCommandResolver.problems(it, commands) }
+        mounted.forEach { problems += MountedCommandResolver.problems(it, commands, aggregateName, contexts.context()) }
         return mounted
     }
 
@@ -398,6 +403,7 @@ internal class ModelSymbolProcessor(
             }
         }
         processors.filter { it.isValid() }.forEach { processor ->
+            unbound.bindProcessor(processor)
             processor.containingFile?.let { sources += it }
             packages += processor.packageName.asString()
             val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, events)
@@ -461,6 +467,7 @@ internal class ModelSymbolProcessor(
             waiting.forEach { logger.error(it.neverValidated(), it) }
             return
         }
+        if (mode == Mode.GENERATE) unbound.report(logger)
         val collected = listOf(bindings, subscriptions, errorCodes.values, routes)
         if (collected.all { it.isEmpty() }) {
             return
