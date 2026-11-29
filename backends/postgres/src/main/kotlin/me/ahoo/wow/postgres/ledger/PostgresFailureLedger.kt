@@ -252,6 +252,13 @@ class PostgresFailureLedger(
             setLong(KEY_COLUMNS + 2, amendment.revision)
         }
 
+        // A claim schedules the entry for when it ends: the request stays, for what it asks to settle.
+        is ParkedAmendment.ClaimRequest -> tables.schedule to {
+            setLong(1, amendment.until)
+            setKey(subscription, ref, first = 2)
+            setLong(KEY_COLUMNS + 2, amendment.revision)
+        }
+
         is ParkedAmendment.TakeRequest -> tables.takeRequest to {
             setKey(subscription, ref)
             setLong(KEY_COLUMNS + 1, amendment.revision)

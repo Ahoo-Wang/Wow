@@ -212,8 +212,9 @@ class ParkedProperties {
     var initialBackoff: Duration = DEFAULT_PARKED.spec.initialBackoff.toJavaDuration()
 
     /**
-     * How long a retry's claim on the entry holds before another retry may start, such as on the partition's next
-     * owner: it cancels nothing.
+     * How long a claim on the entry holds before another owner may act on it, such as the partition's next owner: a
+     * retry's, before another retry may start, and that of an operator's request the owner took, before it is run
+     * again. It cancels nothing.
      */
     var claimTtl: Duration = DEFAULT_PARKED.spec.claimTtl.toJavaDuration()
 
@@ -235,7 +236,7 @@ class ParkedSpecProperties {
     /** The wait before the first automatic retry, over `wow.subscription.parked`'s. */
     var initialBackoff: Duration? = null
 
-    /** How long a retry's claim on the entry holds, over `wow.subscription.parked`'s. */
+    /** How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. */
     var claimTtl: Duration? = null
 
     /** The spec these settings give over [base], null when none is given. */

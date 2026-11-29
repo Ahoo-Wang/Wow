@@ -36,7 +36,8 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * The parking an operator acts on, part of the [FailureLedger] contract every backend passes: an operator's mark, retry
  * spec or request applies only to the parking it names by its failure time, checked in the ledger's own write, and a
- * request belongs to the parking it was made for, so a park or a repark of another failure time clears it. A
+ * request belongs to the parking it was made for, so a park or a repark of another failure time clears it; one the
+ * owner claims stays on its entry until what it asks settles it, the entry not due before the claim lapses. A
  * backend's test extends it and supplies a ledger from [createLedger].
  */
 @WowSpi
@@ -154,11 +155,72 @@ abstract class FailureLedgerParkingSpec {
             parked().failedAt.assert().isEqualTo(FAILED_AT + 30)
         }
 
+    @Test
+    fun `a claimed request should stay on its entry, which a due read passes over until the claim lapses`(): Unit =
+        runBlocking {
+            ledger.park(entry(5, FAILED_AT))
+            val requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.SKIP, FAILED_AT))!!
+            val until = FAILED_AT + CLAIM
+
+            val claimed = ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(requested.revision, until))!!
+
+            claimed.assert().isEqualTo(requested.copyWith(nextAttemptAt = until, revision = requested.revision + 1))
+            parked().assert().isEqualTo(claimed)
+            ledger.due(subscription, listOf(0), until - 1).assert().isEmpty()
+            ledger.due(subscription, listOf(0), until).assert().containsExactly(claimed)
+            // Read before it was claimed: claims nothing.
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(requested.revision, until + 1))
+                .assert().isNull()
+            parked().assert().isEqualTo(claimed)
+        }
+
+    @Test
+    fun `of two owners' claims of a request read at one revision, one should apply`(): Unit = runBlocking {
+        repeat(RACES) { race ->
+            val failedAt = FAILED_AT + race * 100
+            ledger.park(entry(5, failedAt))
+            val requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY, failedAt))!!
+            val claims = coroutineScope {
+                (1..2).map { owner ->
+                    async(Dispatchers.Default) {
+                        val claim = ParkedAmendment.ClaimRequest(requested.revision, failedAt + owner)
+                        ledger.amend(subscription, ref, claim)
+                    }
+                }.awaitAll()
+            }
+            val applied = claims.filterNotNull()
+            applied.size.assert().isEqualTo(1)
+            parked().assert().isEqualTo(applied.single())
+            ledger.resolveAnywhere(subscription, ref)
+        }
+    }
+
+    @Test
+    fun `what a claimed request asks should settle it, and a repark of another failure time clear it`(): Unit =
+        runBlocking {
+            // A skip, or a retry that handles what is parked, resolves the entry, and the request with it.
+            ledger.park(entry(5, FAILED_AT))
+            var requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.SKIP, FAILED_AT))!!
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(requested.revision, FAILED_AT + CLAIM))!!
+            ledger.resolve(subscription, ref, 0).assert().isNotNull()
+            ledger.parked(subscription, ref).assert().isNull()
+
+            // A retry that fails again parks the aggregate anew: another parking, without the request or its claim.
+            ledger.park(entry(5, FAILED_AT + 10))
+            requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY, FAILED_AT + 10))!!
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(requested.revision, FAILED_AT + CLAIM))!!
+            ledger.repark(entry(6, FAILED_AT + 20, reason = "failed again")).assert().isTrue()
+            parked().request.assert().isNull()
+            parked().nextAttemptAt.assert().isNull()
+            parked().failedAt.assert().isEqualTo(FAILED_AT + 20)
+        }
+
     private companion object {
         const val INCARNATION = "5b6f1e0c-7a2e-4c1a-9d8e-2f4b6c8a0e1d"
         const val CONTEXT = "ledger-parking"
         const val FAILED_AT = 1_700_000_000_000L
         const val RACES = 20
+        const val CLAIM = 120_000L
         val SPEC = ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.minutes, claimTtl = 2.minutes)
     }
 }

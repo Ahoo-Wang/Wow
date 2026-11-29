@@ -46,13 +46,9 @@ class ParkedRetryCancelledLaunchTest {
     private val id = SubscriptionId("shop", "cancelled-launch")
     private val ref = cart("x")
     private val ledger = InMemoryFailureLedger()
-    private val retries = ParkedRetries(
-        "group",
-        ledger,
-        ParkedRetryOptions(ParkedRetrySpec(maxRetries = 0)),
-        TestClock(),
-        ParkedNotifier.NONE,
-    )
+    private val clock = TestClock()
+    private val spec = ParkedRetrySpec(maxRetries = 0)
+    private val retries = ParkedRetries("group", ledger, ParkedRetryOptions(spec), clock, ParkedNotifier.NONE)
     private val permits = Semaphore(1)
     private val calls = AtomicInteger()
 
@@ -70,6 +66,16 @@ class ParkedRetryCancelledLaunchTest {
 
     private suspend fun scan(scope: CoroutineScope, worker: SubscriptionWorker) {
         retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }
+    }
+
+    /**
+     * The request run is claimed, not cleared: the mocked retry writes nothing, and only what a retry does (a resolve,
+     * or a repark of another failure time) settles it.
+     */
+    private suspend fun claimed() {
+        val entry = ledger.parked(id, ref)!!
+        entry.request.assert().isEqualTo(LedgerRequest.RETRY)
+        entry.nextAttemptAt.assert().isEqualTo(clock.millis() + spec.claimTtl.inWholeMilliseconds)
     }
 
     private fun runs(scheduler: TestCoroutineScheduler) =
@@ -102,7 +108,7 @@ class ParkedRetryCancelledLaunchTest {
             scan(started, worker(Semaphore(1)))
             testScheduler.runCurrent()
             calls.get().assert().isEqualTo(1)
-            ledger.parked(id, ref)!!.request.assert().isNull()
+            claimed()
         } finally {
             started.cancel()
         }
@@ -117,7 +123,7 @@ class ParkedRetryCancelledLaunchTest {
             testScheduler.runCurrent()
             calls.get().assert().isEqualTo(1)
             permits.availablePermits.assert().isEqualTo(1)
-            ledger.parked(id, ref)!!.request.assert().isNull()
+            claimed()
         } finally {
             scope.cancel()
         }

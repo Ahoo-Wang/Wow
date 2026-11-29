@@ -115,13 +115,13 @@ sealed interface ParkedAmendment {
     }
 
     /**
-     * Leaves [request] for the partition's owner, replacing one it has not taken yet. A request belongs to the parking
-     * it was made for: a park that replaces the entry, or a repark, that fails at another time clears it
-     * ([FailureLedger.park], [FailureLedger.repark]), so it is never taken on a parking nobody looked at. The operator's
-     * action is told apart by [failedAt], when the parking it was made for failed (the entry's
-     * [ParkedAggregate.failedAt], as the operator saw it): the ledger applies it only while the entry it holds is that
-     * parking, in the same write. Null applies it to whichever parking is there: a caller that leaves it out accepts
-     * acting on a parking it may not have seen; the ops console always sends it.
+     * Leaves [request] for the partition's owner, replacing the one there, claimed or not (and ending its claim:
+     * [ClaimRequest]). A request belongs to the parking it was made for: a park that replaces the entry, or a repark,
+     * that fails at another time clears it ([FailureLedger.park], [FailureLedger.repark]), so it is never taken on a
+     * parking nobody looked at. The operator's action is told apart by [failedAt], when the parking it was made for
+     * failed (the entry's [ParkedAggregate.failedAt], as the operator saw it): the ledger applies it only while the
+     * entry it holds is that parking, in the same write. Null applies it to whichever parking is there: a caller that
+     * leaves it out accepts acting on a parking it may not have seen; the ops console always sends it.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
@@ -176,8 +176,9 @@ sealed interface ParkedAmendment {
     }
 
     /**
-     * Takes the operator's request the owner read: when the entry is still at [revision], the one read, it no longer
-     * holds a request.
+     * Takes the operator's request the owner read off the entry: when the entry is still at [revision], the one read,
+     * it no longer holds a request. An owner takes off a request that what it asks cannot settle, a retry of an entry
+     * that can only be skipped ([ParkedAggregate.skipOnly]); one it runs it claims ([ClaimRequest]).
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
@@ -199,6 +200,37 @@ sealed interface ParkedAmendment {
             /** A TakeRequest of the given fields; parameters added later come last, with a default. */
             @JvmStatic
             fun of(revision: Long): TakeRequest = TakeRequest(revision)
+        }
+    }
+
+    /**
+     * Claims the operator's request the owner read, which it runs, [until] a time (epoch milliseconds): when the entry
+     * is still at [revision], the one read, the request stays on it and the entry is scheduled for [until]
+     * ([ParkedAggregate.nextAttemptAt]), so no owner's scan ([FailureLedger.due]) runs the request again before then.
+     * What the request asks settles it: a skip resolves the entry, a retry resolves it or parks it anew, which clears
+     * the request. A run that ends before (a stop, a node that dies) leaves the request to whichever owner reads the
+     * entry once the claim has lapsed. An operator's change of the entry ends the claim, as it ends a schedule.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class ClaimRequest @InternalWowApi constructor(val revision: Long, val until: Long) : ParkedAmendment {
+        init {
+            require(revision >= 0) { "A ledger revision is never negative." }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || other is ClaimRequest && valueFields() == other.valueFields()
+
+        override fun hashCode(): Int = valueFields().hashCode()
+
+        override fun toString(): String = "ClaimRequest(revision=$revision, until=$until)"
+
+        private fun valueFields(): List<Any?> = listOf(revision, until)
+
+        companion object {
+            /** A ClaimRequest of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(revision: Long, until: Long): ClaimRequest = ClaimRequest(revision, until)
         }
     }
 

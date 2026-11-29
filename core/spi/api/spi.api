@@ -295,6 +295,20 @@ public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ApplyRetrySpec$Compani
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$ApplyRetrySpec$Companion;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ApplyRetrySpec;
 }
 
+public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest : me/ahoo/wow/spi/ledger/ParkedAmendment {
+	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRevision ()J
+	public final fun getUntil ()J
+	public fun hashCode ()I
+	public static final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest$Companion {
+	public final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
+}
+
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry : me/ahoo/wow/spi/ledger/ParkedAmendment {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry$Companion;
 	public fun equals (Ljava/lang/Object;)Z

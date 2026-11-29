@@ -527,9 +527,6 @@ abstract class FailureLedgerSpec {
         ledger.parked(another, ref("a")).assert().isEqualTo(entry(ref("a"), 1, subscription = another))
     }
 
-    /** [this] entry as stored at [revision]. */
-    private fun ParkedAggregate.at(revision: Long) = copyWith(revision = revision)
-
     /** One of each amendment an operator makes, applied whatever the entry's revision. */
     private fun operatorAmendments(): List<ParkedAmendment> = listOf(
         ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE),
@@ -542,6 +539,7 @@ abstract class FailureLedgerSpec {
         ParkedAmendment.ClaimRetry(revision, FAILED_AT + 1),
         ParkedAmendment.Schedule(revision, FAILED_AT + 2),
         ParkedAmendment.TakeRequest(revision),
+        ParkedAmendment.ClaimRequest(revision, FAILED_AT + 3),
         restate(revision),
     )
 
@@ -582,15 +580,6 @@ abstract class FailureLedgerSpec {
             .isEqualTo(ParkedAmendment::class.sealedSubclasses.toSet())
         conditionalAmendments(0).forEach { classified(it).assert().isTrue() }
         operatorAmendments().forEach { classified(it).assert().isFalse() }
-    }
-
-    /** Whether [amendment] applies only at the revision its caller read: over the sealed type, so none is forgotten. */
-    private fun classified(amendment: ParkedAmendment): Boolean = when (amendment) {
-        is ParkedAmendment.ClaimRetry, is ParkedAmendment.Schedule, is ParkedAmendment.TakeRequest,
-        is ParkedAmendment.Restate,
-        -> true
-
-        is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> false
     }
 
     protected companion object {

@@ -1425,7 +1425,7 @@
   }, {
     "name" : "wow.subscription.parked.claim-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a retry's claim on the entry holds before another retry may start, such as on the partition's next owner: it cancels nothing.",
+    "description" : "How long a claim on the entry holds before another owner may act on it, such as the partition's next owner: a retry's, before another retry may start, and that of an operator's request the owner took, before it is run again. It cancels nothing.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ParkedProperties",
     "defaultValue" : "PT2M"
   }, {

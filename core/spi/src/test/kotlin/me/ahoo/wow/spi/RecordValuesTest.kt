@@ -245,9 +245,18 @@ class RecordValuesTest {
         parked().copyWith(retries = 1).assert().isEqualTo(parked(1))
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))
         ParkedRetrySpec.of().copyWith(maxRetries = 1).assert().isEqualTo(ParkedRetrySpec.of(maxRetries = 1))
+        valueSemantics({ parked() }, parked().copyWith(revision = 1))
+        valueSemantics({ Lease.of("g", 0, "node-1", 1L, 9L) }, Lease.of("g", 0, "node-1", 2L, 9L))
+        Lease.of("g", 0, "node-1", 1L, 9L).copyWith(epoch = 2L).assert().isEqualTo(Lease.of("g", 0, "node-1", 2L, 9L))
+        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
+        valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
+        valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))
+    }
+
+    @Test
+    fun `the ledger's amendments are values`() {
         valueSemantics({ ParkedAmendment.ClaimRetry.of(1, 2L) }, ParkedAmendment.ClaimRetry.of(2, 2L))
         valueSemantics({ ParkedAmendment.Schedule.of(1, 2L) }, ParkedAmendment.Schedule.of(2, 2L))
-        valueSemantics({ parked() }, parked().copyWith(revision = 1))
         valueSemantics(
             { ParkedAmendment.MarkRecoverable.of(Recoverable.RECOVERABLE) },
             ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE),
@@ -265,14 +274,13 @@ class RecordValuesTest {
             ParkedAmendment.TakeRequest.of(2),
         )
         valueSemantics(
+            { ParkedAmendment.ClaimRequest.of(1, 2) },
+            ParkedAmendment.ClaimRequest.of(1, 3),
+        )
+        valueSemantics(
             { ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN) },
             ParkedAmendment.Restate.of(1, "r", 2L, 3, 4L, null, Recoverable.UNKNOWN),
         )
-        valueSemantics({ Lease.of("g", 0, "node-1", 1L, 9L) }, Lease.of("g", 0, "node-1", 2L, 9L))
-        Lease.of("g", 0, "node-1", 1L, 9L).copyWith(epoch = 2L).assert().isEqualTo(Lease.of("g", 0, "node-1", 2L, 9L))
-        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
-        valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
-        valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))
     }
 
     private fun valueSemantics(make: () -> Any, other: Any) {
