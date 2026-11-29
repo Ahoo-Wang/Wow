@@ -380,7 +380,7 @@ New in V10, with no 9.x counterpart:
 Some 9.x constructs have no V10 form. The Skill reports each one the service uses, with the decision taken; it never emulates one:
 
 - custom routes, methods and path or header variables: clients and gateway rules change;
-- `bindingErrors`, `@VoidCommand`, `@Order`, swagger annotations;
+- `bindingErrors`, `@VoidCommand`, `@Order`, and swagger annotations, with one exception: the `title` and `description` of a `@Schema` are read as the summary and the description of the class or property it stands on ([Document its fields](../guide/aggregates#document-its-fields)), so those words need no rewriting; everything else of `@Schema`, and every other swagger annotation, has no V10 form;
 - a 9.x Redis event store: the data tool reads MongoDB only;
 - Java tests on `AggregateVerifier`, and Java calls of `suspend` APIs (`DecideScope.reserve`, `SagaContext.call`): Kotlin only;
 - Jackson modules found on the class path, and fields without public getters: `WowJson` applies neither;

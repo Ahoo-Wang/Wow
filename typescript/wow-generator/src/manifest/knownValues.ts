@@ -25,6 +25,7 @@ const KNOWN = {
   idSource: new Set(['assigned', 'owner']),
   type: new Set(['string', 'integer', 'boolean']),
   creation: new Set(['none', 'required', 'allowed']),
+  retry: new Set(['none', 'same-request', 'new-request']),
 } as const;
 
 /** Whether `value`, when present, is one of `enumeration`'s. */
@@ -35,13 +36,17 @@ const known = (enumeration: keyof typeof KNOWN, value: string | undefined) =>
  * `manifest` with what holds a value this generator does not know left out,
  * as Kotlin's `ManifestTree.read` leaves it out (#7020 F14): each of these
  * values decides how the generated code calls the service, so it never
- * guesses one. A newer Wow may write one in a minor release.
+ * guesses one. A newer Wow may write one in a minor release. An error's
+ * `retry` decides whether a caller sends again, so "never retry" is no
+ * reading of a value it does not know either: the code gets no constant, and
+ * a caller takes what a retry may do from the problem it is answered with.
  *
  * - A service route a parameter of which is in a location other than `path`
  *   or `query`.
  * - An aggregate of an unknown `ownership` or `idSource`, or with an access
  *   attribute of an unknown `type`.
  * - A command of an unknown `creation`.
+ * - An error entry of an unknown `retry`.
  *
  * Each is named in a warning.
  */
@@ -73,10 +78,16 @@ export function knownValues(manifest: ManifestDocument): {
       leftOut(`The service route ${context.name}.${route.name}`);
       return false;
     });
+    const errors = (context.errors ?? []).filter(error => {
+      if (known('retry', error.retry)) return true;
+      leftOut(`The error code ${error.code}`);
+      return false;
+    });
     return {
       ...context,
       ...(context.aggregates === undefined ? {} : { aggregates }),
       ...(context.routes === undefined ? {} : { routes }),
+      ...(context.errors === undefined ? {} : { errors }),
     };
   });
   return warnings.length === 0

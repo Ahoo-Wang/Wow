@@ -180,6 +180,12 @@ data class FieldDescriptor(
     val semantic: QuerySemanticType?,
     /** Declared values; never listed for protected fields. */
     val enum: List<EnumValueDescriptor>?,
+    /**
+     * The field's name for a reader, its schema's `title`: the property's own (`@Summary` on the state's property),
+     * else its type's; `null` when neither declares one.
+     */
+    val title: String?,
+    /** What the field holds, its schema's `description`: the property's own, else its type's. */
     val description: String?,
     val sensitivity: SensitivityDescriptor?,
     val project: Boolean,

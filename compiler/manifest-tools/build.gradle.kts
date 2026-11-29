@@ -24,6 +24,9 @@ dependencies {
     implementation(kotlin("reflect"))
     testImplementation("com.fasterxml.jackson.core:jackson-annotations")
     testImplementation("com.fasterxml.jackson.core:jackson-databind")
+    // Only for the fixtures that carry swagger's @Schema, which the tools read by name: the main code has none of it.
+    // swagger-core 3's annotations, at the version the springdoc BOM of the build platform manages.
+    testImplementation("io.swagger.core.v3:swagger-annotations")
     // StateViewNamesTest compiles the state views it generates.
     testImplementation(libs.kotlin.compile.testing)
     // Only to show that the fingerprint it writes is the one the kernel checks a snapshot against.

@@ -145,6 +145,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             semantic = value.sharedSemantic(),
             enum = value.enumValues?.takeUnless { field.protected }
                 ?.map { EnumValueDescriptor(it, value.enumDescriptions[it]) },
+            title = value.title,
             description = value.description,
             sensitivity = (value.maskRule?.level ?: field.protection?.takeUnless { value.kind == QueryValueKind.OBJECT })
                 ?.let { SensitivityDescriptor(it, field.comparable) },
