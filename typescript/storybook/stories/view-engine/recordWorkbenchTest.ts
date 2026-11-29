@@ -216,10 +216,22 @@ export function listItem(
 }
 
 /**
- * Resolves once a transitioning value has stopped changing: two reads 50ms
- * apart that agree. A value with no transition agrees at once.
+ * Resolves once a transitioning value has stopped changing: the page's
+ * transitions over, then two reads 50ms apart that agree (the vendored
+ * controls carry `transition-all`, a table row `transition-colors`). A
+ * value with no transition agrees at once. Two reads alone are not enough
+ * where the browser paints rarely: a transition stood still at its first
+ * frame between them, and the start colour passed for the end one — a
+ * neutral grey for the brand's violet on Linux WebKit (2026-09-30), and a
+ * selected row read white on the macOS runner's WebKit (#7388).
  */
 export async function settled(read: () => string): Promise<void> {
+  await waitFor(() => {
+    const moving = document
+      .getAnimations()
+      .filter(animation => animation instanceof CSSTransition);
+    if (moving.length > 0) throw new Error('A transition is running.');
+  });
   await waitFor(async () => {
     const before = read();
     await new Promise(resolve => setTimeout(resolve, 50));

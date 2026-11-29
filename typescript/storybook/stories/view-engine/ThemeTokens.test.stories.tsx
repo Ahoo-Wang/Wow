@@ -12,6 +12,7 @@
  */
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { settled } from './recordWorkbenchTest.js';
 import {
   AnalysisChart,
   ViewSurface,
@@ -59,18 +60,6 @@ async function tabUntil(
     await userEvent.tab();
   }
   throw new Error('Tab never reached the target.');
-}
-
-/**
- * Resolves once a transitioning value has stopped changing: two reads 50ms
- * apart that agree.
- */
-async function settled(read: () => string): Promise<void> {
-  await waitFor(async () => {
-    const before = read();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    if (read() !== before) throw new Error('The value is still moving.');
-  });
 }
 
 /**

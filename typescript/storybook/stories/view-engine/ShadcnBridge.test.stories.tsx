@@ -12,6 +12,7 @@
  */
 import type { Decorator, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { settled } from './recordWorkbenchTest.js';
 import { zhCN } from '@ahoo-wang/wow-view-engine/ui';
 // Both read as written: the bridge from the package's source, the host theme
 // from a stock shadcn host's (`host-theme/shadcn-host.css`) — the host the
@@ -77,15 +78,6 @@ const NON_TEXT_CONTRAST = 3;
 
 /** The tokens the bridge carries across, as the host resolves them. */
 const BRIDGED = ['--background', '--foreground', '--primary', '--card'];
-
-/** Resolves once a transitioning value has stopped changing. */
-async function settled(read: () => string): Promise<void> {
-  await waitFor(async () => {
-    const before = read();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    if (read() !== before) throw new Error('The value is still moving.');
-  });
-}
 
 /** Tab until the element has focus, so `:focus-visible` holds. */
 async function tabTo(target: HTMLElement): Promise<void> {
