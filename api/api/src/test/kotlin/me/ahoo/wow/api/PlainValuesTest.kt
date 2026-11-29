@@ -108,6 +108,8 @@ class PlainValuesTest {
         valueSemantics({ JobEnabled.of("nightly", cron) }, JobEnabled.of("nightly", cron, JobRule.of(), 0))
         valueSemantics({ JobRescheduled.of(cron) }, JobRescheduled.of(cron, JobRule.of()))
         valueSemantics({ JobTicked.of("t", 2, 1, 3) }, JobTicked.of("t", 3, 1, 3))
+        // A disable says whether it is held; one that does not is the host's (#7361).
+        valueSemantics({ JobDisabled() }, JobDisabled(held = true))
         valueSemantics(
             { ScheduleTick.of("tenant", "nightly", 1, due = 9) },
             ScheduleTick.of("tenant", "nightly", 2, 1, 3, 0)
@@ -166,7 +168,6 @@ class PlainValuesTest {
             ::AggregateRestored,
             ::DisableJob,
             ::TickJob,
-            ::JobDisabled,
         )
         kinds.forEach { make ->
             val one = make()

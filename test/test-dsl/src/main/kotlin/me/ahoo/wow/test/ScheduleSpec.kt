@@ -140,7 +140,8 @@ class ScheduleSpec internal constructor(
     /**
      * Enables the instance of [job] in [tenantId] (the default tenant for a SYSTEM or a SHARDED job) by its default
      * rule under [rule], as `wow.schedule.EnableJob` does; the instance of [partition] for a SHARDED job. Fails when the
-     * instance refuses it.
+     * instance refuses it. It acts as the host's bringing-in-line of its jobs (`system:schedule`), as [disable] does:
+     * the specification sends no operator's job command.
      */
     fun enable(
         job: String,
@@ -162,7 +163,10 @@ class ScheduleSpec internal constructor(
         check(instance(job, tenantId, partition).sendCommand(RescheduleJob(rule), OPERATOR), "reschedule $job")
     }
 
-    /** Disables [job]'s instance in [tenantId]. */
+    /**
+     * Disables [job]'s instance in [tenantId], as the host does: the disable is not held
+     * ([me.ahoo.wow.api.schedule.JobDisabled.held]).
+     */
     fun disable(job: String, tenantId: String = DEFAULT_TENANT, partition: Int? = null) {
         check(instance(job, tenantId, partition).sendCommand(DisableJob(), OPERATOR), "disable $job")
     }

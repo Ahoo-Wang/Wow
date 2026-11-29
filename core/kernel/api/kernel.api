@@ -468,6 +468,7 @@ public final class me/ahoo/wow/kernel/schedule/JobState {
 	public fun <init> ()V
 	public final fun getDue ()Ljava/lang/Long;
 	public final fun getEnabled ()Z
+	public final fun getHeld ()Z
 	public final fun getJob ()Ljava/lang/String;
 	public final fun getOverride ()Lme/ahoo/wow/api/schedule/JobRule;
 	public final fun getPartition ()Ljava/lang/Integer;

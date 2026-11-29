@@ -120,10 +120,10 @@ wow:
 ```
 
 - `cron`, `time-zone` and `misfire` override the annotation's rule.
-- `enabled: false` disables a `SYSTEM` or `SHARDED` job's instances, at every startup.
+- `enabled: false` disables a `SYSTEM` or `SHARDED` job's instances, at every startup. Set back, the next startup enables the instances it disabled, but not one an operator disabled. While it is false, an operator's `enable-job` lasts until the instance is next brought in line, at a node's start.
 - `retry.*` and `parked.*` are the retries of the job's subscription, over its handler's `@Retry` and `wow.subscription.*` ([Failures and Retries](./failures#give-a-handler-its-own-budget)). A job's subscription configured under `wow.subscriptions` instead, or settings for a job no handler runs, stop the node at startup.
 
-An instance's own rule comes before the host's: a tenant's of a `TENANT` job, or one an operator set with `reschedule-job`. It is kept by the instance, so it outlives a restart.
+An instance's own rule comes before the host's: a tenant's of a `TENANT` job, or one an operator set with `reschedule-job`. It is kept by the instance, so it outlives a restart. So does an operator's disable: `disable-job` holds the instance (its `JobDisabled` is `held`) until an operator's `enable-job`, and no start of a node, nor `enabled: true`, enables it again. A disable that is not held is the host's: the configuration's, or that of a job a new version removed. A job's own handler that disables an instance disables it as the host does, not held, since the commands it derives keep the tick's operator.
 
 The job's instances also take commands over HTTP, `POST /<context>/schedule/{id}/wow.schedule.<command>`: `enable-job`, `reschedule-job`, `disable-job`, the job's name as the id. They are Wow's system commands, so the public port never allows them by default: a service refuses them (403 `wow.auth.forbidden`) unless an authorizer decides them, `CommandAuthorizer.operational { … }` or CoSec's, and then it decides. Under CoSec the action is `<context>:wow.schedule.EnableJob` (and the other job commands) on `schedule/<job>`, which a policy grants to the operators ([Action names](../operate/security#action-names)). The jobs' own commands, the sagas' and the commands ops sends on the internal port are not refused.
 

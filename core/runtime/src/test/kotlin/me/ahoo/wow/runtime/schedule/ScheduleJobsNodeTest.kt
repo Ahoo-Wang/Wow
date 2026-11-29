@@ -33,6 +33,7 @@ import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleTick
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.TickJob
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.ProcessorBinding
@@ -132,6 +133,10 @@ class ScheduleJobsNodeTest {
 
     private suspend fun ServiceNode.tickTimer(ref: AggregateRef): Timer? =
         context(SHOP).backends.timers!!.find(ref, ScheduleJobs.TICK_KEY)
+
+    /** The names of the events of [ref]'s last commit. */
+    private suspend fun ServiceNode.lastEvents(ref: AggregateRef): List<String> =
+        context(SHOP).backends.log.read(ref).toList().last().events.map { it.name }
 
     @Test
     fun `a SYSTEM job is enabled at startup and its handler gets each slot`(): Unit = runBlocking {
@@ -239,6 +244,57 @@ class ScheduleJobsNodeTest {
             val disabled = mapOf("nightly" to JobOptions(enabled = false))
             val third = node("node-3", backends, listOf(NIGHTLY), disabled).also { it.start() }
             eventually { third.tickTimer(ref)?.status == TimerStatus.CANCELLED }
+        }
+
+    @Test
+    fun `an operator's disable outlives a node's start, and an operator's enable undoes it`(): Unit = runBlocking {
+        // #7361: the next start enabled the instance again, as if nobody had disabled it.
+        val backends = TimedBackends()
+        val nightly = ScheduleJobModel.refOf(SHOP, "nightly")
+        val first = node("node-1", backends, listOf(NIGHTLY)).also { it.start() }
+        eventually { first.tickTimer(nightly)?.status == TimerStatus.PENDING }
+        first.send(nightly, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        first.stop()
+        // A start sends its jobs' commands one after the other: once the yearly job's instance committed, the
+        // nightly one's command was decided, and committed nothing.
+        val second = node("node-2", backends, listOf(NIGHTLY, YEARLY)).also { it.start() }
+        eventually { second.tickTimer(ScheduleJobModel.refOf(SHOP, "yearly"))?.status == TimerStatus.PENDING }
+        second.lastEvents(nightly).assert().containsExactly(ScheduleJobs.JOB_DISABLED, Schedules.SCHEDULE_CANCELLED)
+        second.tickTimer(nightly)?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+        second.send(nightly, EnableJob("nightly")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { second.tickTimer(nightly)?.status == TimerStatus.PENDING }
+    }
+
+    @Test
+    fun `the configuration's disable ends when it enables the job again, an operator's over it does not`(): Unit =
+        runBlocking {
+            val backends = TimedBackends()
+            val nightly = ScheduleJobModel.refOf(SHOP, "nightly")
+            val disabled = mapOf("nightly" to JobOptions(enabled = false))
+            suspend fun started(name: String, jobs: List<ScheduleJob>, options: Map<String, JobOptions>) =
+                node(name, backends, jobs, options).also { it.start() }
+            started("node-1", listOf(NIGHTLY), emptyMap()).let { node ->
+                eventually { node.tickTimer(nightly)?.status == TimerStatus.PENDING }
+                node.stop()
+            }
+            started("node-2", listOf(NIGHTLY), disabled).let { node ->
+                eventually { node.tickTimer(nightly)?.status == TimerStatus.CANCELLED }
+                node.stop()
+            }
+            // The configuration enables the job again: the start enables the instance it disabled.
+            started("node-3", listOf(NIGHTLY), emptyMap()).let { node ->
+                eventually { node.tickTimer(nightly)?.status == TimerStatus.PENDING }
+                node.stop()
+            }
+            started("node-4", listOf(NIGHTLY), disabled).let { node ->
+                eventually { node.tickTimer(nightly)?.status == TimerStatus.CANCELLED }
+                // An operator disables it too, while the configuration does: the operator's disable holds.
+                node.send(nightly, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                node.stop()
+            }
+            val last = started("node-5", listOf(NIGHTLY, YEARLY), emptyMap())
+            eventually { last.tickTimer(ScheduleJobModel.refOf(SHOP, "yearly"))?.status == TimerStatus.PENDING }
+            last.lastEvents(nightly).assert().containsExactly(ScheduleJobs.JOB_DISABLED)
         }
 
     @Test
