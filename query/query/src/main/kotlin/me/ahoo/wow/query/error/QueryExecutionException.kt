@@ -135,7 +135,8 @@ class QueryDatasetUnavailableException(
             QueryDatasetUnavailableException(
                 type,
                 "its snapshots were removed from the store $store, and are not served until they are filled again " +
-                    "from the log",
+                    "from the log: raise the generation of its snapshot table there (snapshot.generation, or " +
+                    "query.snapshot.generation for a query copy) and restart the nodes",
             )
     }
 }

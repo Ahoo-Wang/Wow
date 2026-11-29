@@ -23,13 +23,27 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * its state reads read, and, when its queries read another, that store's [copy], written by a subscription of its own.
  */
 @InternalWowApi
-class SnapshotPlacement(val store: String, val copy: String? = null) {
+class SnapshotPlacement(
+    val store: String,
+    val copy: String? = null,
+    /** The generation of the type's own table in [store] (`.snapshot.generation`). */
+    val generation: Int = 1,
+    /** The generation of its copy's table in [copy] (`.query.snapshot.generation`). */
+    val copyGeneration: Int = 1,
+) {
     init {
         require(store.isNotBlank()) { "A snapshot placement names its store." }
         require(copy == null || copy.isNotBlank() && copy != store) {
             "A snapshot copy names a store other than the type's own, $store."
         }
+        require(generation >= 1 && copyGeneration >= 1) { "A snapshot table's generation starts at 1." }
     }
+
+    /** The configured generation of the type's table in [target], its own store or its copy. */
+    fun generationOf(target: String): Int = if (target == copy) copyGeneration else generation
+
+    /** Whether [target] is the type's copy, read by its queries, rather than its own store. */
+    fun isCopy(target: String): Boolean = target == copy
 
     /** The stores that keep the type's snapshots: its own, then its copy. */
     val targets: List<String> get() = listOfNotNull(store, copy)
@@ -38,11 +52,14 @@ class SnapshotPlacement(val store: String, val copy: String? = null) {
     val query: String get() = copy ?: store
 
     override fun equals(other: Any?): Boolean =
-        this === other || other is SnapshotPlacement && store == other.store && copy == other.copy
+        this === other || other is SnapshotPlacement && valueFields() == other.valueFields()
 
-    override fun hashCode(): Int = 31 * store.hashCode() + copy.hashCode()
+    override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "SnapshotPlacement(store=$store, copy=$copy)"
+    override fun toString(): String =
+        "SnapshotPlacement(store=$store, copy=$copy, generation=$generation, copyGeneration=$copyGeneration)"
+
+    private fun valueFields(): List<Any?> = listOf(store, copy, generation, copyGeneration)
 }
 
 /**
@@ -77,6 +94,9 @@ class SnapshotTargets(
 
     /** Where [type]'s snapshots are written. */
     fun placementOf(type: AggregateType): SnapshotPlacement = placements[type] ?: fallback
+
+    /** The configured generation of [type]'s table in [store] ([SnapshotPlacement.generationOf]). */
+    fun generationOf(store: String, type: AggregateType): Int = placementOf(type).generationOf(store)
 
     /** The store [type]'s snapshots are read from by its commands and its state reads: its own. */
     fun primaryOf(type: AggregateType): SnapshotStore = stores.getValue(placementOf(type).store)

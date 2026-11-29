@@ -43,13 +43,20 @@ class StoreLayout(
     private val logs: Map<AggregateType, String> = emptyMap(),
     private val snapshots: Map<AggregateType, String> = emptyMap(),
     private val copies: Map<AggregateType, String> = emptyMap(),
+    /** The generations of a type's own table and of its copy (`.snapshot.generation`, `.query.snapshot.generation`). */
+    private val generations: Map<AggregateType, Pair<Int, Int>> = emptyMap(),
 ) {
     /** The store of [type]'s log: its log group. */
     fun logStoreOf(type: AggregateType): String = logs[type] ?: log
 
     /** Where [type]'s snapshots are written: its own store, and its copy when its queries read another. */
     fun snapshotPlacementOf(type: AggregateType): SnapshotPlacement =
-        SnapshotPlacement(snapshotStoreOf(type), copies[type])
+        SnapshotPlacement(
+            snapshotStoreOf(type),
+            copies[type],
+            generations[type]?.first ?: 1,
+            generations[type]?.second ?: 1,
+        )
 
     /** The store of [type]'s own snapshots, which its commands load from and its state reads read. */
     fun snapshotStoreOf(type: AggregateType): String = snapshots[type] ?: snapshot
@@ -85,7 +92,7 @@ class StoreLayout(
                     store.reservations,
                 )
             }
-        val placed = (snapshots.keys + copies.keys).filter { it.context == context }.associateWith(
+        val placed = (snapshots.keys + copies.keys + generations.keys).filter { it.context == context }.associateWith(
             ::snapshotPlacementOf
         )
         val names = LinkedHashSet<String>().apply {
@@ -152,11 +159,22 @@ class StoreLayout(
             val logs = LinkedHashMap<AggregateType, String>()
             val snapshots = LinkedHashMap<AggregateType, String>()
             val copies = LinkedHashMap<AggregateType, String>()
+            val generations = LinkedHashMap<AggregateType, Pair<Int, Int>>()
             placements.aggregates.forEach { (key, aggregate) ->
                 val logStore = aggregate.log?.takeIf { it.isNotBlank() }
                 val snapshotStore = aggregate.snapshot?.takeIf { it.isNotBlank() }
                 val queryStore = aggregate.querySnapshot?.takeIf { it.isNotBlank() }
-                if (logStore == null && snapshotStore == null && queryStore == null) {
+                val generation = aggregate.snapshotGeneration to aggregate.querySnapshotGeneration
+                val ownGeneration = "wow.aggregates.[$key].snapshot.generation"
+                configCheck(generation.first >= 1, ownGeneration, generation.first, "Set 1 or more.") {
+                    "A snapshot table's generation starts at 1, not ${generation.first}."
+                }
+                val queryGeneration = "wow.aggregates.[$key].query.snapshot.generation"
+                configCheck(generation.second >= 1, queryGeneration, generation.second, "Set 1 or more.") {
+                    "A snapshot table's generation starts at 1, not ${generation.second}."
+                }
+                val named = listOfNotNull(logStore, snapshotStore, queryStore)
+                if (named.isEmpty() && generation == (1 to 1)) {
                     return@forEach
                 }
                 val type = configNotNull(
@@ -176,8 +194,9 @@ class StoreLayout(
                     val queryKey = "wow.aggregates.[$key].query.snapshot.store"
                     copies[type] = stores.checked(queryKey, it, Store::holdsSnapshots, "snapshots")
                 }
+                if (generation != (1 to 1)) generations[type] = generation
             }
-            return StoreLayout(log, snapshot, logs, snapshots, copies).also { layout ->
+            return StoreLayout(log, snapshot, logs, snapshots, copies, generations).also { layout ->
                 layout.logStores.map(stores::getValue).groupBy { it.location }.values.filter { it.size > 1 }.forEach {
                     throw IllegalStateException(
                         "The log stores ${it.map(Store::name)} are on one database: each log group's partition " +
@@ -237,4 +256,8 @@ class AggregatePlacement(
     val log: String? = null,
     val snapshot: String? = null,
     val querySnapshot: String? = null,
+    /** The generation of its own snapshot table (`.snapshot.generation`), 1 by default. */
+    val snapshotGeneration: Int = 1,
+    /** The generation of its query copy's table (`.query.snapshot.generation`), 1 by default. */
+    val querySnapshotGeneration: Int = 1,
 )
