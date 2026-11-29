@@ -92,10 +92,7 @@ object ManifestTools {
             locate,
         )
         val unresolved = manifest.unresolvedSchemaRefs
-        check(unresolved.isEmpty()) {
-            "The Manifest refers to schemas no fragment holds: $unresolved. Apply the me.ahoo.wow plugin to the " +
-                "modules that declare them, so their fragments are completed."
-        }
+        check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
         val undecided = undecidedCommands(manifest, contracts.map { it.manifest })
         check(undecided.isEmpty()) {
             "The Manifest's sagas derive commands no context decides:\n" +
@@ -188,6 +185,23 @@ object ManifestTools {
                 "; the contexts a service hosts name one service, in their modules' wow { service = \"…\" }."
         }
         return names.singleOrNull() ?: defaultName
+    }
+
+    /**
+     * The failure of the [unresolved] references of the merged Manifest, each with the [fragments] that hold it without
+     * its schema (every reference of a merged Manifest is a fragment's): a fragment this version completes holds the
+     * schema of every class it refers to, so a module whose fragment an earlier version completed, or none did, is
+     * named, and what to do.
+     */
+    private fun unresolvedProblem(unresolved: List<String>, fragments: List<ManifestFragment>): String {
+        val references = unresolved.distinct().joinToString { reference ->
+            val holders = fragments.filter { reference in SchemaReferences.dangling(it.manifest) }.map { it.source }
+            "$reference (in ${holders.joinToString(" and ")})"
+        }
+        return "The Manifest refers to schemas no fragment holds: $references. A fragment this version of the Wow " +
+            "Gradle plugin completes holds the schema of every class it refers to: rebuild each module named with " +
+            "this version (one an earlier version completed may lack the schema of a command its subscriptions or " +
+            "aggregates schedule), and apply the me.ahoo.wow plugin to a module whose fragment is not completed."
     }
 
     /**
