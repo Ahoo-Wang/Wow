@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.query
 
 import com.mongodb.ReadPreference
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoStore
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.query.backend.QueryBackend
@@ -26,6 +27,7 @@ import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * The queries of a MongoDB store, its [StoreQueries] facet: its snapshot collections, with the `x-wow-index` indexes,
@@ -67,7 +69,10 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
     }
 
     override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        val database = store.client.getDatabase(store.database)
+        // The database as the stores write it, primary and majority, without a call's bound: a build over a large log
+        // collection outlasts any, and is waited for as long as it takes, as the snapshot queries' are.
+        val database = MongoDatabases.of(store.client, store.database, store.operationTimeout)
+            .withTimeout(0, TimeUnit.MILLISECONDS)
         val indexes = MongoQueryIndexes.planLog(type.context, type.name, plan)
         val report = MongoQueryIndexes.manage(database, indexDdl, indexes) { logOf(type)?.createCollection(type.name) }
         return QueryIndexReport(report.created, report.missing, report.invalid)

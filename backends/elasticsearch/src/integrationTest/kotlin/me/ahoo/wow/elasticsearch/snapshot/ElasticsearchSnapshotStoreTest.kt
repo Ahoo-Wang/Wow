@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.elasticsearch.snapshot
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.GetRequest
@@ -22,6 +25,7 @@ import co.elastic.clients.json.JsonpMapper
 import co.elastic.clients.transport.ElasticsearchTransport
 import co.elastic.clients.transport.Endpoint
 import co.elastic.clients.transport.TransportOptions
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,6 +33,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -43,9 +48,12 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createStore(context: String): SnapshotStore = ElasticsearchFixture.store().snapshots(context)
@@ -276,6 +284,51 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val transport = GatedTransport(client, names.snapshotTables, beforeRecordWrite)
         return ElasticsearchSnapshotStore(ElasticsearchAsyncClient(transport), names, context, refresh = Refresh.True)
     }
+
+    @Test
+    fun `a write that missed an index renewed meanwhile should be told so, not that auto makes it again empty`(): Unit =
+        runBlocking {
+            val context = ElasticsearchFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            val holding = AtomicBoolean()
+            val arrived = CompletableDeferred<Unit>()
+            val released = CountDownLatch(1)
+            val checking = createGatedStore(context) {
+                if (holding.compareAndSet(true, false)) {
+                    arrived.complete(Unit)
+                    released.await()
+                }
+            }
+            checking.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            checking.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            removeTable(type)
+            val logger = LoggerFactory.getLogger(ElasticsearchSnapshotStore::class.java.name) as Logger
+            val told = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(told)
+            try {
+                // Its write misses the index; its removal mark waits while another node renews the table.
+                holding.set(true)
+                val write = snapshot("a", 2, aggregate = type)
+                val saving = async(Dispatchers.Default) { runCatching { checking.save(write) } }
+                try {
+                    select {
+                        arrived.onAwait { true }
+                        saving.onAwait { false }
+                    }.assert().isTrue()
+                    createStore(context).rebuilds!!.renew(type, 2)!!.generation.assert().isEqualTo(2)
+                } finally {
+                    released.countDown()
+                }
+                // The mark lost: not removed, the write's failure stands, and the log says what happened.
+                saving.await().exceptionOrNull().assert().isInstanceOf(MissingAliasException::class.java)
+                val messages = told.list.map { it.formattedMessage }
+                messages.any { "was made again meanwhile by another node" in it }.assert().isTrue()
+                messages.none { "creates it again at the next use, empty" in it }.assert().isTrue()
+            } finally {
+                logger.detachAppender(told)
+            }
+            checking.save(snapshot("a", 3, aggregate = type)).assert().isTrue()
+        }
 
     /**
      * [delegate], each write of a document of [tables], the registry of the tables' records, sent once
