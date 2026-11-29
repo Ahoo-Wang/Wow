@@ -24,10 +24,15 @@ import java.io.File
  * The Manifest gate on a single-module service built with the plugin (Gradle TestKit): `check` fails without a
  * baseline; the recorded baseline holds the compatibility line, not the version, so a new minor alone keeps it current;
  * an additive change fails until it is recorded, and a breaking one fails with the change's path within the line, each
- * naming `updateWowManifestBaseline`; the next major records a break, and so does a pre-release of a major's first
- * version.
+ * naming `updateWowManifestBaseline`; `-Pwow.manifest.allowBreaking`, with no value, records a break within the
+ * line; the next major records a break, and so does a pre-release of a major's first version.
  */
 class ManifestCompatibilityFunctionalTest {
+    private companion object {
+        /** The flag as the pages spell it, written out: users type it. */
+        const val ALLOW_BREAKING = "wow.manifest.allowBreaking"
+    }
+
     @TempDir
     lateinit var projectDir: File
 
@@ -79,7 +84,7 @@ class ManifestCompatibilityFunctionalTest {
         .forwardOutput()
 
     @Test
-    @Suppress("LongMethod") // The fixture and its three builds.
+    @Suppress("LongMethod") // The fixture and its builds.
     fun `the gate should need a baseline, record additive changes and fail breaking ones with their paths`() {
         write("settings.gradle.kts", """rootProject.name = "shop"""")
         write(
@@ -161,6 +166,15 @@ class ManifestCompatibilityFunctionalTest {
         // Nor does the baseline record it within the line.
         runner(WowPlugin.UPDATE_BASELINE_TASK).buildAndFail().output.assert()
             .contains("project ':' refuses to record 1 breaking change(s) within its compatibility line 1")
+        // Unless the flag says so, written as the pages and the refusal write it, with no value; `=false` says no.
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING=false").buildAndFail().output.assert()
+            .contains("project ':' refuses to record 1 breaking change(s) within its compatibility line 1")
+        val allowed = runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING", "check").run()
+        allowed.task(":${WowPlugin.UPDATE_BASELINE_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        allowed.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        File(projectDir, "build/wow/manifest-baseline.txt").readText().assert()
+            .contains("With -P$ALLOW_BREAKING: recorded 1 breaking change(s) within the line")
+        baseline.readText().assert().doesNotContain("\"quantity\"")
 
         // The next major may break: the baseline records it on the line 2.
         File(projectDir, "build.gradle.kts").apply { writeText(readText().replace("1.1.0", "2.0.0")) }
