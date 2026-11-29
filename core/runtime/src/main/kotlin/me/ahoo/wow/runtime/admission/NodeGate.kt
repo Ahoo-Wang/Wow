@@ -18,12 +18,15 @@ import me.ahoo.wow.api.result.FrameworkCodes
 
 /**
  * Whether the node's gateway admits commands now, by the node's state, decided before anything of a request is read
- * ([CommandGateway]): not before the node has [started], so that a command reaching one of its ports between the
- * internal port's start and the node's is not decided by a node that holds no lease yet nor knows whether it is on
- * standby (#7310); not while it is on [standby] until the cut-over; not once its gateway is [closed].
+ * ([CommandGateway]): not before the node is ready to join ([started]), so that a command reaching one of its ports
+ * while it starts is not decided by a node that has not decided whether it is on standby nor readied its stores and
+ * topics (#7310); not while it is on [standby] until the cut-over; not once its gateway is [closed].
  */
 internal class NodeGate(started: Boolean) {
-    /** Whether the node started: its start decided whether it is on [standby]. */
+    /**
+     * Whether the node is ready to join: its start decided whether it is on [standby], created its stores' schemas,
+     * prepared its topics and registered its subscriptions.
+     */
     @Volatile
     var started: Boolean = started
 
@@ -46,7 +49,7 @@ internal class NodeGate(started: Boolean) {
         if (!started) {
             return facts.refuse(
                 FrameworkCodes.NODE_STARTING,
-                "The node has not started: it refuses commands until it has.",
+                "The node is starting: it refuses commands until it is ready to join.",
                 CommandResult.Status.FAILED,
             )
         }

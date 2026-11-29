@@ -65,7 +65,7 @@ export const FrameworkErrorCodes = {
   NODE_CLOSING: 'wow.node.closing',
   /** 503 Node on standby: The node is on standby until the cut-over: it serves reads only. */
   NODE_STANDBY: 'wow.node.standby',
-  /** 503 Node starting: The node has not started: it refuses commands until it has; retry on another node. */
+  /** 503 Node starting: The node is starting: it refuses commands until it is ready to join; retry on another node. */
   NODE_STARTING: 'wow.node.starting',
   /** 503 Storage unavailable: A store could not be reached or did not answer in time; retry later, a command with the same request id. */
   STORAGE_UNAVAILABLE: 'wow.storage.unavailable',

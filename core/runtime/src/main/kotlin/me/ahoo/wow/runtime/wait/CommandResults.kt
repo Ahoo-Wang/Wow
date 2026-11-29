@@ -71,7 +71,7 @@ object ResultCodes {
     /** The node is on standby until a migration's cut-over, so the command was not taken. */
     const val NODE_STANDBY = FrameworkCodes.NODE_STANDBY
 
-    /** The node has not started, so the command was not taken; another node may take it. */
+    /** The node is starting, not ready to join yet, so the command was not taken; another node may take it. */
     const val NODE_STARTING = FrameworkCodes.NODE_STARTING
 
     /**

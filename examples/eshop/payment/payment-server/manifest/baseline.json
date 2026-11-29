@@ -396,7 +396,7 @@
   }, {
     "code" : "wow.node.starting",
     "status" : 503,
-    "description" : "The node has not started: it refuses commands until it has; retry on another node.",
+    "description" : "The node is starting: it refuses commands until it is ready to join; retry on another node.",
     "retry" : "same-request",
     "retryAfter" : 1
   }, {

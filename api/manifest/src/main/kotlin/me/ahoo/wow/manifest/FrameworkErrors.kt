@@ -189,7 +189,7 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.NODE_STARTING,
             503,
-            "The node has not started: it refuses commands until it has; retry on another node.",
+            "The node is starting: it refuses commands until it is ready to join; retry on another node.",
             retry = RetryAdvice.SAME_REQUEST,
             retryAfter = RETRY_AFTER_SECONDS
         ),

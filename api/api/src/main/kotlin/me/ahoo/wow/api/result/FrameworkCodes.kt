@@ -59,8 +59,9 @@ object FrameworkCodes {
     const val NODE_STANDBY: String = "wow.node.standby"
 
     /**
-     * The node has not started: its ports may be up before it starts, and until its start it holds no lease nor
-     * knows whether it is on standby, so it refuses commands; another node of the service may take one.
+     * The node is starting: its ports may be up before it is ready to join the cluster, and until then it has not
+     * decided whether it is on standby nor readied its stores and topics, so it refuses commands; another node of the
+     * service may take one.
      */
     const val NODE_STARTING: String = "wow.node.starting"
     const val STORAGE_UNAVAILABLE: String = "wow.storage.unavailable"

@@ -52,7 +52,8 @@ import java.util.concurrent.TimeUnit
  * #7310: the host serves the internal port before it starts the node ([WowLifecycles.INTERNAL_SERVER_PHASE] precedes
  * [WowLifecycles.NODE_PHASE]), and its public port only after the node ([WowLifecycles.PUBLIC_SERVER_PHASE]). In
  * between, a command on any open path is refused `wow.node.starting`, as one a node that is closing refuses, since the
- * node holds no lease yet nor knows whether it is on standby; once the node has started, the same command is admitted.
+ * node has not decided whether it is on standby nor readied its stores and topics; once the node has started, the same
+ * command is admitted.
  * The window is held on the test's side, by a lifecycle of the phase between the internal port and the node.
  */
 class HostUnstartedNodeTest {
