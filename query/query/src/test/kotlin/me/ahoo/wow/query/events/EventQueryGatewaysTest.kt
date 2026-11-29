@@ -298,9 +298,9 @@ class EventQueryGatewaysTest {
         fun record() = WowJson.mapper.readTree(
             """{"events":[{"name":"shop.cart.Noted","revision":1,"body":{"phone":"13812345678","secret":"s3"}}]}""",
         ) as ObjectNode
-        reader.read(record(), true).path("events")[0].path("body").toString().assert()
+        reader.read(record(), true) {}.path("events")[0].path("body").toString().assert()
             .isEqualTo("""{"phone":"13812345678","secret":"**"}""")
-        reader.read(record(), false).path("events")[0].path("body").toString().assert()
+        reader.read(record(), false) {}.path("events")[0].path("body").toString().assert()
             .isEqualTo("""{"phone":"138****5678","secret":"**"}""")
     }
 }

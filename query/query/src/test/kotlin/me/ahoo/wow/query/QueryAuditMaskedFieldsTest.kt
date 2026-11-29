@@ -76,6 +76,16 @@ class QueryAuditMaskedFieldsTest {
     }
 
     @Test
+    fun `a revealing query rejected before its schema loaded names no fields`() {
+        val revealing = QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = true)
+        val query = ListQuery(MatchAllFilter, limit = 10)
+        val audit = QueryAuditTrail(AggregateType("audit", "order"), QueryType.LIST, query, revealing)
+            .audit(QueryAudit.Outcome.ERROR)
+        audit.maskedFields.assert().isEmpty()
+        audit.revealedFields.assert().isEmpty()
+    }
+
+    @Test
     fun `counts and aggregations carry no masked fields`() {
         maskedFields(Projection.ALL).assert().containsExactly("state.contacts.{key}")
         maskedFields(Projection.ALL, QueryType.COUNT).assert().isEmpty()

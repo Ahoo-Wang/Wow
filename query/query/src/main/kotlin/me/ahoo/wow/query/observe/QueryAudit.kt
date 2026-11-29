@@ -55,7 +55,9 @@ import java.time.Duration
  * projection so an alias cannot hide one. A state read's are its state's (`state.<path>`), and a trace's those of its
  * states and of every event's body of its aggregate (`events.body.<path>`, as the `events` model names them), each
  * named from the schema the read masked it by: the type's snapshot query or policy gateway's when it has one, else
- * the Manifest's. Empty for a count, an aggregation or a query rejected before admission. A query that reveals
+ * the Manifest's. An `events` query's and a trace's also name the fields of each scheduled command they return
+ * (`events.body.command.<path>`), from the schema of the command type its schedule names. Empty for a count, an
+ * aggregation or a query rejected before admission. A query that reveals
  * `DISPLAY` values ([QueryCaller.revealsDisplay]) masks its `CONFIDENTIAL` fields alone.
  * @property revealedFields the `DISPLAY` fields the response carries raw: those of [maskedFields]' kind that a query
  * revealing them returns as they are; empty for any other query. A non-empty list is the record of a revealing read,
@@ -161,6 +163,17 @@ internal class QueryAuditTrail(
         this.read = fields
     }
 
+    /**
+     * The masked fields of what the response held beside its model's or its state's schema, as the read met it: a
+     * scheduled command's, by the command type each schedule named.
+     */
+    private var met: MaskedPaths = MaskedPaths.NONE
+
+    fun met(fields: MaskedPaths) {
+        if (fields.masked.isEmpty()) return
+        synchronized(this) { met += fields }
+    }
+
     fun policy(policy: QueryPolicy) {
         synchronized(policies) { policies += policy::class.java.name }
     }
@@ -181,8 +194,13 @@ internal class QueryAuditTrail(
     fun audit(outcome: QueryAudit.Outcome): QueryAudit {
         val schema = schema
         val fields = schema?.let(MaskedPaths::of) ?: read
-        val masked = fields?.let { fieldsOf(it.masked) }.orEmpty()
-        val revealed = if (fields != null && caller.revealsDisplay) fieldsOf(fields.display) else emptyList()
+        val met = synchronized(this) { met }
+        val masked = (fields?.let { fieldsOf(it.masked) }.orEmpty() + met.masked).distinct()
+        val revealed = if (caller.revealsDisplay) {
+            (fields?.let { fieldsOf(it.display) }.orEmpty() + met.display).distinct()
+        } else {
+            emptyList()
+        }
         return QueryAudit(
             aggregateType = aggregateType,
             queryType = queryType,

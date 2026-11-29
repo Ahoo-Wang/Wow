@@ -156,6 +156,7 @@ internal class StateHandler(
         val ref = reader.ref
         val masked = answering(type) {
             facade.observed(type, StateRead.TRACE, reader.caller, rows = { it.size.toLong() }) {
+                val observed = this
                 val from = request.number(WowPaths.FROM, min = 1) ?: 1
                 val to = request.number(WowPaths.TO, min = from) ?: Int.MAX_VALUE
                 val limit = request.number(WowPaths.LIMIT, min = 1, max = MAX_TRACE_LIMIT) ?: DEFAULT_TRACE_LIMIT
@@ -171,7 +172,7 @@ internal class StateHandler(
                     commit.copy(
                         state = facade.history(reader.caller, commit.committed(ref, latest)),
                         events = commit.events.map {
-                            it.copy(body = facade.event(reader.caller, type, it.name, it.revision, it.body))
+                            it.copy(body = observed.event(type, it.name, it.revision, it.body))
                         }
                     )
                 }

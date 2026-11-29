@@ -21,6 +21,7 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.admission.QueryTargets
+import me.ahoo.wow.query.events.EventStreamRecords
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.mask.PayloadMasks
@@ -35,8 +36,6 @@ import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.query.state.StateVisibility
-import me.ahoo.wow.spi.json.query.EventFields
-import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.observation.observe
 import tools.jackson.databind.JsonNode
@@ -148,8 +147,9 @@ class ReadFacade(
      * Runs [read], one state read of [type] for [caller] asking [what], observed as a query is:
      * [observer] starts it as a stage of work of [StateRead.queryType], is told how it ended, and audits it with the
      * [rows] it returned (one state, or the commits of a trace) and the fields it masks and reveals, named from the
-     * schemas it is masked by ([maskedFields]). A read answered as not found throws
-     * [me.ahoo.wow.query.state.StateNotFoundException], whose reason only the audit records.
+     * schemas it is masked by ([maskedFields]). [read] runs as an [Observed] read, whose [Observed.event] masks an
+     * event's body and names in the audit the fields of a scheduled command it holds. A read answered as not found
+     * throws [me.ahoo.wow.query.state.StateNotFoundException], whose reason only the audit records.
      *
      * The caller is first authorized to read the type's snapshot model by [what]'s operation ([ReadAuthorizer]),
      * before anything is read: a refused caller learns nothing, not even whether the state exists.
@@ -160,7 +160,7 @@ class ReadFacade(
         what: StateRead,
         caller: QueryCaller,
         rows: (T) -> Long = { 1 },
-        read: suspend () -> T,
+        read: suspend Observed.() -> T,
     ): T {
         val queryType = what.queryType
         return observer.started(
@@ -175,7 +175,7 @@ class ReadFacade(
                         ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry)
                     }
                     trail?.read(maskedFields(type, queryType))
-                    read().also { result ->
+                    Observed(caller, trail).read().also { result ->
                         trail?.rows(rows(result))
                         observer.finished(type, queryType, trail, null)
                     }
@@ -199,7 +199,22 @@ class ReadFacade(
         } else {
             gateway.recordSchema()?.let(MaskedPaths::of) ?: MaskedPaths.NONE
         }
-        return if (queryType == QueryType.TRACE) state + masks.eventFields(type).under(EVENT_BODIES) else state
+        if (queryType != QueryType.TRACE) return state
+        return state + masks.eventFields(type).under(EventStreamRecords.BODIES)
+    }
+
+    /** One read [observed] runs, for [caller]: what it masks of a body beyond its event's schema goes to [trail]. */
+    @InternalWowApi
+    inner class Observed internal constructor(private val caller: QueryCaller, private val trail: QueryAuditTrail?) {
+        /**
+         * The body of an event [name] of [type] at [revision] as the read's caller sees it ([ReadFacade.event]), the
+         * fields of a scheduled command it holds named in the read's audit, from the schema of the command's type.
+         */
+        fun event(type: AggregateType, name: String, revision: Int, body: JsonNode): JsonNode {
+            val masked = this@ReadFacade.event(caller, type, name, revision, body)
+            trail?.met(masks.heldFields(name, masked).under(EventStreamRecords.BODIES))
+            return masked
+        }
     }
 
     /**
@@ -216,6 +231,3 @@ class ReadFacade(
         val NONE: ReadFacade = ReadFacade({ null })
     }
 }
-
-/** Where a trace's events' bodies are, as the `events` model names them. */
-private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
