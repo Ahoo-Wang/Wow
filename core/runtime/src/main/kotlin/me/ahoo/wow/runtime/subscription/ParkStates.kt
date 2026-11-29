@@ -31,16 +31,23 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
  * retry resolves the aggregate, a later copy of an entry it handled ([retried]) is skipped.
  *
  * A parked aggregate keeps the ledger entry the worker last knew for its parking (its start's read, its own park or a
- * retry's repark), so the worker can replay the parking once its ledger entry is gone ([heldBack]); one that held back
- * an entry since the last [heldBack] is marked so.
+ * retry's repark), so the worker can replay the parking once its ledger entry is gone ([heldBack]). One that held back
+ * an entry is due at the next [heldBack], and again every [RECHECK] of them while it stays parked: a parking resolved
+ * behind the worker after its last check is read again within that bound, though no further entry comes.
  *
  * Not thread-safe: the worker calls it under its monitor, and nothing in it suspends.
  */
 internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf: (ParkedAggregate) -> Long) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
-    /** The parked aggregates that held back an entry since the last [heldBack]. */
-    private val held = HashSet<AggregateRef>()
+    /**
+     * Per aggregate that held back an entry while parked, the [heldBack] call from which it is due: the next one after
+     * it holds back an entry, then every [RECHECK] while it stays parked. Dropped once it is no longer parked.
+     */
+    private val held = HashMap<AggregateRef, Long>()
+
+    /** How many times [heldBack] was called. */
+    private var checks = 0L
 
     /** Per aggregate, the ordinal of the last entry a retry handled: a later copy of one of those is skipped. */
     private val retriedThrough = HashMap<AggregateRef, Long>()
@@ -48,15 +55,31 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. Marked if it is. */
     fun holds(ref: AggregateRef, ordinal: Long): Boolean {
         val from = states[ref]?.fromOrdinal ?: return false
-        return (ordinal >= from).also { if (it) held += ref }
+        return (ordinal >= from).also { if (it) held[ref] = checks }
     }
 
     /**
-     * The aggregates still parked (no retry or skip of theirs running) that held back an entry since the last call,
-     * each with the entry of its parking and the state read; the marks are cleared.
+     * The aggregates still parked (no retry or skip of theirs running) that are due ([held]), each with the entry of
+     * its parking and the state read; each is due again [RECHECK] calls later. One retried or skipped meanwhile keeps its
+     * turn, and one no longer held back at all is dropped.
      */
-    fun heldBack(): List<Held> =
-        held.mapNotNull { ref -> (states[ref] as? State.Parked)?.let { Held(ref, it.entry, it) } }.also { held.clear() }
+    fun heldBack(): List<Held> {
+        checks++
+        val due = ArrayList<Held>()
+        val marks = held.entries.iterator()
+        while (marks.hasNext()) {
+            val mark = marks.next()
+            when (val state = states[mark.key]) {
+                null -> marks.remove()
+                is State.Parked -> if (mark.value < checks) {
+                    due += Held(mark.key, state.entry, state)
+                    mark.setValue(checks + RECHECK - 1)
+                }
+                else -> Unit
+            }
+        }
+        return due
+    }
 
     /** Marks [held]'s aggregate retrying, with the replay's [result], only while its state is still the one read. */
     fun replaying(held: Held, result: CompletableDeferred<Boolean>): Boolean {
@@ -174,8 +197,14 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     /** A parked aggregate [heldBack] read: [ref], the [entry] of its parking, and the [state] it was in then. */
     class Held(val ref: AggregateRef, val entry: ParkedAggregate, internal val state: Any)
 
-    private companion object {
+    internal companion object {
+        /**
+         * Every how many [heldBack] calls a parked aggregate that held back an entry is checked again: 30 scans, 5
+         * minutes at the default scan interval. One ledger read per such aggregate per [RECHECK] scans.
+         */
+        const val RECHECK: Long = 30
+
         /** A retry's answer while a skip runs: nothing is handled. Completed when made, and by nobody after. */
-        val SKIPPING: Deferred<Boolean> = CompletableDeferred(false)
+        private val SKIPPING: Deferred<Boolean> = CompletableDeferred(false)
     }
 }

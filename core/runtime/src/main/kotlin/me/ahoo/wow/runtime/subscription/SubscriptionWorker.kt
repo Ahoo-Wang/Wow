@@ -203,7 +203,7 @@ internal class SubscriptionWorker(
 
     /** The retries of parked aggregates in their lanes, on the park state under this worker's monitor. */
     private val retryRun =
-        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, parking, this)
+        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, ::tellParked, parking, this)
 
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
@@ -430,22 +430,20 @@ internal class SubscriptionWorker(
         handledThrough?.merge(entry.stream.ref, source.ordinalOf(entry), ::maxOf)
     }
 
+    /** Tells the [notifier] that [entry] parked, its ledger entry new or changed: a live park's, or a replay's. */
+    private fun tellParked(entry: ParkedAggregate) {
+        if (notifier === ParkedNotifier.NONE) return
+        val notice = ParkedNotice(ParkedNotice.Kind.PARKED, group, entry, options.parked.specOf(entry), entry.failedAt)
+        lanes.launch { notifier.notifyQuietly(notice) }
+    }
+
     /**
      * Parks the aggregate at [sourced]'s version, and at its position in a topic; its later entries are skipped until
      * the ledger entry is resolved.
      */
     private suspend fun park(sourced: SourcedEntry, failure: Throwable, fromVersion: Int = sourced.stream.version) {
         val (entry, changed) = writes.park(sourced, failure, fromVersion)
-        if (changed && notifier !== ParkedNotifier.NONE) {
-            val notice = ParkedNotice(
-                ParkedNotice.Kind.PARKED,
-                group,
-                entry,
-                options.parked.specOf(entry),
-                entry.failedAt,
-            )
-            lanes.launch { notifier.notifyQuietly(notice) }
-        }
+        if (changed) tellParked(entry)
         // As a restart reads it back from the ledger: an undecodable message parks from the first version.
         synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
         hops.parked(sourced, failure)
@@ -483,7 +481,8 @@ internal class SubscriptionWorker(
     }
 
     /**
-     * Replays the aggregates parked here that held back an entry since the last call and whose ledger entry is gone,
+     * Replays the aggregates parked here that are due ([ParkStates.heldBack]: one that held back an entry since the last
+     * call, and every [ParkStates.RECHECK] calls one that held one back while parked) and whose ledger entry is gone,
      * removed behind this worker: by an old owner that stalled past its lease and finished a skip late (the ledger's
      * resolve is not fenced by the lease), or by hand. One ledger read for each, outside the monitor; one replayed or
      * cleared only while its state is still the one read, so a park, a retry or a skip of this worker's since wins.

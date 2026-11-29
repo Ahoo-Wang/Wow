@@ -51,6 +51,30 @@ class ParkStatesTest {
     }
 
     @Test
+    fun `an aggregate that held back an entry is due at the next check, then every RECHECK checks while parked`() {
+        val parking = parking(x to 3L, y to 1L)
+        parking.heldBack().assert().isEmpty()
+        parking.holds(x, 4).assert().isTrue()
+        parking.heldBack().map { it.ref }.assert().containsExactly(x)
+        // Checked: not due again until RECHECK checks later, unless it holds back another entry.
+        repeat((ParkStates.RECHECK - 1).toInt()) { parking.heldBack().assert().isEmpty() }
+        parking.heldBack().map { it.ref }.assert().containsExactly(x)
+        parking.holds(x, 5)
+        parking.heldBack().map { it.ref }.assert().containsExactly(x)
+        // A retry running keeps its turn, which comes once it fails and the aggregate is parked again.
+        val retry = CompletableDeferred<Boolean>()
+        parking.retrying(x, retry)
+        repeat(ParkStates.RECHECK.toInt()) { parking.heldBack().assert().isEmpty() }
+        parking.parkedAgain(x, retry, 3, entry(x, 3))
+        parking.heldBack().map { it.ref }.assert().containsExactly(x)
+        // Resolved, it is dropped: parked again later, it is due only once it holds back an entry again.
+        parking.resolved(x)
+        repeat(ParkStates.RECHECK.toInt() + 1) { parking.heldBack().assert().isEmpty() }
+        parking.park(x, 3, entry(x, 3))
+        parking.heldBack().assert().isEmpty()
+    }
+
+    @Test
     fun `a retry holds nothing back, is answered by the one running, and a failed one parks again`(): Unit =
         runBlocking {
             val parking = parking(x to 3L)

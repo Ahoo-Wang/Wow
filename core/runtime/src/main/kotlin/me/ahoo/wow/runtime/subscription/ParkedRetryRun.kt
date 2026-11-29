@@ -34,6 +34,8 @@ internal class ParkedRetryRun(
     private val handling: EntryHandling,
     private val gaps: VersionGaps?,
     private val passesOver: (SourcedEntry) -> Boolean,
+    /** Tells of a parking the run made anew, as a live park's: a replay's, which has no entry to repark. */
+    private val tellParked: (ParkedAggregate) -> Unit,
     private val parking: ParkStates,
     private val lock: Any,
 ) {
@@ -126,8 +128,11 @@ internal class ParkedRetryRun(
         from: Int,
         position: Long?,
     ): ParkedAggregate = if (item.replay) {
-        // A parking an operator sees, retried and requested as any.
-        writes.park(entry, failure, from).first
+        // A parking an operator sees, retried and requested as any, told as a live park is: the console may show the
+        // one before resolved.
+        val (parked, changed) = writes.park(entry, failure, from)
+        if (changed) tellParked(parked)
+        parked
     } else {
         writes.repark(entry, failure, partition, from, position)
     }

@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -55,6 +56,20 @@ class ParkedReplayTest {
     @Volatile
     private var onCheck: (suspend () -> Unit)? = null
 
+    /** Run after each read of `x`'s entry, with what it found. */
+    @Volatile
+    private var afterRead: ((ParkedAggregate?) -> Unit)? = null
+
+    /** What the runtime told of its parkings. */
+    private val notices = CopyOnWriteArrayList<ParkedNotice>()
+
+    /** Run once, before the next park of `x` is written: another writer's park, for a test that races one. */
+    @Volatile
+    private var beforePark: (suspend () -> Unit)? = null
+
+    /** The parks of `x` written, the one [beforePark] races included. */
+    private val xParks = AtomicInteger()
+
     private val ledger = object : FailureLedger by inner {
         override suspend fun due(
             subscription: SubscriptionId,
@@ -65,6 +80,16 @@ class ParkedReplayTest {
         ): List<ParkedAggregate> =
             inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }
 
+        override suspend fun park(entry: ParkedAggregate): Boolean {
+            if (entry.ref == cart("x")) {
+                beforePark?.let { racing ->
+                    beforePark = null
+                    racing()
+                }
+            }
+            return inner.park(entry).also { if (entry.ref == cart("x")) xParks.incrementAndGet() }
+        }
+
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) {
                 onCheck?.let { hold ->
@@ -72,7 +97,7 @@ class ParkedReplayTest {
                     hold()
                 }
             }
-            return inner.parked(subscription, ref)
+            return inner.parked(subscription, ref).also { found -> if (ref == cart("x")) afterRead?.invoke(found) }
         }
     }
 
@@ -82,8 +107,16 @@ class ParkedReplayTest {
             handled.record(entry)
         }
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = SCAN))
-        return SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(subscription), options)
-            .also { started += it }
+        val told = ParkedNotifier { notices += it }
+        return SubscriptionRuntime(
+            "group",
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(subscription),
+            options,
+            notifier = told,
+        ).also { started += it }
     }
 
     @AfterEach
@@ -128,8 +161,10 @@ class ParkedReplayTest {
         }
 
     @Test
-    fun `a replay that fails again parks the aggregate anew, an entry the operator sees`(): Unit = runBlocking {
-        parked(runtime())
+    fun `a replay that fails again parks the aggregate anew, told as a live park, and its retry handles all in order`():
+        Unit = runBlocking {
+        val runtime = runtime()
+        parked(runtime)
         val first = checkNotNull(inner.parked(ID, cart("x")))
         inner.resolveAnywhere(ID, cart("x"))
         appender.append("x")
@@ -142,6 +177,14 @@ class ParkedReplayTest {
         again.revision.assert().isEqualTo(0L)
         again.assert().isNotEqualTo(first)
         handled.versionsOf("x").assert().isEmpty()
+        // Told as a live park is: the console may have shown the parking before resolved.
+        untilOrScans(SCANS) { notices.any { it.entry.failedAt == again.failedAt } }
+        notices.single { it.entry.failedAt == again.failedAt }.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
+        // Once the cause is gone, a retry of the new parking handles everything it held back, in order, and resolves it.
+        failing.set(false)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        inner.parked(ID, cart("x")).assert().isNull()
     }
 
     @Test
@@ -176,6 +219,55 @@ class ParkedReplayTest {
         handled.versionsOf("x").assert().isEmpty()
         warnings.messages.filter { "resolved elsewhere" in it }.assert().isEmpty()
     }
+
+    @Test
+    fun `a parking resolved behind its worker after its last check is replayed within the re-check bound`(): Unit =
+        runBlocking {
+            parked(runtime())
+            // A check reads the entry while it is still there, for x2's mark: nothing to replay.
+            val present = CompletableDeferred<Unit>()
+            afterRead = { found -> if (found != null) present.complete(Unit) }
+            untilOrScans(SCANS) { present.isCompleted }
+            present.isCompleted.assert().isTrue()
+            failing.set(false)
+            // Then resolved behind the worker, and no further entry of x comes to mark it again.
+            inner.resolveAnywhere(ID, cart("x"))
+
+            untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf("x").size == 2 }
+            handled.versionsOf("x").assert().containsExactly(1, 2)
+            inner.parked(ID, cart("x")).assert().isNull()
+        }
+
+    @Test
+    fun `a live park that finds the aggregate parked already, by another writer, tells nothing`(): Unit = runBlocking {
+        val runtime = runtime()
+        runtime.start(setOf(0, 1))
+        // Another writer parks x first, as an owner the partition moved from would.
+        beforePark = { inner.park(elsewhere()) }
+        appender.append("x")
+
+        untilOrScans(SCANS) { xParks.get() >= 1 }
+        // Two scans: a notice of the park would have been told by then.
+        untilOrScans(2) { false }
+        notices.assert().isEmpty()
+        inner.parked(ID, cart("x"))!!.reason.assert().isEqualTo("elsewhere")
+    }
+
+    @Test
+    fun `a replay whose park finds the aggregate parked already, by another writer, tells nothing`(): Unit =
+        runBlocking {
+            parked(runtime())
+            inner.resolveAnywhere(ID, cart("x"))
+            // While the replay runs, another writer parks x before the replay's own park, which then changes nothing.
+            beforePark = { inner.park(elsewhere()) }
+            appender.append("x")
+
+            untilOrScans(SCANS) { xParks.get() >= 2 }
+            untilOrScans(2) { false }
+            // The first park's notice alone.
+            notices.map { it.entry.reason }.assert().containsExactly("java.lang.IllegalStateException")
+            inner.parked(ID, cart("x"))!!.reason.assert().isEqualTo("elsewhere")
+        }
 
     @Test
     fun `a partition stopped between the check's read and its decision replays nothing, and says nothing`(): Unit =
@@ -231,6 +323,16 @@ class ParkedReplayTest {
         }
 
     private suspend fun partitionOfX(): Int = checkNotNull(log.positionOf(cart("x"), 1)).partition
+
+    /** x parked from version 1 by another writer, now: its first automatic retry is an hour away. */
+    private fun elsewhere() = ParkedAggregate(
+        ID,
+        cart("x"),
+        Partitioner.partitionOf(cart("x"), 2),
+        1,
+        "elsewhere",
+        System.currentTimeMillis(),
+    )
 
     /** Waits until [runtime] has passed every entry appended so far, handled or held back. */
     private suspend fun passed(runtime: SubscriptionRuntime) =
