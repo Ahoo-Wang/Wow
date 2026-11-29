@@ -1,0 +1,130 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.compiler.model
+
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.compiler.model.aggregate.ErrorCodeResolver
+import me.ahoo.wow.manifest.ErrorManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.junit.jupiter.api.Test
+import tools.jackson.module.kotlin.jacksonObjectMapper
+
+/**
+ * #7315: a module's `@ErrorCode` reaches the Manifest with its declared code and status whatever its aggregate's
+ * package is named and however its source ends its lines. A local code of an aggregate in a package Kotlin quotes (`in`
+ * is a keyword) got no code at all, and a source with Windows line endings could have the code of an earlier constant
+ * of the same name read for it.
+ */
+@OptIn(ExperimentalCompilerApi::class)
+class ErrorCodeSourcesTest {
+    private val context = SourceFile.kotlin(
+        "OrdersContext.kt",
+        """
+        package sample
+
+        import me.ahoo.wow.api.annotation.BoundedContext
+
+        @BoundedContext(name = "orders")
+        object OrdersContext
+        """.trimIndent(),
+    )
+
+    private fun fragment(compilation: KotlinCompilation): Manifest {
+        val file = compilation.workingDir.walkTopDown()
+            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+    }
+
+    private fun errorsOf(vararg sources: SourceFile): List<ErrorManifest> {
+        val (compilation, result) = compileModel("generate", context, *sources)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        return fragment(compilation).contexts.single().errors
+    }
+
+    @Test
+    fun `a local code of an aggregate in a package Kotlin quotes should be qualified with its aggregate`() {
+        val cart = SourceFile.kotlin(
+            "Cart.kt",
+            """
+            package `in`.co.acme
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.ErrorCode
+            import me.ahoo.wow.api.decide.Decision
+
+            @CreateAggregate
+            data class OpenCart(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+            data class CartOpened(val id: String)
+
+            @AggregateRoot
+            class Cart {
+                fun onCommand(command: OpenCart): Decision = Decision.reject(Errors.EMPTY, "empty")
+                fun onSourcing(event: CartOpened) = Unit
+
+                object Errors {
+                    @ErrorCode(description = "Nothing in it", status = 409)
+                    const val EMPTY = "empty"
+                }
+            }
+            """.trimIndent(),
+        )
+        errorsOf(cart).assert().containsExactly(ErrorManifest("orders.cart.empty", 409, "Nothing in it"))
+    }
+
+    @Test
+    fun `a source with Windows line endings should have each code read from its own declaration`() {
+        // A hundred lines before an earlier constant of the same name: counted one character short each, the search
+        // for the second started before the first.
+        val text = "package sample\n\nimport me.ahoo.wow.api.annotation.ErrorCode\n" +
+            "// a line\n".repeat(LINES) +
+            "object Other { const val EMPTY = \"orders.other\" }\n" +
+            "object Errors { @ErrorCode(status = 409) const val EMPTY = \"orders.empty\" }\n"
+        // Kept as written: trimming the indent would join the lines with \n again.
+        val errors = SourceFile.kotlin("Errors.kt", text.replace("\n", "\r\n"), trimIndent = false)
+        errorsOf(errors).assert().containsExactly(ErrorManifest("orders.empty", 409))
+    }
+
+    @Test
+    fun `a literal should be read at its own line whichever line break the source uses`() {
+        val lines = listOf(
+            "// a line",
+            "object Other { const val EMPTY = \"a.other\" }",
+            "object A {",
+            "    const val EMPTY = \"a.empty\"",
+            "    const val NEXT = \"a.next\"",
+            "}",
+        )
+        val at = lines.size - 2
+        listOf("\n", "\r\n", "\r").forEach { lineBreak ->
+            val source = (List(LINES) { lines.first() } + lines).joinToString(lineBreak)
+            val shown = lineBreak.replace("\r", "CR").replace("\n", "LF")
+            ErrorCodeResolver.literal(source, LINES + at, "EMPTY").assert().describedAs(shown).isEqualTo("a.empty")
+            ErrorCodeResolver.literal(source, LINES + at + 1, "NEXT").assert().describedAs(shown).isEqualTo("a.next")
+        }
+    }
+
+    @Test
+    fun `a line past the end of the source should read no literal`() {
+        ErrorCodeResolver.literal("object A {\r\n    const val X = \"a.x\"\r\n}", LINES, "X").assert().isNull()
+    }
+
+    private companion object {
+        const val LINES = 100
+    }
+}

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.annotation.ErrorCode
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
+import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.ErrorManifest
 import java.io.File
 
@@ -35,7 +36,10 @@ internal data class ErrorCodeBinding(
     /** The code as written: a local name without a dot, or a full code. */
     val error: ErrorManifest?,
     val problems: List<String>,
-    /** The qualified name of the `@AggregateRoot` class the property is declared in, if any. */
+    /**
+     * The `@AggregateRoot` class the property is declared in, if any, named as Kotlin source names it ([sourceName]):
+     * as the module's aggregate bindings are keyed, each segment quoted where Kotlin needs it.
+     */
     val aggregateRoot: String? = null,
 ) {
     /**
@@ -133,7 +137,10 @@ internal object ErrorCodeResolver {
         )
     }
 
-    /** The qualified name of the nearest `@AggregateRoot` class [property] is declared in; null when none is. */
+    /**
+     * The nearest `@AggregateRoot` class [property] is declared in, as Kotlin source names it ([sourceName]); null when
+     * none is.
+     */
     private fun aggregateRootOf(property: KSPropertyDeclaration): String? =
         generateSequence<KSDeclaration>(property.parentDeclaration) { it.parentDeclaration }
             .filterIsInstance<KSClassDeclaration>()
@@ -141,7 +148,7 @@ internal object ErrorCodeResolver {
                 declaration.annotations.any {
                     it.annotationType.resolve().declaration.qualifiedName?.asString() == AGGREGATE_ROOT
                 }
-            }?.qualifiedName?.asString()
+            }?.sourceName()
 
     /** A Kotlin `const val`, or a Java field that is `static final`. */
     private fun isConstant(property: KSPropertyDeclaration, java: Boolean): Boolean =
@@ -167,7 +174,7 @@ internal object ErrorCodeResolver {
             when (val char = source[index]) {
                 '"' -> return literal.toString().takeIf { endsDeclaration(source, index + 1) }
                 '\\' -> index += escape(source, index, literal) ?: return null
-                '\n' -> return null
+                '\n', '\r' -> return null
                 '$' -> if (java) literal.append(char) else return null
                 else -> literal.append(char)
             }
@@ -194,7 +201,7 @@ internal object ErrorCodeResolver {
 
     /** Where the initializer of [name] declared at or after line [line] of [source] starts; null when not found. */
     private fun initializer(source: String, line: Int, name: String, java: Boolean): Int? {
-        val start = source.lineSequence().take((line - 1).coerceAtLeast(0)).sumOf { it.length + 1 }
+        val start = lineStart(source, line)
         val pattern = if (java) {
             """\bString\s+${Regex.escape(name)}\s*=\s*"""
         } else {
@@ -203,9 +210,27 @@ internal object ErrorCodeResolver {
         return Regex(pattern).find(source, start.coerceAtMost(source.length))?.let { it.range.last + 1 }
     }
 
+    /**
+     * Where line [line] (1-based) of [source] starts, its line breaks counted as the compiler counts them: `\r\n`,
+     * `\n` or `\r`, each one break, so a source checked out with Windows line endings is read as any other.
+     */
+    private fun lineStart(source: String, line: Int): Int {
+        var index = 0
+        repeat((line - 1).coerceAtLeast(0)) {
+            while (index < source.length && source[index] != '\n' && source[index] != '\r') {
+                index++
+            }
+            if (index >= source.length) {
+                return index
+            }
+            index += if (source.startsWith("\r\n", index)) 2 else 1
+        }
+        return index
+    }
+
     /** Whether nothing but a comment, a `;` or the end of the enclosing block follows the literal on its line. */
     private fun endsDeclaration(source: String, from: Int): Boolean {
-        val rest = source.substring(from).substringBefore('\n').trim()
+        val rest = source.substring(from).lineSequence().first().trim()
         return rest.isEmpty() || listOf("//", "/*", ";", "}").any { rest.startsWith(it) }
     }
 

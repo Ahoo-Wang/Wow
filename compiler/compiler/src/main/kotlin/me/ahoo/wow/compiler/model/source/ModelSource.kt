@@ -174,10 +174,16 @@ internal object ModelSource {
         }
     }
 
-    /** The commands' former names, then the events' upgrades, each a call of its `@Upgrade` function. */
+    /**
+     * The former names of the commands, mounted ones included, then the events' upgrades, each a call of its `@Upgrade`
+     * function.
+     */
     private fun StringBuilder.renderAliasesAndUpgrades(binding: AggregateBinding) {
         binding.commands.forEach { command ->
             command.aliases.forEach { appendLine("        alias<${command.command}>(\"${former(it)}\")") }
+        }
+        binding.mounted.forEach { mounted ->
+            mounted.aliases.forEach { appendLine("        alias<${mounted.command}>(\"${former(it)}\")") }
         }
         binding.upgrades.forEach { upgrade ->
             val node = if (upgrade.objectNode) "node as $OBJECT_NODE" else "node"

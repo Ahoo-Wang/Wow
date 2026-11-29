@@ -226,6 +226,7 @@ internal object ManifestFragmentBuilder {
                     val name = mounted.commandName ?: simpleName(mounted.type)
                     CommandManifest(
                         name = name,
+                        aliases = mounted.aliases,
                         schema = Manifest.schemaRef(mounted.type),
                         routes = CommandRoutes.of(context, binding.aggregateName, name, Creation.NONE, unaddressed = true),
                         mounted = true,

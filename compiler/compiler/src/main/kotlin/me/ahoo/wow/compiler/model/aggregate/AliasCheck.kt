@@ -59,6 +59,8 @@ internal object AliasCheck {
         val entries = bindings.flatMap { binding ->
             binding.commands.flatMap { command ->
                 entries(binding, "command", command.type, command.commandName, command.aliases, context)
+            } + binding.mounted.flatMap { command ->
+                entries(binding, "command", command.type, command.commandName, command.aliases, context)
             } + binding.sourcing.flatMap { event ->
                 entries(binding, "event", event.type, event.eventName, event.aliases, context)
             }

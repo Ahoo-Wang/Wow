@@ -14,8 +14,10 @@
 package me.ahoo.wow.compiler.model.aggregate
 
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import me.ahoo.wow.api.annotation.Alias
 import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.annotation.MountedCommand
+import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
@@ -30,7 +32,8 @@ import me.ahoo.wow.compiler.model.symbol.sourceName
 /**
  * Reads `@MountedCommand` classes and checks them against the aggregate they are mounted under: one a
  * command function of that aggregate takes, or whose name a command of it has, is a problem, and so are a blank
- * aggregate and a `transformsTo` entry that names no command class.
+ * aggregate and a `transformsTo` entry that names no command class. Its `@Alias` former names are a command's
+ * ([AliasCheck]), which the model mounts it under too (#7315).
  */
 internal object MountedCommandResolver {
     val MOUNTED_COMMAND: String = MountedCommand::class.java.name
@@ -68,14 +71,25 @@ internal object MountedCommandResolver {
             problems = problems,
             description = Descriptions.of(declaration, problems),
             internal = declaration.annotations.any { it.isOf(INTERNAL_COMMAND) },
+            aliases = declaration.argumentsOf(Alias::class, problems)?.strings(AnnotationArguments.VALUE).orEmpty(),
         )
     }
 
-    /** The problems of [mounted], mounted under an aggregate whose command functions are [commands]. */
-    fun problems(mounted: MountedBinding, commands: List<CommandBinding>): List<String> {
-        val name = mounted.commandName ?: AliasCheck.simpleName(mounted.type)
+    /**
+     * The problems of [mounted], mounted under the aggregate [aggregate] of [context] whose command functions are
+     * [commands], its `@Alias` values' among them.
+     */
+    fun problems(
+        mounted: MountedBinding,
+        commands: List<CommandBinding>,
+        aggregate: String,
+        context: String?,
+    ): List<String> {
+        val simpleName = AliasCheck.simpleName(mounted.type)
+        val name = mounted.commandName ?: simpleName
         val commandNames = commands.map { it.commandName ?: AliasCheck.simpleName(it.type) }.toSet()
-        return mounted.problems + listOfNotNull(
+        val aliases = AliasCheck.problems("mounted command", simpleName, name, mounted.aliases, aggregate, context)
+        return mounted.problems + aliases + listOfNotNull(
             "mounted command $name is taken by a command function: a mounted command has no @OnCommand"
                 .takeIf { commands.any { it.command == mounted.command } },
             "mounted command $name has the name of a command of the aggregate".takeIf { name in commandNames },

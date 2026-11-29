@@ -180,6 +180,8 @@ fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.ite
 | 一个事件，或一个事件列表 | 这些事件 |
 | `Unit`、`null` 或空列表 | 什么都不改变 |
 
+处理函数属于它的模型，编译器不会在别处绑定它。标注了 `@OnCommand`、`@AfterCommand` 或 `@OnSourcing`、却不是聚合根或其状态之成员的函数，会让构建失败，并写明它和它应在的类：文件顶层的函数、局部函数或扩展函数，或者别的类、对象或处理器里的函数。标注了 `@OnEvent`、`@OnSchedule`、`@OnRejected` 或 `@OnCommitted`、却不是处理器之成员的函数也一样。开放类、抽象类或接口里的函数留给继承它们的类，那些类可能声明在别的模块里。
+
 返回 `Decision` 的函数没有告诉编译器它能产生哪些事件，所以要在 `@OnCommand(produces = [...])` 里列出它们。Manifest 会发布这份列表。返回类型本身已经指明事件的函数，例如返回某个事件类或它们的密封类型，不必重复列出。
 
 返回 `Decision`（或 `Any`、类型参数）且没有列出 `produces` 的函数可以编译，但会得到一条警告：它的事件不在 Manifest 中，所以内核无法拒绝它本不该产生的事件，客户端和对端也不知道它会提交什么。把这些事件列在 `produces` 里。只拒绝或什么都不改变的函数没有事件可列；在它上面写 `@Suppress("UnlistedEvents")` 表明这一点并消除警告。从库中继承的命令函数，在继承它的模块里不会被警告：由它的作者列出它产生的事件。
