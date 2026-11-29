@@ -103,6 +103,10 @@ class LogProgress(val group: String, val log: EventLog, val checkpoints: Checkpo
  *   nothing the log committed before, and its store serves it no more. The maintenance neither rebuilds it nor checks
  *   or marks its backfill, so no revision's rebuild reports it rebuilt; it logs an error once a node meets it, naming
  *   the type, the store and what restores it, and queries of it are refused.
+ * - **A table's generation** ([SnapshotGenerations]): a claim whose configured generation is above the record's renews
+ *   the table, which a backfill named after the record's generation then fills from the log's beginning; a lowered one
+ *   leaves the record's. A round does not check a table whose generation changed since the node's last round against
+ *   heads read before it saw it, so no entry a node passed over before it saw the renewal is marked caught up.
  *
  * The claims, rebuilds and backfill checks need a target store's rebuild control plane ([SnapshotStore.rebuilds]): a
  * store without one is left out of them, with a warning when the node prepares and a count of the fallback (the
@@ -140,8 +144,8 @@ class SnapshotMaintenance(
     private val backfills =
         SnapshotBackfills(context, this.models, targets, kernel, codec, log, progress, options, gate)
 
-    /** The removed tables this node told of, by store and aggregate type. */
-    private val told: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet()
+    /** The tables' generations: renewed as configured, and told of. */
+    private val generations = SnapshotGenerations(targets)
 
     /** Where each table's rebuild stopped, by store and aggregate type. */
     private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
@@ -254,6 +258,7 @@ class SnapshotMaintenance(
         val heads = if (catchingUp) heads() else null
         placed.forEach { (store, types) ->
             types.forEach { type ->
+                val seen = tables[store to type]
                 val table = claim(store, type)
                 if (table.removed) {
                     return@forEach
@@ -268,7 +273,10 @@ class SnapshotMaintenance(
                     rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
                 }
                 if (!table.backfilled) {
-                    previousHeads?.let { backfills.check(store, type, table, it) { marked(store, type, table) } }
+                    // Heads read before this node saw the table's generation may predate entries it passed over: a
+                    // table renewed meanwhile is checked from the next run's heads on.
+                    previousHeads?.takeIf { seen == null || seen.generation == table.generation }
+                        ?.let { backfills.check(store, type, table, it) { marked(store, type, table) } }
                 } else {
                     backfills.marked(store, type)
                 }
@@ -390,7 +398,7 @@ class SnapshotMaintenance(
         val revision = revisionOf(type)
         val snapshots = rebuildsOf(store)
         val table = snapshots.table(type)
-        val claimed = when {
+        val recorded = when {
             table == null -> snapshots.claim(type, revision, backfills.firstFill(store))
             revision > table.revision -> snapshots.claim(type, revision, table.fill)
             revision < table.revision && leases.members(memberGroup(type, table.revision)).isEmpty() -> {
@@ -400,14 +408,10 @@ class SnapshotMaintenance(
 
             else -> table
         }
+        val claimed = generations.claimed(store, type, snapshots, recorded)
         tables[store to type] = claimed
-        if (claimed.removed && told.add(store to type)) {
-            logger.error {
-                "The snapshot table of $type in the store $store was removed under its record: its structure is " +
-                    "missing, so it holds nothing the log committed before. Its queries are refused " +
-                    "(wow.query.dataset-unavailable), its loads read the log, and nothing is written to it until it " +
-                    "is filled again from the log's beginning."
-            }
+        if (claimed.removed) {
+            generations.removed(store, type, claimed)
         }
         return claimed
     }
