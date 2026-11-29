@@ -171,6 +171,8 @@ class CommandGateway @InternalWowApi constructor(
      * default, and an aggregate this node does not serve is then [FrameworkCodes.COMMAND_UNHANDLED].
      */
     private val peers: PeerCommands? = null,
+    /** Whether the node admits commands from the start: a node's gateway does not until the node starts ([started]). */
+    started: Boolean = true,
 ) {
     /**
      * Whether one of the node's authorizers decides Wow's operational commands
@@ -199,7 +201,7 @@ class CommandGateway @InternalWowApi constructor(
     private val transformations = Transformations(registry, transformers, tenants, this.authorizer)
 
     /** Whether the node admits commands now, by its state. */
-    private val gate = NodeGate()
+    private val gate = NodeGate(started)
 
     /** The requests between their check of the gate's `closed` and the launch of their detached command, if any. */
     private val admissions = ZeroAwaitingCounter()
@@ -362,6 +364,14 @@ class CommandGateway @InternalWowApi constructor(
      */
     @InternalWowApi
     var standby: Boolean by gate::standby
+
+    /**
+     * Whether the node started ([me.ahoo.wow.runtime.node.ServiceNode.start]): until then every request is refused with
+     * [FrameworkCodes.NODE_STARTING], before anything of it is read, its start not having decided whether it is on
+     * standby; another node of the service may take it.
+     */
+    @InternalWowApi
+    var started: Boolean by gate::started
 
     /** Admits [request] and returns the result its wait ends with: the last one [send] emits. */
     suspend fun execute(request: ServerCommandRequest): CommandResult {

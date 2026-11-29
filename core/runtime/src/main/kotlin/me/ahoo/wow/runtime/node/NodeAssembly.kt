@@ -383,6 +383,8 @@ internal class NodeAssembly(
         peers = PeerCommands(contracts, sender),
         clock = clock,
         detachedContext = wiring.contextOf(Component.NODE, "gateway"),
+        // Its ports may be up before it starts, the internal one first: nothing is admitted until the start (#7310).
+        started = false,
     )
 
     /**

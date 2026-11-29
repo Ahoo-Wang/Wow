@@ -65,6 +65,8 @@ export const FrameworkErrorCodes = {
   NODE_CLOSING: 'wow.node.closing',
   /** 503 Node on standby: The node is on standby until the cut-over: it serves reads only. */
   NODE_STANDBY: 'wow.node.standby',
+  /** 503 Node starting: The node has not started: it refuses commands until it has; retry on another node. */
+  NODE_STARTING: 'wow.node.starting',
   /** 503 Storage unavailable: A store could not be reached or did not answer in time; retry later, a command with the same request id. */
   STORAGE_UNAVAILABLE: 'wow.storage.unavailable',
   /** 503 Schedule not due: A scheduled command arrived too long before its due time on this node's clock; it is sent again later. */
@@ -134,6 +136,7 @@ export const FRAMEWORK_RETRIES: ReadonlyMap<string, FrameworkRetry> = new Map<
   ['wow.command.unknown', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.node.closing', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.node.standby', { retry: 'same-request', retryAfterMs: 1000 }],
+  ['wow.node.starting', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.storage.unavailable', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.schedule.not-due', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.wait.timeout', { retry: 'same-request', retryAfterMs: 1000 }],

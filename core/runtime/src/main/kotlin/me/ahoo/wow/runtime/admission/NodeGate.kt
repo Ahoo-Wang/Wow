@@ -18,9 +18,15 @@ import me.ahoo.wow.api.result.FrameworkCodes
 
 /**
  * Whether the node's gateway admits commands now, by the node's state, decided before anything of a request is read
- * ([CommandGateway]): not while it is on [standby] until the cut-over, not once its gateway is [closed].
+ * ([CommandGateway]): not before the node has [started], so that a command reaching one of its ports between the
+ * internal port's start and the node's is not decided by a node that holds no lease yet nor knows whether it is on
+ * standby (#7310); not while it is on [standby] until the cut-over; not once its gateway is [closed].
  */
-internal class NodeGate {
+internal class NodeGate(started: Boolean) {
+    /** Whether the node started: its start decided whether it is on [standby]. */
+    @Volatile
+    var started: Boolean = started
+
     /**
      * Whether the node is on standby ([me.ahoo.wow.runtime.node.ServiceNode.start]): every request is refused with
      * [FrameworkCodes.NODE_STANDBY], before anything of it is read, until the node is activated.
@@ -36,6 +42,13 @@ internal class NodeGate {
     fun refusalOf(facts: Facts): Admission? {
         if (closed) {
             return closing(facts)
+        }
+        if (!started) {
+            return facts.refuse(
+                FrameworkCodes.NODE_STARTING,
+                "The node has not started: it refuses commands until it has.",
+                CommandResult.Status.FAILED,
+            )
         }
         if (standby) {
             return facts.refuse(

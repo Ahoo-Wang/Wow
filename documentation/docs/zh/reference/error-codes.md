@@ -37,6 +37,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.command.undeclared-event` | 500 | `none` | Undeclared event | The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing. |
 | `wow.node.closing` | 503 | `same-request` | Node closing | The node is shutting down; retry on another node. |
 | `wow.node.standby` | 503 | `same-request` | Node on standby | The node is on standby until the cut-over: it serves reads only. |
+| `wow.node.starting` | 503 | `same-request` | Node starting | The node has not started: it refuses commands until it has; retry on another node. |
 | `wow.storage.unavailable` | 503 | `same-request` | Storage unavailable | A store could not be reached or did not answer in time; retry later, a command with the same request id. |
 | `wow.schedule.not-due` | 503 | `same-request` | Schedule not due | A scheduled command arrived too long before its due time on this node's clock; it is sent again later. |
 | `wow.schedule.job-invalid` | 400 | `none` | Invalid schedule job | The job command does not fit its job or instance: an unknown job, another scope, or an instance not enabled. |

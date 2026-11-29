@@ -75,8 +75,8 @@ class PeerProblem(
 
     /**
      * Whether the node refused the request before handling it, so another node of the peer may take it:
-     * a 503 carrying Wow's own code of a node that is shutting down or on standby. A bare 503, or a gateway's,
-     * is no proof that nothing ran.
+     * a 503 carrying Wow's own code of a node that is shutting down, has not started, or is on standby. A bare 503, or
+     * a gateway's, is no proof that nothing ran.
      */
     val refusedBeforeHandling: Boolean
         get() = status == UNAVAILABLE && code in REFUSED_BEFORE_HANDLING
@@ -126,8 +126,9 @@ class PeerProblem(
         const val UNAVAILABLE: Int = 503
         const val GATEWAY_TIMEOUT: Int = 504
 
-        /** The codes of a node that refused a request before handling it: shutting down, or on standby. */
-        private val REFUSED_BEFORE_HANDLING = setOf(FrameworkCodes.NODE_CLOSING, FrameworkCodes.NODE_STANDBY)
+        /** The codes of a node that refused a request before handling it: shutting down, not started, or on standby. */
+        private val REFUSED_BEFORE_HANDLING =
+            setOf(FrameworkCodes.NODE_CLOSING, FrameworkCodes.NODE_STARTING, FrameworkCodes.NODE_STANDBY)
 
         /** The problem of the catalog [code] the client's transport met itself, said as [detail], from [cause]. */
         fun of(code: String, detail: String, cause: Throwable): PeerProblem {

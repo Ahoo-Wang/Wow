@@ -35,6 +35,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.command.undeclared-event', 'Undeclared event'],
   ['wow.node.closing', 'Node closing'],
   ['wow.node.standby', 'Node on standby'],
+  ['wow.node.starting', 'Node starting'],
   ['wow.storage.unavailable', 'Storage unavailable'],
   ['wow.schedule.not-due', 'Schedule not due'],
   ['wow.schedule.job-invalid', 'Invalid schedule job'],
