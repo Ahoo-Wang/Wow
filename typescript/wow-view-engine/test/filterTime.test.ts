@@ -653,11 +653,13 @@ describe('absolute dates and their zone', () => {
  */
 describe('a calendar day as a bound', () => {
   const dayFields: FieldDefinition[] = [
-    // ISO text, so each bound reads as the instant it is.
+    // ISO text, so each bound reads as the instant it is: a field of
+    // instants, as a `date` field kept as dates is sent the days instead
+    // (dateDays.test.ts).
     {
       name: 'orderedOn',
       label: 'Ordered',
-      kind: 'date',
+      kind: 'datetime',
       temporal: { type: 'date' },
     },
   ];

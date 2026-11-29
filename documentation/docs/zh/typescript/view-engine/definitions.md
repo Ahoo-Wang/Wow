@@ -40,6 +40,8 @@ export const salesOrderDescriptor = snapshot as unknown as QueryModelDescriptor;
 
 字段的种类从事实推出：枚举值或你写的 `options` 得到 `enum`（是非值仍是 `boolean`：`options` 只是给它的两个答案命名）；时间得到 `datetime` 或 `date`；布尔、数字和字符串各归其类；在 `elements` 里列出元素的数组是 `elementMatch`。推不出来的，例如对象，需要你写 `kind`。
 
+存储以日期保存的 `date` 字段（`temporal: { type: 'date' }`）按日过滤。条件的时间窗口在引擎的时区（或条件自己的时区）中解出，以它覆盖的日子发出，如 `2026-10-13`，服务把它们读作 UTC 的这些日子：读者选的那一天就是存储的那一天，在 UTC 以西与以东都一样。`datetime` 字段，以及以纪元毫秒保存的 `date` 字段，按该时区的时刻过滤。
+
 ## 3. 一份定义，逐项选择 {#_3-a-definition-choice-by-choice}
 
 仓库团队每天清理待发货的订单；客服按城市看销量。为他们写的定义：

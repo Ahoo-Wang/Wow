@@ -410,6 +410,14 @@ export function parseJson(text: string, marks?: TextNumbers): unknown {
 const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /**
+ * Whether `text` is a JSON number, the one grammar {@link stringifyJson}
+ * writes a marked string unquoted in (internal).
+ */
+export function isJsonNumber(text: string): boolean {
+  return JSON_NUMBER.test(text);
+}
+
+/**
  * `value` written as `JSON.stringify` writes it, but each string `marks`
  * marks goes on the wire as the JSON number it spells, unquoted: `{"price":
  * "19.99"}` marked `{price: true}` is `{"price":19.99}`.

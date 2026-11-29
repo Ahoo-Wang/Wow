@@ -261,6 +261,18 @@ function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
   return (wholeDay ? read.endOf('day') : read).toISOString();
 }
 
+/**
+ * The calendar day `instant` falls on in `timeZone`, as `YYYY-MM-DD`: how a
+ * bound the window arithmetic resolved in a zone is sent to a field that
+ * holds days (`kind: 'date'`, `temporal: { type: 'date' }`), which the
+ * server reads as that day at UTC, whatever the viewer's zone. Text that
+ * names no instant is passed on as it came, as `instantIn` passes it.
+ */
+export function dayIn(instant: string, timeZone: string): string {
+  const read = dayjs(instant);
+  return read.isValid() ? read.tz(timeZone).format('YYYY-MM-DD') : instant;
+}
+
 /** Whether a runtime can resolve this zone; an unknown one makes dayjs throw. */
 export function isValidTimeZone(timeZone: string): boolean {
   try {

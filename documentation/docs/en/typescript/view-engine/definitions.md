@@ -40,6 +40,8 @@ A committed copy, rather than a request at run time, because:
 
 A field's kind follows from the facts: an enum, or `options` you write, makes `enum` (a yes-or-no stays `boolean`: its `options` name its two answers); a time makes `datetime` or `date`; booleans, numbers and strings take their own; an array whose entries you list in `elements` is `elementMatch`. What cannot be told, such as an object, needs a `kind` from you.
 
+A `date` field the store keeps as dates (`temporal: { type: 'date' }`) is filtered by days. A condition's window is resolved in the engine's time zone (or the condition's own) and sent as the days it covers, `2026-10-13`, which the service reads as those days at UTC: the day a reader picks is the day stored, west of UTC as east of it. A `datetime` field, and a `date` field kept as epoch milliseconds, are filtered by the instants of that zone.
+
 ## 3. A definition, choice by choice
 
 A warehouse team clears orders to ship every day; customer service reads sales by city. The definition written for them:
