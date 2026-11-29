@@ -87,6 +87,9 @@ class PayloadMasks(
 
     private val maskers = ConcurrentHashMap<MaskKey, Optional<SchemaMasker>>()
 
+    /** Each schema compiled as a snapshot's `state` is ([declared]), by where it is; empty when its Manifest has none. */
+    private val schemas = ConcurrentHashMap<SchemaKey, Optional<QueryModelSchema>>()
+
     /** The schema of each scheduled command type, by its name; empty when no Manifest names it. */
     private val commandSchemas = ConcurrentHashMap<String, Optional<CommandSchema>>()
 
@@ -107,6 +110,30 @@ class PayloadMasks(
         val aggregate = aggregate(type) ?: return null
         return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))
     }
+
+    /** The masked fields of a state of [type], by their paths within the state: those [state] masks it at. */
+    internal fun stateFields(type: AggregateType): MaskedPaths {
+        val aggregate = aggregate(type) ?: return MaskedPaths.NONE
+        return fieldsOf(SchemaKey(type.context, aggregate.state.schema))
+    }
+
+    /**
+     * The masked fields of the bodies of [type]'s events, each event's the Manifest lists, by their paths within a
+     * body: those [event] masks them at.
+     */
+    internal fun eventFields(type: AggregateType): MaskedPaths =
+        aggregate(type)?.events.orEmpty().fold(MaskedPaths.NONE) { fields, event ->
+            fields + fieldsOf(SchemaKey(type.context, event.schema))
+        }
+
+    /** The masked fields of [key]'s schema, by their paths within the payload it describes. */
+    private fun fieldsOf(key: SchemaKey): MaskedPaths {
+        val schema = schema(key) ?: return MaskedPaths.NONE
+        return MaskedPaths(schema.maskedFields.map(::withinPayload), schema.displayFields.map(::withinPayload))
+    }
+
+    private fun withinPayload(path: String): String =
+        if (path == PAYLOAD.path) "" else path.removePrefix("${PAYLOAD.path}.")
 
     /**
      * [body], the body of [type]'s event named [name] stored at [revision], masked in place where it can be; `null`
@@ -217,11 +244,21 @@ class PayloadMasks(
         return masker.mask(record).get(PAYLOAD.path)
     }
 
-    /**
-     * The masker of [key]'s schema declared as a snapshot's `state` is ([me.ahoo.wow.query.schema.ManifestQuerySchemaSource]),
-     * whatever the payload: the snapshot model is the one whose payload masks are compiled; null when it masks nothing.
-     */
+    /** The masker of [key]'s schema ([schema]); null when it masks nothing. */
     private fun compile(key: MaskKey): SchemaMasker? {
+        val schema = schema(SchemaKey(key.context, key.schema, key.source)) ?: return null
+        return SchemaMasker.create(schema, key.revealsDisplay, key.prunes)
+    }
+
+    private fun schema(key: SchemaKey): QueryModelSchema? =
+        schemas.computeIfAbsent(key) { Optional.ofNullable(declared(it)) }.orElse(null)
+
+    /**
+     * [key]'s schema declared as a snapshot's `state` is ([me.ahoo.wow.query.schema.ManifestQuerySchemaSource]),
+     * whatever the payload: the snapshot model is the one whose payload masks are compiled; null when its Manifest
+     * has none.
+     */
+    private fun declared(key: SchemaKey): QueryModelSchema? {
         val defs = manifests[key.source].defs
         if (!Manifest.isSchemaRef(key.schema) || Manifest.schemaKey(key.schema) !in defs) return null
         val declaration = ManifestSchemaReader(defs, key.context, strategies)
@@ -231,8 +268,7 @@ class PayloadMasks(
             emptyList(),
             extensionRoots = null,
         )
-        val schema = QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical, emptyMap())
-        return SchemaMasker.create(schema, key.revealsDisplay, key.prunes)
+        return QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical, emptyMap())
     }
 
     /**
@@ -246,6 +282,9 @@ class PayloadMasks(
         val source: Int = 0,
         val prunes: Boolean = true,
     )
+
+    /** A schema to compile: [schema] of [context], in the Manifest [source] of [manifests] (the node's own: 0). */
+    private data class SchemaKey(val context: String, val schema: String, val source: Int = 0)
 
     /** A command type's schema [ref] in [context], declared by the Manifest [source] of [manifests]. */
     private data class CommandSchema(val context: String, val ref: String, val source: Int)

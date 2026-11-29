@@ -180,7 +180,7 @@ sms.send(customer.state.phone, text)
 - **历史也一样。** 聚合历史中的状态（按版本或时间读取的状态）与同一读取的最新状态一样遮蔽，轨迹中的状态和事件体也是如此：揭示最新状态 `DISPLAY` 值的读取，也揭示它们的 `DISPLAY` 值。
 - **不调用策略。** 被揭示的值不会调用自定义的 `MaskStrategy`。
 - **对端。** 处理函数的 `revealed()` 查询也会向对端要 `DISPLAY` 值（`Wow-Reveal`，在对端的内部端口上）。对端返回原值，除非它关掉了 `wow.query.sensitivity.display-shared`，那时它以 403 拒绝，而不是返回脱敏值；以用户模式访问的对端是为终端用户读取，会拒绝。Wow 不在内部端口上认证服务，所以能访问它的任何工作负载都能这样要（[内部端口上的 `DISPLAY` 值](../operate/security#display-values-on-the-internal-port)）。
-- **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出。
+- **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出，字段取自遮蔽它们的 schema：该类型快照查询的 schema，快照不被查询的类型则是 Manifest 的。状态读取列出状态的字段（`state.<path>`），轨迹列出其状态的字段和事件体的字段（`events.body.<path>`，与事件模型的命名一致）。
 
 遮蔽 `DISPLAY` 值是一种显示控制，不是保密：过滤条件默认就会比较它的原值，`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。Java 代码写作 `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`。
 
