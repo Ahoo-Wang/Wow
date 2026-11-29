@@ -67,6 +67,8 @@ Wow's JSON does not write java.nio.charset.Charset, which com.example.ledger.Led
 
 Jackson 的树不需要声明。Wow 的 JSON 把它写成它所承载的 JSON，所以 Manifest 把 `tools.jackson.databind` 的 `ObjectNode` 描述为对象（`{"type":"object"}`），把 `ArrayNode` 描述为数组，把其他任何 `JsonNode` 描述为任意值（`{}`），不以类名指明：这就是状态、命令或事件承载无类内容（例如没有 V10 类型的 9.x 结构）的自由形状。为它声明的 schema 优先，与任何类一样。Jackson 2 的树（`com.fasterxml.jackson.databind.JsonNode`）无论是否声明都会被拒绝：Wow 的 JSON 是 Jackson 3 的，它把这种树当作由 getter 组成的 bean 写出（`"nodeType"`、`"object"`……），而不是写出它承载的 JSON，所以请改用 Jackson 3 的树。
 
+展开成员（`@JsonUnwrapped`）按其类型的属性描述，这些属性作为外层对象自己的属性，名字是 Jackson 写出的名字，各自带上该成员的 `prefix` 和 `suffix`。带前缀或后缀、且其类型自己还展开一个成员的展开成员，在状态、事件或命令中都会让构建停下，并指明该成员及其类型展开的成员：Jackson 写出内层成员的属性时不带外层的前缀或后缀，读入时却要求带上，所以这样的值无法读回。请只在内层成员上写前缀或后缀，或者把内层的值作为一个属性持有。
+
 多态类型，即 Jackson 带着类型标识（`@JsonTypeInfo`，在类型上，或者按 Jackson 的查找方式，在它的任一超类型上）写出的类型，按它写出值时所用的各个类描述，每个类带着 Jackson 写出的类型标识：它的 `@JsonSubTypes` 列出的子类型；或者，对于没有列出子类型的密封类或密封接口（Kotlin 的或 Java 的），它各层的子类，`object` 也在其中，并带着该类型的类型实参（`Result<Money>` 是 `Ok<Money>` 或 `Failed`）。构建无法得知其各个类的类型会让构建停下：带类型标识（自己的或继承的）、却没有列出自己的子类型的开放类、抽象类或接口，Jackson 按每个值自己的类写出它们。只描述基类的 schema 会让脱敏读取丢掉子类型的每个属性，也无法脱敏其中的 `@Sensitive` 属性。有一个既非 final 也非密封的子类的密封类型、类型标识无法由 schema 指明的密封类型（`use` 不是 `NAME` 或 `CLASS`，或 `include = EXTERNAL_PROPERTY`），以及自己声明类型标识却没有列出子类型、因而只按其声明类型描述的属性，同样会让构建停下。停下时会指明该类型被持有的位置和三种出路：用 `@JsonSubTypes` 列出它的子类型、把它改为密封类或密封接口，或者声明它的 schema。
 
 ```text
