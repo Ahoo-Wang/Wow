@@ -78,7 +78,7 @@ internal class MongoSnapshotTables(
         try {
             tables.insertOne(
                 Document(ID, structure).append(REVISION, revision).append(REBUILDING, revision != 1)
-                    .append(BACKFILLED, false).append(FILL, WireNames.of(fill)),
+                    .append(BACKFILLED, false).append(FILL, WireNames.of(fill)).append(GENERATION, 1),
             )
         } catch (failure: MongoWriteException) {
             if (!failure.isDuplicateKey()) {
@@ -92,6 +92,37 @@ internal class MongoSnapshotTables(
         }
         return tableOf(checkNotNull(tables.find(Filters.eq(ID, structure)).first()))
     }
+
+    /**
+     * Renews [structure]'s table as [MongoSnapshotStore.renew] says: while its record's generation is below
+     * [generation], [make] makes its collection and owner index, then the record is reset while it still is; its
+     * record after, or null when it has none.
+     */
+    fun renew(structure: String, generation: Int, make: () -> Unit): SnapshotTable? {
+        val recorded = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
+        if (recorded.generation >= generation) {
+            return recorded
+        }
+        // The collection before the record: a reset record never stands over a missing collection.
+        make()
+        tables.updateOne(
+            Filters.and(Filters.eq(ID, structure), Filters.lt(GENERATION, generation)),
+            Updates.combine(
+                Updates.set(BACKFILLED, false),
+                Updates.set(FILL, WireNames.of(SnapshotFill.BACKFILL)),
+                Updates.set(REMOVED, false),
+                Updates.set(GENERATION, generation),
+            ),
+        )
+        return tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf)
+    }
+
+    /** Marks [structure]'s table backfilled while it is at [revision] and [generation]; its record after, or null. */
+    fun markBackfilled(structure: String, revision: Int, generation: Int): SnapshotTable? = tables.findOneAndUpdate(
+        Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision), Filters.eq(GENERATION, generation)),
+        Updates.set(BACKFILLED, true),
+        FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+    )?.let(::tableOf)
 
     /** Marks [structure]'s table as [MongoSnapshotStore.mark] says; its record after, or null. */
     fun mark(structure: String, revision: Int, rebuilding: Boolean?, backfilled: Boolean?): SnapshotTable? {
@@ -122,6 +153,7 @@ internal class MongoSnapshotTables(
             "A snapshot table's fill ${document.getString(FILL)} is not one this version of Wow reads."
         },
         removed = document.getBoolean(REMOVED, false),
+        generation = document.getInteger(GENERATION, 1),
     )
 
     companion object {
@@ -148,5 +180,6 @@ internal class MongoSnapshotTables(
         private const val BACKFILLED = "backfilled"
         private const val FILL = "fill"
         private const val REMOVED = "removed"
+        private const val GENERATION = "generation"
     }
 }

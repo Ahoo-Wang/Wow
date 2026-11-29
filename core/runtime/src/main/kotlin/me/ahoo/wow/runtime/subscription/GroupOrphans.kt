@@ -56,7 +56,9 @@ internal class GroupOrphans(
      * Whether [name], one of Wow's, is another generation of a sink the group runs: a sink's subscriptions are named
      * `<processor>.<aggregate>`, and a raised `sink.generation` names them `<processor>-g<n>.<aggregate>` (#7097), so
      * a name of the same family ([familyOf]) the group does not run is the generation it left behind, or the higher
-     * one a lowered generation left, with what it parked under it.
+     * one a lowered generation left, with what it parked under it. A snapshot table's backfill is so too: a raised
+     * table generation names it `<subscription>#<aggregate>@<n>` (#7251), and the earlier one's checkpoints are named
+     * while it runs.
      */
     private fun anotherGeneration(name: String, generations: Set<String>): Boolean = familyOf(name) in generations
 
@@ -81,7 +83,9 @@ internal class GroupOrphans(
                 "start says; to keep its position, pin its @Name to the old one. What is left under an old name " +
                 "is not read again." + if (orphans.any { it.name.startsWith(RESERVED) }) {
                     " A sink's other generation (<processor>-g<n>) wrote into a destination that was emptied when its " +
-                        "sink.generation was raised: skip its parked entries; only raise a sink's generation."
+                        "sink.generation was raised: skip its parked entries; only raise a sink's generation. A " +
+                        "snapshot table's other generation (<subscription>#<aggregate>@<n>) is so too, once its " +
+                        "snapshot.generation was raised."
                 } else {
                     ""
                 }
@@ -111,9 +115,15 @@ private const val RESERVED = "wow."
 /** A sink's generation from the second on, at the end of its processor's name (`-g2`). */
 private val GENERATION = Regex("-g[0-9]+$")
 
-/** [name]'s family: its processor without a sink's generation, then its aggregate (`wow.clickhouse-sink.order`). */
+/** A snapshot table's generation from the second on, at the end of its backfill's name (`wow.snapshot#order@2`). */
+private val TABLE_GENERATION = Regex("@[0-9]+$")
+
+/**
+ * [name]'s family: its processor without a sink's generation, then its aggregate (`wow.clickhouse-sink.order`); a
+ * snapshot backfill's without its table's generation (`wow.snapshot:es#order`).
+ */
 private fun familyOf(name: String): String =
-    GENERATION.replace(name.substringBeforeLast('.'), "") + "." + name.substringAfterLast('.')
+    GENERATION.replace(name.substringBeforeLast('.'), "") + "." + TABLE_GENERATION.replace(name.substringAfterLast('.'), "")
 
 /** How many entries parked under an old name a start counts at most. */
 private const val ORPHAN_COUNT = 1_000

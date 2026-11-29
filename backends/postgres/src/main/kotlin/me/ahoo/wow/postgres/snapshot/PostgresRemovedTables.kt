@@ -45,6 +45,11 @@ internal class PostgresRemovedTables(
         removed += aggregateName
     }
 
+    /** [aggregateName]'s table is recorded not removed: renewed, here or by another node, it is served again. */
+    fun served(aggregateName: String) {
+        removed -= aggregateName
+    }
+
     /**
      * Whether [aggregateName]'s table, which a statement missed, was removed under its record: its record says so from
      * now on. One with no record is not, and its statement's failure stands.

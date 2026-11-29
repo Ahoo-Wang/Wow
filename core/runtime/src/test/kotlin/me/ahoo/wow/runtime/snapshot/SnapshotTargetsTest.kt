@@ -87,6 +87,8 @@ class SnapshotTargetsTest {
         assertThrows<IllegalArgumentException> { SnapshotPlacement(" ") }
         assertThrows<IllegalArgumentException> { SnapshotPlacement("a", copy = "a") }
         assertThrows<IllegalArgumentException> { SnapshotPlacement("a", copy = " ") }
+        assertThrows<IllegalArgumentException> { SnapshotPlacement("a", generation = 0) }
+        assertThrows<IllegalArgumentException> { SnapshotPlacement("a", copy = "b", copyGeneration = 0) }
         assertThrows<IllegalArgumentException> { SnapshotTargets("x", mapOf("a" to a)) }
         assertThrows<IllegalArgumentException> {
             SnapshotTargets("a", mapOf("a" to a), mapOf(order to SnapshotPlacement("a", copy = "z")))
@@ -113,6 +115,13 @@ class SnapshotTargetsTest {
         router.rebuilds!!.table(order).assert().isEqualTo(b.table(order))
         router.rebuilds!!.mark(order, 2, rebuilding = false, backfilled = true).assert()
             .isEqualTo(SnapshotTable(2, fill = BACKFILL))
+        router.rebuilds!!.renew(order, 3).assert()
+            .isEqualTo(SnapshotTable(2, backfilled = false, fill = BACKFILL, generation = 3))
+        router.rebuilds!!.markBackfilled(
+            order,
+            2,
+            3
+        ).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL, generation = 3))
         a.table(order).assert().isNull()
         router.save(snapshot(cart, "c")).assert().isTrue()
         a.load(cart.ref("tenant", "c")).assert().isNotNull()

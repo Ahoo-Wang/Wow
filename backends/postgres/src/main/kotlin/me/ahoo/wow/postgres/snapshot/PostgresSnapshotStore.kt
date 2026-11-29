@@ -129,17 +129,7 @@ class PostgresSnapshotStore(
                     removed.found(aggregateName)
                     return@autoCommitted
                 }
-                PostgresFormat.schema(
-                    connection,
-                    ddl,
-                    // The registry of the snapshot tables has its format record too, as the log's and the timers' do: a
-                    // registry missing under validate is refused at start, naming it, not at its first read.
-                    listOf(
-                        tables.base to PostgresSnapshotTables.FORMAT,
-                        PostgresSnapshotTables.TABLES to PostgresSnapshotTables.FORMAT,
-                    ),
-                    tables.ddl()
-                )
+                tables.schema(connection, ddl)
             }
         }
     }
@@ -446,9 +436,9 @@ class PostgresSnapshotStore(
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         val tables = tables(type.name)
-        dataSource.autoCommitted { connection -> recorded(connection, tables) }?.also { table ->
-            // A record says removed whatever is there now: a table put back is not served.
-            if (table.removed) removed.found(type.name)
+        dataSource.autoCommitted { connection -> tables.recorded(connection) }?.also { table ->
+            // A record says removed whatever is there now: a table put back is not served, one renewed is again.
+            if (table.removed) removed.found(type.name) else removed.served(type.name)
         }
     }
 
@@ -468,10 +458,33 @@ class PostgresSnapshotStore(
                 claim.setBoolean(3, revision != 1)
                 claim.setString(4, WireNames.of(fill))
                 claim.setBoolean(5, lower)
-                claim.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-            } ?: checkNotNull(recorded(connection, tables))
+                claim.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
+            } ?: checkNotNull(tables.recorded(connection))
         }
     }
+
+    /**
+     * Makes [type]'s table when it is missing, as at a first use, then resets its record while its generation is
+     * below [generation] (`SnapshotRebuildStore.renew`), on one connection; the record after, or null when it has none.
+     */
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.jdbc {
+        require(type.context == context) { "$type is not in context $context." }
+        val tables = tables(type.name)
+        dataSource.autoCommitted { connection ->
+            val recorded = tables.recorded(connection) ?: return@autoCommitted null
+            if (recorded.generation >= generation) return@autoCommitted recorded
+            // The table before the record: a reset record never stands over a missing table.
+            tables.schema(connection, ddl)
+            tables.renewed(connection, generation) ?: tables.recorded(connection)
+        }?.also { table -> if (!table.removed) removed.served(type.name) }
+    }
+
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        dispatcher.jdbc {
+            require(type.context == context) { "$type is not in context $context." }
+            val tables = tables(type.name)
+            dataSource.autoCommitted { tables.markBackfilled(it, revision, generation) }
+        }
 
     override suspend fun mark(
         type: AggregateType,
@@ -487,28 +500,10 @@ class PostgresSnapshotStore(
                 mark.setNullableBoolean(2, backfilled)
                 mark.setString(3, tables.base)
                 mark.setInt(4, revision)
-                mark.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
+                mark.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
             }
         }
     }
-
-    private fun recorded(connection: Connection, tables: PostgresSnapshotTables): SnapshotTable? =
-        connection.prepareStatement(tables.table).use { query ->
-            query.setString(1, tables.base)
-            query.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-        }
-
-    private fun tableOf(row: ResultSet) = SnapshotTable(
-        revision = row.getInt("revision"),
-        rebuilding = row.getBoolean("rebuilding"),
-        backfilled = row.getBoolean("backfilled"),
-        fill = checkNotNull(WireNames.entryOf<SnapshotFill>(row.getString("fill"))) {
-            // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
-            // refused, naming it.
-            "A snapshot table's fill ${row.getString("fill")} is not one this version of Wow reads."
-        },
-        removed = row.getBoolean("removed"),
-    )
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {

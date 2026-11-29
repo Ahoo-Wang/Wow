@@ -160,6 +160,7 @@ class QueryEngineTest {
         }
         counted.errorCode.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
         counted.message.assert().contains("[$order]").contains("removed from the store es")
+            .contains("raise the generation of its snapshot table there (snapshot.generation, or query.snapshot")
         assertThrows<QueryDatasetUnavailableException> {
             runBlocking { gateway.list(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
         }

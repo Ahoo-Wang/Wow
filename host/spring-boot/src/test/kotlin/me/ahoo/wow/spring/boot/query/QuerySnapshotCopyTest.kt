@@ -85,4 +85,46 @@ class QuerySnapshotCopyTest {
         refused.key.assert().isEqualTo("wow.aggregates.[bank.account].query.snapshot.store")
         refused.message.assert().contains("other")
     }
+
+    @Test
+    fun `a snapshot table's generation below 1 is refused, naming its key`() {
+        listOf(
+            "wow.aggregates.[bank.account].snapshot.generation",
+            "wow.aggregates.[bank.account].query.snapshot.generation",
+        ).forEach { key ->
+            val failure = assertThrows<Exception> {
+                startHost(*stores, "wow.aggregates.[bank.account].query.snapshot.store" to "search", key to "0").close()
+            }
+            val refused = generateSequence<Throwable>(failure) { it.cause }
+                .filterIsInstance<WowConfigurationException>().first()
+            refused.key.assert().isEqualTo(key)
+            refused.message.assert().contains("generation starts at 1")
+        }
+    }
+
+    @Test
+    fun `a query copy's generation on a type with no copy is refused, naming its key`() {
+        val key = "wow.aggregates.[bank.account].query.snapshot.generation"
+        listOf(arrayOf(key to "2"), arrayOf(key to "2", "wow.aggregates.[bank.account].query.snapshot.store" to "main"))
+            .forEach { extra ->
+                val failure = assertThrows<Exception> { startHost(*stores, *extra).close() }
+                val refused = generateSequence<Throwable>(failure) { it.cause }
+                    .filterIsInstance<WowConfigurationException>().first()
+                refused.key.assert().isEqualTo(key)
+                refused.message.assert().contains("has no query copy")
+            }
+    }
+
+    @Test
+    fun `a raised generation renews the copy's table alone, at the first start a claim then a renewal`() {
+        startHost(
+            *stores,
+            "wow.aggregates.[bank.account].query.snapshot.store" to "search",
+            "wow.aggregates.[bank.account].query.snapshot.generation" to "2",
+        ).use { host ->
+            val tables = host.context.getBean(ServiceNode::class.java).context(BANK).snapshotMaintenance!!.tables()
+            tables.getValue("search" to account).generation.assert().isEqualTo(2)
+            tables.getValue("main" to account).generation.assert().isEqualTo(1)
+        }
+    }
 }

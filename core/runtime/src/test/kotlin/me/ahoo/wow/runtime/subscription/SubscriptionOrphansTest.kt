@@ -122,6 +122,36 @@ class SubscriptionOrphansTest {
         }
 
     @Test
+    fun `a snapshot backfill's other generation is an orphan while the table's generation runs, and no other`(): Unit =
+        runBlocking {
+            // The table renewed at 2: the backfill of generation 1 left behind.
+            checkpoints.save(GROUP, "wow.snapshot#account", 0, 3)
+            // Another store's table whose generation 3 a lowered key left behind, its generation 1 running.
+            checkpoints.save(GROUP, "wow.snapshot:search#account@3", 1, 5)
+            // The backfill of a table this group fills no more.
+            checkpoints.save(GROUP, "wow.snapshot#order", 0, 7)
+            val runtime = SubscriptionRuntime(
+                GROUP,
+                log,
+                checkpoints,
+                ledger,
+                listOf(
+                    Subscription("wow.snapshot#account@2", SubscriptionFilter("shop")) { },
+                    Subscription("wow.snapshot:search#account", SubscriptionFilter("shop")) { },
+                ),
+                testOptions(),
+            )
+            runtime.orphans(runtime.saved(), maxParked = 10).map { it.name }.assert()
+                .containsExactly("wow.snapshot#account", "wow.snapshot:search#account@3")
+            val warnings = logged {
+                runtime.start(setOf(0, 1))
+                runtime.stop()
+            }
+            warnings.single().assert().contains("wow.snapshot#account (partition 0 at 3; 0 parked)", "@<n>")
+                .doesNotContain("wow.snapshot#order")
+        }
+
+    @Test
     fun `a group whose checkpoints are all its subscriptions' warns of nothing`(): Unit = runBlocking {
         checkpoints.save(GROUP, "Cart.onAdded", 0, 4)
         val runtime = SubscriptionRuntime(

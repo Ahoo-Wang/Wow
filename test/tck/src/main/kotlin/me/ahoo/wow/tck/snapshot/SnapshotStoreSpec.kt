@@ -22,84 +22,18 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.api.caller.Operator
-import me.ahoo.wow.api.schedule.Misfire
-import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.StorageRefusedException
-import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
-import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
-import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
-import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.tck.ExactJson
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
-import java.util.UUID
 
 /**
  * The [SnapshotStore] contract (documentation/designs/03-log-and-snapshot.md §3) every backend passes. A
  * backend's test extends it and supplies a fresh, empty store from [createStore].
  */
 @WowSpi
-abstract class SnapshotStoreSpec {
-    /** A new, empty snapshot store of bounded context [context]. */
-    protected abstract fun createStore(context: String): SnapshotStore
-
-    /** Each test gets its own context, so a backend that keeps snapshots per context isolates the tests. */
-    private val context = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
-    private val type = AggregateType(context, "aggregate")
-
-    private fun createStore(): SnapshotStore = createStore(context)
-
-    /** The store's rebuild control plane: a store without one skips the tests of it. */
-    private val SnapshotStore.rebuild: SnapshotRebuildStore
-        get() = rebuilds.also { assumeTrue(it != null, "The store has no rebuild control plane.") }!!
-
-    protected fun snapshot(
-        id: String,
-        version: Int,
-        tenant: String = "tenant",
-        aggregate: AggregateType = type,
-        scope: Scope = Scope("owner", "space"),
-        deleted: Boolean = false,
-        access: Map<String, Any?> = mapOf(
-            "region" to "east",
-            "level" to 2L,
-            "teams" to listOf("a", "b"),
-            "lead" to null
-        ),
-        operator: Operator? = Operator("bob", tenant),
-        firstOperator: Operator? = Operator("alice ü", "home", actedElsewhere = true),
-        schedules: Map<String, ScheduleRule> = mapOf(
-            "pay-timeout" to ScheduleRule.After(1_800_000),
-            "report" to ScheduleRule.Cron("0 0 9 * * *", "Asia/Shanghai", Misfire.CATCH_UP),
-            "remind" to ScheduleRule.At(FIRST_EVENT_TIME + 60_000),
-        ),
-    ) = SnapshotRecord(
-        ref = aggregate.ref(tenant, id),
-        version = version,
-        schemaFingerprint = "fingerprint-$version",
-        state = """{"id":"$id","version":$version,"text":"ü \" é","items":[{"sku":"a","quantity":2}],"note":null}""",
-        scope = scope,
-        deleted = deleted,
-        firstEventTime = FIRST_EVENT_TIME,
-        lastEventTime = FIRST_EVENT_TIME + version,
-        access = access,
-        operator = operator,
-        firstOperator = firstOperator,
-        schedules = schedules,
-    )
-
-    private fun SnapshotRecord?.assertSameAs(expected: SnapshotRecord) {
-        this.assert().isNotNull()
-        val loaded = checkNotNull(this)
-        // A backend may store the state as JSON and give it back reformatted: compare it as JSON.
-        ExactJson.of(loaded.state).assert().isEqualTo(ExactJson.of(expected.state))
-        loaded.copyWith(state = expected.state).assert().isEqualTo(expected)
-    }
-
+abstract class SnapshotStoreSpec : SnapshotTableCases() {
     @Test
     fun `a snapshot loads back as saved`(): Unit = runBlocking {
         val store = createStore()
@@ -455,119 +389,5 @@ abstract class SnapshotStoreSpec {
         store.rebuild.pending(type, 2, expected.last(), limit = 2).assert().isEmpty()
         store.rebuild.pending(type, 1, limit = 10).assert().containsExactly(type.ref("t1", "current"))
         store.rebuild.pending(AggregateType(context, "none"), 1, limit = 10).assert().isEmpty()
-    }
-
-    @Test
-    fun `a table's first claim records it at the revision, not yet backfilled, with who fills it`(): Unit =
-        runBlocking {
-            val store = createStore()
-            val other = AggregateType(context, "other")
-            store.rebuild.table(type).assert().isNull()
-            store.rebuild.claim(type, 1, SUBSCRIPTION).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-            store.rebuild.table(type).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-            store.rebuild.claim(other, 2, BACKFILL).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = BACKFILL))
-            store.rebuild.table(other).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = BACKFILL))
-            store.rebuild.claim(type, 1, BACKFILL).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-        }
-
-    @Test
-    fun `a claim raises the revision, and lowers it only for a rollback, keeping who fills the table`(): Unit =
-        runBlocking {
-            val store = createStore()
-            store.rebuild.claim(type, 1, BACKFILL)
-            store.rebuild.mark(type, 1, backfilled = true).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, fill = BACKFILL))
-            store.rebuild.claim(type, 2, SUBSCRIPTION).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, fill = BACKFILL))
-            store.rebuild.mark(type, 1, rebuilding = false).assert().isNull()
-            store.rebuild.mark(type, 2, rebuilding = false).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.mark(type, 2).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.mark(type, 1).assert().isNull()
-            store.rebuild.claim(type, 1, SUBSCRIPTION).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.claim(type, 2, SUBSCRIPTION, lower = true).assert()
-                .isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.claim(type, 1, SUBSCRIPTION, lower = true).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = true, fill = BACKFILL))
-            store.rebuild.table(type).assert().isEqualTo(SnapshotTable(1, rebuilding = true, fill = BACKFILL))
-            store.rebuild.mark(AggregateType(context, "unclaimed"), 1, rebuilding = false).assert().isNull()
-        }
-
-    @Test
-    fun `concurrent claims leave one revision`(): Unit = runBlocking {
-        val store = createStore()
-        val claimed = coroutineScope {
-            (1..CONCURRENT_VERSIONS).map { index ->
-                async(Dispatchers.Default) { store.rebuild.claim(type, index % 3 + 1, SUBSCRIPTION) }
-            }.awaitAll()
-        }
-        claimed.forEach { it.revision.assert().isBetween(1, 3) }
-        store.rebuild.table(type)!!.revision.assert().isEqualTo(3)
-        store.rebuild.claim(type, 3, SUBSCRIPTION).revision.assert().isEqualTo(3)
-    }
-
-    @Test
-    fun `concurrent first claims of two fills leave one, which every later claim reads`(): Unit = runBlocking {
-        val store = createStore()
-        val claimed = coroutineScope {
-            (1..CONCURRENT_VERSIONS).map { index ->
-                val fill = if (index % 2 == 0) SUBSCRIPTION else BACKFILL
-                async(Dispatchers.Default) { store.rebuild.claim(type, 1, fill) }
-            }.awaitAll()
-        }
-        // Certain: only the claim that creates the record writes its fill, which the store makes atomic, and each claim
-        // returns the record after it, so every one of them reads the fill that first claim wrote.
-        val recorded = store.rebuild.table(type)!!.fill
-        claimed.map { it.fill }.distinct().assert().containsExactly(recorded)
-    }
-
-    /**
-     * Removes [aggregate]'s table, its index, table or collection, under its record, as an operator would; false when
-     * the store cannot, which skips the cases that need it. A store whose spec does not override it is not checked for
-     * a table removed under its record (`SnapshotRebuildStore`'s contract): its spec says how its structure is removed.
-     */
-    protected open suspend fun removeTable(aggregate: AggregateType): Boolean = false
-
-    @Test
-    fun `a table removed under its record should be served no more, its record saying removed from then on`(): Unit =
-        runBlocking {
-            val store = createStore()
-            val claimedOnly = AggregateType(context, "claimed")
-            store.rebuild.claim(type, 1, SUBSCRIPTION)
-            store.rebuild.claim(claimedOnly, 1, SUBSCRIPTION)
-            store.rebuild.mark(type, 1, backfilled = true)
-            store.save(snapshot("a", 1)).assert().isTrue()
-            assumeTrue(removeTable(type), "The store cannot remove a table.")
-            // As a node that starts again finds it.
-            val restarted = createStore()
-            restarted.rebuild.table(type).assert().isEqualTo(SnapshotTable(1, fill = SUBSCRIPTION, removed = true))
-            // The first claim made the table before recording it: one claimed and never written is not removed.
-            restarted.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
-            val ref = type.ref("tenant", "a")
-            restarted.save(snapshot("a", 2)).assert().isFalse()
-            restarted.saveAll(listOf(snapshot("a", 3), snapshot("b", 1))).map { it.written }.assert()
-                .containsExactly(false, false)
-            restarted.rebuild.rewrite(snapshot("a", 3)).assert().isFalse()
-            restarted.rebuild.markStale(ref).assert().isFalse()
-            restarted.load(ref).assert().isNull()
-            restarted.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
-            restarted.rebuild.claim(type, 2, SUBSCRIPTION).removed.assert().isTrue()
-            restarted.rebuild.mark(type, 2, rebuilding = false, backfilled = true)!!.removed.assert().isTrue()
-            // Recorded, it stays removed for every store after, which does not create it again.
-            val later = createStore()
-            later.rebuild.table(type)!!.removed.assert().isTrue()
-            later.save(snapshot("a", 4)).assert().isFalse()
-            later.load(ref).assert().isNull()
-            later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
-        }
-
-    protected companion object {
-        private const val CONTEXT_SUFFIX = 12
-        private const val CONCURRENT_VERSIONS = 32
-        private const val FIRST_EVENT_TIME = 1_700_000_000_000L
     }
 }

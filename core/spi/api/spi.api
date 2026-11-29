@@ -1341,9 +1341,11 @@ public abstract interface class me/ahoo/wow/spi/snapshot/SnapshotRebuildStore {
 	public static synthetic fun claim$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/spi/snapshot/SnapshotFill;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun mark (Lme/ahoo/wow/api/aggregate/AggregateType;ILjava/lang/Boolean;Ljava/lang/Boolean;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun mark$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILjava/lang/Boolean;Ljava/lang/Boolean;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun markBackfilled (Lme/ahoo/wow/api/aggregate/AggregateType;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markStale (Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun pending (Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun pending$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun renew (Lme/ahoo/wow/api/aggregate/AggregateType;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun rewrite (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun table (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -1448,6 +1450,7 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotTable {
 	public final fun getBackfilled ()Z
 	public final fun getCatchingUp ()Z
 	public final fun getFill ()Lme/ahoo/wow/spi/snapshot/SnapshotFill;
+	public final fun getGeneration ()I
 	public final fun getRebuilding ()Z
 	public final fun getRemoved ()Z
 	public final fun getRevision ()I
@@ -1456,6 +1459,7 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotTable {
 	public static final fun of (IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1464,7 +1468,8 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotTable$Companion {
 	public final fun of (IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotTable$Companion;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotTable$Companion;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZIILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 }
 
 public final class me/ahoo/wow/spi/state/PublishedState {

@@ -236,6 +236,8 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         ElasticsearchFixture.client.indices().existsAlias { it.name(index) }.get().value().assert().isTrue()
     }
 
+    override val renews: Boolean = true
+
     override suspend fun removeTable(aggregate: AggregateType): Boolean {
         val index = ElasticsearchFixture.names.snapshots(aggregate.context, aggregate.name)
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()

@@ -103,6 +103,12 @@ class LogProgress(val group: String, val log: EventLog, val checkpoints: Checkpo
  *   nothing the log committed before, and its store serves it no more. The maintenance neither rebuilds it nor checks
  *   or marks its backfill, so no revision's rebuild reports it rebuilt; it logs an error once a node meets it, naming
  *   the type, the store and what restores it, and queries of it are refused.
+ * - **A table's generation** ([SnapshotGenerations]): a claim whose configured generation is above the record's renews
+ *   the table, which a backfill named after the record's generation then fills from the log's beginning; a lowered one
+ *   leaves the record's. A node that first sees a table's generation in round n (its [prepare] is round 0) checks its
+ *   backfill only against heads read in round n + 1 or later, so it marks it no earlier than round n + 2: every node,
+ *   on one maintenance interval, has seen the renewal by then, and no entry one passed over before it is marked
+ *   caught up.
  *
  * The claims, rebuilds and backfill checks need a target store's rebuild control plane ([SnapshotStore.rebuilds]): a
  * store without one is left out of them, with a warning when the node prepares and a count of the fallback (the
@@ -140,14 +146,19 @@ class SnapshotMaintenance(
     private val backfills =
         SnapshotBackfills(context, this.models, targets, kernel, codec, log, progress, options, gate)
 
-    /** The removed tables this node told of, by store and aggregate type. */
-    private val told: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet()
+    /** The tables' generations: renewed as configured, and told of. */
+    private val generations = SnapshotGenerations(targets)
 
     /** Where each table's rebuild stopped, by store and aggregate type. */
     private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
 
+    /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
-    private var previousHeads: Map<Pair<String, Int>, Long>? = null
+    private var round = 0L
+
+    /** The heads the last round read, with that round; null when it read none. */
+    @Volatile
+    private var previousHeads: Pair<Long, Map<Pair<String, Int>, Long>>? = null
 
     @Volatile
     private var loop: Job? = null
@@ -244,6 +255,7 @@ class SnapshotMaintenance(
 
     /** One run: claims, rebuilds, backfill checks; see the class. */
     suspend fun maintain() {
+        round++
         heartbeat()
         skips?.refresh()
         // The heads serve the backfill checks alone: read while a target has not caught up, or before its table is known
@@ -267,14 +279,18 @@ class SnapshotMaintenance(
                     // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
                     rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
                 }
-                if (!table.backfilled) {
-                    previousHeads?.let { backfills.check(store, type, table, it) { marked(store, type, table) } }
-                } else {
-                    backfills.marked(store, type)
-                }
+                if (!table.backfilled) checkBackfill(store, type, table) else backfills.marked(store, type)
             }
         }
-        previousHeads = heads
+        previousHeads = heads?.let { round to it }
+    }
+
+    /** Checks [type]'s backfill in [store] against the last round's heads, read after every node saw its generation. */
+    private suspend fun checkBackfill(store: String, type: AggregateType, table: SnapshotTable) {
+        val (read, heads) = previousHeads ?: return
+        if (generations.checkable(store, type, read)) {
+            backfills.check(store, type, table, heads) { marked(store, type, table) }
+        }
     }
 
     /**
@@ -390,7 +406,7 @@ class SnapshotMaintenance(
         val revision = revisionOf(type)
         val snapshots = rebuildsOf(store)
         val table = snapshots.table(type)
-        val claimed = when {
+        val recorded = when {
             table == null -> snapshots.claim(type, revision, backfills.firstFill(store))
             revision > table.revision -> snapshots.claim(type, revision, table.fill)
             revision < table.revision && leases.members(memberGroup(type, table.revision)).isEmpty() -> {
@@ -400,14 +416,11 @@ class SnapshotMaintenance(
 
             else -> table
         }
+        val claimed = generations.claimed(store, type, snapshots, recorded)
         tables[store to type] = claimed
-        if (claimed.removed && told.add(store to type)) {
-            logger.error {
-                "The snapshot table of $type in the store $store was removed under its record: its structure is " +
-                    "missing, so it holds nothing the log committed before. Its queries are refused " +
-                    "(wow.query.dataset-unavailable), its loads read the log, and nothing is written to it until it " +
-                    "is filled again from the log's beginning."
-            }
+        generations.seen(store, type, claimed, round)
+        if (claimed.removed) {
+            generations.removed(store, type, claimed)
         }
         return claimed
     }
@@ -500,9 +513,12 @@ class SnapshotMaintenance(
         return absent
     }
 
-    /** Marks [type]'s [table] in [store] backfilled, and keeps the record after; null when it is claimed elsewhere now. */
+    /**
+     * Marks [type]'s [table] in [store] backfilled at the revision and generation checked, and keeps the record after;
+     * null when it is claimed elsewhere or renewed since.
+     */
     private suspend fun marked(store: String, type: AggregateType, table: SnapshotTable): SnapshotTable? =
-        rebuildsOf(store).mark(type, table.revision, backfilled = true)?.also { tables[store to type] = it }
+        rebuildsOf(store).markBackfilled(type, table.revision, table.generation)?.also { tables[store to type] = it }
 
     /** The head of each partition of each log group, the empty ones left out: one read of each group's log. */
     private suspend fun heads(): Map<Pair<String, Int>, Long> = buildMap {

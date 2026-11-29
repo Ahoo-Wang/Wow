@@ -79,7 +79,7 @@ internal class SnapshotBackfills(
     ): SnapshotSubscription? {
         val subscription = targets.subscriptionOf(store)
         if (table.fill == SnapshotFill.BACKFILL) {
-            val backfill = backfillOf(store, type)
+            val backfill = backfillOf(store, type, table.generation)
             tracked[store to type] = backfill.name
             logger.info {
                 "Backfilling the snapshots of $type in $store from the log's beginning with ${backfill.name}: " +
@@ -159,31 +159,36 @@ internal class SnapshotBackfills(
     /** The subscription that fills [type]'s [table] in [store]: the one its record names. */
     private fun fillerOf(store: String, type: AggregateType, table: SnapshotTable): String = when (table.fill) {
         SnapshotFill.SUBSCRIPTION -> targets.subscriptionOf(store)
-        SnapshotFill.BACKFILL -> backfillNameOf(store, type)
+        SnapshotFill.BACKFILL -> backfillNameOf(store, type, table.generation)
     }
 
-    /** The name of the subscription that backfills [type]'s target [store]. */
-    private fun backfillNameOf(store: String, type: AggregateType): String =
-        "${targets.subscriptionOf(store)}#${type.name}"
+    /**
+     * The name of the subscription that backfills [type]'s target [store] at its record's [generation]: one name per
+     * generation, `@<n>` above 1, so that a renewed table is read from the log's beginning; a node configured at
+     * another generation runs the record's, never two beside each other.
+     */
+    private fun backfillNameOf(store: String, type: AggregateType, generation: Int): String =
+        "${targets.subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
 
     private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
         (0 until group.log.partitions).any { group.checkpoints.load(group.group, subscription, it) != null }
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
-    private fun backfillOf(store: String, type: AggregateType): SnapshotSubscription = SnapshotSubscription(
-        context,
-        listOf(models.getValue(type)),
-        targets.stores.getValue(store),
-        kernel,
-        log,
-        codec,
-        name = backfillNameOf(store, type),
-        answers = { emptySet() },
-        active = { (store to it) !in caughtUp },
-        writeBatch = options.writeBatch,
-        writesInFlight = options.writesInFlight,
-        gate = gate,
-    )
+    private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =
+        SnapshotSubscription(
+            context,
+            listOf(models.getValue(type)),
+            targets.stores.getValue(store),
+            kernel,
+            log,
+            codec,
+            name = backfillNameOf(store, type, generation),
+            answers = { emptySet() },
+            active = { (store to it) !in caughtUp },
+            writeBatch = options.writeBatch,
+            writesInFlight = options.writesInFlight,
+            gate = gate,
+        )
 
     private companion object {
         /** The maintenance's own: these lines moved from it, and an operator's filter names it. */
