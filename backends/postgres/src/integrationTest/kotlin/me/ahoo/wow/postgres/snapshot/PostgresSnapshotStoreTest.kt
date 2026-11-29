@@ -51,6 +51,22 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     @Test
+    fun `a renewal's write that comes after another renewal of its generation should change nothing`(): Unit =
+        runBlocking {
+            val context = PostgresFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            val store = PostgresFixture.snapshotStore(context)
+            store.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            store.rebuilds!!.renew(type, 2)
+            val marked = checkNotNull(store.rebuilds!!.markBackfilled(type, 1, 2))
+            // A node that read generation 1 before the renewal above sends its write now: the guard keeps the mark.
+            PostgresFixture.dataSource.connection.use { connection ->
+                PostgresSnapshotTables(context, "aggregate").renewed(connection, 2).assert().isNull()
+            }
+            store.rebuilds!!.table(type).assert().isEqualTo(marked)
+        }
+
+    @Test
     fun `a table dropped under a running store should fail no write or load, the statement that misses it finding it`():
         Unit = runBlocking {
         val context = PostgresFixture.newContext()
