@@ -1,0 +1,88 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.cluster
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Violation
+import org.junit.jupiter.api.Test
+
+/**
+ * #7303 in a forward: a newer node of the service forwards a command whose body gives a property the owner's command
+ * type does not have yet. The owner reads the body as a port reads one and refuses it, as the port refuses it, never
+ * committing it without the property; the sender does not run it in its place.
+ */
+class MalformedForwardTest : ClusterTestCase() {
+    /** [wire] with a body that gives the deposit's amount and a property the deposit does not have. */
+    private fun newer(wire: CommandWire): CommandWire =
+        wire.copyWith(body = ClusterCodec.mapper.readTree("""{"amount":5,"giftNote":"for you"}"""))
+
+    private fun CommandResult.assertRefused() {
+        status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        hop.assert().isEqualTo(Hop.committed(CONTEXT))
+        error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        error!!.message.assert().isEqualTo("The body is not a bank.account.Deposit.")
+        error!!.violations.assert()
+            .containsExactly(Violation.of("giftNote", "unknown-property", "Not a property of its type."))
+        version.assert().isNull()
+    }
+
+    @Test
+    fun `the owner answers a body its command type does not read with the port's refusal, and runs nothing`(): Unit =
+        runBlocking {
+            val (owner) = cluster.start("node-1")
+            cluster.awaitStable()
+            val endpoint = ForwardEndpoint(owner.coordinator, listOf(owner.model), listOf(owner.ownership))
+            val command = owner.command("acc-1")
+            val later = System.currentTimeMillis() + 10_000
+            val forward = ForwardCommand(command = newer(ClusterCodec.wire(owner.model, command)), deadline = later)
+
+            val reply = endpoint.forward(forward)
+
+            reply.refused.assert().isNull()
+            reply.result!!.assertRefused()
+            reply.result!!.commandId.assert().isEqualTo(command.id)
+            reply.result!!.function.name.assert().isEqualTo("Deposit")
+            reply.reached.assert().isEmpty()
+            owner.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `the sender's settlement is the owner's refusal, and it does not run the command in the owner's place`(): Unit =
+        runBlocking {
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+            val owner = ForwardEndpoint(two.coordinator, listOf(two.model), listOf(two.ownership))
+            // node-1 is the newer node: its body has the property, which node-2's command type does not have yet.
+            val router = PartitionedRouter(
+                listOf(one.ownership),
+                { _, request -> owner.forward(request.copy(command = newer(request.command))) },
+                cluster.options,
+            )
+            val command = one.command(id)
+
+            val settlement = router.route(one.model, command, null) {
+                one.coordinator.executeHere(one.model, command, null)
+            }
+
+            settlement.committed.assertRefused()
+            settlement.rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            one.decided.assert().isEmpty()
+            two.decided.assert().isEmpty()
+        }
+}

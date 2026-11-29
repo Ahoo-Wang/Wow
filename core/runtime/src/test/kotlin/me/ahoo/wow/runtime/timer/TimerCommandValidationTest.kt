@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * A command a context's timer fires at an aggregate of its own context is checked by the node's command validators
@@ -93,6 +94,21 @@ class TimerCommandValidationTest {
 
             firer.fire(removing("t-remove", """["apple"]""")).assert().isEqualTo(TimerOutcomes.COMMITTED)
         }
+
+    @Test
+    fun `a timer's stored body with a property its command no longer has runs without it`(): Unit = runBlocking {
+        // #7303: the context's own stored data, read as its events are; another context's command meets its intake.
+        val stale = timer("t-stale", """["apple"]""").copyWith(body = """{"items":["apple"],"giftNote":"x"}""")
+        firer.fire(stale).assert().isEqualTo(TimerOutcomes.COMMITTED)
+        log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly("wow:t-stale#1")
+    }
+
+    @Test
+    fun `a timer of a command type its target's model no longer has fails its firing, naming the type`() {
+        val gone = timer("t-gone", """["apple"]""").copyWith(commandType = "shop.cart.Gone")
+        assertThrows<IllegalStateException> { runBlocking { firer.fire(gone) } }.message.assert()
+            .contains("shop.cart.Gone", "t-gone")
+    }
 
     private companion object {
         const val POISON = "poison"

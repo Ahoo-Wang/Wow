@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * What the intake refuses or parks: a technical failure parked at the command's offset, command and aggregate types the
- * context does not know, and messages that hold no command.
+ * context does not know, a body its command type does not read, and messages that hold no command.
  */
 class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
     @Test
@@ -84,6 +84,29 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
             rejected.error.message.assert().contains("no command type stock.item.Unknown")
             rejected.executionId.ref.assert().isEqualTo(ORDER.ref(TENANT, "o-u"))
+        }
+
+    @Test
+    fun `a body with a property its command lacks should be rejected, neither committed nor parked`(): Unit =
+        runBlocking {
+            // #7303: a sender on a newer contract gives a property this release's Reserve does not have yet.
+            val node = stockNode().also { it.start() }
+            val newer = Command("c-gift", "r-c-gift", ITEM.ref(TENANT, "i-g"), Reserve(1))
+            val partition = Partitioner.partitionOf(newer.ref, PARTITIONS)
+            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-g"), 1)
+            val wire = ClusterCodec.wire("stock.item.Reserve", newer, replyTo)
+                .let { it.copyWith(body = ClusterCodec.mapper.readTree("""{"quantity":1,"giftNote":"for you"}""")) }
+            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            val later = reserve("c-g-later", 1, item = "i-g")
+            eventually { later.id in stock.decided }
+            stock.decided.assert().doesNotContain(newer.id)
+            stockBackends.backends(STOCK).ledger.isParked(INTAKE, newer.ref).assert().isFalse()
+            eventually { checkpoint(node, newer.ref) == 2L }
+            val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
+            rejected.commandId.assert().isEqualTo("c-gift")
+            rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            rejected.error.violations.single().path.assert().isEqualTo("giftNote")
+            rejected.error.violations.single().code.assert().isEqualTo("unknown-property")
         }
 
     @Test

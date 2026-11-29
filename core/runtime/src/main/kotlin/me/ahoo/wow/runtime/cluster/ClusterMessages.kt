@@ -21,9 +21,18 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.runtime.admission.CommandBodies
+import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.Decoded
+import me.ahoo.wow.runtime.admission.Undecodable
+import me.ahoo.wow.runtime.admission.error
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
@@ -110,6 +119,22 @@ class CommandWire(
         replyTo,
         caller,
         actingTenant,
+    )
+
+    /**
+     * The REJECTED result of this command, refused at [hop] with [error] before any decide function ran: the command
+     * intake's and a forward's owner's answer to a command they do not run, named by its command's function.
+     */
+    internal fun refused(hop: Hop, error: ErrorInfo, now: Long): CommandResult = CommandResult(
+        commandId = id,
+        requestId = requestId,
+        correlationId = causation?.correlationId ?: id,
+        ref = ref,
+        hop = hop,
+        function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, type.substringAfterLast('.')),
+        status = CommandResult.Status.REJECTED,
+        error = error,
+        signalTime = now,
     )
 
     @InternalWowApi
@@ -351,6 +376,8 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * [ForwardCommand] and [ForwardReply], and the [WaitSignal] a node sends to the origin of a wait,
  * reading leniently: unknown fields are ignored at every level, and an unknown status, stage or function kind of a
  * result is read as `UNKNOWN` ([WowJson.readerBuilder]), so a node of the minor version before reads a newer one's.
+ * A command's body is the domain's, not the message's: [command] reads one that comes from outside its context as
+ * admission reads a port's, strictly; [storedCommand] reads the context's own stored one as its stored events are read.
  *
  * Each reader compares the formats a message carries, its own and its results' ([CommandResult.format]), with the one
  * this node writes, and refuses a message of another with an [UnknownFormatException]: a later format is a change this
@@ -448,14 +475,45 @@ object ClusterCodec {
             actingTenant = actingTenant,
         )
 
-    /** The command [wire] holds, its body read as [model]'s command type of that name; null when it has none. */
-    fun command(model: AggregateModel<*>, wire: CommandWire): Command<*>? {
+    /** How a command's body is read: as admission reads a port's ([CommandBodies]). */
+    private val bodies = CommandBodies(mapper)
+
+    /**
+     * The command [wire] holds, its body read as [model]'s command type of that name by the rule admission reads a
+     * port's body with ([CommandBodies.decode]): a property the type does not have, or a value it cannot take, refuses
+     * it ([WireCommand.Malformed], with the error a port refuses it with). A body that reaches the context from
+     * outside it, on its command topic or in a forward from another node, is input, and the owner of the command type
+     * refuses what it does not declare, as on its ports (#7303). [WireCommand.UnknownType] when the model has no
+     * command type of that name. One read of the tree, as before: the reader differs from [mapper]'s only in refusing
+     * an unknown property.
+     */
+    fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
+        val type = model.findCommandType(wire.type) ?: return WireCommand.UnknownType
+        return when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
+            is Decoded -> WireCommand.Of(commandOf(wire, read.value))
+            is Undecodable -> WireCommand.Malformed(read.error(type.name))
+        }
+    }
+
+    /**
+     * The command [wire] holds when it is [model]'s context's own stored data, its body read leniently: a timer's
+     * command to an aggregate of its own context, whose body that context wrote at schedule time from its own command
+     * object, perhaps by an earlier release. It is read as the context reads its stored events, a property the command
+     * type no longer has dropped: nothing else could be meant by it, a stored schedule has no upgrade hook, and refusing
+     * it would lose the scheduled work. A body from outside the context is input, read by [command]; a timer's command
+     * to another context is sent there and read by its intake. Null when the model has no command type of the name.
+     */
+    fun storedCommand(model: AggregateModel<*>, wire: CommandWire): Command<*>? {
         val type = model.findCommandType(wire.type) ?: return null
-        return Command(
+        return commandOf(wire, mapper.treeToValue(wire.body, type.type))
+    }
+
+    private fun commandOf(wire: CommandWire, body: Any): Command<*> =
+        Command(
             id = wire.id,
             requestId = wire.requestId,
             ref = wire.ref,
-            body = mapper.treeToValue(wire.body, type.type),
+            body = body,
             expectedVersion = wire.expectedVersion,
             scope = wire.scope,
             headers = wire.headers,
@@ -463,5 +521,23 @@ object ClusterCodec {
             operator = wire.operator,
             caller = wire.caller?.caller(),
         )
-    }
+}
+
+/** What [ClusterCodec.command] reads from a [CommandWire]. */
+@InternalWowApi
+sealed interface WireCommand {
+    /** The command, its body read as its command type. */
+    @InternalWowApi
+    class Of(val command: Command<*>) : WireCommand
+
+    /** The model has no command type of the wire's name: a sender's mistake, or a contract newer than this node's. */
+    @InternalWowApi
+    data object UnknownType : WireCommand
+
+    /**
+     * The body is not of its command type: a property the type does not have, or a value it cannot take. [error] is
+     * what admission refuses such a body with on a port: `wow.command.malformed`, its violation naming the property.
+     */
+    @InternalWowApi
+    class Malformed(val error: ErrorInfo) : WireCommand
 }
