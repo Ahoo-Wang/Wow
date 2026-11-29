@@ -208,12 +208,12 @@ class OpenApiPathsTest {
         OpenApiChecks.check(document)
         @Suppress("UNCHECKED_CAST")
         val paths = document["paths"] as Map<String, Map<String, Map<String, Any?>>>
-        val enable = paths.getValue("/shop/wow.schedule/{id}/enable-job").getValue("post")
+        val enable = paths.getValue("/shop/schedule/{id}/wow.schedule.enable-job").getValue("post")
         enable["operationId"].assert().isEqualTo("shop.schedule.wow.schedule.EnableJob")
         schemaOf(enable["requestBody"]).assert().isEqualTo("#/components/schemas/wow.schedule.EnableJob")
         paths.keys.assert().contains(
-            "/shop/wow.schedule/{id}/reschedule-job",
-            "/shop/wow.schedule/{id}/disable-job"
+            "/shop/schedule/{id}/wow.schedule.reschedule-job",
+            "/shop/schedule/{id}/wow.schedule.disable-job"
         )
         @Suppress("UNCHECKED_CAST")
         (document["tags"] as List<Map<String, Any?>>).map { it["name"] }.assert().contains("shop.schedule")
@@ -221,7 +221,7 @@ class OpenApiPathsTest {
             .assert().isEmpty()
         val invalid = response("wow.command.400")["x-wow-error-codes"] as List<*>
         invalid.assert().contains(FrameworkCodes.SCHEDULE_JOB_INVALID)
-        paths().keys.assert().noneMatch { it.contains("/wow.schedule/") }
+        paths().keys.assert().noneMatch { it.contains("/wow.schedule.") }
     }
 
     @Test

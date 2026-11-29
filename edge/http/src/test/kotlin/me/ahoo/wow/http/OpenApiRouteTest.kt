@@ -199,12 +199,12 @@ class OpenApiRouteTest {
         val node = HttpNode(jobs = listOf(report), authorizer = operatorsOnly)
         val paths = node.get(WowPaths.OPENAPI).body!!["paths"]
         listOf("enable-job", "reschedule-job", "disable-job").forEach { command ->
-            val operation = paths["/shop/wow.schedule/{id}/$command"]["post"]
+            val operation = paths["/shop/schedule/{id}/wow.schedule.$command"]["post"]
             operation["tags"][0].asString().assert().isEqualTo("shop.schedule")
             operation["description"].asString().assert().contains("`report`")
         }
         val enabled = node.post(
-            "/shop/wow.schedule/report/enable-job",
+            "/shop/schedule/report/wow.schedule.enable-job",
             """{"job":"report"}""",
             user = OPERATOR,
             headers = mapOf("X-Tenant-Level" to "true"),
@@ -212,7 +212,7 @@ class OpenApiRouteTest {
         enabled.status.assert().withFailMessage { enabled.body.toString() }.isEqualTo(200)
         HttpNode().get(
             WowPaths.OPENAPI
-        ).body!!["paths"].propertyNames().assert().noneMatch { it.contains("/wow.schedule/") }
+        ).body!!["paths"].propertyNames().assert().noneMatch { it.contains("/wow.schedule.") }
     }
 
     @Test

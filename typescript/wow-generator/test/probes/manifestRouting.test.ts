@@ -160,7 +160,7 @@ console.log(JSON.stringify(requests.at(-1).body));`,
             routes: [
               {
                 method: 'POST',
-                path: '/probe/wow.schedule/{id}/enable-job',
+                path: '/probe/schedule/{id}/wow.schedule.enable-job',
               },
             ],
           },
@@ -184,7 +184,7 @@ console.log(JSON.stringify(requests.at(-1).body));`,
       ['/probe/thing/t1/pay', '{"amount":1}'],
       ['/probe/thing/wow.lifecycle.DeleteAggregate', '{}'],
       ['/probe/thing/wow.snapshot.RebuildSnapshot', '{}'],
-      ['/probe/wow.schedule/nightly/enable-job', '{}'],
+      ['/probe/schedule/nightly/wow.schedule.enable-job', '{}'],
       'TypeError: The Manifest lists no command wow.probe.Sweep of probe.thing.',
     ]);
     expect(generation.read('probe/manifest.ts')).toContain(

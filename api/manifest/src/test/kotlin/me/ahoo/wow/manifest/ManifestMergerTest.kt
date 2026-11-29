@@ -269,8 +269,9 @@ class ManifestMergerTest {
 
     @Test
     fun `a context's job routes should be held to the same share, naming the context to shorten`() {
-        // "/" (1), the context, "/wow.schedule/" (14), "/reschedule-job" (15): 483 characters of context take 513.
-        val context = "c".repeat(483)
+        // "/" (1), the context, "/schedule/" (10), "/wow.schedule.reschedule-job" (28): 474 characters of context take
+        // 513.
+        val context = "c".repeat(474)
         val fragment = Manifests.fragment(context, aggregates = emptyList()).let { fragment ->
             fragment.copyWith(
                 contexts = fragment.contexts.map { it.copyWith(commands = SystemCommands.jobs(context)) },
@@ -279,7 +280,7 @@ class ManifestMergerTest {
         assertThrows<ManifestConflictException> {
             ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
         }.conflicts.assert().contains(
-            "route POST /$context/wow.schedule/{id}/reschedule-job of $context.wow.schedule.RescheduleJob (a.json) " +
+            "route POST /$context/schedule/{id}/wow.schedule.reschedule-job of $context.wow.schedule.RescheduleJob (a.json) " +
                 "takes 513 characters percent-encoded besides its id, more than the 512 a route by id may take of a " +
                 "gateway's 2048-character path: shorten the context $context, its longest name",
         )

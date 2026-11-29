@@ -72,7 +72,7 @@ object SystemCommands {
     fun rebuild(context: String, aggregate: String): CommandManifest =
         system(REBUILD_SNAPSHOT, CommandRoutes.unaddressed(context, aggregate, REBUILD_SNAPSHOT))
 
-    /** The schedule job commands of [context]: `POST /{context}/wow.schedule/{id}/enable-job`, ... */
+    /** The schedule job commands of [context]: `POST /{context}/schedule/{id}/wow.schedule.enable-job`, ... */
     @InternalWowApi
     fun jobs(context: String): List<CommandManifest> = JOBS.map { system(it, CommandRoutes.jobRoute(context, it)) }
 
