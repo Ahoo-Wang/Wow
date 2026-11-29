@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.source
 
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -36,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A topic deleted and created again under its name (#7232): another incarnation, whose offsets name other records.
@@ -204,6 +206,76 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             eventually { handled.versionsOf("o-1") == listOf(1, 3, 4, 5) }
         }
 
+    /** [count] ids named [prefix]-n whose orders lie in partition [partition] of the topic. */
+    private suspend fun idsIn(partition: Int, prefix: String, count: Int): List<String> {
+        val ids = ArrayList<String>()
+        var n = 0
+        while (ids.size < count) {
+            val id = "$prefix-${n++}"
+            if (partitionOf(id) == partition) {
+                ids += id
+            }
+        }
+        return ids
+    }
+
+    /**
+     * A read running as its topic is created again, in the window the source cannot close (#7399): the new partition
+     * already holds its offset and nothing tells the two topics apart, so it reads on into the new one.
+     */
+    @Test
+    fun `a read that goes on into the new topic hands its later records to the old subscriptions, and loses none`(): Unit =
+        runBlocking {
+            source.readsOn = true
+            val subscriptions = reading(refresh = 1.seconds).also {
+                it.start()
+                it.awaitStarted()
+            }
+            val partition = partitionOf("o-1")
+            source.current.publish(orderRecord("o-1", 1), orderRecord("o-1", 2))
+            eventually { handled.versionsOf("o-1") == listOf(1, 2) }
+            val old = groupOf(subscriptions, A)
+            eventually { checkpoints.list(old).any { it.partition == partition && it.position == 2L } }
+
+            source.recreate(B)
+            val recreated = idsIn(partition, "n", 4)
+            source.current.publish(*recreated.map { orderRecord(it, 1) }.toTypedArray())
+
+            // Until the round, the old incarnation's subscriptions handle what lies past their offset, and save it.
+            eventually { recreated.drop(2).all { handled.versionsOf(it) == listOf(1) } }
+            recreated.take(2).forEach { handled.versionsOf(it).assert().isEmpty() }
+            eventually { checkpoints.list(old).any { it.partition == partition && it.position == 4L } }
+            // The round joins the new topic and reads it from its start: every record handled, those past the old
+            // offset twice, none lost.
+            eventually { recreated.take(2).all { handled.versionsOf(it) == listOf(1) } }
+            eventually { recreated.drop(2).all { handled.versionsOf(it) == listOf(1, 1) } }
+        }
+
+    @Test
+    fun `a later version the read meets first parks under the old topic, a parking the new one holds nothing back for`():
+        Unit = runBlocking {
+        source.readsOn = true
+        val subscriptions = reading(refresh = 1.seconds).also {
+            it.start()
+            it.awaitStarted()
+        }
+        source.current.publish(orderRecord("o-1", 1), orderRecord("o-1", 2))
+        eventually { handled.versionsOf("o-1") == listOf(1, 2) }
+
+        source.recreate(B)
+        // The state topic published again from where the aggregate is: its read at offset 2 meets version 5 first.
+        source.current.publish(orderRecord("o-1", 3), orderRecord("o-1", 4), orderRecord("o-1", 5))
+
+        eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+        ledger.parked(BOARD_ID, order("o-1"))!!.fromVersion.assert().isEqualTo(3)
+        // Once the round joins the new topic, that parking is of the topic left: skip-only, it holds nothing back.
+        eventually { handled.versionsOf("o-1") == listOf(1, 2, 3, 4, 5) }
+        eventually { ledger.parked(BOARD_ID, order("o-1"))?.skipOnly == true }
+        subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
+        ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
+        handled.versionsOf("o-1").assert().containsExactly(1, 2, 3, 4, 5)
+    }
+
     @Test
     fun `a retry of an aggregate parked in the old incarnation does not re-scan the new topic at its old offset`(): Unit =
         runBlocking {
@@ -335,16 +407,31 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             partition
         )
 
+        /**
+         * While set, a read running as the topic is created again goes on into the new topic from its own offset, as a
+         * broker's read by the topic's name does once the new partition holds that offset and nothing tells the two
+         * apart (#7399); unset, the read ends, as at an offset the new partition does not hold.
+         */
+        @Volatile
+        var readsOn = false
+
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = channelFlow {
             placed.incrementAndGet()
-            val bound = current
-            launch {
+            var next = from
+            while (true) {
+                val bound = current
+                val tail = launch {
+                    bound.read(topic, partition, next).collect {
+                        send(it)
+                        next = it.offset + 1
+                    }
+                }
                 while (bound === current) {
                     delay(2)
                 }
-                throw IllegalStateException("Topic $topic was deleted.")
+                tail.cancelAndJoin()
+                check(readsOn) { "Topic $topic was deleted." }
             }
-            bound.read(topic, partition, from).collect { send(it) }
         }
     }
 

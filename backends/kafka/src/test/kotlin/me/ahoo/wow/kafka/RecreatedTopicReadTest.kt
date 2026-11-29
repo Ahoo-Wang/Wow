@@ -1,0 +1,215 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kafka
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.apache.kafka.clients.consumer.MockConsumer
+import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.header.internals.RecordHeaders
+import org.apache.kafka.common.record.TimestampType
+import org.junit.jupiter.api.Test
+import java.util.Optional
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A topic deleted and created again under its name while a tail reads it, the new partition already holding the
+ * tail's offset (#7399): the client's validation finds a recreation only when the new partition is shorter, so the
+ * tail compares the leader epochs it reads, which never decrease along one partition's offsets. A lower one ends the
+ * read as a gap; an equal one, which a topic whose leader never changed has on both sides, cannot be told apart.
+ */
+class RecreatedTopicReadTest {
+    private val topic = "wow.shop.order.state"
+    private val zero = TopicPartition(topic, 0)
+
+    private fun record(offset: Long, epoch: Int?) = ConsumerRecord<String, ByteArray>(
+        topic,
+        0,
+        offset,
+        0L,
+        TimestampType.CREATE_TIME,
+        0,
+        0,
+        "shop.order/t/o-$offset",
+        "m-$offset".toByteArray(),
+        RecordHeaders(),
+        Optional.ofNullable(epoch),
+    )
+
+    private fun consumer() = MockConsumer<String, ByteArray>("earliest").apply {
+        updateBeginningOffsets(mapOf(zero to 0L))
+        updateEndOffsets(mapOf(zero to 0L))
+    }
+
+    private suspend fun eventually(condition: () -> Boolean) {
+        withTimeout(10.seconds) {
+            while (!condition()) {
+                delay(1)
+            }
+        }
+    }
+
+    /**
+     * The tail of partition 0 read through [shared] while records arrive at the leader epochs [epochs] (by offset):
+     * the offsets it handed on, and what ended it, a failure of its own or the end once [count] offsets came.
+     */
+    private suspend fun tail(
+        shared: MockConsumer<String, ByteArray>,
+        source: KafkaPartitionedSource,
+        epochs: List<Int?>,
+        count: Int,
+    ): Pair<List<Long>, Throwable?> = coroutineScope {
+        val seen = CopyOnWriteArrayList<Long>()
+        val reading = async(Dispatchers.Default) {
+            runCatching {
+                source.read(topic, 0, 0).collect {
+                    seen += it.offset
+                    check(seen.size < count) { READ_ENOUGH }
+                }
+            }.exceptionOrNull()
+        }
+        eventually { shared.assignment() == setOf(zero) }
+        shared.updateEndOffsets(mapOf(zero to epochs.size.toLong()))
+        epochs.forEachIndexed { offset, epoch -> shared.addRecord(record(offset.toLong(), epoch)) }
+        val ended = withTimeout(10.seconds) { reading.await() }
+        seen.toList() to ended
+    }
+
+    @Test
+    fun `a record at a lower leader epoch than the one before it ends the read as a gap, after what came before`(): Unit =
+        runBlocking {
+            val shared = consumer()
+            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+
+            val (seen, ended) = tail(shared, source, listOf(4, 4, 0, 0), count = 4)
+
+            // What the topic held before it was created again is handed on; the new topic's records are not.
+            seen.assert().containsExactly(0L, 1L)
+            ended.assert().isInstanceOf(RecreatedTopicException::class.java)
+            (ended as RecreatedTopicException).let {
+                it.offset.assert().isEqualTo(2L)
+                it.epoch.assert().isEqualTo(0)
+                it.previous.assert().isEqualTo(4)
+            }
+            source.offsetGaps.assert().isEqualTo(1L)
+            source.close()
+        }
+
+    @Test
+    fun `a read that meets a lower epoch hands on all it took before, though its channel was full`(): Unit =
+        runBlocking {
+            val shared = consumer()
+            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+            val seen = CopyOnWriteArrayList<Long>()
+            val open = CompletableDeferred<Unit>()
+            val reading = async(Dispatchers.Default) {
+                runCatching {
+                    source.read(topic, 0, 0).collect {
+                        open.await()
+                        seen += it.offset
+                    }
+                }.exceptionOrNull()
+            }
+            eventually { shared.assignment() == setOf(zero) }
+            shared.updateEndOffsets(mapOf(zero to MANY + 1L))
+            (0 until MANY).forEach { shared.addRecord(record(it.toLong(), 4)) }
+            shared.addRecord(record(MANY.toLong(), 0))
+            // Polled whole while the read takes nothing: more than its channel holds waits, and the lower epoch is met.
+            eventually { source.offsetGaps == 1L }
+            open.complete(Unit)
+
+            withTimeout(10.seconds) { reading.await() }.assert().isInstanceOf(RecreatedTopicException::class.java)
+            seen.assert().hasSize(MANY)
+            source.close()
+        }
+
+    @Test
+    fun `equal leader epochs on both sides of a recreation are read on, as nothing tells them apart`(): Unit =
+        runBlocking {
+            // A topic whose leader never changed, a single broker's, is at epoch 0, as the topic created again is.
+            val shared = consumer()
+            val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+
+            val (seen, ended) = tail(shared, source, listOf(0, 0, 0, 0), count = 4)
+
+            seen.assert().containsExactly(0L, 1L, 2L, 3L)
+            ended!!.message.assert().isEqualTo(READ_ENOUGH)
+            source.offsetGaps.assert().isEqualTo(0L)
+            source.close()
+        }
+
+    @Test
+    fun `a record carrying no leader epoch is read on and compares nothing`(): Unit = runBlocking {
+        val shared = consumer()
+        val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
+
+        // The epoch before the one that carries none is the one a later record is compared with.
+        val (seen, ended) = tail(shared, source, listOf(5, null, 5, 2), count = 4)
+
+        seen.assert().containsExactly(0L, 1L, 2L)
+        (ended as RecreatedTopicException).previous.assert().isEqualTo(5)
+        source.offsetGaps.assert().isEqualTo(1L)
+        source.close()
+    }
+
+    @Test
+    fun `a read placed again further back compares only the epochs it reads from there`(): Unit = runBlocking {
+        // The earliest policy places a read whose offset the partition no longer holds at the partition's start, where
+        // the epochs may be lower than those the read took before: a placement is no recreation.
+        val shared = consumer()
+        val source = KafkaPartitionedSource({ shared }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+        val seen = CopyOnWriteArrayList<Long>()
+        val reading = async(Dispatchers.Default) {
+            runCatching {
+                source.read(topic, 0, 0).collect {
+                    seen += it.offset
+                    check(seen.size < 3) { READ_ENOUGH }
+                }
+            }.exceptionOrNull()
+        }
+        eventually { shared.assignment() == setOf(zero) }
+        shared.updateEndOffsets(mapOf(zero to 2L))
+        shared.addRecord(record(0, 3))
+        shared.addRecord(record(1, 3))
+        eventually { seen.size == 2 }
+        // The partition now ends before the read's offset: placed again at its start, it reads epoch 0 there.
+        shared.updateEndOffsets(mapOf(zero to 1L))
+        shared.setPollException(OffsetOutOfRangeException(mapOf(zero to 2L)))
+        shared.addRecord(record(0, 0))
+
+        withTimeout(10.seconds) { reading.await() }!!.message.assert().isEqualTo(READ_ENOUGH)
+        seen.assert().containsExactly(0L, 1L, 0L)
+        // The gap the placement met, counted; no recreation.
+        source.offsetGaps.assert().isEqualTo(1L)
+        source.close()
+    }
+
+    private companion object {
+        /** How a tail that handed on every record it was to read ends itself. */
+        const val READ_ENOUGH = "read enough"
+
+        /** More records than a tail's channel holds (`SharedTopicConsumer`'s buffer, 512). */
+        const val MANY = 600
+    }
+}
