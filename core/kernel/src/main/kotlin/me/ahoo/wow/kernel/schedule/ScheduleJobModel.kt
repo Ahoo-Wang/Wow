@@ -293,8 +293,9 @@ object ScheduleJobModel {
 
     /**
      * Whether the command is the host's own bringing-in-line of its jobs, which a node sends as the schedule component
-     * (`system:schedule`) at its start: its enable leaves an instance an operator disabled so, and its disable is not
-     * held. A command a job's own handler derives keeps the tick's operator, the same, so it disables as the host does.
+     * (`system:schedule`) as it acquires the instance's partition: its enable leaves an instance an operator disabled
+     * so, and its disable is not held. A command a job's own handler derives keeps the tick's operator, the same, so it
+     * disables as the host does.
      */
     private val DecideScope.bringsInLine: Boolean
         get() = command.operator?.id == SYNC_OPERATOR

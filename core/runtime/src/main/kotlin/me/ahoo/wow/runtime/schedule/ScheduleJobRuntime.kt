@@ -41,9 +41,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 /**
  * The host's settings of a job, `wow.schedules.<job>.*`, the only place a job is configured: its rule ([cron],
  * [timeZone], [misfire]), each part null to keep the annotation's; [enabled] false disables a [JobScope.SYSTEM] or a
- * [JobScope.SHARDED] job's instances at startup (a [JobScope.TENANT] job's instances are each tenant's to enable or
- * disable); and the in-process [retry] and the [parked] retries of the subscriptions that run it, null to keep the
- * handler's `@Retry` and the global parked retries.
+ * [JobScope.SHARDED] job's instances as a node acquires their partitions (a [JobScope.TENANT] job's instances are
+ * each tenant's to enable or disable); and the in-process [retry] and the [parked] retries of the subscriptions that
+ * run it, null to keep the handler's `@Retry` and the global parked retries.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -72,7 +72,8 @@ class JobOptions @InternalWowApi constructor(
 
 /**
  * The jobs of a node: each context's jobs from its `@OnSchedule` handlers, their default rule the
- * annotation's under the host's [JobOptions]; and the startup of the [JobScope.SYSTEM] ones.
+ * annotation's under the host's [JobOptions]; and the commands that bring the [JobScope.SYSTEM] and [JobScope.SHARDED]
+ * ones in line, which [PartitionJobs] sends as the node acquires each instance's partition.
  */
 internal object ScheduleJobRuntime {
     private val logger = KotlinLogging.logger {}
@@ -158,7 +159,8 @@ internal object ScheduleJobRuntime {
 
     /**
      * The commands that bring the [JobScope.SYSTEM] and [JobScope.SHARDED] [jobs] of [context] in line with the host's
-     * configuration at startup: `wow.schedule.EnableJob` of each instance (one per partition of [partitions] for a
+     * configuration, each sent by the node that acquires its instance's partition ([PartitionJobs]):
+     * `wow.schedule.EnableJob` of each instance (one per partition of [partitions] for a
      * SHARDED job) when the job is enabled, which its instance decides as a no-op when nothing changed or an operator's
      * disable holds it, and reschedules when its default did; `wow.schedule.DisableJob` otherwise, which is not held.
      * They are sent as the schedule component ([send]), which is how the instance tells them from an operator's.
@@ -205,7 +207,7 @@ internal object ScheduleJobRuntime {
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Whatever fails is retried: the job must start.
+    @Suppress("TooGenericExceptionCaught") // Whatever fails is retried: the instance must be brought in line.
     private suspend fun attempt(
         model: AggregateModel<*>,
         command: Command<*>,
@@ -214,7 +216,7 @@ internal object ScheduleJobRuntime {
         val settlement = forward(model, command)
         if (settlement.failed) {
             logger.warn {
-                "Starting the job instance ${command.ref} failed: ${settlement.committed.error?.code} " +
+                "Bringing the job instance ${command.ref} in line failed: ${settlement.committed.error?.code} " +
                     "${settlement.committed.error?.message}; retrying."
             }
             false
@@ -227,7 +229,7 @@ internal object ScheduleJobRuntime {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.warn(failure) { "Starting the job instance ${command.ref} failed; retrying." }
+        logger.warn(failure) { "Bringing the job instance ${command.ref} in line failed; retrying." }
         false
     }
 }

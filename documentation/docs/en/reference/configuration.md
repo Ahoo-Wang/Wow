@@ -586,7 +586,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.schedules.<name>.cron` | `String` |  | The job's cron, six fields, over its annotation's. |
-| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them at startup. |
+| `wow.schedules.<name>.enabled` | `Boolean` | `true` | Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions. |
 | `wow.schedules.<name>.misfire` | `Misfire` |  | What a firing missed while no node ran it does, over its annotation's. |
 | `wow.schedules.<name>.parked.claim-ttl` | `Duration` |  | How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. |
 | `wow.schedules.<name>.parked.initial-backoff` | `Duration` |  | The wait before the first automatic retry, over `wow.subscription.parked`'s. |

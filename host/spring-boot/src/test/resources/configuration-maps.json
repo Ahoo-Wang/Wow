@@ -269,7 +269,7 @@
   }, {
     "name" : "wow.schedules.<name>.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a SYSTEM or a SHARDED job's instances run; false disables them at startup.",
+    "description" : "Whether a SYSTEM or a SHARDED job's instances run; false disables them as a node acquires their partitions.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ScheduleProperties",
     "defaultValue" : true
   }, {

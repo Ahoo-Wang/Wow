@@ -29,6 +29,7 @@ import me.ahoo.wow.api.schedule.DisableJob
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobRule
 import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.RescheduleJob
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -137,6 +138,27 @@ class ScheduleJobsNodeTest {
     /** The names of the events of [ref]'s last commit. */
     private suspend fun ServiceNode.lastEvents(ref: AggregateRef): List<String> =
         context(SHOP).backends.log.read(ref).toList().last().events.map { it.name }
+
+    /**
+     * Waits until this node, which runs [SWEEP] by [SWEEP_LATER], brought the partition of [ref] in line: it sends a
+     * partition's commands one after the other, its SHARDED instance's last, so once that one runs by the rule this
+     * node gives it, the commands of the SYSTEM instances there were decided.
+     */
+    private suspend fun ServiceNode.broughtInLine(ref: AggregateRef) {
+        val shard = ScheduleJobModel.shardRef(SHOP, SWEEP.name, Partitioner.partitionOf(ref, PARTITIONS), PARTITIONS)
+        eventually { tickTimer(shard)?.rule == SWEEP_LATER_RULE }
+    }
+
+    /**
+     * Waits until this node, started beside [other], owns a share of the partitions: [other] handed it some, so it has
+     * long answered what this node sent it as it started.
+     */
+    private suspend fun ServiceNode.splitWith(other: ServiceNode) {
+        eventually {
+            val mine = context(SHOP).ownership.owned
+            mine.isNotEmpty() && (mine + other.context(SHOP).ownership.owned).size == PARTITIONS
+        }
+    }
 
     @Test
     fun `a SYSTEM job is enabled at startup and its handler gets each slot`(): Unit = runBlocking {
@@ -251,14 +273,13 @@ class ScheduleJobsNodeTest {
         // #7361: the next start enabled the instance again, as if nobody had disabled it.
         val backends = TimedBackends()
         val nightly = ScheduleJobModel.refOf(SHOP, "nightly")
-        val first = node("node-1", backends, listOf(NIGHTLY)).also { it.start() }
+        val first = node("node-1", backends, listOf(NIGHTLY, SWEEP)).also { it.start() }
         eventually { first.tickTimer(nightly)?.status == TimerStatus.PENDING }
         first.send(nightly, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         first.stop()
-        // A start sends its jobs' commands one after the other: once the yearly job's instance committed, the
-        // nightly one's command was decided, and committed nothing.
-        val second = node("node-2", backends, listOf(NIGHTLY, YEARLY)).also { it.start() }
-        eventually { second.tickTimer(ScheduleJobModel.refOf(SHOP, "yearly"))?.status == TimerStatus.PENDING }
+        // Once the second node brought the instance's partition in line, its command was decided: it committed nothing.
+        val second = node("node-2", backends, listOf(NIGHTLY, SWEEP), SWEEP_LATER).also { it.start() }
+        second.broughtInLine(nightly)
         second.lastEvents(nightly).assert().containsExactly(ScheduleJobs.JOB_DISABLED, Schedules.SCHEDULE_CANCELLED)
         second.tickTimer(nightly)?.status.assert().isEqualTo(TimerStatus.CANCELLED)
         second.send(nightly, EnableJob("nightly")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -292,10 +313,63 @@ class ScheduleJobsNodeTest {
                 node.send(nightly, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
                 node.stop()
             }
-            val last = started("node-5", listOf(NIGHTLY, YEARLY), emptyMap())
-            eventually { last.tickTimer(ScheduleJobModel.refOf(SHOP, "yearly"))?.status == TimerStatus.PENDING }
+            val last = node("node-5", backends, listOf(NIGHTLY, SWEEP), SWEEP_LATER).also { it.start() }
+            last.broughtInLine(nightly)
             last.lastEvents(nightly).assert().containsExactly(ScheduleJobs.JOB_DISABLED)
         }
+
+    @Test
+    fun `a job a release adds is enabled once a node of that release acquires its instances' partitions`(): Unit =
+        runBlocking {
+            // #7351: the node of the new release sent the job's EnableJob as it started, to each partition's owner, a
+            // node of the release before, which has other jobs but not this one and refused it: never enabled. A
+            // SHARDED job has an instance in each partition, so some lie in those the earlier node keeps as they split.
+            val backends = TimedBackends()
+            val old = node("old", backends, listOf(YEARLY)).also { it.start() }
+            // The earlier release runs, its own job's instance enabled.
+            eventually { old.tickTimer(ScheduleJobModel.refOf(SHOP, YEARLY.name))?.status == TimerStatus.PENDING }
+            val next = node("next", backends, listOf(YEARLY, SWEEP)).also { it.start() }
+            next.splitWith(old)
+            val shards = (0 until PARTITIONS).map { ScheduleJobModel.shardRef(SHOP, SWEEP.name, it, PARTITIONS) }
+            // Once the instances in its share run, the earlier node decided what the new one sent it for the others.
+            val share = next.context(SHOP).ownership.owned
+            eventually { share.all { next.tickTimer(shards[it])?.status == TimerStatus.PENDING } }
+            old.stop()
+            eventually { shards.all { next.tickTimer(it)?.status == TimerStatus.PENDING } }
+            shards.forEach { next.tickTimer(it)?.rule.assert().isEqualTo(SWEEP.rule) }
+        }
+
+    @Test
+    fun `a job's changed default applies once a node with it acquires the instance's partition`(): Unit = runBlocking {
+        val backends = TimedBackends()
+        val nightly = ScheduleJobModel.refOf(SHOP, "nightly")
+        val old = node("old", backends, listOf(NIGHTLY)).also { it.start() }
+        eventually { old.tickTimer(nightly)?.rule == NIGHTLY.rule }
+        val later = mapOf("nightly" to JobOptions(cron = "0 0 4 * * *"))
+        val next = node("next", backends, listOf(NIGHTLY), later).also { it.start() }
+        next.splitWith(old)
+        old.stop()
+        eventually { next.tickTimer(nightly)?.rule == ScheduleRule.Cron("0 0 4 * * *") }
+    }
+
+    @Test
+    fun `an operator's disable and an operator's rule survive an acquisition`(): Unit = runBlocking {
+        val backends = TimedBackends()
+        val nightly = ScheduleJobModel.refOf(SHOP, "nightly")
+        val yearly = ScheduleJobModel.refOf(SHOP, "yearly")
+        val jobs = listOf(NIGHTLY, YEARLY, SWEEP)
+        val first = node("node-1", backends, jobs).also { it.start() }
+        eventually { first.tickTimer(nightly) != null && first.tickTimer(yearly) != null }
+        first.send(nightly, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        val june = JobRule(cron = "0 0 0 1 6 *")
+        first.send(yearly, RescheduleJob(june)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        first.stop()
+        val second = node("node-2", backends, jobs, SWEEP_LATER).also { it.start() }
+        second.broughtInLine(nightly)
+        second.broughtInLine(yearly)
+        second.lastEvents(nightly).assert().containsExactly(ScheduleJobs.JOB_DISABLED, Schedules.SCHEDULE_CANCELLED)
+        second.tickTimer(yearly)?.rule.assert().isEqualTo(june.over(YEARLY.rule))
+    }
 
     @Test
     fun `a configured job no handler runs, or two jobs of one name, fail the node`() {
@@ -405,5 +479,13 @@ class ScheduleJobsNodeTest {
         val SHARDED = ScheduleJob("shard", ScheduleRule.Cron("* * * * * *"), JobScope.SHARDED)
         val NIGHTLY = ScheduleJob("nightly", ScheduleRule.Cron("0 0 3 * * *"))
         val YEARLY = ScheduleJob("yearly", ScheduleRule.Cron("0 0 0 1 1 *"))
+
+        /** A SHARDED job of a daily rule, which [SWEEP_LATER] moves an hour on: a node of it marks each partition. */
+        val SWEEP = ScheduleJob("sweep", ScheduleRule.Cron("0 0 5 * * *"), JobScope.SHARDED)
+        val SWEEP_LATER = mapOf("sweep" to JobOptions(cron = "0 0 6 * * *"))
+        val SWEEP_LATER_RULE = ScheduleRule.Cron("0 0 6 * * *")
+
+        /** The partitions of [TimedBackends]' logs. */
+        const val PARTITIONS = 4
     }
 }

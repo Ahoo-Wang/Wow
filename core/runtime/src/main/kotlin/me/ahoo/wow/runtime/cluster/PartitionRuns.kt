@@ -26,7 +26,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
-import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
@@ -59,7 +58,8 @@ internal class PartitionRuns(
     /** The runtimes reading the partitions held: the context's (or the topic's), then its other groups'. */
     private val runtimes: List<SubscriptionRuntime>,
     private val intake: SubscriptionRuntime?,
-    private val timers: List<TimerRunner>,
+    /** The context's timer runners and its jobs' bringing-in-line ([PartitionWork]). */
+    private val timers: List<PartitionWork>,
     private val partitionChanged: (Int) -> Unit,
     /** Told each step finished for one partition. */
     private val progressed: () -> Unit = {},

@@ -17,7 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import kotlin.time.Duration
@@ -49,7 +48,7 @@ internal class GroupFence(
     private val timeSource: TimeSource,
     private val gates: Map<Int, PartitionGate>,
     private val membership: ServiceMembership,
-    private val timers: List<TimerRunner>,
+    private val timers: List<PartitionWork>,
     private val observer: Observer,
     private val wake: () -> Unit,
 ) {

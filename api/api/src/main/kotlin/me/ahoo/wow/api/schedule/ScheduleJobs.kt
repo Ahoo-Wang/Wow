@@ -22,7 +22,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 enum class JobScope {
-    /** One instance for the service, in the default tenant, enabled by the host at startup. */
+    /** One instance for the service, in the default tenant, enabled by the node that owns its partition. */
     SYSTEM,
 
     /**
@@ -32,9 +32,9 @@ enum class JobScope {
     TENANT,
 
     /**
-     * One instance per log partition, in the default tenant, enabled by the host at startup: each partition's owner
-     * runs its own partition's instance, for that partition's aggregates, so each slot ticks exactly once per
-     * partition ([ScheduleTick.partition]).
+     * One instance per log partition, in the default tenant, enabled by the partition's owner, which runs its own
+     * partition's instance, for that partition's aggregates, so each slot ticks exactly once per partition
+     * ([ScheduleTick.partition]).
      */
     SHARDED,
 }

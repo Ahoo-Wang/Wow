@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.StateCache
+import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LruStateCache
 import me.ahoo.wow.runtime.access.AccessSnapshots
@@ -39,6 +40,7 @@ import me.ahoo.wow.runtime.log.LogGroupRouter
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
 import me.ahoo.wow.runtime.reservation.ReservationRouter
 import me.ahoo.wow.runtime.reservation.ReservationSubscription
+import me.ahoo.wow.runtime.schedule.PartitionJobs
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotHops
@@ -162,6 +164,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         backends: ContextBackends,
         codec: EventCodec,
         application: SubscriptionFactory,
+        jobs: List<ScheduleJob>?,
     ): Parts {
         val states = stateCacheOf(context, codec)
         // Each group's own commits reach its tails in memory; its sequences are its own.
@@ -195,7 +198,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         }
         val subscriptions = logGroups.first().subscriptions
         val intake = intakeOf(context, group, backends)
-        val ownership = ownershipOf(group, backends, logGroups, intake, states)
+        val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
+        val ownership = ownershipOf(group, backends, logGroups, intake, states, partitionJobs)
         val executor = executorOf(kernel, views)
         return Parts(
             context,
@@ -218,8 +222,16 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             logGroups,
             names,
             stamping.walking,
+            partitionJobs,
         )
     }
+
+    /** The bringing-in-line of [context]'s [jobs] as the node acquires their partitions; none without such a job. */
+    private fun jobsOf(context: String, models: List<AggregateModel<*>>, partitions: Int, jobs: List<ScheduleJob>?) =
+        jobs?.let {
+            val coroutines = wiring.contextOf(Component.TIMER, "jobs:$context")
+            PartitionJobs.of(node, context, it, models, options, partitions, admission.ids.global, coroutines)
+        }
 
     /** The context's executor over [kernel], its commands reading the shared states of [views]. */
     private fun executorOf(kernel: Kernel, views: SharedStates): Executor = Executor(
@@ -290,6 +302,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         logGroups: List<LogGroupNode>,
         intake: SubscriptionRuntime?,
         states: StateCache,
+        jobs: PartitionJobs?,
     ): PartitionOwnership {
         // Read once, as the ownership's own count is: the hook runs on every hand-off.
         val partitions = backends.log.partitions
@@ -305,7 +318,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             // Connected ahead of the first forward, so its timeout is not spent opening a connection.
             peers = { peer -> if (options.routing == Routing.PARTITIONED) channel.connect(peer.address) },
             intake = intake,
-            timers = logGroups.mapNotNull { it.timers?.runner },
+            timers = logGroups.mapNotNull { it.timers?.runner } + listOfNotNull(jobs),
             groups = logGroups.drop(1).map { it.subscriptions },
             partitionChanged = { partition -> states.invalidate(partition, partitions) },
             // Each log group's log gave the partition's owner sequences of its own.
@@ -499,6 +512,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val logGroups: List<LogGroupNode>,
         val commandTypes: CommandTypes,
         val accessWalking: AccessWalking?,
+        val jobs: PartitionJobs?,
     ) {
         fun complete(router: CommandRouter): ContextNode {
             val runtimes = logGroups.drop(1).flatMap { group -> group.types.map { it to group.subscriptions } }.toMap()
@@ -551,7 +565,10 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 admission.validators,
                 accessWalking,
                 admission.tenants,
-            ).also { firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer) }
+            ).also {
+                firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
+                jobs?.forward = { model, command -> coordinator.forward(model, command, null) }
+            }
         }
     }
 
