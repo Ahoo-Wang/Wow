@@ -67,6 +67,12 @@
     "description" : "Whether an `events` query of the type that names no aggregate runs, over its store's.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateQueryEventsProperties"
   }, {
+    "name" : "wow.aggregates.[<context>.<aggregate>].query.snapshot.generation",
+    "type" : "java.lang.Integer",
+    "description" : "The generation of the copy's snapshot table, 1 by default, only raised: raised above its record's, the next start fills the copy again from the beginning of the log, as a new backfill (`wow.snapshot:<store>#<aggregate>@<n>`), the step for a copy removed under its record. A lowered one leaves the record's generation as it is.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateQuerySnapshotProperties",
+    "defaultValue" : 1
+  }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].query.snapshot.store",
     "type" : "java.lang.String",
     "description" : "The store of `wow.stores` the type's `snapshot` queries read, which then keeps a copy of its snapshots; its `snapshot.store` when not set.",
@@ -77,6 +83,12 @@
     "description" : "How the commands of the type are routed, over `wow.routing` (CommandRouting): `topic` writes them to its context's command topic, accepted once the broker acknowledged them, which needs a topic transport; `partitioned` and `local` are the node's, so they name the routing `wow.routing` gives it.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties",
     "defaultValue" : "auto"
+  }, {
+    "name" : "wow.aggregates.[<context>.<aggregate>].snapshot.generation",
+    "type" : "java.lang.Integer",
+    "description" : "The generation of the type's own snapshot table, 1 by default, only raised: raised above its record's, the next start fills the table again from the beginning of the log, as a new backfill (`<subscription>#<aggregate>@<n>`), the step for a table removed under its record. A lowered one leaves the record's generation as it is.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateSnapshotProperties",
+    "defaultValue" : 1
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].snapshot.store",
     "type" : "java.lang.String",
