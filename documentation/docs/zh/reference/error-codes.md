@@ -61,7 +61,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 
 ## 查询请求的代码
 
-被拒绝的查询请求（`wow.query.malformed` 或 `wow.query.invalid`）会列出它拒绝的每一处，各带下列一个代码与它所指的请求部分，由 [`QueryErrorCodes`](https://github.com/Ahoo-Wang/Wow/blob/main/api/query-api/src/main/kotlin/me/ahoo/wow/api/query/QueryErrorCodes.kt) 生成。代码只增不改，也不复用。
+被拒绝的查询请求（`wow.query.malformed` 或 `wow.query.invalid`；同名违规则是它自己的问题 `wow.query.too-many-groups`）会列出它拒绝的每一处，各带下列一个代码与它所指的请求部分，由 [`QueryErrorCodes`](https://github.com/Ahoo-Wang/Wow/blob/main/api/query-api/src/main/kotlin/me/ahoo/wow/api/query/QueryErrorCodes.kt) 生成。代码只增不改，也不复用。
 
 | 代码 | 分组 |
 | --- | --- |

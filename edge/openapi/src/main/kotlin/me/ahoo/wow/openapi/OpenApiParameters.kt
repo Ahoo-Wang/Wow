@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.type
@@ -24,7 +25,11 @@ import me.ahoo.wow.openapi.WowHttpContract as Http
  * request headers, the path variables and the query parameters of the state reads.
  */
 internal object OpenApiParameters {
+    /** A command route's aggregate id, bounded as admission bounds it (`AggregateIds.oversized`). */
     const val ID: String = "id"
+
+    /** A state read's or a trace's aggregate id, which the read refuses only blank (`StateHandler`). */
+    const val READ_ID: String = "readId"
     const val DATASET_CONTEXT: String = "context"
     const val DATASET: String = "dataset"
 
@@ -79,7 +84,13 @@ internal object OpenApiParameters {
 
     @Suppress("LongMethod") // One table of every parameter, one entry each.
     fun all(): Map<String, Any?> = linkedMapOf(
-        ID to path(ID, "The aggregate's id."),
+        // The bounds each route's own check enforces (#7317): admission refuses a longer id, a read only a blank one.
+        ID to path(
+            ID,
+            "The aggregate's id: at most ${AggregateIdLimits.MAX_LENGTH} characters (UTF-16 units), by the id rule.",
+            obj("type" to "string", "minLength" to 1, "maxLength" to AggregateIdLimits.MAX_LENGTH),
+        ),
+        READ_ID to path(ID, "The aggregate's id; a blank one is refused.", obj("type" to "string", "minLength" to 1)),
         DATASET_CONTEXT to path(DATASET_CONTEXT, "The context the dataset belongs to."),
         DATASET to path(DATASET, "The dataset's name in its context."),
         Http.REQUEST_ID_HEADER to header(
@@ -170,15 +181,18 @@ internal object OpenApiParameters {
         ),
     )
 
-    private fun minimum(value: Int): Map<String, Any?> = obj("type" to "integer", "minimum" to value)
+    /** A whole number from [value], which the read parses as an `Int` (`StateHandler.number`): at most its maximum. */
+    private fun minimum(value: Int): Map<String, Any?> =
+        obj("type" to "integer", "format" to "int32", "minimum" to value, "maximum" to Int.MAX_VALUE)
 
-    private fun path(name: String, description: String): Map<String, Any?> = obj(
-        "name" to name,
-        "in" to "path",
-        "required" to true,
-        "description" to description,
-        "schema" to type("string"),
-    )
+    private fun path(name: String, description: String, schema: Map<String, Any?> = type("string")): Map<String, Any?> =
+        obj(
+            "name" to name,
+            "in" to "path",
+            "required" to true,
+            "description" to description,
+            "schema" to schema,
+        )
 
     private fun header(
         name: String,

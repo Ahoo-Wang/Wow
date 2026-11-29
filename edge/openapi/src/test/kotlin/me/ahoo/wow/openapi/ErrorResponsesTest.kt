@@ -16,6 +16,7 @@ package me.ahoo.wow.openapi
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.openapi.OpenApiFixtures.MANIFEST
+import me.ahoo.wow.openapi.OpenApiFixtures.components
 import me.ahoo.wow.openapi.OpenApiFixtures.ref
 import me.ahoo.wow.openapi.OpenApiFixtures.responses
 import org.junit.jupiter.api.Test
@@ -40,6 +41,47 @@ class ErrorResponsesTest {
         (responses.getValue("shop.command.400")["x-wow-error-codes"] as List<*>).assert().contains("shop.cart.full")
         OpenApiChecks.check(document)
     }
+
+    @Test
+    fun `each operation should list what its route answers, and no code of another route's`() {
+        // A service route's, a job's, a filter's and a timer's codes are no command route's (#7317).
+        ErrorResponses.COMMAND.assert().doesNotContain(
+            FrameworkCodes.ROUTE_MALFORMED,
+            FrameworkCodes.SCHEDULE_JOB_INVALID,
+            FrameworkCodes.SCHEDULE_NOT_DUE,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+        )
+        ErrorResponses.JOB_COMMAND.assert().isEqualTo(ErrorResponses.COMMAND + FrameworkCodes.SCHEDULE_JOB_INVALID)
+        // A streamed list while the node stops; a snapshot model's table removed, which an events model has none of.
+        codes(component("wow.query.503")).assert().contains(FrameworkCodes.NODE_CLOSING)
+        responses(operation("post", "/shop/cart/snapshot/query"))["409"].assert()
+            .isEqualTo(ref("responses", "wow.query.409"))
+        codes(component("wow.query.409")).assert().containsExactly(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+        responses(operation("post", "/shop/order/events/query")).assert().doesNotContainKey("409")
+        // An unexpected failure, a 500 whose answer names no code: a state read and a trace list it too.
+        listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
+            responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
+        }
+        component("wow.state.500").let {
+            it["description"].assert().isEqualTo(ErrorResponses.UNEXPECTED.second)
+            it.assert().doesNotContainKey("x-wow-error-codes")
+        }
+        listOf("wow.command.500", "wow.query.500", "wow.descriptor.500").forEach { name ->
+            component(name)["description"].toString().assert().describedAs(name)
+                .contains(ErrorResponses.UNEXPECTED.second)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun operation(method: String, path: String): Map<String, Any?> =
+        ((document["paths"] as Map<String, Map<String, Any?>>).getValue(path)).getValue(method) as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun component(name: String): Map<String, Any?> =
+        document.components("responses").getValue(name) as Map<String, Any?>
+
+    private fun codes(response: Map<String, Any?>): List<*> = response["x-wow-error-codes"] as List<*>
 
     @Test
     fun `a response registered twice with another content should fail`() {

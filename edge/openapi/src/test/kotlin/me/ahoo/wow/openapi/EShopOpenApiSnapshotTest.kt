@@ -15,11 +15,14 @@ package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.ClassPathContracts
+import me.ahoo.wow.manifest.ContractClasses
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestAssembly
 import me.ahoo.wow.manifest.ManifestFragment
-import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.spi.SystemCommandGroups
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -33,9 +36,10 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * The documents of the eShop's five services (decision D159), from their domains' Manifest fragments merged as the
- * host merges them, against the snapshots in `src/test/resources/openapi/`. A change to the generator or to the eShop's
- * contract shows here as a snapshot diff; `-Dwow-test.snapshot.update=true` rewrites them.
+ * The documents of the eShop's five services (decision D159), each from the Manifest its node serves, assembled as the
+ * node assembles it, against the snapshots in `src/test/resources/openapi/`: a snapshot is what `GET /wow/openapi`
+ * serves. A change to the generator or to the eShop's contract shows here as a snapshot diff;
+ * `-Dwow-test.snapshot.update=true` rewrites them.
  */
 class EShopOpenApiSnapshotTest {
     @ParameterizedTest
@@ -83,20 +87,39 @@ class EShopOpenApiSnapshotTest {
             "results":{},"derived":[],"signalTime":1,"transformedFrom":{"command":"x","aggregateId":"y"},
             "chainEnded":true,"pending":[{"stage":"committed","context":"c"}]}"""
 
-        /** The Manifest of the eShop service of [context], merged from its domain's fragment. */
+        /**
+         * The peer contracts each service's class path carries: the contexts whose api module its domain depends on
+         * with `wow.contract` (its build file), whose jar is the one that holds the contract.
+         */
+        private val PEERS = mapOf("payment" to listOf("eshop-ordering"))
+
+        /**
+         * The Manifest the eShop service of [context] serves, assembled as its node assembles it (`ManifestLoader`,
+         * [ManifestAssembly]): its domain's fragment, with its peer contracts ([PEERS]). The test's class path holds
+         * every eShop domain, so it holds every service's peer contracts, of which each takes its own.
+         */
         fun manifest(context: String): Manifest {
+            val loader = javaClass.classLoader
             val source = "${Manifest.FRAGMENT_DIRECTORY}/eshop-$context-domain.json"
-            val bytes = checkNotNull(
-                javaClass.classLoader.getResourceAsStream(source)
-            ) { "$source is not on the class path" }
+            val bytes = checkNotNull(loader.getResourceAsStream(source)) { "$source is not on the class path" }
                 .use { it.readBytes() }
             val fragment = ManifestTree.read(
                 OpenApiChecks.mapper.readValue(bytes, Map::class.java),
                 ManifestTree.REFUSE
             )
-            return ManifestMerger.merge(
+            val contracts = ClassPathContracts.load(loader, ManifestTree.REFUSE) {
+                OpenApiChecks.mapper.readValue(it, Map::class.java)
+            }.map { it.manifest }
+            // A domain that depends on another contract is a service with another peer: list it in PEERS.
+            contracts.flatMap { it.contexts }.map { it.name }.assert().describedAs("The contracts on the class path")
+                .containsExactlyInAnyOrderElementsOf(PEERS.values.flatten().distinct())
+            val peers = PEERS[context].orEmpty()
+            return ManifestAssembly.assemble(
                 listOf(ManifestFragment(source, fragment)),
-                ServiceInfo("eshop-$context-service")
+                ServiceInfo("eshop-$context-service"),
+                contracts.filter { contract -> contract.contexts.any { it.name in peers } },
+                SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
+                ContractClasses.locator(loader),
             )
         }
 

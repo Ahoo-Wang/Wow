@@ -15,6 +15,8 @@ package me.ahoo.wow.openapi
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.openapi.OpenApiFixtures.MANIFEST
@@ -42,6 +44,27 @@ class WowSchemasTest {
         OpenApiChecks.validate(document, "wow.AggregateRef", ref).assert().isEmpty()
         OpenApiChecks.validate(document, "wow.AggregateRef", ref.replace("\"id\":null", "\"id\":\"c-1\"")).assert()
             .isEmpty()
+    }
+
+    /** #7317: a value whose Kotlin type a later minor may add a case to is written open, its known values documented. */
+    @Test
+    fun `an open value should be a string with its known values, not an enum, and take a value it does not know`() {
+        @Suppress("UNCHECKED_CAST")
+        fun property(schema: String, name: String): Map<String, Any?> =
+            ((document.components("schemas").getValue(schema) as Map<String, Any?>)["properties"] as Map<String, Any?>)
+                .getValue(name) as Map<String, Any?>
+        mapOf(
+            property(WowSchemas.COMMAND_RESULT, "status") to listOf("succeeded", "rejected", "failed"),
+            property("wow.Hop", "stage") to listOf("accepted", "committed", "handled"),
+            property("wow.FunctionInfo", "kind") to listOf("command", "project", "react", "saga", "system"),
+            property(WowSchemas.PROBLEM, "retry") to WireNames.namesOf<RetryAdvice>(),
+        ).forEach { (schema, values) ->
+            schema.assert().doesNotContainKey("enum").containsEntry("type", "string").containsEntry("examples", values)
+            schema["description"].toString().assert().contains(values.joinToString { "`$it`" })
+        }
+        OpenApiChecks.validate(document, "wow.Hop", """{"stage":"replicated"}""").assert().isEmpty()
+        val later = PROBLEM.replace("\"none\"", "\"later\"")
+        OpenApiChecks.validate(document, WowSchemas.PROBLEM, later).assert().isEmpty()
     }
 
     @Test
