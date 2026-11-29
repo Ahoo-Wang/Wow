@@ -18,12 +18,16 @@ import com.mongodb.client.MongoClient
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.mongo.MongoDatabases
+import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 
 /**
  * The snapshot query storage of one bounded context on MongoDB: the [MongoSnapshotQueryBackend] of each of its
@@ -31,7 +35,8 @@ import me.ahoo.wow.spi.VirtualThreads
  * with the facts [MongoQuerySchemaAdapter] reads from the collection; and the management of its query indexes
  * ([manageIndexes]). [readPreference] moves the queries off the primary (`secondaryPreferred`, say),
  * at the cost of reading snapshots a little behind the ones a command's default wait waited for; the
- * primary's by default. The indexes are managed on the primary.
+ * primary's by default. The indexes are managed through the database as the stores read and write it
+ * ([MongoDatabases]), whatever the client's own read preference and write concern.
  *
  * The queries read at the client's read concern (`local` by default), where the `events` queries read what a majority
  * has committed ([me.ahoo.wow.mongo.log.committed]): a snapshot is folded from committed entries, so the worst a
@@ -50,8 +55,27 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      * and its collections are indexed whatever their owner index.
      */
     private val storeDdl: Ddl = Ddl.AUTO,
+    /**
+     * How long each call of the index management may take but an index build, the store's
+     * (`wow.mongo.operation-timeout`).
+     */
+    operationTimeout: Duration = MongoTimeouts.OPERATION,
 ) : CachedQueryBindings<AggregateType>({ it }) {
     private val database = client.getDatabase(databaseName)
+
+    /**
+     * The database as the stores read and write it: primary reads, majority writes, each call within the store's
+     * timeout. The index management reads the snapshot tables' records and makes the collections through it, as the
+     * snapshot store does: a record read from a secondary that does not hold it yet would take a collection removed
+     * under it for one never made, and make it again.
+     */
+    private val stores = MongoDatabases.of(client, databaseName, operationTimeout)
+
+    /**
+     * [stores] without its bound, for the query indexes' listings and builds: a build over a large collection outlasts
+     * any one call's bound, and is waited for as long as it takes, as it always was.
+     */
+    private val builds = stores.withTimeout(0, TimeUnit.MILLISECONDS)
 
     /** The snapshot collection of [aggregateName]. */
     fun collection(aggregateName: String): String = MongoSnapshotStore.collectionName(context, aggregateName)
@@ -79,9 +103,9 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
             ) { "${it.collection} is not a snapshot collection of context $context." }
         }
         // A collection removed under its table's record is not created again, nor indexed.
-        val kept = indexes.filterNot { MongoSnapshotTables.removedUnder(database, it.collection, storeDdl) }
-        return MongoQueryIndexes.manage(database, options.indexDdl, kept) { index ->
-            MongoSnapshotStore.ensure(database, context, index.aggregate)
+        val kept = indexes.filterNot { MongoSnapshotTables.removedUnder(stores, it.collection, storeDdl) }
+        return MongoQueryIndexes.manage(builds, options.indexDdl, kept) { index ->
+            MongoSnapshotStore.ensure(stores, context, index.aggregate)
         }
     }
 }

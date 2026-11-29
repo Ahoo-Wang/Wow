@@ -198,7 +198,7 @@ internal class MongoStore(
     val database: String,
     private val appendTimeout: Duration = MongoEventLogOptions.DEFAULT_APPEND_TIMEOUT,
     private val sharding: MongoSharding = MongoSharding.AUTO,
-    private val operationTimeout: Duration = MongoTimeouts.OPERATION,
+    val operationTimeout: Duration = MongoTimeouts.OPERATION,
     gauge: MongoPoolGauge? = null,
     /** The read preference of the store's snapshot and `events` queries; the primary when not set. */
     val queryReadPreference: String? = null,
