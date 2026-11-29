@@ -125,12 +125,18 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.maintain()
             log.walk(type)!!.schema.assert().isEqualTo(older)
             history(log, "d-1").assert().containsExactly(null)
+            // The walk this node read is the other schema's, completed; its own has not started.
+            walking.walks().getValue(type).completed.assert().isTrue()
+            walking.ownWalk(type).assert().isNull()
+            walking.pending(type).assert().isTrue()
 
             leases.leave(members, "n-0")
             walking.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo(AccessSchema.of(model))
                 it.completed.assert().isTrue()
+                walking.ownWalk(type).assert().isEqualTo(it)
+                walking.pending(type).assert().isFalse()
             }
             history(log, "d-1").assert().containsExactly(access("sales"))
         }
