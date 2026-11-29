@@ -262,7 +262,25 @@ class SnapshotMaintenanceTest {
         /** Runs before each scan, with where it starts: what happens to the table meanwhile. */
         var beforeScan: suspend (after: AggregateRef?) -> Unit = {}
 
+        /** The ids of the snapshots rewritten, in order. */
+        val rewrites = mutableListOf<String>()
+
+        /** Runs after each rewrite: what happens to the lease or the table meanwhile. */
+        var afterRewrite: suspend () -> Unit = {}
+
+        /** Whether the table's record is gone, as an operator who deleted the row leaves it: a read of it finds none. */
+        var recordGone = false
+
         override val rebuilds = object : SnapshotRebuildStore by memory {
+            override suspend fun table(type: AggregateType): SnapshotTable? =
+                if (recordGone) null else memory.table(type)
+
+            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
+                memory.rewrite(snapshot).also {
+                    rewrites += snapshot.ref.id
+                    afterRewrite()
+                }
+
             override suspend fun pending(
                 type: AggregateType,
                 revision: Int,
@@ -396,6 +414,73 @@ class SnapshotMaintenanceTest {
             maintenance.tables().getValue(key).revision.assert().isEqualTo(3)
             store.memory.table(type)!!.rebuilding.assert().isTrue()
         }
+
+    /** A store of snapshots a, b and c at revision 1, and a maintenance of revision 2 rebuilding it a page a snapshot. */
+    private suspend fun rebuildingAPageASnapshot(store: RecordingStore): SnapshotMaintenance {
+        listOf("a", "b", "c").forEach { id ->
+            commit(id).also { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+        }
+        val options = SnapshotOptions(
+            maintenanceInterval = 1.hours,
+            rebuildPageSize = 1,
+            rebuildMaxPages = 10,
+            leaseTtl = 2.hours,
+            memberTtl = 2.hours,
+        )
+        return maintenance(2, store, options = options).also { it.prepare() }
+    }
+
+    @Test
+    fun `a rebuild should stop after the page in which it lost its lease, rewriting nothing after it`(): Unit =
+        runBlocking {
+            val store = RecordingStore()
+            val maintenance = rebuildingAPageASnapshot(store)
+            val lease = "$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            // During its first page the node's lease expires, and another node takes it.
+            store.afterRewrite = {
+                if (store.rewrites.size == 1) {
+                    leases.release(lease, 0, "node")
+                    leases.acquire(lease, 0, "other", 1.hours).assert().isNotNull()
+                }
+            }
+            maintenance.maintain()
+            store.rewrites.assert().containsExactly("a")
+            store.memory.pending(type, 2, limit = 10).map { it.id }.assert().containsExactly("b", "c")
+            // The other node's lease stays.
+            leases.acquire(lease, 0, "node", 1.hours).assert().isNull()
+        }
+
+    @Test
+    fun `a rebuild should stop after the page in which its table was claimed at another revision`(): Unit =
+        runBlocking {
+            val store = RecordingStore()
+            val maintenance = rebuildingAPageASnapshot(store)
+            val d = commit("d")
+            // During its first page a node of revision 3 claims the table and writes d's snapshot at it.
+            store.afterRewrite = {
+                if (store.rewrites.size == 1) {
+                    store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+                    store.save(codec.snapshotOf(model(3), d, Counter(), 1, Scope.NONE, 0, 0))
+                }
+            }
+            maintenance.maintain()
+            // Neither b and c nor d, which a model of revision 2 would rewrite back to it.
+            store.rewrites.assert().containsExactly("a")
+            store.memory.load(d)!!.stateRevision.assert().isEqualTo(3)
+            // The lease is released: the node of the claimed revision may rebuild the table at once.
+            val lease = "$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            leases.acquire(lease, 0, "three", 1.hours).assert().isNotNull()
+        }
+
+    @Test
+    fun `a rebuild should stop after the page in which its table's record went away`(): Unit = runBlocking {
+        val store = RecordingStore()
+        val maintenance = rebuildingAPageASnapshot(store)
+        // No record claims the table at the run's revision any more.
+        store.afterRewrite = { store.recordGone = true }
+        maintenance.maintain()
+        store.rewrites.assert().containsExactly("a")
+    }
 
     @Test
     fun `a pending snapshot the log holds nothing of is left as it is`(): Unit = runBlocking {
