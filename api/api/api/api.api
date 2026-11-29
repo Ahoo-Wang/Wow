@@ -244,6 +244,7 @@ public abstract interface annotation class me/ahoo/wow/api/annotation/AggregateI
 }
 
 public abstract interface annotation class me/ahoo/wow/api/annotation/AggregateRoot : java/lang/annotation/Annotation {
+	public abstract fun accessRevision ()I
 	public abstract fun idSource ()Lme/ahoo/wow/api/aggregate/AggregateIdSource;
 	public abstract fun lifecycle ()[Ljava/lang/Class;
 	public abstract fun ownership ()Lme/ahoo/wow/api/aggregate/Ownership;

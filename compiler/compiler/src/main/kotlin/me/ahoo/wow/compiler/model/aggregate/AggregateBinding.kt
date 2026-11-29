@@ -60,6 +60,8 @@ internal data class AggregateBinding(
     val snapshot: Boolean = true,
     /** `@AggregateRoot(stateRevision)`: the revision of its state's structure, 1 by default. */
     val stateRevision: Int = 1,
+    /** `@AggregateRoot(accessRevision)`: the revision of how its access attributes are derived, 1 by default. */
+    val accessRevision: Int = 1,
     /**
      * `@AggregateRoot(retiredEvents)`: the stored names of the events it no longer has, as written,
      * without a dot within the aggregate.

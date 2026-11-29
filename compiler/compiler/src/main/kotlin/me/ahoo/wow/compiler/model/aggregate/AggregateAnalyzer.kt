@@ -132,6 +132,7 @@ internal class AggregateAnalyzer(
             mounted = mounted,
             snapshot = AggregateRootArguments.snapshot(rootArguments),
             stateRevision = AggregateRootArguments.stateRevision(rootArguments, problems),
+            accessRevision = AggregateRootArguments.accessRevision(rootArguments, problems),
             retiredEvents = retiredEvents,
             access = AccessResolver.of(state, problems),
             accessObject = AccessSource.qualifiedName(state),

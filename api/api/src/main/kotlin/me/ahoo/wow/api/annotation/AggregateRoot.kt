@@ -70,6 +70,16 @@ import kotlin.reflect.KClass
  * stream, so the Manifest compatibility gate reports a field removed, retyped or made required as breaking whatever
  * the revision, unless the aggregate has neither (a new major version, or a new field beside the old one, then).
  *
+ * [accessRevision] is the revision of how the aggregate's access attributes (`@Access`) are derived from its state, 1
+ * by default. Raise it when the attributes its history carries are no longer what the state derives, while each
+ * attribute keeps its name, type and multiplicity: a member that derives its value another way, or an `evolve` or
+ * `@Upgrade` that changes what it reads. Once no node of the earlier revision is left, the service walks the
+ * aggregate's history again in the background, as it does when the declared attributes change: it stamps each
+ * aggregate's streams, and the Elasticsearch events index, with the attributes of its current state, and rewrites its
+ * snapshots; a rollback walks it again. Wow cannot see that a derivation changed: without a new revision the history
+ * keeps the earlier values until each aggregate commits again. The revision is the service's own: the Manifest does
+ * not hold it, and its compatibility gate sees no change of it.
+ *
  * [retiredEvents] lists the events the aggregate no longer has (as 9.x's `DroppedEvent`): delete the
  * event's class and its sourcing function, and list its name here, so its history still loads. Each is the name the
  * log stores the event under, as the model named it (its `@Name`, or one of its `@Alias` names when the records hold
@@ -98,4 +108,5 @@ annotation class AggregateRoot(
     val snapshot: Boolean = true,
     val stateRevision: Int = 1,
     val retiredEvents: Array<String> = [],
+    val accessRevision: Int = 1,
 )

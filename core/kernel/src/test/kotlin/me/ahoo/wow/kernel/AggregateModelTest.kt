@@ -78,6 +78,21 @@ class AggregateModelTest {
     }
 
     @Test
+    fun `a model's access revision is 1 unless it raises it, and starts at 1`() {
+        aggregate<Cart>("shop", "cart") { initial { Cart(it.id) } }.accessRevision.assert().isEqualTo(1)
+        aggregate<Cart>("shop", "cart") {
+            initial { Cart(it.id) }
+            accessRevision(2)
+        }.accessRevision.assert().isEqualTo(2)
+        assertThrows<IllegalArgumentException> {
+            aggregate<Cart>("shop", "cart") {
+                initial { Cart(it.id) }
+                accessRevision(0)
+            }
+        }.message.assert().isEqualTo("The access revision of shop.cart starts at 1, not 0.")
+    }
+
+    @Test
     fun `a model finds the commands mounted under it apart from those it decides (D182)`() {
         val model = aggregate<Cart>("shop", "cart") {
             initial { Cart(it.id) }

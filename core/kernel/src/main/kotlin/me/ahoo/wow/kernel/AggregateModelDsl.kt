@@ -86,6 +86,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
     private var ownership: Ownership = Ownership.OWNER
     private var idSource: AggregateIdSource = AggregateIdSource.ASSIGNED
     private var stateRevision: Int = 1
+    private var accessRevision: Int = 1
     private val retired = ArrayList<String>()
     private val aggregateIds = LinkedHashMap<Class<*>, (Any) -> String?>()
     private val occurredAts = LinkedHashMap<Class<*>, (Any) -> Long?>()
@@ -352,6 +353,14 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
     }
 
     /**
+     * The revision of how the access attributes are derived from the state: 1 unless this is called. Raised, the
+     * history's attributes are stamped again. `@AggregateRoot(accessRevision)` calls it in a generated model.
+     */
+    fun accessRevision(revision: Int) {
+        accessRevision = revision
+    }
+
+    /**
      * Retires the events stored under [names] (9.x `DroppedEvent`): the aggregate no longer has them,
      * and their records left in the log are skipped, never decoded. Each is a full stored name,
      * `context.aggregate.Event`; none may name a current event or command type, or be one of their former names.
@@ -500,6 +509,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         aggregateIds = aggregateIds.toMap(),
         access = access.toMap(),
         occurredAts = occurredAts.toMap(),
+        accessRevision = accessRevision,
     )
 
     /**

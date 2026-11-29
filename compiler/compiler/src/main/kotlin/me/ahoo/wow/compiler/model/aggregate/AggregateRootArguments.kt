@@ -34,6 +34,7 @@ internal object AggregateRootArguments {
     private const val REVEALS_DISPLAY = "revealsDisplay"
     private const val SNAPSHOT = "snapshot"
     private const val STATE_REVISION = "stateRevision"
+    private const val ACCESS_REVISION = "accessRevision"
     private val TRANSFER_OWNER: String = Lifecycle.nameOf(TransferOwner::class.java)!!
 
     /** The lifecycle commands' system names, by their classes' names. */
@@ -73,6 +74,18 @@ internal object AggregateRootArguments {
         val revision = arguments?.int(STATE_REVISION) ?: 1
         if (revision < 1) {
             problems += "@AggregateRoot(stateRevision) is $revision: a state revision starts at 1"
+        }
+        return revision
+    }
+
+    /**
+     * The revision of how the aggregate's access attributes are derived, as `@AggregateRoot(accessRevision)` of
+     * [arguments] says: 1 by default; one below 1 is a problem.
+     */
+    fun accessRevision(arguments: AnnotationArguments?, problems: MutableList<String>): Int {
+        val revision = arguments?.int(ACCESS_REVISION) ?: 1
+        if (revision < 1) {
+            problems += "@AggregateRoot(accessRevision) is $revision: an access revision starts at 1"
         }
         return revision
     }
