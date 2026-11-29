@@ -35,8 +35,8 @@ import me.ahoo.wow.api.schedule.Misfire
  * - [start] is where a new subscription starts in the log: what `@OnEvent(start)` declares,
  *   else [SubscriptionStart.defaultFor] its kind and source; the host may configure another. Null on an `@OnRejected`
  *   or `@OnCommitted` handler, which reads no log.
- * - [schedules] names the commands a saga's handler may schedule, each by its full type name, as its
- *   `@Sends(schedules)` declares; null when it declares none, and always for a projection or a reactor.
+ * - [schedules] names the commands a saga's handler may schedule, as its `@Sends(schedules)` declares; null when it
+ *   declares none, and always for a projection or a reactor.
  * - [retry] is the handler's own in-process retry budget, as its `@Retry` and its processor's declare it:
  *   null when neither does. The host's `wow.subscriptions.[<context>.<name>].retry.*` overrides it, setting by setting.
  * - [job] is the job of a saga's `@OnSchedule` handler: its subscription reads the context's built-in
@@ -47,9 +47,14 @@ import me.ahoo.wow.api.schedule.Misfire
  *   declares none. A wait chain may follow the saga's hop into their contexts too, but they need no command topic:
  *   the node calls their gateways, at the addresses its host configures.
  *
- * A command of [derives], [calls], [rejected] or [committed] is referred to by its name on the wire, its full type
- * name or a system command's system name; by its class (`#/$defs/<binary name>`) in a module's fragment, until the
- * service's Manifest is assembled, and after that only when several commands share the class ([CommandReferences]).
+ * A command of [derives], [calls], [rejected], [committed] or [schedules] is referred to by its name on the wire, its
+ * full type name (`inventory.stock.ReserveStock`) or a system command's system name (`wow.lifecycle.TransferOwner`),
+ * where the writer can name it; otherwise by the schema reference of its class (`#/$defs/<binary name>`), whose schema
+ * the document keeps ([Manifest.schemaRefs]), so no reference dangles. A module's fragment refers by class to a command
+ * its module does not decide, and so does a context's peer contract, which keeps its fragment's references. A
+ * service's Manifest names each by the one command of that class a context of the service or a peer contract on its
+ * class path decides ([CommandReferences]), and keeps the class when several commands share it or none of those
+ * decides it. A reader reads both spellings.
  *
  * Fields may be added: pass the constructor's arguments by name.
  */

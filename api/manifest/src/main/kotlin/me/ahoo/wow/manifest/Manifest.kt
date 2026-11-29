@@ -32,13 +32,15 @@ import me.ahoo.wow.api.problem.RetryAdvice
  * fragment leaves it empty and [ManifestMerger] writes the table.
  *
  * A command another part of the Manifest refers to ([SubscriptionManifest.derives], [SubscriptionManifest.rejected],
- * [SubscriptionManifest.committed], [SubscriptionManifest.calls]) is named by its name on the wire: its full type name
- * (`shop.cart.RemoveCartItem`), or a system command's system name (`wow.lifecycle.TransferOwner`). A module's fragment
- * names a command its module does not decide by the schema reference of its class (`#/$defs/<binary name>`,
- * [schemaRef]) and holds its schema in [defs]; the assembly of the service's Manifest ([ManifestAssembly]) names it by
- * the one command a context of the service or a peer contract decides of that class ([CommandReferences]), and leaves
- * its schema to the context that decides it. Only a class several commands share, which has no one name, stays a
- * schema reference in a service's Manifest, with its schema.
+ * [SubscriptionManifest.committed], [SubscriptionManifest.calls], [SubscriptionManifest.schedules] and
+ * [AggregateManifest.schedules]) is named by its name on the wire where the writer can name it: its full type name
+ * (`shop.cart.RemoveCartItem`), or a system command's system name (`wow.lifecycle.TransferOwner`). Otherwise it is
+ * the schema reference of its class (`#/$defs/<binary name>`, [schemaRef]), whose schema the document keeps in [defs]
+ * ([schemaRefs]). A module's fragment refers so to a command its module does not decide; the assembly of the service's
+ * Manifest ([ManifestAssembly]) names it by the one command a context of the service or a peer contract decides of
+ * that class ([CommandReferences]), and leaves its schema to the context that decides it. A class several commands
+ * share, which has no one name, or one no Manifest at hand decides, stays a schema reference with its schema. A
+ * context's peer contract keeps its fragment's references as they are ([PeerContracts]), with their schemas.
  *
  * [requires] lists the markers a reader must understand to read this Manifest as it means ([ManifestFeatures]): a
  * reader that does not know one refuses the Manifest rather than misread it. A marker may also stand on a context
@@ -60,17 +62,20 @@ class Manifest @InternalWowApi constructor(
 ) {
     /**
      * Every schema reference of the contexts, in declaration order: those of the aggregates (their system commands'
-     * included), then the context's own system commands', then the commands the subscriptions refer to by their
-     * schemas, then the requests and responses of its service routes.
+     * included, and the commands they schedule by their schemas), then the context's own system commands', then the
+     * events the subscriptions take by their schemas ([SubscriptionSource.eventSchemas]) and the commands they refer
+     * to by their schemas, then the requests and responses of its service routes. Each keeps its schema in [defs], so
+     * no reference dangles.
      */
     val schemaRefs: List<String>
         get() = contexts.flatMap { context ->
             context.aggregates.flatMap { aggregate ->
-                listOf(aggregate.state.schema) + aggregate.commands.map { it.schema } + aggregate.events.map { it.schema }
+                listOf(aggregate.state.schema) + aggregate.commands.map { it.schema } +
+                    aggregate.events.map { it.schema } + aggregate.schedules.orEmpty().filter(::isSchemaRef)
             } + context.commands.map { it.schema } + context.subscriptions.flatMap { subscription ->
                 val commands = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
-                    subscription.committed.orEmpty() + subscription.calls.orEmpty()
-                commands.filter(::isSchemaRef)
+                    subscription.committed.orEmpty() + subscription.calls.orEmpty() + subscription.schedules.orEmpty()
+                subscription.source.eventSchemas.filter(::isSchemaRef) + commands.filter(::isSchemaRef)
             } + context.routes.flatMap { route -> listOfNotNull(route.request, route.response).flatMap(::refsOf) }
         }
 

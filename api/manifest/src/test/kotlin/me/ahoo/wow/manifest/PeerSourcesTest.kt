@@ -135,4 +135,22 @@ class PeerSourcesTest {
             ).single()["source"] as Map<String, Any?>
         source.containsKey("eventSchemas").assert().isFalse()
     }
+
+    @Test
+    fun `the schema of an event a subscription takes by type should leave with its reference, and no other`() {
+        // The fragment keeps the peer event's schema beside its reference; once the reference is the context and
+        // aggregate that publish the event, the schema is the peer's to publish (#7294).
+        val objectSchema = mapOf("type" to "object")
+        val taken = service("ordering.OrderPaid").let { manifest ->
+            manifest.copyWith(
+                defs = mapOf(
+                    "ordering.OrderPaid" to objectSchema + ("properties" to mapOf("p" to Manifest.refSchema("ordering.Paid"))),
+                    "ordering.Paid" to objectSchema,
+                    "payment.Unreferenced" to objectSchema,
+                ),
+            )
+        }
+        taken.schemaRefs.assert().containsExactly(Manifest.schemaRef("ordering.OrderPaid"))
+        PeerSources.resolve(taken, listOf(ordering)).defs.keys.assert().containsExactly("payment.Unreferenced")
+    }
 }

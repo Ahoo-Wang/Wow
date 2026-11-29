@@ -16,8 +16,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * The wire names of the commands a subscription refers to ([SubscriptionManifest.derives],
- * [SubscriptionManifest.calls], [SubscriptionManifest.rejected], [SubscriptionManifest.committed]), as some
- * Manifests decide them. A module that does not decide a command refers to it by its class
+ * [SubscriptionManifest.calls], [SubscriptionManifest.rejected], [SubscriptionManifest.committed],
+ * [SubscriptionManifest.schedules]) and an aggregate schedules ([AggregateManifest.schedules]), as some Manifests
+ * decide them. A module that does not decide a command refers to it by its class
  * (`#/$defs/<binary name>`, [Manifest.schemaRef]); such a reference names, on the wire:
  *
  * - the full type name (`inventory.stock.ReserveStock`) of the one command of that schema an aggregate of the
@@ -57,20 +58,24 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
      * schema is its own context's to publish. A Manifest none of whose references changes is itself.
      */
     fun resolve(manifest: Manifest): Manifest {
-        val references = manifest.contexts.flatMap { it.subscriptions }
-            .flatMap { subscription -> REFERENCES.flatMap { list -> list(subscription).orEmpty() } }
+        val references = manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { it.schedules.orEmpty() } + context.subscriptions
+                .flatMap { subscription -> REFERENCES.flatMap { list -> list(subscription).orEmpty() } }
+        }
         if (references.none(names::containsKey)) {
             return manifest
         }
         val named = manifest.copyWith(
             contexts = manifest.contexts.map { context ->
                 context.copyWith(
+                    aggregates = context.aggregates.map { it.copyWith(schedules = named(it.schedules)) },
                     subscriptions = context.subscriptions.map {
                         it.copyWith(
                             derives = named(it.derives),
                             calls = named(it.calls),
                             rejected = named(it.rejected),
                             committed = named(it.committed),
+                            schedules = named(it.schedules),
                         )
                     },
                 )
@@ -90,4 +95,4 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
 
 /** The lists of a subscription that refer to commands. */
 private val REFERENCES: List<(SubscriptionManifest) -> List<String>?> =
-    listOf({ it.derives }, { it.calls }, { it.rejected }, { it.committed })
+    listOf({ it.derives }, { it.calls }, { it.rejected }, { it.committed }, { it.schedules })
