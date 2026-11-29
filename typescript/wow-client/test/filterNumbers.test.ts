@@ -17,8 +17,15 @@ import {
   SnapshotQueryClient,
   type TextNumbers,
 } from '../src/index.js';
-import { filter, type FilterExpression } from '../src/dsl.js';
-import { filterNumbers } from '../src/filterNumbers.js';
+import { filter, FilterOperator, type FilterExpression } from '../src/dsl.js';
+import {
+  BETWEEN,
+  ELEMENT_MATCH,
+  filterNumbers,
+  LOGICAL,
+  ONE_OPERAND,
+  OPERAND_LIST,
+} from '../src/filterNumbers.js';
 import { jsonResponse, stubFetch, testFetcher } from './fixtures/fetchStub';
 
 /**
@@ -168,5 +175,73 @@ describe('filterNumbers, the marks it gives a filter', () => {
         records,
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('the operators whose operands filterNumbers marks', () => {
+  /**
+   * Every other operator, with why it takes no operand that is a field's
+   * exact number. An operator added to `FilterOperator` is in neither list
+   * until someone says which it is.
+   */
+  const UNMARKED: Readonly<Record<string, string>> = {
+    'match-all': 'no operand',
+    'match-none': 'no operand',
+    id: 'a record id, text',
+    ids: 'record ids, text',
+    'aggregate-id': 'an aggregate id, text',
+    'aggregate-ids': 'aggregate ids, text',
+    'tenant-id': 'a tenant id, text',
+    'owner-id': 'an owner id, text',
+    'space-id': 'a space id, text',
+    // A substring test on text: the server's `ContainsFilter`,
+    // `StartsWithFilter` and `EndsWithFilter` take a `String`
+    // (api/query-api `StringFilters.kt`), never an element of an array.
+    contains: 'a substring of text',
+    'starts-with': 'a prefix of text',
+    'ends-with': 'a suffix of text',
+    'is-empty': 'no operand',
+    'is-empty-string': 'no operand',
+    'is-not-empty-string': 'no operand',
+    'is-null': 'no operand',
+    'is-not-null': 'no operand',
+    exists: 'no operand',
+    'not-exists': 'no operand',
+    deletion: 'a deletion state',
+    search: 'a search text',
+    today: 'a calendar period, no operand',
+    'before-today': 'a time of day',
+    tomorrow: 'a calendar period, no operand',
+    'this-week': 'a calendar period, no operand',
+    'next-week': 'a calendar period, no operand',
+    'last-week': 'a calendar period, no operand',
+    'this-month': 'a calendar period, no operand',
+    'last-month': 'a calendar period, no operand',
+    yesterday: 'a calendar period, no operand',
+    'next-month': 'a calendar period, no operand',
+    'last-year': 'a calendar period, no operand',
+    'this-year': 'a calendar period, no operand',
+    'next-year': 'a calendar period, no operand',
+    'recent-days': 'a count of days',
+    'earlier-days': 'a count of days',
+    'before-now': 'no operand',
+    'after-now': 'no operand',
+    expression:
+      "a number a computed expression is compared with, not a field's",
+  };
+
+  it('classifies every operator of FilterOperator exactly once', () => {
+    const marked = [
+      ...ONE_OPERAND,
+      ...OPERAND_LIST,
+      ...LOGICAL,
+      ELEMENT_MATCH,
+      BETWEEN,
+    ];
+    const classified = [...marked, ...Object.keys(UNMARKED)];
+    expect(new Set(classified).size).toBe(classified.length);
+    expect([...classified].sort()).toEqual(
+      [...Object.values(FilterOperator)].sort(),
+    );
   });
 });
