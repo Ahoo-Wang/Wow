@@ -36,6 +36,11 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * refused with 403 `wow.auth.forbidden`, naming the rule, whichever resolver gave it: a platform role counts only for a
  * caller of the platform tenant, and one held elsewhere is refused rather than dropped, so its holder learns why
  * (#7346). A service identity holds no role.
+ *
+ * A caller that is not a service identity whose subject starts with a prefix the framework reserves (`service:`,
+ * `system:`, in any letter case) is refused with 403 `wow.auth.forbidden` too, naming the rule
+ * ([Caller.reservedSubjectRefusal], #7364): a resolver's caller never passes for a service or a component of the
+ * framework's.
  */
 internal class Authenticator(
     private val resolver: CallerResolver,
@@ -60,6 +65,8 @@ internal class Authenticator(
         if (caller.service && !internalPort) {
             return serviceRefused(caller)
         }
+        // A subject the framework reserves for its own, in any letter case (#7364).
+        Caller.reservedSubjectRefusal(caller)?.let { return it }
         if (caller.tenantId != Caller.PLATFORM_TENANT) {
             platformRoles.heldBy(caller).firstOrNull()?.let { role -> return platformRoleRefused(caller, role) }
         }

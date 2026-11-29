@@ -410,6 +410,7 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public static final field Companion Lme/ahoo/wow/api/caller/Caller$Companion;
 	public static final field DEFAULT_TENANT Ljava/lang/String;
 	public static final field PLATFORM_TENANT Ljava/lang/String;
+	public static final field RESERVED_SUBJECT_PREFIXES Ljava/util/List;
 	public static final field ROLES Ljava/lang/String;
 	public static final field SERVICE_SUBJECT_PREFIX Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z

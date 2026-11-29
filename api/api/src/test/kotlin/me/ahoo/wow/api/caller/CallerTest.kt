@@ -91,4 +91,17 @@ class CallerTest {
         basket.assert().isEqualTo(Caller(tenantId = "t1", subject = "service:basket", service = true))
         Caller.ofService("basket").tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
     }
+
+    @Test
+    fun `a subject the framework reserves is refused in any ASCII letter case, wider than what trusts it`() {
+        Caller.RESERVED_SUBJECT_PREFIXES.assert().containsExactly("service:", "system:")
+        listOf("service:x", "system:x", "SERVICE:x", "System:X", "sYsTeM:").forEach { subject ->
+            Caller.reservedSubjectRefusal(Caller.of(subject = subject)).assert().describedAs(subject).isNotNull()
+        }
+        listOf("services:x", "systemx", "service", "x:service:", "\u017Fervice:x").forEach { subject ->
+            Caller.reservedSubjectRefusal(Caller.of(subject = subject)).assert().describedAs(subject).isNull()
+        }
+        Caller.reservedSubjectRefusal(Caller.ANONYMOUS).assert().isNull()
+        Caller.reservedSubjectRefusal(Caller.ofService("billing")).assert().isNull()
+    }
 }

@@ -109,6 +109,11 @@ class CallerAdmission private constructor(
          *   no resolver goes around (#7346). A service's own code is not asked: a saga's derived command, a timer's and
          *   a job's do not come through here, and a call stays as the saga's own derived command would be.
          *
+         * Before all that, a caller that is not a service identity whose subject the framework reserves (`service:`,
+         * `system:`, in any letter case) is [FrameworkCodes.AUTH_FORBIDDEN] ([Caller.reservedSubjectRefusal], #7364): the
+         * edge's refusal again, for a request no edge stands in front of (the node's own `CommandClient` with a caller
+         * the application built, a relayed peer command, the test DSL).
+         *
          * The one rule of the gateway, for this node's aggregates and a peer's, and of the test DSL.
          */
         @JvmStatic
@@ -121,6 +126,7 @@ class CallerAdmission private constructor(
             called: Boolean = false,
             acting: String? = null,
         ): CallerAnswer {
+            Caller.reservedSubjectRefusal(caller)?.let { return Refused(FrameworkCodes.AUTH_FORBIDDEN, it) }
             // A target only a cross-scope caller names: one the service does not reserve.
             val elsewhere = target != null && !caller.crossScope && target !in tenants.reservedTargets
             if (!called && elsewhere) {

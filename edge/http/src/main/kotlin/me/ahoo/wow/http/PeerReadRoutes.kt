@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -273,7 +272,11 @@ internal class PeerRoots(
     private companion object {
         val logger = KotlinLogging.logger {}
 
-        /** The operators no end user is: a service's own commit, or a framework component's. */
-        val SERVICES = listOf(Caller.SERVICE_SUBJECT_PREFIX, Operator.SYSTEM_PREFIX)
+        /**
+         * The operators no end user is: a service's own commit, or a framework component's. Compared exactly, which is
+         * sound because no request's caller with such a subject is admitted: the edge and admission refuse them in any
+         * letter case ([Caller.reservedSubjectRefusal], #7364), a refusal wider than this trust on purpose.
+         */
+        val SERVICES = Caller.RESERVED_SUBJECT_PREFIXES
     }
 }

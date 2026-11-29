@@ -66,6 +66,17 @@ class CoSecEdgeTest {
     }
 
     @Test
+    fun `a principal whose id the framework reserves is refused at the edge, in any letter case (#7364)`() {
+        listOf("service:billing", "SYSTEM:importer").forEach { id ->
+            val (status, body) = node.post("/shop/cart/open-cart", headers = token("$id;acme"))
+            status.assert().describedAs(id).isEqualTo(403)
+            body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            body["detail"].asString().assert().startsWith("The caller's subject $id starts with ")
+        }
+        headers.assert().isEmpty()
+    }
+
+    @Test
     fun `a request CoSec did not authenticate is answered 401`() {
         node.post("/shop/cart/open-cart").assertProblem(401, FrameworkCodes.AUTH_UNAUTHENTICATED)
     }

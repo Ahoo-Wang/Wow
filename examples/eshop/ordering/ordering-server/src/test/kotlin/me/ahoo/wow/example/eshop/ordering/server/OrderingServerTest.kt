@@ -211,7 +211,8 @@ class OrderingServerTest {
      * A public request that names a service in every header it can is no service identity, so the operational
      * authorizer decides it: the development callers read no header as one and the public port reads no
      * `Wow-Service`. Were it a service identity, `CommandAuthorizer.operational` would not ask, and the ordering's
-     * domain authorizer, which objects to `ShipOrder` alone, would let a buyer rebuild (#6662).
+     * domain authorizer, which objects to `ShipOrder` alone, would let a buyer rebuild (#6662). A user named as the
+     * service's subject is refused before that, as a subject the framework reserves (#7364).
      */
     @Test
     fun `a public request naming a service in every header is still an employee's to rebuild`() {
@@ -227,7 +228,20 @@ class OrderingServerTest {
             ),
         ).problem!!
         named.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        named.detail.assert().contains("Only an employee sends wow.snapshot.RebuildSnapshot")
+        // Its user, a subject the framework reserves for a service identity, is refused before any authorizer (#7364).
+        named.detail.assert().contains("starts with service:, which the framework reserves for its own")
+        val buyer = server.http.post(
+            "/eshop-ordering/order/wow.snapshot.rebuild-snapshot",
+            """{"ids":["order-1"]}""",
+            headers = mapOf(
+                WowHeaders.SERVICE to service,
+                DevelopmentHeaders.USER to "buyer-1",
+                DevelopmentHeaders.OWNER to "buyer-1",
+                DevelopmentHeaders.ROLES to "service",
+            ),
+        ).problem!!
+        buyer.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        buyer.detail.assert().contains("Only an employee sends wow.snapshot.RebuildSnapshot")
     }
 
     /**

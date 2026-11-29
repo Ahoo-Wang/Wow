@@ -191,6 +191,25 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a caller whose subject the framework reserves is refused in any letter case, a service identity not`() {
+        listOf("service:billing", "system:importer", "Service:billing", "SYSTEM:importer").forEach { subject ->
+            val caller = Caller.of(tenantId = "acme", subject = subject)
+            refused(CallerAdmission.admit(cart, caller, null, null, TenantPolicy.CALLERS)).assert().describedAs(subject)
+                .isEqualTo(
+                    FrameworkCodes.AUTH_FORBIDDEN to (
+                        "The caller's subject $subject starts with ${subject.substringBefore(':').lowercase()}:, which " +
+                            "the framework reserves for its own (a service identity, or a component of its own): a " +
+                            "caller of a request may not take it."
+                        ),
+                )
+        }
+        val service = Caller.ofService("billing", "acme")
+        val root = TargetScope.of("acme", Scope("bob"))
+        (CallerAdmission.admit(cart, service, root, null, TenantPolicy.CALLERS, called = true, acting = "acme"))
+            .assert().isInstanceOf(CallerAdmission::class.java)
+    }
+
+    @Test
     fun `a ref or a target naming another tenant than the one decided is malformed`() {
         refused(CallerAdmission.admit(cart, alice, null, "globex", TenantPolicy.CALLERS)).assert().isEqualTo(
             FrameworkCodes.COMMAND_MALFORMED to

@@ -124,6 +124,19 @@ class CommandGatewayTest : CommandGatewayFixtures() {
             )
         }
 
+    /** #7364: the application's own code sending with a caller it built under a reserved subject, no edge in front. */
+    @Test
+    fun `a caller whose subject the framework reserves is refused, in any letter case, a service identity not`(): Unit =
+        runBlocking {
+            listOf("system:importer", "service:billing", "System:importer", "SERVICE:billing").forEach { subject ->
+                val refused = gateway().execute(request(caller = Caller.of(tenantId = TENANT, subject = subject)))
+                refused.status.assert().describedAs(subject).isNotEqualTo(CommandResult.Status.SUCCEEDED)
+                refused.error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.error!!.message.assert().startsWith("The caller's subject $subject starts with ")
+            }
+            operators.assert().isEmpty()
+        }
+
     @Test
     fun `a given request id is kept, and the command id is still the server's`(): Unit = runBlocking {
         val result = gateway().execute(request(requestId = "req-1"))
