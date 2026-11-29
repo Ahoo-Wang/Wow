@@ -102,6 +102,34 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
     }
 
     @Test
+    fun `a table's record should keep a field a later version added through every write of it`(): Unit = runBlocking {
+        val store = createStore()
+        store.rebuild.claim(type, 1, SUBSCRIPTION)
+        // No version of Wow writes it; a node of a later version does, and every write of this version keeps it.
+        recordField(type, LATER_FIELD).assert().isNull()
+        assumeTrue(writeRecordField(type, LATER_FIELD, "kept"), "The spec cannot write a field into a table's record.")
+        store.assumeRenews()
+        suspend fun keptAfter(write: String) =
+            recordField(type, LATER_FIELD).assert().describedAs("after $write").isEqualTo("kept")
+        store.rebuild.claim(type, 2, SUBSCRIPTION).assert()
+            .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = SUBSCRIPTION))
+        keptAfter("a claim")
+        store.rebuild.mark(type, 2, rebuilding = false, backfilled = true).assert()
+            .isEqualTo(SnapshotTable(2, fill = SUBSCRIPTION))
+        keptAfter("a mark")
+        store.rebuild.renew(type, 2).assert()
+            .isEqualTo(SnapshotTable(2, backfilled = false, fill = BACKFILL, generation = 2))
+        keptAfter("a renewal")
+        store.rebuild.markBackfilled(type, 2, 2).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL, generation = 2))
+        keptAfter("a backfill's mark")
+        // The removal's mark last: it needs a table the spec can remove, as an operator would.
+        assumeTrue(removeTable(type), "The store cannot remove a table.")
+        createStore().rebuild.table(type).assert()
+            .isEqualTo(SnapshotTable(2, fill = BACKFILL, removed = true, generation = 2))
+        keptAfter("a removal's mark")
+    }
+
+    @Test
     fun `a table removed under its record should be served no more, its record saying removed from then on`(): Unit =
         runBlocking {
             val store = createStore()

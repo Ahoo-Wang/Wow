@@ -15,7 +15,9 @@ package me.ahoo.wow.elasticsearch.snapshot
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
+import co.elastic.clients.elasticsearch.core.GetRequest
 import co.elastic.clients.elasticsearch.core.IndexRequest
+import co.elastic.clients.elasticsearch.core.UpdateRequest
 import co.elastic.clients.json.JsonpMapper
 import co.elastic.clients.transport.ElasticsearchTransport
 import co.elastic.clients.transport.Endpoint
@@ -247,6 +249,25 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val index = ElasticsearchFixture.names.snapshots(aggregate.context, aggregate.name)
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
         return true
+    }
+
+    override suspend fun writeRecordField(aggregate: AggregateType, field: String, value: String): Boolean {
+        val names = ElasticsearchFixture.names
+        val request = UpdateRequest.of<ObjectNode, Map<String, String>> {
+            it.index(names.snapshotTables).id(names.snapshots(aggregate.context, aggregate.name))
+                .doc(mapOf(field to value)).refresh(Refresh.True)
+        }
+        ElasticsearchFixture.client.update(request, ObjectNode::class.java).await()
+        return true
+    }
+
+    override suspend fun recordField(aggregate: AggregateType, field: String): String? {
+        val names = ElasticsearchFixture.names
+        val request = GetRequest.of {
+            it.index(names.snapshotTables).id(names.snapshots(aggregate.context, aggregate.name)).realtime(true)
+        }
+        val record = ElasticsearchFixture.client.get(request, ObjectNode::class.java).await()
+        return record.source()?.get(field)?.stringValue()
     }
 
     override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore {

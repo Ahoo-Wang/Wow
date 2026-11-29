@@ -53,6 +53,18 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         return true
     }
 
+    override suspend fun writeRecordField(aggregate: AggregateType, field: String, value: String): Boolean =
+        registry().updateOne(recordOf(aggregate), Updates.set(field, value)).matchedCount == 1L
+
+    override suspend fun recordField(aggregate: AggregateType, field: String): String? =
+        registry().find(recordOf(aggregate)).first()?.getString(field)
+
+    private fun registry() =
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoSnapshotStore.TABLES)
+
+    private fun recordOf(aggregate: AggregateType) =
+        Filters.eq("_id", MongoSnapshotStore.collectionName(aggregate.context, aggregate.name))
+
     override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore {
         heldWrites = beforeRecordWrite
         return MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context)

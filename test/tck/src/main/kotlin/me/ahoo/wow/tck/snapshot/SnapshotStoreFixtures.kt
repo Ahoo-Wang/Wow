@@ -29,8 +29,8 @@ import java.util.UUID
 
 /**
  * The fixtures and hooks of the [SnapshotStore] contract ([SnapshotStoreSpec], the class a backend's test extends): the
- * backend's hooks ([createStore], [removeTable], [createGatedStore]), the records a test saves ([snapshot]) and the
- * suite's constants.
+ * backend's hooks ([createStore], [removeTable], [createGatedStore], [writeRecordField] with [recordField]), the
+ * records a test saves ([snapshot]) and the suite's constants.
  *
  * The contract's cases come in two families, one class each: [SnapshotTableCases], the records of the tables
  * (claims, a table removed under its record, a renewal), then [SnapshotStoreSpec] with the snapshots themselves. They
@@ -110,6 +110,15 @@ abstract class SnapshotStoreFixtures internal constructor() {
      */
     protected open fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore? = null
 
+    /**
+     * Writes [field], with [value], into [aggregate]'s table record, as a later version of Wow that added the field
+     * would; false when the spec cannot, which skips the case that needs it. The store's own version does not know it.
+     */
+    protected open suspend fun writeRecordField(aggregate: AggregateType, field: String, value: String): Boolean = false
+
+    /** The value of [field] in [aggregate]'s table record, as [writeRecordField] wrote it; null when it is not there. */
+    protected open suspend fun recordField(aggregate: AggregateType, field: String): String? = null
+
     /** [createGatedStore] of this test's context, held by [gate]; a spec that cannot hold its writes skips the case. */
     internal fun gatedStore(gate: RecordWriteGate): SnapshotStore =
         createGatedStore(context, gate::pass).also {
@@ -129,5 +138,8 @@ abstract class SnapshotStoreFixtures internal constructor() {
         private const val CONTEXT_SUFFIX = 12
         private const val FIRST_EVENT_TIME = 1_700_000_000_000L
         const val CONCURRENT_VERSIONS = 32
+
+        /** A field of a table's record that no version of Wow writes, standing for one a later version adds. */
+        const val LATER_FIELD = "tck_later"
     }
 }
