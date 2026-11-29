@@ -77,35 +77,42 @@ fun onOrderPlaced(event: StateTypedEvent<OrderState, OrderPlaced>): List<Command
 
 每个处理函数都是一个独立的订阅，有自己的检查点，所以同一个 Saga 的两个处理函数之间没有任何顺序，对同一个聚合也是如此。一个处理函数按版本顺序接收一个聚合的提交，只有当它从前一次提交派生的命令完成之后（如上表所说），才接收下一次；命令主题按发送的顺序保留同一个聚合的命令（[Kafka](../operate/kafka#partitions)）。两个处理函数之间互不等待。积压之后（重启、部署、处理函数变慢、在重试或已停放该聚合），两者同时追赶，一个处理函数从较晚的事件派生的命令，可能先于另一个处理函数从较早的事件派生的命令到达目标。
 
-两个发往同一目标的处理函数可以说明这一点。一个拣货单先在客户的订单上记下出库单的创建，再记下它的完成，而订单拒绝它没有记录的发货：
+两个发往同一目标的处理函数可以说明这一点，这是一个按事件各写一个处理函数的订单流程：订单等待验证时预留它的库存，订单取消时释放库存。
 
 <!-- sample: fragment -->
 
 ```kotlin
 @OnEvent
-fun onOutboundCreated(event: StateTypedEvent<PickupState, OutboundCreated>): CommandRequest<RecordOutboundCreated> =
-    RecordOutboundCreated(event.event.outboundId).toCommandRequest(event.state.orderId)
+fun onOrderAwaitingValidation(
+    event: StateTypedEvent<OrderState, OrderAwaitingValidation>
+): List<CommandRequest<ReserveStock>> = event.state.quantities().map { (productId, quantity) ->
+    ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+}
 
 @OnEvent
-fun onOutboundCompleted(event: StateTypedEvent<PickupState, OutboundCompleted>): CommandRequest<RecordOutboundShipped> =
-    RecordOutboundShipped(event.event.outboundId).toCommandRequest(event.state.orderId)
+fun onOrderCancelled(
+    event: StateTypedEvent<OrderState, OrderCancelled>
+): List<CommandRequest<ReleaseReservation>> = event.state.products().map { productId ->
+    ReleaseReservation(event.ref.id).toCommandRequest(productId)
+}
 ```
 
-在平静的系统里，两次提交相隔几秒，命令按顺序到达。积压之后，`RecordOutboundShipped` 可能先到达订单，订单拒绝它；接受所有错误码的 `@OnRejected` 处理函数随即丢掉这次发货，唯一的痕迹是一行 INFO 日志（[处理拒绝](#handle-a-rejection)）。今天成立的做法：
+在平静的系统里，预留早在任何取消之前就已发出，命令按顺序到达。积压之后，一个在等待验证时被取消的订单，它的释放可能先到达某个库存：库存此时还没有为这个订单预留任何东西，所以释放什么也不改变，随后到来的预留则永久占住这些库存，没有拒绝，也没有停放的条目。目标在前提缺失时会拒绝的步骤则以另一种方式失败，就像库存在没有为订单预留任何东西时以 `no-reservation` 拒绝 `CommitReservation`：接受所有错误码的 `@OnRejected` 处理函数会丢掉这个步骤，唯一的痕迹是一行 INFO 日志（[处理拒绝](#handle-a-rejection)）。今天成立的做法：
 
-- **彼此依赖的步骤由一个处理函数派生。** 它的订阅保持顺序。处理整次提交的处理函数（`StateEvent<S>`）按每个事件的类型分派。处理某类每个事件的处理函数接收这些事件共同的密封或接口超类型，即 `E` 为该超类型的 `StateTypedEvent<S, E>`，对一次提交中每个这样的事件按顺序各调用一次：
+- **彼此依赖的步骤由一个处理函数派生。** 它的订阅保持顺序。处理整次提交的处理函数（`StateEvent<S>`）按每个事件的类型分派。处理某类每个事件的处理函数接收这些事件共同的密封或接口超类型，即 `E` 为该超类型的 `StateTypedEvent<S, E>`，对一次提交中每个这样的事件按顺序各调用一次。这里的 `OrderStockStep` 是由 `OrderAwaitingValidation`、`OrderCancelled` 和 `OrderShipped` 实现的密封接口，在 api 里与它们声明在一起：
 
   <!-- sample: fragment -->
 
   ```kotlin
-  sealed interface OutboundEvent
-
   @OnEvent
-  @Sends(derives = [RecordOutboundCreated::class, RecordOutboundShipped::class])
-  fun onOutbound(event: StateTypedEvent<PickupState, OutboundEvent>): CommandRequest<*> =
-      when (val outbound = event.event) {
-          is OutboundCreated -> RecordOutboundCreated(outbound.outboundId).toCommandRequest(event.state.orderId)
-          is OutboundCompleted -> RecordOutboundShipped(outbound.outboundId).toCommandRequest(event.state.orderId)
+  @Sends(derives = [ReserveStock::class, ReleaseReservation::class, CommitReservation::class])
+  fun onStockStep(event: StateTypedEvent<OrderState, OrderStockStep>): List<CommandRequest<*>> =
+      when (event.event) {
+          OrderAwaitingValidation -> event.state.quantities().map { (productId, quantity) ->
+              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+          }
+          is OrderCancelled -> event.state.products().map { ReleaseReservation(event.ref.id).toCommandRequest(it) }
+          OrderShipped -> event.state.products().map { CommitReservation(event.ref.id).toCommandRequest(it) }
       }
   ```
 

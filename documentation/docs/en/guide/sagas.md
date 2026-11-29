@@ -77,35 +77,42 @@ A service that executes the commands of other contexts sets `wow.kafka.command-i
 
 Each handler is a subscription of its own, with its own checkpoint, so nothing orders two handlers of one saga, for one aggregate either. One handler takes an aggregate's commits in version order, and takes the next only once the commands it derived from the one before are done, as the table above says; a command topic keeps one aggregate's commands in the order they were sent ([Kafka](../operate/kafka#partitions)). Two handlers do not wait for each other. After a backlog (a restart, a deployment, a handler that is slow, retries or has parked the aggregate) both catch up at once, and the command one handler derives from a later event may reach its target before the command another handler derives from an earlier event.
 
-Two handlers that send to one target show it. A pickup records an outbound order's creation on the customer's order, then its completion, and the order refuses a shipment it has no record of:
+Two handlers that send to one target show it, an order process written with a handler per event: it reserves an order's stock when the order awaits its validation, and releases it when the order is cancelled.
 
 <!-- sample: fragment -->
 
 ```kotlin
 @OnEvent
-fun onOutboundCreated(event: StateTypedEvent<PickupState, OutboundCreated>): CommandRequest<RecordOutboundCreated> =
-    RecordOutboundCreated(event.event.outboundId).toCommandRequest(event.state.orderId)
+fun onOrderAwaitingValidation(
+    event: StateTypedEvent<OrderState, OrderAwaitingValidation>
+): List<CommandRequest<ReserveStock>> = event.state.quantities().map { (productId, quantity) ->
+    ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+}
 
 @OnEvent
-fun onOutboundCompleted(event: StateTypedEvent<PickupState, OutboundCompleted>): CommandRequest<RecordOutboundShipped> =
-    RecordOutboundShipped(event.event.outboundId).toCommandRequest(event.state.orderId)
+fun onOrderCancelled(
+    event: StateTypedEvent<OrderState, OrderCancelled>
+): List<CommandRequest<ReleaseReservation>> = event.state.products().map { productId ->
+    ReleaseReservation(event.ref.id).toCommandRequest(productId)
+}
 ```
 
-In a quiet system the two commits are seconds apart and the commands arrive in order. After a backlog `RecordOutboundShipped` may reach the order first, which rejects it; an `@OnRejected` handler that accepts every code then drops the shipment, with an INFO line as its only trace ([Handle a rejection](#handle-a-rejection)). What holds today:
+In a quiet system the reservations are sent long before any cancellation, and the commands arrive in order. After a backlog, an order cancelled while it awaits its validation may have its release reach a stock first: the stock holds nothing for the order yet, so the release changes nothing, and the reservation that follows holds the units for good, with no rejection and no parked entry. A step whose target rejects it while its prerequisite is missing fails the other way, as a stock rejects a `CommitReservation` with `no-reservation` when it holds nothing for the order: an `@OnRejected` handler that accepts every code drops that step, with an INFO line as its only trace ([Handle a rejection](#handle-a-rejection)). What holds today:
 
-- **Steps that depend on each other are derived by one handler.** Its subscription keeps the order. A handler of the whole commit (`StateEvent<S>`) dispatches on each event's type. A handler of each event of a type takes the events' common sealed or interface supertype, `StateTypedEvent<S, E>` with `E` that supertype, and is called once for each such event of a commit, in their order:
+- **Steps that depend on each other are derived by one handler.** Its subscription keeps the order. A handler of the whole commit (`StateEvent<S>`) dispatches on each event's type. A handler of each event of a type takes the events' common sealed or interface supertype, `StateTypedEvent<S, E>` with `E` that supertype, and is called once for each such event of a commit, in their order. Here `OrderStockStep` is a sealed interface that `OrderAwaitingValidation`, `OrderCancelled` and `OrderShipped` implement, declared beside them in the api:
 
   <!-- sample: fragment -->
 
   ```kotlin
-  sealed interface OutboundEvent
-
   @OnEvent
-  @Sends(derives = [RecordOutboundCreated::class, RecordOutboundShipped::class])
-  fun onOutbound(event: StateTypedEvent<PickupState, OutboundEvent>): CommandRequest<*> =
-      when (val outbound = event.event) {
-          is OutboundCreated -> RecordOutboundCreated(outbound.outboundId).toCommandRequest(event.state.orderId)
-          is OutboundCompleted -> RecordOutboundShipped(outbound.outboundId).toCommandRequest(event.state.orderId)
+  @Sends(derives = [ReserveStock::class, ReleaseReservation::class, CommitReservation::class])
+  fun onStockStep(event: StateTypedEvent<OrderState, OrderStockStep>): List<CommandRequest<*>> =
+      when (event.event) {
+          OrderAwaitingValidation -> event.state.quantities().map { (productId, quantity) ->
+              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+          }
+          is OrderCancelled -> event.state.products().map { ReleaseReservation(event.ref.id).toCommandRequest(it) }
+          OrderShipped -> event.state.products().map { CommitReservation(event.ref.id).toCommandRequest(it) }
       }
   ```
 
