@@ -44,28 +44,28 @@ class MongoEventLogRunTest {
 
     @Test
     fun `the run steps over single and range placeholders`() {
-        val (run, next) = MongoEventLog.finalRun(entries(1, 3, 8), mapOf(2L to 2L, 4L to 7L), 0, 10)
+        val (run, next) = MongoTailReads.finalRun(entries(1, 3, 8), mapOf(2L to 2L, 4L to 7L), 0, 10)
         run.map { it.position.sequence }.assert().containsExactly(1L, 3L, 8L)
         next.assert().isEqualTo(9L)
     }
 
     @Test
     fun `the run stops at a sequence neither written nor a placeholder`() {
-        val (run, next) = MongoEventLog.finalRun(entries(5, 6, 8), emptyMap(), 4, 10)
+        val (run, next) = MongoTailReads.finalRun(entries(5, 6, 8), emptyMap(), 4, 10)
         run.map { it.position.sequence }.assert().containsExactly(5L, 6L)
         next.assert().isEqualTo(7L)
     }
 
     @Test
     fun `the run holds at most the limit of entries, placeholders not counted`() {
-        val (run, next) = MongoEventLog.finalRun(entries(1, 3, 4), mapOf(2L to 2L), 0, 2)
+        val (run, next) = MongoTailReads.finalRun(entries(1, 3, 4), mapOf(2L to 2L), 0, 2)
         run.map { it.position.sequence }.assert().containsExactly(1L, 3L)
         next.assert().isEqualTo(4L)
     }
 
     @Test
     fun `a run after the last position starts at the next sequence`() {
-        val (run, next) = MongoEventLog.finalRun(entries(1, 2), emptyMap(), 2, 10)
+        val (run, next) = MongoTailReads.finalRun(entries(1, 2), emptyMap(), 2, 10)
         run.assert().isEmpty()
         next.assert().isEqualTo(3L)
     }

@@ -41,8 +41,25 @@ internal class LastSequences(private val capacity: Int) {
         synchronized(sequences) { sequences.remove(ref) }
     }
 
-    private companion object {
-        const val INITIAL = 1_024
-        const val LOAD_FACTOR = 0.75f
+    internal companion object {
+        private const val INITIAL = 1_024
+        private const val LOAD_FACTOR = 0.75f
+
+        /** The fewest aggregates whose last sequence the log remembers. */
+        const val LAST_SEQUENCES = 65_536
+
+        /**
+         * The aggregates whose last sequence a log remembers on a heap of at most [maxHeap] bytes: as many states as
+         * the node's state caches can hold at most (a tenth of the heap at 1 KB a state, `StateCacheSizing`), at least
+         * [LAST_SEQUENCES]. A command on a cached state does not read its aggregate first, so the log reads the last
+         * stream itself when it does not remember it: one more round trip on each append. An entry takes about 100
+         * bytes, a hundredth of the heap at most.
+         */
+        fun lastSequencesFor(maxHeap: Long): Int =
+            (maxHeap / CACHE_SHARE / STATE_BYTES).coerceIn(LAST_SEQUENCES.toLong(), Int.MAX_VALUE.toLong()).toInt()
+
+        /** The share of the heap and the smallest state of `StateCacheSizing` and `CachedState.STATE_BYTES`. */
+        private const val CACHE_SHARE = 10
+        private const val STATE_BYTES = 1_024
     }
 }

@@ -22,12 +22,12 @@ class LastSequencesSizingTest {
     @Test
     fun `a log remembers as many aggregates as the state caches hold at most`() {
         // A tenth of 1 GiB at 1 KB a state.
-        MongoEventLog.lastSequencesFor(gib).assert().isEqualTo(104_857)
-        MongoEventLog.lastSequencesFor(8 * gib).assert().isEqualTo(838_860)
+        LastSequences.lastSequencesFor(gib).assert().isEqualTo(104_857)
+        LastSequences.lastSequencesFor(8 * gib).assert().isEqualTo(838_860)
     }
 
     @Test
     fun `a small heap still remembers the fewest`() {
-        MongoEventLog.lastSequencesFor(256L shl 20).assert().isEqualTo(MongoEventLog.LAST_SEQUENCES)
+        LastSequences.lastSequencesFor(256L shl 20).assert().isEqualTo(LastSequences.LAST_SEQUENCES)
     }
 }

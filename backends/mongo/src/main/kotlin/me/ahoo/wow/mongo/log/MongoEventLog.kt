@@ -173,7 +173,7 @@ class MongoEventLog(
         )
 
     /** Each aggregate's last sequence as this log saw it: an aggregate's next stream is allocated after it. */
-    private val lastSequences = LastSequences(lastSequencesFor(Runtime.getRuntime().maxMemory()))
+    private val lastSequences = LastSequences(LastSequences.lastSequencesFor(Runtime.getRuntime().maxMemory()))
 
     /** The context's aggregate collections and their registry. */
     private val collections =
@@ -487,31 +487,6 @@ class MongoEventLog(
     }
 
     internal companion object {
-        /**
-         * The entries of the final run after [last], at most [limit]: each sequence from `last + 1` is an entry of
-         * [entries] or a placeholder of [gaps] (its first sequence to its last), until one is neither; and the first
-         * sequence the run did not reach.
-         */
-        fun finalRun(
-            entries: Map<Long, LogEntry>,
-            gaps: Map<Long, Long>,
-            last: Long,
-            limit: Int,
-        ): Pair<List<LogEntry>, Long> {
-            val run = ArrayList<LogEntry>()
-            var next = last + 1
-            while (run.size < limit) {
-                val entry = entries[next]
-                when {
-                    entry != null -> run += entry
-                    next in gaps -> next = gaps.getValue(next)
-                    else -> break
-                }
-                next++
-            }
-            return run to next
-        }
-
         /** The registry of aggregate collections, shared by the logs of every context. */
         const val REGISTRY = "wow_log_aggregate"
         const val PREFIX = "wow_log"
@@ -533,23 +508,6 @@ class MongoEventLog(
 
         /** The most blocks an append takes when each was sealed under it before it gives up. */
         const val MAX_SEALED = 4
-
-        /** The fewest aggregates whose last sequence the log remembers. */
-        const val LAST_SEQUENCES = 65_536
-
-        /**
-         * The aggregates whose last sequence a log remembers on a heap of at most [maxHeap] bytes: as many states as
-         * the node's state caches can hold at most (a tenth of the heap at 1 KB a state, `StateCacheSizing`), at least
-         * [LAST_SEQUENCES]. A command on a cached state does not read its aggregate first, so the log reads the last
-         * stream itself when it does not remember it: one more round trip on each append. An entry takes about 100
-         * bytes, a hundredth of the heap at most.
-         */
-        fun lastSequencesFor(maxHeap: Long): Int =
-            (maxHeap / CACHE_SHARE / STATE_BYTES).coerceIn(LAST_SEQUENCES.toLong(), Int.MAX_VALUE.toLong()).toInt()
-
-        /** The share of the heap and the smallest state of `StateCacheSizing` and `CachedState.STATE_BYTES`. */
-        private const val CACHE_SHARE = 10
-        private const val STATE_BYTES = 1_024
 
         /** How long the tail waits at a missing sequence before it resolves it through the open blocks. */
         val STALL_GRACE: Duration = 1.seconds
