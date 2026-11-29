@@ -133,4 +133,36 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             later.load(ref).assert().isNull()
             later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
         }
+
+    @Test
+    fun `a renewal should reset a table's record while its generation is lower, a removed table served again`(): Unit =
+        runBlocking {
+            assumeTrue(renews, "The store does not renew a table.")
+            val store = createStore()
+            store.rebuild.claim(type, 1, SUBSCRIPTION)
+            store.rebuild.mark(type, 1, rebuilding = true, backfilled = true)
+            store.save(snapshot("a", 1)).assert().isTrue()
+            // Another node renews it, of a store whose tables it can remove, as it does what an operator removed.
+            val other = if (removeTable(type)) {
+                // The running store finds it removed, by its round's read of the record or by a write that misses.
+                store.rebuild.table(type)
+                store.save(snapshot("a", 2)).assert().isFalse()
+                store.rebuild.table(type)!!.removed.assert().isTrue()
+                createStore()
+            } else {
+                store
+            }
+            // The structure made, the record reset; its revision and rebuilding stay.
+            val renewed = SnapshotTable(1, rebuilding = true, backfilled = false, fill = BACKFILL, generation = 2)
+            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
+            // The same generation again is one renewal, a lower one leaves the record.
+            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
+            store.rebuild.renew(type, 1).assert().isEqualTo(renewed)
+            // The running store reads the record at its next round, and serves the table again.
+            store.rebuild.table(type).assert().isEqualTo(renewed)
+            store.save(snapshot("a", 3)).assert().isTrue()
+            store.load(type.ref("tenant", "a")).assertSameAs(snapshot("a", 3))
+            // A table with no record is claimed first.
+            store.rebuild.renew(AggregateType(context, "unclaimed"), 2).assert().isNull()
+        }
 }

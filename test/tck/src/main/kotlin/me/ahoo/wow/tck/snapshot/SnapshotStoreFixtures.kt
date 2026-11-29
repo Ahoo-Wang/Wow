@@ -29,7 +29,7 @@ import java.util.UUID
 
 /**
  * The fixtures and hooks of the [SnapshotStore] contract ([SnapshotStoreSpec], the class a backend's test extends): the
- * backend's hooks ([createStore], [removeTable]), the records a test saves ([snapshot]) and the suite's constants.
+ * backend's hooks ([createStore], [removeTable], [renews]), the records a test saves ([snapshot]) and the suite's constants.
  *
  * The contract's cases come in two families, one class each: [SnapshotTableCases], the records of the tables
  * (claims, a table removed under its record, a renewal), then [SnapshotStoreSpec] with the snapshots themselves. They
@@ -100,6 +100,13 @@ abstract class SnapshotStoreFixtures internal constructor() {
      * a table removed under its record (`SnapshotRebuildStore`'s contract): its spec says how its structure is removed.
      */
     protected open suspend fun removeTable(aggregate: AggregateType): Boolean = false
+
+    /**
+     * Whether the store renews a table ([SnapshotRebuildStore.renew]). A store whose spec does not say so, as one that
+     * keeps the SPI's default, is not checked for it; a store that tells a table removed renews it, or keeps it removed
+     * for good.
+     */
+    protected open val renews: Boolean = false
 
     internal companion object {
         private const val CONTEXT_SUFFIX = 12
