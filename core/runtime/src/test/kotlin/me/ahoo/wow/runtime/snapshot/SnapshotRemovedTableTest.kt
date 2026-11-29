@@ -132,6 +132,8 @@ class SnapshotRemovedTableTest {
         maintenance.removedFrom(type).assert().isNull()
         maintenance.prepare()
         maintenance.removedFrom(type).assert().isNull()
+        // A status that knows of none answers none.
+        SnapshotStatus.NONE.removedFrom(type).assert().isNull()
     }
 
     private companion object {

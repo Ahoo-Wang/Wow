@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
@@ -113,6 +114,15 @@ class ElasticsearchSnapshotQueriesTest {
             runCatching { since.binding(type).backend.countBounded(again) }.exceptionOrNull()
                 .assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
         }
+
+    @Test
+    fun `a missing index of a store with no table registry yet is empty, removed under no record`(): Unit = runBlocking {
+        // Under a prefix nothing was written with: neither the index nor the registry of the tables exists.
+        val names = ElasticsearchNames("q" + System.nanoTime().toString(RADIX))
+        val fresh = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, names)
+        val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(fresh))
+        fresh.binding(type).backend.countBounded(counted).count.assert().isEqualTo(0L)
+    }
 
     @Test
     fun `a missing index answers nothing against the schema it will be created with`(): Unit = runBlocking {
@@ -233,5 +243,6 @@ class ElasticsearchSnapshotQueriesTest {
     private companion object {
         const val REINDEX_ATTEMPTS = 50
         const val REINDEX_WAIT = 100L
+        const val RADIX = 36
     }
 }
