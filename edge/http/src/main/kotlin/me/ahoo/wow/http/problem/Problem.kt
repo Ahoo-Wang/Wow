@@ -222,7 +222,7 @@ class Problem @InternalWowApi constructor(
          * else a 500 that says nothing of its cause, which the route logs. Never Spring's bare error page.
          */
         fun ofFailure(failure: Throwable): Problem {
-            val unavailable = generateSequence(failure) { it.cause }.firstOrNull { it is StorageUnavailableException }
+            val unavailable = causesOf(failure).firstOrNull { it is StorageUnavailableException }
             if (unavailable != null) {
                 // The code's title, the same for every occurrence (RFC 9457), never the status's reason phrase.
                 return Problem(
@@ -244,7 +244,7 @@ class Problem @InternalWowApi constructor(
  * by one); null for any other failure.
  */
 internal fun tooLargeProblem(failure: Throwable): Problem? =
-    generateSequence(failure) { it.cause }.firstOrNull { it is DataBufferLimitException }?.let {
+    causesOf(failure).firstOrNull { it is DataBufferLimitException }?.let {
         Problem.ofStatus(HttpStatus.valueOf(CONTENT_TOO_LARGE), "The request body is larger than this server takes.")
     }
 

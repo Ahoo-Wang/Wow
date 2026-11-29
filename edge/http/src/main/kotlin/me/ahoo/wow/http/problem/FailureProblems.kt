@@ -141,7 +141,7 @@ class FailureProblems(
     }
 
     private fun unavailable(failure: Throwable, context: String?): Problem? {
-        val unavailable = causes(failure).firstOrNull { it is StorageUnavailableException } ?: return null
+        val unavailable = causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
         logger.warn(failure) { "A request failed: a store is unavailable." }
         return statuses.problemOf(
             FrameworkCodes.STORAGE_UNAVAILABLE,
@@ -153,7 +153,7 @@ class FailureProblems(
 
     private fun mapped(failure: Throwable, context: String?): Problem? {
         if (mappers.isEmpty()) return null
-        causes(failure).forEach { cause ->
+        causesOf(failure).forEach { cause ->
             if (cause !is Exception || cause is CancellationException || frameworkOf(cause, context) != null) {
                 return@forEach
             }
@@ -213,9 +213,6 @@ class FailureProblems(
 
     @InternalWowApi
     companion object {
-        /** The causes a failure is walked through at most: the failure, its cause, and so on. */
-        private const val MAX_CAUSES = 16
-
         /** The codes, or mappers and codes, each set of what is logged once remembers at most. */
         const val MAX_LOGGED: Int = 256
         private const val SERVER_ERROR = 500
@@ -265,14 +262,9 @@ class FailureProblems(
             val parameter = failure.methodParameter
             return when {
                 parameter != null && !parameter.hasParameterAnnotation(RequestBody::class.java) -> parameter.parameterName
-                parameter != null || causes(failure).any { it is CodecException } -> BODY
+                parameter != null || causesOf(failure).any { it is CodecException } -> BODY
                 else -> null
             }
-        }
-
-        private fun causes(failure: Throwable): Sequence<Throwable> {
-            val seen = HashSet<Throwable>()
-            return generateSequence(failure) { it.cause }.takeWhile { seen.add(it) }.take(MAX_CAUSES)
         }
     }
 }

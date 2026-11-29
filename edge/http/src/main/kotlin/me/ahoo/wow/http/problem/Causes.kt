@@ -1,0 +1,30 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.problem
+
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/**
+ * [failure] and its causes, each at most once and at most [MAX_CAUSES] of them: the one walk of a cause chain on the
+ * answering path. It ends on a chain that loops, which `initCause` allows (A caused by B caused by A), as on one too
+ * long to be worth walking (#7316). Each call walks anew; the sequence it returns is iterated once.
+ */
+internal fun causesOf(failure: Throwable): Sequence<Throwable> {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    return generateSequence(failure) { it.cause }.takeWhile { seen.add(it) }.take(MAX_CAUSES)
+}
+
+/** The causes a failure is walked through at most: the failure, its cause, and so on. */
+private const val MAX_CAUSES = 16

@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.http.problem.causesOf
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.spi.json.JsonReadFailures
@@ -134,10 +135,10 @@ internal object QueryBodies {
     }
 
     private fun Throwable.toQueryBodyError(): QueryRequestException {
-        val jackson = causes().filterIsInstance<JacksonException>().firstOrNull()
+        val jackson = causesOf(this).filterIsInstance<JacksonException>().firstOrNull()
         val path = jackson?.jsonPath()
         val name = path ?: QueryRequestException.BODY
-        val authored = causes().firstOrNull { it.isFrameworkAuthored() }
+        val authored = causesOf(this).firstOrNull { it.isFrameworkAuthored() }
         if (authored != null) {
             return QueryRequestException(checkNotNull(authored.message), QueryErrorCodes.INVALID_REQUEST, name, this)
         }
@@ -158,10 +159,6 @@ internal object QueryBodies {
     /** An enumeration's constants as the body writes them, `asc` and `desc`, never the names of their class. */
     private fun wireNames(type: Class<*>): List<String> =
         type.enumConstants.map { QueryJson.mapper.valueToTree<JsonNode>(it).asString() }
-
-    private fun Throwable.causes(): Sequence<Throwable> = generateSequence(this) {
-        it.cause.takeIf { cause -> cause !== it }
-    }
 
     /** A `require` of the query types: an [IllegalArgumentException] of its own, with its own text. */
     private fun Throwable.isFrameworkAuthored(): Boolean =
