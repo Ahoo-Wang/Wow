@@ -245,7 +245,10 @@ class StorageSupport @InternalWowApi constructor(
         @JvmField
         val NATIVE = StorageSupport()
 
-        /** Paging, aggregation and the array and presence features as given; everything native by default. */
+        /**
+         * Every capability as given: paging, aggregation, the array and presence features, a dataset's access and a
+         * `null` element's sort; everything native by default but a dataset's access, as [NATIVE].
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -254,7 +257,17 @@ class StorageSupport @InternalWowApi constructor(
             parallelArraySort: SupportMode = SupportMode.NATIVE,
             absentValues: AbsentValues = AbsentValues.DISTINCT,
             arrayEquality: SupportMode = SupportMode.NATIVE,
-        ): StorageSupport = StorageSupport(paging, aggregation, parallelArraySort, absentValues, arrayEquality)
+            datasetAccess: SupportMode = SupportMode.NONE,
+            nullElementSort: SupportMode = SupportMode.NATIVE,
+        ): StorageSupport = StorageSupport(
+            paging,
+            aggregation,
+            parallelArraySort,
+            absentValues,
+            arrayEquality,
+            datasetAccess,
+            nullElementSort,
+        )
     }
 }
 

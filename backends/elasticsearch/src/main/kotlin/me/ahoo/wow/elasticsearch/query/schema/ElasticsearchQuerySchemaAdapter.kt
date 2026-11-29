@@ -96,9 +96,9 @@ internal class ElasticsearchQuerySchemaAdapter(
 
         /** [STORAGE_SUPPORT] with an offset window of [maxOffsetWindow] and a native top-N for [termsTopN]. */
         private fun storageSupport(maxOffsetWindow: Int? = null, termsTopN: Set<MetricSpec> = emptySet()) =
-            StorageSupport(
-                paging = PagingSupport(maxOffsetWindow = maxOffsetWindow),
-                aggregation = AggregationSupport(
+            StorageSupport.of(
+                paging = PagingSupport.of(maxOffsetWindow = maxOffsetWindow),
+                aggregation = AggregationSupport.of(
                     having = SupportMode.RESIDUAL,
                     topN = SupportMode.RESIDUAL,
                     denseFill = SupportMode.RESIDUAL,

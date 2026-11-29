@@ -336,8 +336,8 @@ internal class InMemoryStorageAdapter(
         )
 
         /** What the in-memory storage computes itself and what it leaves to the core. */
-        val SUPPORT: StorageSupport = StorageSupport(
-            aggregation = AggregationSupport(
+        val SUPPORT: StorageSupport = StorageSupport.of(
+            aggregation = AggregationSupport.of(
                 having = SupportMode.RESIDUAL,
                 topN = SupportMode.RESIDUAL,
                 denseFill = SupportMode.RESIDUAL,
@@ -345,13 +345,13 @@ internal class InMemoryStorageAdapter(
         )
 
         /** [SUPPORT], with no sort by two independent arrays, which PostgreSQL and MongoDB both refuse. */
-        val REFERENCE_SUPPORT: StorageSupport = StorageSupport(
+        val REFERENCE_SUPPORT: StorageSupport = StorageSupport.of(
             aggregation = SUPPORT.aggregation,
             parallelArraySort = SupportMode.NONE,
         )
 
         /** [SUPPORT], and the access restriction of a dataset bound to an aggregate. */
-        val DATASET_SUPPORT: StorageSupport = StorageSupport(
+        val DATASET_SUPPORT: StorageSupport = StorageSupport.of(
             aggregation = SUPPORT.aggregation,
             datasetAccess = SupportMode.NATIVE,
         )

@@ -44,7 +44,8 @@ class NullElementSortTest {
         return QueryModelSchema(bound.model, bound.capabilities, bound.definition, bound.bindings, storage = storage)
     }
 
-    private val blind = schema(StorageSupport(nullElementSort = SupportMode.NONE))
+    /** Declared as a third-party storage declares it (#7302). */
+    private val blind = schema(StorageSupport.of(nullElementSort = SupportMode.NONE))
 
     @Test
     fun `only an array whose items may be null may hold a null element`() {

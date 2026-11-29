@@ -57,6 +57,8 @@ override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
 }
 ```
 
+`StorageSupport.of` states every capability a storage declares, each native by default but a dataset's access: its paging and aggregation (`PagingSupport.of`, `AggregationSupport.of`), a sort by two independent arrays (`parallelArraySort`), how presence operators see a stored `null` and an empty array (`absentValues`), exact array equality (`arrayEquality`), the access restriction of a dataset bound to an aggregate (`datasetAccess`, `NONE` until the storage declares it `NATIVE`) and a sort by an array that may hold a `null` element (`nullElementSort`: a storage that indexes no `null` element declares `NONE`, and admission refuses such a sort rather than have it ordered otherwise). Wow's own backends declare theirs with it too.
+
 An aggregate's `x-wow-index` indexes reach the snapshot queries as a `QueryIndexPlan`: the core plans the declarations once against the model's schema, refusing a key the model does not know or the storage neither matches, ranges nor sorts, and gives each key's physical field, storage types and cardinality. A backend applies its own rules on top, such as PostgreSQL's single-valued keys or MongoDB's one multi-valued key, and creates or reports the indexes as `ddl` says:
 
 <!-- sample: test/spi-consumer/src/main/kotlin/me/ahoo/wow/consumer/AcmeQueries.kt#indexes -->
