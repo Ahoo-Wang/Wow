@@ -257,7 +257,7 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 命令的服务端推送事件流（`Accept: text/event-stream`）在命令被接受后即以 `200` 回答，计划中列出的每一跳一到达就是一个事件（[HTTP API](../reference/http)）。被接受之前的拒绝仍是原来的 problem。被接受之后，在计划列出的第一跳之前超时的等待不再答以 `504 wow.wait.timeout`：它是流的最后一个事件，以 `wow.wait.timeout` 在到达的最后一跳上 FAILED，命令尚未落定时是 `accepted`。被接受之后执行失败不再是 `503` 或 `500` 的 problem，也不再是已发出事件后被切断的连接：它是在 `committed` 上 FAILED 的最后一个事件，带 `wow.storage.unavailable` 或 `wow.command.unknown`，以同一个 `Wow-Request-Id` 重试是安全的。把 `200` 之外的状态码当作流的结果的客户端，改为读取最后一个事件的结果。流还会立即写出一条注释 `: keep-alive`，之后每 15 秒写一条，服务端推送事件的读取方会跳过它；最后一个结果之后，流以另一个事件 `end` `{"reason":"complete","resumable":false}` 结束，与流式 `list` 的 `end` 形状相同：把每个事件都当作结果的读取方要跳过 `end`，并把没有它就结束的流当作结果未知。服务和它命令流的读取方要一起升级：更早版本的客户端会把 `end` 读成结果（Kotlin 客户端把这个流作为 `wow.command.unknown` 失败，TypeScript 客户端把它作为最后一个结果交出），而这个版本的客户端对着更早的服务收不到 `end`，会把每个流都作为 `wow.command.unknown` 结束。OpenAPI 文档把 `end` 列为这个流的事件之一，并把聚合引用的 `id` 写成字符串或 null：在准入选定 ID 之前就被拒绝的创建命令，其结果中的 `id` 为 null。
 
-**不带 `Content-Type` 的请求体答 415。** 命令、查询、接收请求体的服务路由与运营路由原先把不带 `Content-Type` 的请求体当作 JSON 读取；现在像拒绝其他类型一样以 `415` 拒绝它，因为浏览器不经预检发送的跨站请求体除了简单类型，也可以不带类型。每个请求体都带上 `Content-Type: application/json`：Wow 的 Kotlin 与 TypeScript 客户端都会带，`curl` 加上 `-H 'Content-Type: application/json'` 即可。没有请求体的请求不需要它。
+**不带 `Content-Type` 的请求体答 415。** 命令、查询、接收请求体的服务路由与运营路由原先把不带 `Content-Type` 的请求体当作 JSON 读取；现在像拒绝其他类型一样以 `415` 拒绝它，因为浏览器不经预检发送的跨站请求体除了简单类型，也可以不带类型。每个请求体都带上 `Content-Type: application/json`：Wow 的 Kotlin 与 TypeScript 客户端都会带，`curl` 加上 `-H 'Content-Type: application/json'` 即可。没有请求体的请求不需要它，但发往命令或服务路由的 `POST` 除外，它没有请求体也要带这个类型（[跨站请求](./security#cross-site-requests)）。
 
 命令路由现在拒绝任何查询参数，公共端口和内部端口都一样：返回 `400 wow.request.malformed` 并指明该参数，命令不会执行。命令只读取请求体和请求头；以前多出的参数会被悄悄丢掉。最可能遇到这一点的，是在命令 URL 后附加自己参数的客户端或服务前面的代理，例如防缓存参数或请求签名。改为用请求头发送这个值，或者让网关在转发请求之前去掉它。服务路由同样拒绝它没有声明的查询参数，以及给了两次的已声明参数：返回 `400 wow.route.malformed` 并指明该参数；以前会读第一个值，其余的丢掉。
 
@@ -392,6 +392,8 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 **TypeScript：续读用尽后丢失的查询流、`terms` 键与 `/testing` 的问题。** 被截断或连接丢失、续读次数用尽的流式查询，现在以 `WowProblemError` `wow.peer.unavailable` 拒绝（网络的错误是它的 `cause`），与 Kotlin 客户端一样，此前以 `TypeError` 或网络的错误拒绝。聚合查询中以生成类型声明为 `string` 的字段（`int64`、`bigint`、`decimal`）分组的 `terms` 键，以该字符串到达，于是超出 2^53 的两个分组不再合并。`@ahoo-wang/wow-client/testing` 的 `problemOf` 与 `problemResponse` 构造服务写出的问题：错误目录的 `retry` 与标题，以及 `Retry-After`。
 
 `@ahoo-wang/wow-client` 以命令声明的等待再加 5 秒为界约束它的整个应答，与 Kotlin 客户端一样；没有声明的命令以客户端选项的 `defaultWaitMs` 再加 5 秒为界，没有给出时是一分钟再加 5 秒（[命令](../typescript/commands#when-a-command-fails)）：服务默认等待超过一分钟的部署，设置 `defaultWaitMs`，或者让每条命令声明它的等待。超过这个界限，请求被中止，调用以 `wow.command.unknown` reject，过去一个沉默的节点会让调用一直挂着。应答或事件流在开始之后丢失或无法读取的命令也以同样的方式 reject，过去它以网络自己的错误 reject：只对 `retry` 允许重试的 `WowProblemError` 重试的调用方，现在也会以请求 ID 重试这些情况，这是安全的。对聚合 `.` 或 `..` 的命令或状态读取（以及空 id 的状态读取）在发送之前就以 `TypeError` 拒绝，过去 URL 会把它送到另一个路由；续读查询流时得到的 `Retry-After` 超过 `resume.maxDelayMs`（默认 5 秒）时，流立即以那个 problem 失败，而不是等它过去。
+
+`@ahoo-wang/wow-client` 在每个 `POST` 上都带 `Content-Type: application/json`，不论有没有请求体，这是服务的要求（[跨站请求](./security#cross-site-requests)）：不带请求体调用的服务路由（`ServiceRoutes.call`，或生成的 `<Context>Routes` 中不接收请求体的路由的方法）此前不带类型发送，服务以 `415` 拒绝它。不带请求体的 `DELETE` 照旧不带类型。升级这个包即可，别的不用改。
 
 `@ahoo-wang/wow-react` 的 `useCursorQuery` 只把某一页的游标交给答出那一页的查询与请求选项（[React](../typescript/react)）：`autoExecute: false` 时，查询或请求选项变了之后的 `fetchNext()` 读取当前查询的第一页；过去它从旧查询的游标继续读，并把那一页追加到旧的行后面。`useStreamQuery` 的 `abort()` 保留中止前读到的每一行和最后一行的位置；过去它只保留已经显示出来的行。
 
