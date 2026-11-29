@@ -25,7 +25,7 @@ fun onOrderSubmitted(
 - **What it costs.** A `StateEvent<S>` handler takes every commit of its aggregates: each is decoded and its state read before the handler sees it. A handler that names its event (`E`, or `StateTypedEvent<S, E>` when it needs the state) is passed over for a commit without one, before that work: its position moves on, and a wait at its hop is answered at once. So name the event a handler acts on. An operator then sees no `handle <subscription>` span and no `wow.subscription.lag` sample for a commit the handler does not take.
 - **What it returns.** One `CommandRequest`, several (a `List`, any `Iterable`, a `Sequence`, a `Flow`, or a Reactor `Mono` or `Flux`), or `null`, an empty list or `Unit` for none. The runtime turns each request into a deterministic command (below).
 - **Which commands.** When the return type names the command classes (`CommandRequest<ReserveStock>`, a list of them, a sealed type), the compiler knows them. When it does not, as with `List<CommandRequest<*>>`, declare them in `@Sends(derives = [...])`, so the Manifest lists them and a wait can follow the saga into their contexts; a handler that does neither does not compile. The runtime holds the handler to them: sending a class it does not declare fails the handling for good, and the aggregate parks at once.
-- **Its name.** Each handler is a subscription of its own, `<processor>.<function>`: `OrderProcessSaga.onOrderAwaitingValidation`. `@Name("…")` on the function names it instead, so renaming the function with `@Name("<its former name>")` keeps the subscription, its checkpoint and its executions. The processor's name and the handler's are each a name by the [rule of every name](./aggregates) (`[A-Za-z][A-Za-z0-9_-]*`).
+- **Its name.** Each handler is a subscription of its own, `<processor>.<function>`, with its own checkpoint, and nothing orders it with the saga's other handlers ([Order between handlers](#order-between-handlers)): `OrderProcessSaga.onOrderAwaitingValidation`. `@Name("…")` on the function names it instead, so renaming the function with `@Name("<its former name>")` keeps the subscription, its checkpoint and its executions. The processor's name and the handler's are each a name by the [rule of every name](./aggregates) (`[A-Za-z][A-Za-z0-9_-]*`).
 - **Its dependencies.** The saga's constructor parameters, bound from the application's beans.
 
 ## Build the commands
@@ -73,6 +73,55 @@ Handling the commit again, after a reservation failed, reserves each sku once, w
 
 A service that executes the commands of other contexts sets `wow.kafka.command-intake.enabled: true`. A node whose sagas send another context's commands needs a command transport, Kafka (`wow.kafka.bootstrap-servers`) in production, and does not start without one. [Kafka](../operate/kafka) describes the topics.
 
+## Order between handlers {#order-between-handlers}
+
+Each handler is a subscription of its own, with its own checkpoint, so nothing orders two handlers of one saga, for one aggregate either. One handler takes an aggregate's commits in version order, and takes the next only once the commands it derived from the one before are done, as the table above says; a command topic keeps one aggregate's commands in the order they were sent ([Kafka](../operate/kafka#partitions)). Two handlers do not wait for each other. After a backlog (a restart, a deployment, a handler that is slow, retries or has parked the aggregate) both catch up at once, and the command one handler derives from a later event may reach its target before the command another handler derives from an earlier event.
+
+Two handlers that send to one target show it, an order process written with a handler per event: it reserves an order's stock when the order awaits its validation, and releases it when the order is cancelled.
+
+<!-- sample: fragment -->
+
+```kotlin
+@OnEvent
+fun onOrderAwaitingValidation(
+    event: StateTypedEvent<OrderState, OrderAwaitingValidation>
+): List<CommandRequest<ReserveStock>> = event.state.quantities().map { (productId, quantity) ->
+    ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+}
+
+@OnEvent
+fun onOrderCancelled(
+    event: StateTypedEvent<OrderState, OrderCancelled>
+): List<CommandRequest<ReleaseReservation>> = event.state.products().map { productId ->
+    ReleaseReservation(event.ref.id).toCommandRequest(productId)
+}
+```
+
+In a quiet system the reservations are sent long before any cancellation, and the commands arrive in order. After a backlog, an order cancelled while it awaits its validation may have its release reach a stock first: the stock holds nothing for the order yet, so the release changes nothing, and the reservation that follows holds the units for good, with no rejection and no parked entry. A step whose target rejects it while its prerequisite is missing fails the other way, as a stock rejects a `CommitReservation` with `no-reservation` when it holds nothing for the order: an `@OnRejected` handler that accepts every code drops that step, with an INFO line as its only trace ([Handle a rejection](#handle-a-rejection)). What holds today:
+
+- **Steps that depend on each other are derived by one handler.** Its subscription keeps the order. A handler of the whole commit (`StateEvent<S>`) dispatches on each event's type. A handler of each event of a type takes the events' common sealed or interface supertype, `StateTypedEvent<S, E>` with `E` that supertype, and is called once for each such event of a commit, in their order. Here `OrderStockStep` is a sealed interface that `OrderAwaitingValidation`, `OrderCancelled` and `OrderShipped` implement, declared beside them in the api:
+
+  <!-- sample: fragment -->
+
+  ```kotlin
+  @OnEvent
+  @Sends(derives = [ReserveStock::class, ReleaseReservation::class, CommitReservation::class])
+  fun onStockStep(event: StateTypedEvent<OrderState, OrderStockStep>): List<CommandRequest<*>> =
+      when (event.event) {
+          OrderAwaitingValidation -> event.state.quantities().map { (productId, quantity) ->
+              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+          }
+          is OrderCancelled -> event.state.products().map { ReleaseReservation(event.ref.id).toCommandRequest(it) }
+          OrderShipped -> event.state.products().map { CommitReservation(event.ref.id).toCommandRequest(it) }
+      }
+  ```
+
+  Its subscription lists each event of `E` in the Manifest, and a commit without one is still passed over before its state is read. For another context's stream, `E` is one of that context's api event classes or a sealed type of them: a plain interface is refused, and a subscriber cannot add a sealed parent to a peer's api, so where the api has none over the events, the one handler takes `StateEvent<S>` and dispatches on each event.
+
+  Merging handlers that already run keeps one name's checkpoint (`@Name`) and leaves the others' behind ([Renaming and rewinding](../concepts/subscriptions#renaming-and-rewinding)), and the merged handler derives every step under the kept name, so the dropped handlers' steps get new request ids: the commits between a dropped handler's checkpoint and the kept one are handled again, their commands sent as new requests, or never get that handler's steps. So merge at a point where nothing lies between them: stop the writes to the source aggregate type (the commands that commit on it, those sagas derive and those that fall due), let every handler being merged reach `wow.subscription.backlog` 0 with no parked aggregate (`wow.subscription.parked.aggregates` 0), deploy the merged handler, then let the writes resume. The dropped handlers' checkpoints stay behind, which each node names at its first start, and their settings go with them: a node refuses to start on a `wow.subscriptions.[<context>.<processor.function>].*` setting of a subscription it does not have.
+- **A dependent step is derived from the event its prerequisite commits**, when the saga reads the target's stream, or from the prerequisite's receipt in an `@OnCommitted` handler ([Opt in to a receipt](#act-on-a-command-s-success)): it then follows its prerequisite whichever handler runs ahead, as for the commands of one handler ([Handle a rejection](#handle-a-rejection)).
+- **For a command to the saga's own context, a rejection that means "not there yet" is not accepted.** The handler names the codes it accepts with `rejected.accept(code, …)` and leaves that one out: the source aggregate parks under the subscription of the handler that derived the command, and is retried automatically (`wow.subscription.parked.*`: first after three minutes, doubling, ten retries, set per subscription with `wow.subscriptions.[<context>.<processor.function>].parked.*`). The retry runs that handler again, which derives the same command, and the target decides it anew, since a rejection without events commits nothing: once the prerequisite has committed, the command commits. A command to another context does not go that way: its rejection parks the aggregate under `wow.receipts.<context>`, a retry hands the same receipt over again and parks again, the command is not derived again, and the entry holds back the aggregate's later receipts until a release whose handler takes the code is deployed or an operator skips it. For another context, use one of the two forms above.
+
 ## Learn that a command succeeded
 
 A derived command answers the saga nothing by default: the saga's hop ends once the command is committed in its own context, or once the broker has it for another. Its success already has a fact of its own, the events the target commits, so a saga learns of it the way it learns of anything:
@@ -90,7 +139,7 @@ A derived command answers the saga nothing by default: the saga's hop ends once 
 
   A target of another context is followed on its published stream: the handler takes that context's event class, whose aggregate its contract names ([Publish and Consume Streams](./published-streams)).
 
-- **Set a deadline.** When the success may never come, schedule the command that compensates, and cancel it when the success arrives:
+- **Set a deadline.** When the success may never come, schedule the command that compensates, and cancel it when the success arrives. Both are steps at the order, the cancel depending on the schedule, so one handler takes both events, through their sealed supertype `StockValidation` (declared beside them in the api):
 
   <!-- sample: fragment -->
 
@@ -101,24 +150,25 @@ A derived command answers the saga nothing by default: the saga's hop ends once 
   private const val STOCK_DEADLINE = "stock-deadline"
 
   @OnEvent
-  @Sends(schedules = [CancelOrder::class])
-  fun onOrderAwaitingValidation(
-      event: StateTypedEvent<OrderState, OrderAwaitingValidation>,
+  @Sends(derives = [ReserveStock::class], schedules = [CancelOrder::class])
+  fun onStockValidation(
+      event: StateTypedEvent<OrderState, StockValidation>,
       context: SagaContext,
-  ): List<CommandRequest<ReserveStock>> {
-      context.schedule(STOCK_DEADLINE, ScheduleRule.after(10.minutes), CancelOrder("No stock in time."), event.ref.id)
-      return event.state.quantities().map { (productId, quantity) ->
-          ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+  ): List<CommandRequest<ReserveStock>> = when (event.event) {
+      OrderAwaitingValidation -> {
+          context.schedule(STOCK_DEADLINE, ScheduleRule.after(10.minutes), CancelOrder("No stock in time."), event.ref.id)
+          event.state.quantities().map { (productId, quantity) ->
+              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+          }
       }
-  }
-
-  @OnEvent
-  fun onOrderStockConfirmed(event: StateTypedEvent<OrderState, OrderStockConfirmed>, context: SagaContext) {
-      context.cancelSchedule(STOCK_DEADLINE, event.ref)
+      OrderStockConfirmed -> {
+          context.cancelSchedule(STOCK_DEADLINE, event.ref)
+          emptyList()
+      }
   }
   ```
 
-  The target schedules the command for itself, so it must decide it. A scheduled command the target refuses when it falls due is logged and not retried, and no `@OnRejected` sees it: cancel the schedule on the success, as above, or give the target a command it refuses by its state once the success is in. Any handler of the saga schedules and cancels, an `@OnRejected` or `@OnCommitted` one included.
+  Split into a handler of each event, the cancel could reach the order before the schedule after a backlog, cancel nothing, and leave the deadline set ([Order between handlers](#order-between-handlers)); it would then cancel an order whose stock was confirmed, since the eShop's `Order` takes `CancelOrder` until it is paid. The target schedules the command for itself, so it must decide it. A scheduled command the target refuses when it falls due is logged and not retried, and no `@OnRejected` sees it: cancel the schedule on the success, as above, or give the target a command it refuses by its state once the success is in. Any handler of the saga schedules and cancels, an `@OnRejected` or `@OnCommitted` one included.
 
 - **A success that writes nothing** produces no event, so the saga sees nothing: a target that accepts a command with `Decision.NoOp` commits nothing. When someone must know, let the target decide a business event instead.
 
@@ -172,7 +222,7 @@ fun onReleaseRejected(rejected: CommandReceipt.Rejected<ReleaseReservation>) =
     rejected.accept(FrameworkCodes.AGGREGATE_NOT_FOUND)
 ```
 
-A handler that compensates one code and accepts another returns a nullable request: `if (rejected.error.code == …) CancelOrder(…).toCommandRequest(rejected.source.id) else { rejected.accept(…); null }`, declared `CommandRequest<CancelOrder>?`. A handler that returns `Unit` without calling `accept` accepts every code, as a 9.x saga went on after any failed derived command. Each rejection a handler accepts, deriving nothing, is logged at INFO under the logger `wow.saga.rejection` in the saga's service, naming the handler, the command, its target and the code ([Observability](../operate/observability)): an accepted rejection is never dropped in silence.
+A handler that compensates one code and accepts another returns a nullable request: `if (rejected.error.code == …) CancelOrder(…).toCommandRequest(rejected.source.id) else { rejected.accept(…); null }`, declared `CommandRequest<CancelOrder>?`. A handler that returns `Unit` without calling `accept` accepts every code, as a 9.x saga went on after any failed derived command. It accepts too a rejection that only the lack of order between the saga's handlers produces, a step that reached its target before the step it depends on ([Order between handlers](#order-between-handlers)): the checkpoint moves on and the step is lost. So name the codes a handler expects. Each rejection a handler accepts, deriving nothing, is logged at INFO under the logger `wow.saga.rejection` in the saga's service, naming the handler, the command, its target and the code ([Observability](../operate/observability)): an accepted rejection is never dropped in silence.
 
 `CommandReceipt.Rejected<*>` and `CommandReceipt.Committed<*>` take every command the saga derives, and `Rejected<*>` the commands it calls too.
 

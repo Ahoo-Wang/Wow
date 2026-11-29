@@ -35,6 +35,13 @@ package me.ahoo.wow.api.annotation
  * }
  * ```
  *
+ * Each subscription keeps its own checkpoint, so nothing orders two handlers of one saga, for one aggregate either:
+ * after a backlog (a restart, a deployment, a handler that retries or has parked the aggregate) the command one
+ * handler derives from a later event can reach its target before the command another handler derives from an earlier
+ * event. Steps at one target that depend on each other are derived by one handler: its subscription handles an
+ * aggregate's commits in version order and takes the next one only once the commands derived from the one before are
+ * committed (or, across contexts, durably accepted).
+ *
  * A handler may be `suspend` or return a Reactor `Mono` or `Flux`. Derived commands have deterministic request ids,
  * so handling a commit again derives the same requests. The saga is done when its commands are committed (or, across
  * contexts, durably accepted); a derived command that is rejected goes to the saga's [OnRejected]

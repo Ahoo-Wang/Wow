@@ -28,6 +28,11 @@ package me.ahoo.wow.api.annotation
  * the context's receipts subscription, `wow.receipts.<context>`, under the host's retry for that name. It takes no
  * `@Retry`: its budget never depends on where its command went.
  *
+ * A handler that returns `Unit` without calling `CommandReceipt.Rejected.accept` accepts every code. It accepts too the
+ * rejection of a step that reached its target before the step it depends on, which another handler of the saga derived
+ * from an earlier event ([Saga]: nothing orders two handlers): the checkpoint moves on and the step is lost, logged at
+ * INFO under `wow.saga.rejection`. A handler names the codes it expects with `accept(code, …)`.
+ *
  * A handler of both receipts of a command is annotated [OnCommitted] too and takes a
  * [me.ahoo.wow.api.subscribe.CommandReceipt] of the command's type; each annotation declares its own path.
  */
