@@ -103,6 +103,10 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 - **订单的开关：** 关掉 `wow.query.sensitivity.display-shared` 时，声明为揭示的事件流照样遮盖它的 `DISPLAY` 值，就像它拒绝对端的揭示读取一样。
 - **升级之前发布的记录：** 保留写入时的每个值（[升级部署](../operate/upgrades#sensitive-values-on-a-published-stream)）。
 
+### 滚动升级期间 {#during-a-rolling-upgrade}
+
+聚合所在分区的属主节点写它的记录，新版本滚动发布期间，这个节点同样常常是旧代码的节点。它按存储的样子、在它所知的修订号下发布新节点的事件：它的 schema 没有声明的属性原样发出，只有它自己的 schema 标记的值才会脱敏。所以新版本给发布的事件流中的事件增加 `@Sensitive` 值时需要新的修订号，`checkWowManifest` 会守住这一点（[事件演进](./event-evolution#changes-that-need-nothing)）：旧节点不发布它不认识的修订号的事件，它会重试这个条目并停泊这个聚合，直到新节点接管。若把这项检查的破坏性改变记录进基线，就是接受在最后一个旧节点停下之前，旧节点可能原样发布这个值。新版本增加的其他属性，从旧节点发出时与从新节点发出时一样原样。
+
 ## 外部消费者 {#external-consumers}
 
 不是 Wow 服务的系统读取同样的主题。每条记录都是一个以聚合为键的信封，所以一个聚合的记录保持顺序：见[线上协议](../reference/protocols#kafka-envelope)。
