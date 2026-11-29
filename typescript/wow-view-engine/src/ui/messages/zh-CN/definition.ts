@@ -101,7 +101,8 @@ export const definitionZhCN = {
   'definition.field.undescribed': '数据源的描述里没有 {field} 这个路径。',
   'definition.field.kind-unknown':
     '描述没有说 {field} 存的是哪种值，请给它写 kind。',
-  'definition.field.unlabelled': '{field} 没有写名字，只能按标题、描述或路径显示。',
+  'definition.field.unlabelled':
+    '{field} 没有写名字，只能按标题、描述或路径显示。',
   'definition.field.deprecated':
     '{field} 已被数据源弃用（{message}），保留它请写明理由。',
   'definition.field.not-elements': '{field} 不是数据源列出条目的数组。',

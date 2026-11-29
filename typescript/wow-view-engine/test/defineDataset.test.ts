@@ -97,7 +97,10 @@ describe('defineDataset', () => {
       dataset({
         fields: [
           describedField('order_id'),
-          describedField('city', { title: 'City', description: 'Where it ships' }),
+          describedField('city', {
+            title: 'City',
+            description: 'Where it ships',
+          }),
           describedField('amount', {
             types: [QueryValueTypes.DECIMAL],
             title: 'GMV',
@@ -105,11 +108,20 @@ describe('defineDataset', () => {
           describedField('note', { description: 'A note' }),
         ],
       }),
-      { id: 'analytics.order_wide', source: 'analytics.order_wide', title: 'Order wide table' },
+      {
+        id: 'analytics.order_wide',
+        source: 'analytics.order_wide',
+        title: 'Order wide table',
+      },
     );
     expect(
       Object.fromEntries(definition.fields.map(f => [f.name, f.label])),
-    ).toEqual({ order_id: 'order_id', city: 'City', amount: 'GMV', note: 'A note' });
+    ).toEqual({
+      order_id: 'order_id',
+      city: 'City',
+      amount: 'GMV',
+      note: 'A note',
+    });
   });
 
   // A dataset's columns are scalars or arrays of strings; an array of objects

@@ -228,7 +228,10 @@ function searchField(
 }
 
 /** What building a field reads of the descriptor's entry for its path. */
-type RawField = Pick<FieldDescriptor, 'types' | 'kind' | 'title' | 'description'>;
+type RawField = Pick<
+  FieldDescriptor,
+  'types' | 'kind' | 'title' | 'description'
+>;
 
 /**
  * The descriptor's own entry for a path, for what `describedField` leaves
