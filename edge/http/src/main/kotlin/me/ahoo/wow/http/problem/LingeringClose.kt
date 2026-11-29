@@ -24,6 +24,7 @@ import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.LastHttpContent
 import io.netty.util.ReferenceCountUtil
+import io.netty.util.concurrent.PromiseNotifier
 import io.netty.util.concurrent.ScheduledFuture
 import me.ahoo.wow.api.annotation.InternalWowApi
 import reactor.netty.NettyPipeline
@@ -43,7 +44,9 @@ import kotlin.time.Duration.Companion.seconds
  * It lingers only then: a request answered after its body was read, or a connection kept alive (whose body Reactor
  * Netty reads to its end before the next request), closes or goes on as it did. A close asked again while it lingers,
  * as a server's dispose or the internal port's stop asks it, closes at once: a lingering connection holds no
- * shutdown. HTTP/2 is not covered: a stream reset after a complete response is that protocol's way.
+ * shutdown. The one close asked again that is not one is the second close of an answer that is closed twice, as the
+ * read timeout's 408 is ([closesTwice], #7266). HTTP/2 is not covered: a stream reset after a complete response is that
+ * protocol's way.
  */
 @InternalWowApi
 class LingeringClose(private val linger: Duration = LINGER) : ChannelDuplexHandler() {
@@ -57,6 +60,9 @@ class LingeringClose(private val linger: Duration = LINGER) : ChannelDuplexHandl
     private var held: ChannelPromise? = null
     private var deadline: ScheduledFuture<*>? = null
 
+    /** Whether the current answer is closed twice, its second close no shutdown's ([closesTwice]). */
+    private var closedTwice = false
+
     override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
         if (held != null) {
             ReferenceCountUtil.release(msg)
@@ -68,6 +74,7 @@ class LingeringClose(private val linger: Duration = LINGER) : ChannelDuplexHandl
             val failed = (msg as DecoderResultProvider).decoderResult().isFailure
             bodyOpen = failed || msg !is LastHttpContent && hasBody(msg)
             answeredEarly = false
+            closedTwice = false
         } else if (msg is LastHttpContent) {
             bodyOpen = false
         }
@@ -83,6 +90,12 @@ class LingeringClose(private val linger: Duration = LINGER) : ChannelDuplexHandl
 
     override fun close(ctx: ChannelHandlerContext, promise: ChannelPromise) {
         val pending = held
+        if (pending != null && closedTwice) {
+            // The answer's second close: the connection lingers on, and this close is done with the first.
+            closedTwice = false
+            pending.addListener(PromiseNotifier(promise))
+            return
+        }
         if (pending != null) {
             // Asked again, by a dispose or a stop: the connection closes now.
             release()
@@ -136,6 +149,16 @@ class LingeringClose(private val linger: Duration = LINGER) : ChannelDuplexHandl
 
     @InternalWowApi
     companion object {
+        /**
+         * Tells [channel]'s [LingeringClose], if it has one, that the answer it writes next is closed twice, so that the
+         * second close is the first's and not a shutdown's. The read timeout's 408 is (#7266): its `Connection: close`
+         * closes it once written, and Netty's read timeout handler closes it once more. Taken as a shutdown's, the
+         * second close would end the linger at once, and the client still sending would be reset.
+         */
+        fun closesTwice(channel: Channel) {
+            (channel.pipeline().get(NAME) as? LingeringClose)?.closedTwice = true
+        }
+
         /** How long a connection lingers at most, as nginx's `lingering_timeout`: not a key (#6973). */
         val LINGER: Duration = 5.seconds
 

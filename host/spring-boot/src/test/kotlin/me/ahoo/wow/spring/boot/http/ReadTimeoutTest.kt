@@ -78,7 +78,7 @@ class ReadTimeoutTest {
                     client.send(head(path, length = 100, close = false) + "{")
                     val read = client.getInputStream().readUntilClosed()
                     read.text.assert().startsWith(status)
-                    read.closed.assert().describedAs("$port closed after its answer: ${read.text}").isTrue()
+                    read.failure.assert().describedAs("$port closed after its answer: ${read.text}").isNull()
                 }
             }
         }
@@ -121,7 +121,7 @@ class ReadTimeoutTest {
             listOf("/late", "/paused").forEach { path ->
                 Socket().use { client ->
                     client.open(host.publicPort)
-                    // Larger than any socket buffers: the client is still writing when it is cut.
+                    // Larger than any socket buffers: the client is still writing when it is answered.
                     val size = 32 * 1_024 * 1_024
                     client.send(head(path, length = size))
                     val writing = CompletableFuture.supplyAsync {
@@ -133,8 +133,10 @@ class ReadTimeoutTest {
                     val read = client.getInputStream().readUntilClosed()
                     read.text.assert().describedAs(path).startsWith("HTTP/1.1 408")
                         .contains("the client sent none, or the route took none")
-                    read.closed.assert().isTrue()
-                    writing.get().exceptionOrNull().assert().describedAs("$path: the client's writes").isNotNull()
+                    // The connection lingers (#7266): the server shuts its side down, the client reads the end of the
+                    // answer rather than a reset, and what it still sends is read and discarded.
+                    read.failure.assert().describedAs("$path: the end of the answer").isNull()
+                    writing.get().exceptionOrNull().assert().describedAs("$path: the client's writes").isNull()
                 }
             }
         }
@@ -194,8 +196,11 @@ class ReadTimeoutTest {
         }
     }
 
-    /** What was read of a connection, and whether the server closed it before the client's own timeout. */
-    class Read(val text: String, val closed: Boolean)
+    /**
+     * What was read of a connection, and what ended the reading, if the server's close did not: the client's own
+     * timeout, or a reset.
+     */
+    class Read(val text: String, val failure: Throwable?)
 
     private companion object {
         val TIMEOUT: Pair<String, Any> = "wow.http.read-timeout" to "500ms"
@@ -224,18 +229,18 @@ class ReadTimeoutTest {
 
         operator fun ByteArray.plus(text: String): ByteArray = this + text.toByteArray()
 
-        /** Reads until the server closes, or the client's timeout passes. */
+        /** Reads until the server closes, the client's timeout passes, or the connection is reset. */
         fun InputStream.readUntilClosed(): Read {
             val read = ByteArrayOutputStream()
             val buffer = ByteArray(8_192)
-            val closed = runCatching {
+            val failure = runCatching {
                 while (true) {
                     val n = read(buffer)
                     if (n < 0) break
                     read.write(buffer, 0, n)
                 }
-            }.isSuccess
-            return Read(read.toString(Charsets.UTF_8), closed)
+            }.exceptionOrNull()
+            return Read(read.toString(Charsets.UTF_8), failure)
         }
 
         /** Reads one answer of a kept-alive connection: its head, then its body by its `Content-Length`. */

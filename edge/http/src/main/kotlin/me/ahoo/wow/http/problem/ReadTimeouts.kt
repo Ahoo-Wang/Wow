@@ -146,7 +146,8 @@ object ReadTimeouts {
 
     /**
      * Answers a request whose body stalled while it was handled: 408 with [stalled]'s problem, unless its answer has
-     * begun; Reactor Netty's timeout handler then closes the connection (over HTTP/2, the stream). The route is not
+     * begun; Reactor Netty's timeout handler then closes the connection (over HTTP/2, the stream), which lingers as
+     * after any answer written before its body was read ([LingeringClose.closesTwice]). The route is not
      * handed the timeout as a failure: it would answer it as its own, a 500 logged as an error, and Reactor Netty signals
      * an inbound failure twice to a route that answers, the second logged as an error too.
      */
@@ -175,6 +176,7 @@ object ReadTimeouts {
             }
             if (!answering) {
                 answering = true
+                LingeringClose.closesTwice(ctx.channel())
                 ctx.writeAndFlush(responseOf(stalled(timeout)))
             }
         }
