@@ -60,7 +60,7 @@ import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.tenants
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.writePolicies
 import me.ahoo.wow.spring.boot.query.EventQueryBackend
 import me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
-import me.ahoo.wow.spring.boot.query.QueryProperties
+import me.ahoo.wow.spring.boot.query.QueryStateProperties
 import me.ahoo.wow.spring.boot.security.CoSecAuthorizerSwitch
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.transport.PortProviders
@@ -74,6 +74,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.availability.ApplicationAvailability
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -89,6 +90,7 @@ import kotlin.time.toKotlinDuration
  * shares.
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(QueryStateProperties::class)
 internal class NodeService {
     @Bean
     @ConditionalOnMissingBean
@@ -234,7 +236,7 @@ internal class NodeService {
         node: ServiceNode,
         backends: HostBackends,
         gate: ObjectProvider<ReplayGate>,
-        queries: ObjectProvider<QueryProperties>,
+        state: QueryStateProperties,
     ): StateReads {
         val opened = backends.contexts
         val contexts = node.contexts.mapNotNull { (name, context) ->
@@ -242,10 +244,9 @@ internal class NodeService {
         }.toMap()
         // The query plane's gate runs a state read's replay under its log store's bulkhead,
         // and `wow.query.state.max-replay` bounds it.
-        val maxReplay = queries.ifAvailable?.state?.maxReplay ?: KernelStateReads.DEFAULT_MAX_REPLAY
+        val maxReplay = state.maxReplay
         // How long a read of a minimum version waits for it: `wow.query.state.min-version-wait`.
-        val minVersionWait = queries.ifAvailable?.state?.minVersionWait?.toKotlinDuration()
-            ?: KernelStateReads.DEFAULT_MIN_VERSION_WAIT
+        val minVersionWait = state.minVersionWait.toKotlinDuration()
         return configured("wow.query.state") {
             KernelStateReads(
                 node.registry,

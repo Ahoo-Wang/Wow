@@ -242,9 +242,8 @@
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties"
   }, {
     "name" : "wow.query.state",
-    "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$State",
-    "description" : "The reads of an aggregate's state at a version or a point in time.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties"
+    "type" : "me.ahoo.wow.spring.boot.query.QueryStateProperties",
+    "description" : "The reads of an aggregate's state at a version or a point in time. The node serves them with the query plane off too, `wow.query.enabled: false` or no query module, and these keys apply to them either way."
   }, {
     "name" : "wow.query.stream",
     "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$Stream",
@@ -1263,13 +1262,13 @@
     "name" : "wow.query.state.max-replay",
     "type" : "java.lang.Integer",
     "description" : "The most commits a state read at a version or an instant, or a trace, replays from the aggregate's snapshot, or from version 1: the snapshot holds only the latest state, so an older one is replayed from the first version. A state further away is 400 `wow.query.invalid` (`replay-too-long`). It keeps one read from holding the node; raise it where states that far back are read. An aggregate's events are not bounded by it: the events query reads them page by page.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$State",
+    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryStateProperties",
     "defaultValue" : 10000
   }, {
     "name" : "wow.query.state.min-version-wait",
     "type" : "java.time.Duration",
     "description" : "How long a read of `?minVersion=` waits for the aggregate to reach that version; past it the read is 409 `wow.query.min-version-not-reached` with the current `version`.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$State",
+    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryStateProperties",
     "defaultValue" : "PT2S"
   }, {
     "name" : "wow.query.stream.chunk-size",

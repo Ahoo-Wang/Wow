@@ -64,7 +64,7 @@ For each aggregate type, named after its context and aggregate (`eshop_ordering_
 | `<ctx>_<agg>_events` | One row per event, filled by a materialized view |
 | `<ctx>_<agg>_state_flat` | A view of the current state with its flat columns, each top-level scalar of the state as a typed column, for analytics tools |
 
-`wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled: false` keeps only the current state: the sink then writes `_state` directly, and there is no `_state_events` or `_events`. `...history.ttl` keeps the history for a time instead of forever.
+`wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled: false` keeps only the current state: the sink then writes `_state` directly, and there is no `_state_events` or `_events`. `...history.ttl` keeps the history for a time instead of forever, a duration read as every store option reads one: `7d`, `168h` or `P7D`.
 
 The tables hold each state and event as written, its [`@Sensitive`](../guide/queries#where-masking-stops) values unmasked: a read through Wow masks what it returns (a dataset the columns that [hold a protected value](../guide/datasets#protection) of the state, and those its declaration marks `sensitive`), but whoever queries the tables directly reads the raw values. The database's grants are the boundary.
 
