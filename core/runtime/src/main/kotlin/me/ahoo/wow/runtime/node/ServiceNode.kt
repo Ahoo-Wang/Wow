@@ -365,6 +365,12 @@ class ServiceNode @InternalWowApi constructor(
      * ([FrameworkCodes.NODE_STANDBY]). [activate] then joins the groups, at the cut-over: a subscription that starts at
      * the end of its stream starts where the stream ends then, not where it ended when the node booted.
      *
+     * Until it is ready to join, a node's gateway refuses every command on every port ([FrameworkCodes.NODE_STARTING]):
+     * the host opens the internal port before it starts the node, and the start first decides whether the node is on
+     * standby, creates its stores' schemas, prepares its topics and registers its subscriptions (#7310). It admits them
+     * as it joins, a command of a partition it does not own yet going where any node's goes; a start that fails leaves
+     * it refusing them, [FrameworkCodes.NODE_CLOSING] once the failed start has closed it.
+     *
      * The host starts the node, as it takes it off standby ([activate]).
      */
     @InternalWowApi

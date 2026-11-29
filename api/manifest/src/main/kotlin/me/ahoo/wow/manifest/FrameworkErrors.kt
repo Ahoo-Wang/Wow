@@ -187,6 +187,13 @@ object FrameworkErrors {
             retryAfter = RETRY_AFTER_SECONDS
         ),
         ErrorManifest(
+            FrameworkCodes.NODE_STARTING,
+            503,
+            "The node is starting: it refuses commands until it is ready to join; retry on another node.",
+            retry = RetryAdvice.SAME_REQUEST,
+            retryAfter = RETRY_AFTER_SECONDS
+        ),
+        ErrorManifest(
             FrameworkCodes.STORAGE_UNAVAILABLE,
             503,
             "A store could not be reached or did not answer in time; retry later, a command with the same request id.",
@@ -324,6 +331,7 @@ object FrameworkErrors {
         FrameworkCodes.COMMAND_UNDECLARED_EVENT to "Undeclared event",
         FrameworkCodes.NODE_CLOSING to "Node closing",
         FrameworkCodes.NODE_STANDBY to "Node on standby",
+        FrameworkCodes.NODE_STARTING to "Node starting",
         FrameworkCodes.STORAGE_UNAVAILABLE to "Storage unavailable",
         FrameworkCodes.SCHEDULE_NOT_DUE to "Schedule not due",
         FrameworkCodes.SCHEDULE_JOB_INVALID to "Invalid schedule job",

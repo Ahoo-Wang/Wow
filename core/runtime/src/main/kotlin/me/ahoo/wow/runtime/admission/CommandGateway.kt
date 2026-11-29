@@ -171,6 +171,8 @@ class CommandGateway @InternalWowApi constructor(
      * default, and an aggregate this node does not serve is then [FrameworkCodes.COMMAND_UNHANDLED].
      */
     private val peers: PeerCommands? = null,
+    /** Whether it admits commands from the start; a node's gateway does not until the node is ready to join. */
+    started: Boolean = true,
 ) {
     /**
      * Whether one of the node's authorizers decides Wow's operational commands
@@ -198,10 +200,10 @@ class CommandGateway @InternalWowApi constructor(
     /** Step 5: the transformers, and the command each makes of the one a request names. */
     private val transformations = Transformations(registry, transformers, tenants, this.authorizer)
 
-    @Volatile
-    private var closed = false
+    /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
+    internal val gate = NodeGate(started)
 
-    /** The requests between their check of [closed] and the launch of their detached command, if any. */
+    /** The requests between their check of the gate's `closed` and the launch of their detached command, if any. */
     private val admissions = ZeroAwaitingCounter()
 
     init {
@@ -361,8 +363,7 @@ class CommandGateway @InternalWowApi constructor(
      * [FrameworkCodes.NODE_STANDBY], before anything of it is read, until the node is activated.
      */
     @InternalWowApi
-    @Volatile
-    var standby: Boolean = false
+    var standby: Boolean by gate::standby
 
     /** Admits [request] and returns the result its wait ends with: the last one [send] emits. */
     suspend fun execute(request: ServerCommandRequest): CommandResult {
@@ -382,7 +383,7 @@ class CommandGateway @InternalWowApi constructor(
      */
     @InternalWowApi
     suspend fun close(timeout: Duration) {
-        closed = true
+        gate.closed = true
         val ended = withTimeoutOrNull(timeout) {
             // A request counted before it read `closed` launches its detached command, if any, before it is uncounted.
             admissions.awaitZero()
@@ -431,29 +432,16 @@ class CommandGateway @InternalWowApi constructor(
             val admission = admit(request, facts)
             // Admitted once the close stopped waiting for it (its plugins outlived the bound): refused as one after the
             // close, so that nothing is launched on the cancelled scope nor sent, and no caller is told ACCEPTED.
-            if (!detached.isActive && admission !is Admission.Refused) closing(facts) else admission
+            if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
         } catch (unavailable: StorageUnavailableException) {
             logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
             facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message!!, CommandResult.Status.FAILED)
         }
     }
 
-    /** [facts] refused because the node is closing. */
-    private fun closing(facts: Facts): Admission =
-        facts.refuse(FrameworkCodes.NODE_CLOSING, "The node is closing.", CommandResult.Status.FAILED)
-
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     private suspend fun admit(request: ServerCommandRequest, facts: Facts): Admission {
-        if (closed) {
-            return closing(facts)
-        }
-        if (standby) {
-            return facts.refuse(
-                FrameworkCodes.NODE_STANDBY,
-                "The node is on standby until the cut-over: it serves reads and refuses commands.",
-                CommandResult.Status.FAILED,
-            )
-        }
+        gate.refusalOf(facts)?.let { return it }
         // 1. The command type.
         val model = registry.find(facts.type) ?: return peerAdmission.admitPeer(request, facts)
         val unhandled = "${facts.type} has no command ${request.command}."

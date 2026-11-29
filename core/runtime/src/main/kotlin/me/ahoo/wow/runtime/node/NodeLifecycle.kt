@@ -149,6 +149,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         check(hasAddress) { "Node $node has no internal address: bind it before it starts." }
         JdkCheck.PROCESS.warnOnce()
         state = ServiceNode.State.STARTING
+        // Decided now; the gateway refuses every command until the node is ready to join (#7310).
         gateway.standby = standby
         try {
             // The schemas of what the stores opened, before anything reads or writes them.
@@ -182,12 +183,18 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 }
                 intakes[context]?.takeIf { context in running }?.let { context.intake!!.add(it.subscription) }
             }
+            // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
+            // subscriptions registered. The gateway admits from now unless on standby (#7310): a command of a partition
+            // the node does not own yet goes where any node's goes, so its own handlers are not refused while it joins.
+            gateway.gate.started = true
             if (!standby) {
                 enterWalks()
                 join()
             }
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            // Whatever failed, a cancellation too, what started is stopped; the failure is the start's.
+            // Whatever failed, a cancellation too, what started is stopped; the failure is the start's. The gateway
+            // refuses again at once, `wow.node.starting`, and `wow.node.closing` once the undo has closed it.
+            gateway.gate.started = false
             undo(failure, "start")
             throw failure
         }

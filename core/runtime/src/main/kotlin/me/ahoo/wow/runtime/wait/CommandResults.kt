@@ -71,6 +71,9 @@ object ResultCodes {
     /** The node is on standby until a migration's cut-over, so the command was not taken. */
     const val NODE_STANDBY = FrameworkCodes.NODE_STANDBY
 
+    /** The node is starting, not ready to join yet, so the command was not taken; another node may take it. */
+    const val NODE_STARTING = FrameworkCodes.NODE_STARTING
+
     /**
      * A store the command needed could not be reached or did not answer in time
      * ([me.ahoo.wow.spi.StorageUnavailableException]); retrying with the same request id is safe.

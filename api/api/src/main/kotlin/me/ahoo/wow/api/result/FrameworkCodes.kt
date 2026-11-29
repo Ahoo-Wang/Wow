@@ -57,6 +57,13 @@ object FrameworkCodes {
     const val COMMAND_UNDECLARED_EVENT: String = "wow.command.undeclared-event"
     const val NODE_CLOSING: String = "wow.node.closing"
     const val NODE_STANDBY: String = "wow.node.standby"
+
+    /**
+     * The node is starting: its ports may be up before it is ready to join the cluster, and until then it has not
+     * decided whether it is on standby nor readied its stores and topics, so it refuses commands; another node of the
+     * service may take one.
+     */
+    const val NODE_STARTING: String = "wow.node.starting"
     const val STORAGE_UNAVAILABLE: String = "wow.storage.unavailable"
     const val SCHEDULE_NOT_DUE: String = "wow.schedule.not-due"
     const val SCHEDULE_JOB_INVALID: String = "wow.schedule.job-invalid"
@@ -112,6 +119,7 @@ object FrameworkCodes {
         COMMAND_UNDECLARED_EVENT,
         NODE_CLOSING,
         NODE_STANDBY,
+        NODE_STARTING,
         STORAGE_UNAVAILABLE,
         SCHEDULE_NOT_DUE,
         SCHEDULE_JOB_INVALID,

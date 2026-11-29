@@ -1117,6 +1117,7 @@ export const FrameworkErrorCodes: {
     readonly COMMAND_UNDECLARED_EVENT: "wow.command.undeclared-event";
     readonly NODE_CLOSING: "wow.node.closing";
     readonly NODE_STANDBY: "wow.node.standby";
+    readonly NODE_STARTING: "wow.node.starting";
     readonly STORAGE_UNAVAILABLE: "wow.storage.unavailable";
     readonly SCHEDULE_NOT_DUE: "wow.schedule.not-due";
     readonly SCHEDULE_JOB_INVALID: "wow.schedule.job-invalid";
