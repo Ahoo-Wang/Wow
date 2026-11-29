@@ -79,10 +79,13 @@ class PeerRevealTest {
     }
 
     @Test
-    fun `a state of the history should stay masked, whatever the read asks`() {
+    fun `a state of the history should be masked as the latest state is, for the same read`() {
+        // #7300: the read that gets the latest state's DISPLAY values raw gets its history's too, and no other does.
         val routes = routes(node())
         listOf("/shop/cart/c-1/state?version=1", "/shop/cart/c-1/state?at=2100-01-01T00:00:00Z").forEach { path ->
             routes.read(path, headers()).body!!["state"]["note"].asString().assert().describedAs(path)
+                .isEqualTo(SECRET)
+            routes.read(path, headers(reveal = null)).body!!["state"]["note"].asString().assert().describedAs(path)
                 .isEqualTo(DISPLAYED)
         }
     }

@@ -198,7 +198,7 @@ class ReadFacadeTest {
     }
 
     @Test
-    fun `a state read's audit should name its state's masked fields, and those a revealing latest read returns raw`(): Unit =
+    fun `a state read's audit should name its state's masked fields, and those a revealing read returns raw`(): Unit =
         runBlocking {
             val schema = ManifestFixtures.orderSchema()
             val gateway = mockk<QueryGateway> { coEvery { recordSchema() } returns schema }
@@ -215,9 +215,9 @@ class ReadFacadeTest {
             latest.model.assert().isNull()
             masked.revealedFields.assert().isEmpty()
             masked.maskedFields.assert().contains("state.phone", "state.password")
-            // A state of the history is masked whole, whoever reads it.
-            version.revealedFields.assert().isEmpty()
-            version.maskedFields.assert().contains("state.phone")
+            // A state of the history reveals what the latest state does to the same caller.
+            version.revealedFields.assert().containsExactlyInAnyOrder("state.phone", "state.email")
+            version.maskedFields.assert().contains("state.password")
         }
 
     @Test

@@ -133,12 +133,12 @@ class ReadFacade(
     }
 
     /**
-     * The tree of [state], of the history of an aggregate whose latest state [admitted] let the caller see, masked as
-     * the snapshot queries mask a state. No policy is evaluated on it again: an aggregate's history is read as the
-     * aggregate is now, whatever it recorded then.
+     * The tree of [state], of the history of an aggregate whose latest state [admitted] let [caller] see, masked as
+     * the snapshot queries mask a state for [caller], as its latest state is. No policy is evaluated on it again: an
+     * aggregate's history is read as the aggregate is now, whatever it recorded then.
      */
-    suspend fun history(state: Snapshot<JsonNode>): JsonNode =
-        StateVisibility.masked(visibility(state.ref.type), state, masks)
+    suspend fun history(caller: QueryCaller, state: Snapshot<JsonNode>): JsonNode =
+        StateVisibility.masked(visibility(state.ref.type), caller, state, masks)
 
     /**
      * Runs [read], one state read of [type] for [caller] asking [what], observed as a query is:
@@ -170,8 +170,7 @@ class ReadFacade(
                         ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry)
                     }
                     if (trail != null && queryType == QueryType.STATE) {
-                        val schema = visibility(type)?.recordSchema()
-                        schema?.let { trail.stateSchema(it, history = what != StateRead.LATEST) }
+                        visibility(type)?.recordSchema()?.let(trail::stateSchema)
                     }
                     read().also { result ->
                         trail?.rows(rows(result))
@@ -185,11 +184,11 @@ class ReadFacade(
     }
 
     /**
-     * The body of an event [name] of [type] at [revision] as every caller sees it: masked as the Manifest declares,
-     * whole when it does not know the event ([PayloadMasks.event]).
+     * The body of an event [name] of [type] at [revision] as [caller] sees it: masked as the Manifest declares, its
+     * `DISPLAY` values raw for a caller that reveals them, whole when it does not know the event ([PayloadMasks.event]).
      */
-    fun event(type: AggregateType, name: String, revision: Int, body: JsonNode): JsonNode =
-        masks.event(type, name, revision, body)
+    fun event(caller: QueryCaller, type: AggregateType, name: String, revision: Int, body: JsonNode): JsonNode =
+        masks.event(type, name, revision, body, caller.revealsDisplay)
 
     @InternalWowApi
     companion object {

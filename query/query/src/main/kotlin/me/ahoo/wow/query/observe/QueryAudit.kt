@@ -148,18 +148,14 @@ internal class QueryAuditTrail(
 
     /**
      * The schema a state read's state is masked by: its masked and revealed fields are named from it, the whole
-     * record's, while [QueryAudit.model] stays null, as for every state read. A state of the aggregate's history
-     * ([history]) is masked whole, whoever reads it, so it reveals nothing.
+     * record's, while [QueryAudit.model] stays null, as for every state read. A state of the aggregate's history is
+     * masked as its latest state is for the same caller, so it reveals what the latest state does.
      */
     @Volatile
     private var readSchema: QueryModelSchema? = null
 
-    @Volatile
-    private var history = false
-
-    fun stateSchema(schema: QueryModelSchema, history: Boolean) {
+    fun stateSchema(schema: QueryModelSchema) {
         this.readSchema = schema
-        this.history = history
     }
 
     fun policy(policy: QueryPolicy) {
@@ -183,7 +179,7 @@ internal class QueryAuditTrail(
         val schema = schema
         val fields = schema ?: readSchema
         val masked = fields?.let { fieldsOf(it, it.maskedFields) }.orEmpty()
-        val revealed = if (fields != null && caller.revealsDisplay && !history) {
+        val revealed = if (fields != null && caller.revealsDisplay) {
             fieldsOf(fields, fields.displayFields)
         } else {
             emptyList()

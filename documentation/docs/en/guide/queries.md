@@ -173,11 +173,11 @@ sms.send(customer.state.phone, text)
 
 - **What is still masked.**
   - Every `CONFIDENTIAL` value.
-  - A state of the aggregate's history (a state read at a version or a time) and a trace.
   - A caller's queries, `of(caller)`, which have no `revealed()`, so a read for a user is never revealed, whoever relays it.
   - The queries a policy or a cache loader runs inside a query. The state view cache holds what a plain read returns ([Share State through CoCache](./extensions/cocache)).
 - **It combines.** `revealed().unbounded()` and `unbounded().revealed()` are the same queries, and a handler's `revealed().trusted()` reveals too.
 - **Datasets too.** A dataset's queries share the same masks, so a revealing read of a dataset returns its `DISPLAY`-protected columns raw.
+- **History too.** A state of the aggregate's history (a state read at a version or a time) is masked as its latest state is for the same read, and so are a trace's states and its events' bodies: a read that reveals the latest state's `DISPLAY` values reveals theirs.
 - **No strategy.** A custom `MaskStrategy` is not called for a revealed value.
 - **Peers.** A handler's `revealed()` queries ask a peer for its `DISPLAY` values too (`Wow-Reveal`, on its internal port). The peer answers them raw unless it turns `wow.query.sensitivity.display-shared` off, and then refuses with 403 rather than answer masked; a peer reached in user mode reads for an end user and refuses. Wow does not authenticate services on the internal port, so whoever reaches it can ask the same ([`DISPLAY` values on the internal port](../operate/security#display-values-on-the-internal-port)).
 - **Audit.** Each revealing read is recorded as one: its audit names the fields it returned raw (`revealedFields`) apart from those it masked.

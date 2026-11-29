@@ -36,7 +36,7 @@ import tools.jackson.databind.JsonNode
  * What a state read returns is [admitted]: the state masked as the snapshot queries mask it (the 9.x
  * `PointReadAdmission`), for every caller alike, as a query masks every row whoever asks, but for the `DISPLAY` values
  * of a caller that reveals them ([QueryCaller.revealsDisplay]). [masked], a state of an aggregate's history, is masked
- * whole for every caller.
+ * as the latest state is for the same caller.
  *
  * The record is read by id with every deletion state: a state read answers a deleted aggregate as any other.
  */
@@ -65,16 +65,18 @@ object StateVisibility {
     }
 
     /**
-     * The tree of [state] masked as the snapshot queries of its type mask it, no policy evaluated: with a [gateway],
-     * by the schema its queries are masked by ([QueryGateway.maskRecord]), else by [masks].
+     * The tree of [state] masked as the snapshot queries of its type mask it for [caller], no policy evaluated: with a
+     * [gateway], by the schema its queries are masked by ([QueryGateway.maskRecord]), else by [masks]; its `DISPLAY`
+     * values raw for a caller that reveals them, as [admitted] answers them.
      */
     suspend fun masked(
         gateway: QueryGateway?,
+        caller: QueryCaller,
         state: Snapshot<JsonNode>,
         masks: PayloadMasks = PayloadMasks.NONE,
     ): JsonNode {
-        gateway ?: return masks.state(state.ref.type, state.state)
-        return gateway.maskRecord(state.toRecord()).get(SnapshotFields.STATE)
+        gateway ?: return masks.state(state.ref.type, state.state, caller.revealsDisplay)
+        return gateway.maskRecord(state.toRecord(), caller).get(SnapshotFields.STATE)
     }
 
     /** A point read by [id], of every deletion state. */
