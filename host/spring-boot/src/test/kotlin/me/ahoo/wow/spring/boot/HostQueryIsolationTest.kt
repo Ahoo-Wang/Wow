@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spring.boot.query.QueryProperties
+import me.ahoo.wow.spring.boot.query.QueryStateProperties
 import me.ahoo.wow.spring.boot.query.storeQueryOptions
 import me.ahoo.wow.spring.boot.store.StoreProperties
 import org.junit.jupiter.api.Test
@@ -103,7 +104,7 @@ class HostQueryIsolationTest {
     @Test
     fun `a state read should replay at most wow-query-state-max-replay commits`() {
         startHost("wow.query.state.max-replay" to 1).use { host ->
-            host.context.getBean(QueryProperties::class.java).state.maxReplay.assert().isEqualTo(1)
+            host.context.getBean(QueryStateProperties::class.java).maxReplay.assert().isEqualTo(1)
             val id = host.openAccount("bounded")
             repeat(2) { host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(200) }
             host.get("/bank/account/$id/state?version=1").status.assert().isEqualTo(200)
@@ -114,6 +115,20 @@ class HostQueryIsolationTest {
                 refused.body!!["violations"][0]["code"].asString().assert().isEqualTo(QueryErrorCodes.REPLAY_TOO_LONG)
                 refused.body!!["violations"][0]["path"].asString().assert().isEqualTo(parameter)
             }
+        }
+    }
+
+    @Test
+    fun `wow-query-state-max-replay should bound a state read with the query plane off too`() {
+        // #7318: the state reads are served without the query plane, and their keys were bound only with it.
+        startHost("wow.query.enabled" to false, "wow.query.state.max-replay" to 1).use { host ->
+            host.context.getBeanNamesForType(QueryProperties::class.java).assert().isEmpty()
+            val id = host.openAccount("bounded-off")
+            repeat(2) { host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(200) }
+            host.get("/bank/account/$id/state?version=1").status.assert().isEqualTo(200)
+            val refused = host.get("/bank/account/$id/state?version=2")
+            refused.status.assert().isEqualTo(400)
+            refused.body!!["violations"][0]["code"].asString().assert().isEqualTo(QueryErrorCodes.REPLAY_TOO_LONG)
         }
     }
 

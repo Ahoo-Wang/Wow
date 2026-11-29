@@ -34,6 +34,8 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -225,10 +227,19 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `an invalid chain is rejected without executing the command`(): Unit = runBlocking {
+    fun `an invalid chain is rejected without executing the command, and counted as a refusal`(): Unit = runBlocking {
         started()
+        // #7318: the refusals' metric counts it, as the other refusals before the kernel.
+        val refused = CopyOnWriteArrayList<String>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is ObservedEvent.Refused) refused += "${event.type} ${event.code}"
+            }
+        }
+        val coordinator = WaitCoordinator(executor, registry, runtime, signals, origin, observer = observer)
         val command = place(wait = WaitPlan.of(Hop.snapshot(), Hop.committed()))
         val result = coordinator.execute(order, command)
+        refused.assert().containsExactly("${order.type} ${ResultCodes.WAIT_INVALID}")
         result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
         result.hop.assert().isEqualTo(Hop.accepted("shop"))

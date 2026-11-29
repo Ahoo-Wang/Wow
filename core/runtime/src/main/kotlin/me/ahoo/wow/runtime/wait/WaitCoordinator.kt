@@ -281,6 +281,7 @@ class WaitCoordinator(
         val checked = WaitChain.of(command.wait, command.ref.type, directory, options.maxHops, options.unknownContexts)
         val chain = when (checked) {
             is WaitChain.Invalid -> {
+                observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_INVALID))
                 emit(admissionRejected(command, function, ResultCodes.WAIT_INVALID, checked.reason, clock.millis()))
                 return
             }

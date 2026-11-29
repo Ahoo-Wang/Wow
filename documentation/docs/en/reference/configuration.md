@@ -563,7 +563,7 @@ What the queries may do with sensitive fields.
 
 ## `wow.query.state`
 
-The reads of an aggregate's state at a version or a point in time.
+The reads of an aggregate's state at a version or a point in time. The node serves them with the query plane off too, `wow.query.enabled: false` or no query module, and these keys apply to them either way.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

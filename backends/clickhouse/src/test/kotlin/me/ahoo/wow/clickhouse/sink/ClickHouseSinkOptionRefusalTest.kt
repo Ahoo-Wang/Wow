@@ -14,13 +14,19 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.sink.SinkConfig
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import kotlin.time.Duration.Companion.days
 
-/** The ClickHouse Sink refuses an option out of its range, naming the option's key (#7032). */
+/**
+ * The ClickHouse Sink refuses an option out of its range, naming the option's key (#7032), and reads an aggregate type's
+ * history TTL as every provider duration (#7318).
+ */
 class ClickHouseSinkOptionRefusalTest {
     @ParameterizedTest
     @CsvSource("sink.batch-size,0", "sink.deduplication-window,0", "sink.insert-interval,-1s")
@@ -32,6 +38,32 @@ class ClickHouseSinkOptionRefusalTest {
         )
         val failure = assertThrows<WowConfigurationException> { ClickHouseSinkProvider.options(config) }
         failure.key.assert().endsWith(option)
+    }
+
+    @ParameterizedTest
+    @CsvSource("7d,7", "7D,7", "P7D,7", "168h,7")
+    fun `a history TTL should read as every provider duration, its unit in either case`(value: String, days: Int) {
+        val config = SinkConfig.of(
+            "clickhouse",
+            "clickhouse",
+            mapOf("endpoint" to "http://127.0.0.1:1", "aggregates.shop.order.history.ttl" to value),
+        )
+        ClickHouseSinkProvider.options(config).aggregates.getValue(AggregateType("shop", "order")).historyTtl
+            .assert().isEqualTo(days.days)
+    }
+
+    /** Kotlin's own forms, which the sink's parser of its own read before (`1h 30m`, `1.5h`, `Infinity`), among them. */
+    @ParameterizedTest
+    @ValueSource(strings = ["7w", "1h 30m", "1.5h", "Infinity"])
+    fun `a history TTL that is no provider duration should be refused naming its key`(value: String) {
+        val config = SinkConfig.of(
+            "clickhouse",
+            "clickhouse",
+            mapOf("endpoint" to "http://127.0.0.1:1", "aggregates.shop.order.history.ttl" to value),
+        )
+        val failure = assertThrows<WowConfigurationException> { ClickHouseSinkProvider.options(config) }
+        failure.key.assert().endsWith("aggregates.shop.order.history.ttl")
+        failure.message.assert().contains(value)
     }
 
     @ParameterizedTest

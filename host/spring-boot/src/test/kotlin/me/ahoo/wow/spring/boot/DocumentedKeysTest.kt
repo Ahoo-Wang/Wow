@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.http.DnsPeerDiscovery
 import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
+import me.ahoo.wow.spring.boot.query.QueryStateProperties
 import me.ahoo.wow.spring.boot.transport.PortProviders
 import org.junit.jupiter.api.Test
 import org.springframework.beans.BeanWrapperImpl
@@ -111,6 +112,7 @@ class DocumentedKeysTest {
         val ROOTS: List<Pair<Class<*>, String>> = listOf(
             WowProperties::class.java to WowProperties.PREFIX,
             QueryProperties::class.java to QueryProperties.PREFIX,
+            QueryStateProperties::class.java to QueryStateProperties.PREFIX,
             ObservabilityProperties::class.java to ObservabilityProperties.PREFIX,
         )
 
