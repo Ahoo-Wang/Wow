@@ -119,13 +119,17 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     }
 
     /**
-     * Parks [ref] from [ordinal] by [entry], or from the earlier ordinal it is parked from. A retry or a skip
-     * running settles the aggregate's state when it ends, so it is left to it: a skip resolves in the aggregate's lane
-     * after the failure that parks it here, so it resolves that parking too.
+     * Parks [ref] from [ordinal] by [entry], or from the earlier ordinal it is parked from. A retry running settles
+     * the aggregate's state when it ends, so it is left to it. A skip running resolves in the aggregate's lane after
+     * the failure that parks it here: the parking is kept for its end, which resolves it too, or, when the skip names
+     * another parking ([ParkedSkipRun]), leaves the aggregate parked by it.
      */
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
-            is State.Retrying, is State.Skipping -> Unit
+            is State.Retrying -> Unit
+            is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
+                states[ref] = State.Skipping(State.Parked(ordinal, entry))
+            }
             is State.Parked -> if (ordinal < state.fromOrdinal) states[ref] = State.Parked(ordinal, entry)
             null -> states[ref] = State.Parked(ordinal, entry)
         }

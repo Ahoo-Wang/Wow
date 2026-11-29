@@ -546,19 +546,21 @@ internal class SubscriptionWorker(
      *
      * The aggregate is marked skipping in the same step as it is checked: a retry asked for meanwhile starts nothing,
      * so what the skip discards is never handled. The ledger is written in the aggregate's lane, ahead of the entries
-     * queued there and after the one it runs now, so a failure of that entry parks before the skip resolves, and the
-     * skip resolves that parking: the ledger and the worker agree whichever came first. When the write fails, the
-     * aggregate is parked as it was.
+     * queued there and after the one it runs now, so a failure of that entry parks before the skip resolves. A skip
+     * that names no parking resolves that one too: the ledger and the worker agree whichever came first. One that names
+     * the parking at [failedAt] resolves that one alone, and leaves the aggregate parked at any other time
+     * ([ParkedSkipRun]). When the write fails, the aggregate is parked as it was.
      *
-     * @return true when the aggregate was parked; false when it was not, a retry or skip of it runs, or it stopped here.
+     * @return true when the aggregate was parked and is resolved; false when it was not, it is parked at another time
+     * than [failedAt], a retry or skip of it runs, or it stopped here.
      */
-    suspend fun skip(ref: AggregateRef): Boolean {
+    suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
         val result = synchronized(this) {
             if (abandoned) return false
             if (!parking.skipping(ref)) {
                 return false
             }
-            LaneItem.Skip(CompletableDeferred()).also { enqueue(ref, it, first = true) }.result
+            LaneItem.Skip(CompletableDeferred(), failedAt).also { enqueue(ref, it, first = true) }.result
         }
         return result.await()
     }

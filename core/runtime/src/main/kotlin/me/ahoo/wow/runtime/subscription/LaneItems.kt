@@ -50,5 +50,6 @@ internal sealed interface LaneItem {
         val replay: Boolean = false,
     ) : Action
 
-    class Skip(override val result: CompletableDeferred<Boolean>) : Action
+    /** A skip of the parking at [failedAt] ([ParkedSkipRun]), or of whichever is there when null. */
+    class Skip(override val result: CompletableDeferred<Boolean>, val failedAt: Long? = null) : Action
 }

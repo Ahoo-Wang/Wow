@@ -28,14 +28,27 @@ internal class ParkedSkipRun(
     private val parking: ParkStates,
     private val lock: Any,
 ) {
+    /**
+     * Resolves [ref]'s ledger entry without handling what was skipped, and settles its state before [item] answers.
+     *
+     * A skip that names its parking ([LaneItem.Skip.failedAt]) resolves only that one (#7412). An entry parked at
+     * another time since it was named, by a retry that failed again or by a failure after a retry resolved it, the
+     * entry this lane ran before the skip among them, stays parked: the skip answers false, and its caller's ledger
+     * write of the request finds the entry stale.
+     */
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
         val outcome = try {
-            val removed = ledger.resolve(subscription.id, ref, partition)
-            // In this partition: an entry re-homed to another stays parked, its skip that partition's owner's.
-            resolved = removed != null || ledger.parked(subscription.id, ref) == null
-            Result.success(removed != null)
+            val named = item.failedAt
+            if (named != null && ledger.parked(subscription.id, ref)?.let { it.failedAt != named } == true) {
+                Result.success(false)
+            } else {
+                val removed = ledger.resolve(subscription.id, ref, partition)
+                // In this partition: an entry re-homed to another stays parked, its skip that partition's owner's.
+                resolved = removed != null || ledger.parked(subscription.id, ref) == null
+                Result.success(removed != null)
+            }
         } catch (failure: Exception) {
             Result.failure(failure)
         } finally {

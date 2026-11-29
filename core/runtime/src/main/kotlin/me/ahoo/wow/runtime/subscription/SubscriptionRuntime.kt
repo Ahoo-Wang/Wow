@@ -473,10 +473,10 @@ class SubscriptionRuntime internal constructor(
      * @return true when the aggregate was parked; false when it was not, a retry of it is running, or the runtime
      * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
      */
-    suspend fun skip(subscription: String, ref: AggregateRef): Boolean {
+    suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
         requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }
         val worker = workerOf(subscription, ref) ?: return false
-        return worker.skip(ref)
+        return worker.skip(ref, failedAt)
     }
 
     /** The subscriptions registered, by their contexts and names, read from any thread. */

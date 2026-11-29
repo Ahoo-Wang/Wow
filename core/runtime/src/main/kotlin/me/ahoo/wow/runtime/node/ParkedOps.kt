@@ -164,12 +164,12 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         }
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, subscription, ref, LedgerRequest.SKIP, failedAt)
-        if (runtime.skip(subscription.name, ref)) {
+        if (runtime.skip(subscription.name, ref, failedAt)) {
             return Outcome.RESOLVED
         }
         // A retry of it runs, or the partition stopped here since it was asked: the owner skips it on its next scan,
         // unless a retry resolved it, or failed again, which parks it anew and clears this request, made for the
-        // parking it replaces.
+        // parking it replaces. Parked at another time since (#7412), the request is refused as stale.
         return request(scope, subscription, ref, LedgerRequest.SKIP, failedAt)
     }
 
@@ -279,7 +279,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome
 
-        suspend fun skip(subscription: String, ref: AggregateRef): Boolean
+        suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean
     }
 
     /**
@@ -331,7 +331,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                         return RetryOutcome.RESOLVED
                     }
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef): Boolean {
+                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean {
                         timers.skip(ref)
                         return true
                     }
@@ -365,7 +365,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                     override suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
                         if (retry(ref)) RetryOutcome.RESOLVED else RetryOutcome.PARKED
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef): Boolean = skips.skip(ref)
+                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
+                        skips.skip(ref)
                 }
                 return Scope(
                     runtime.group,
@@ -384,8 +385,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                 override suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
                     runtime.retry(subscription, ref)
 
-                override suspend fun skip(subscription: String, ref: AggregateRef): Boolean =
-                    runtime.skip(subscription, ref)
+                override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
+                    runtime.skip(subscription, ref, failedAt)
             }
 
             /**

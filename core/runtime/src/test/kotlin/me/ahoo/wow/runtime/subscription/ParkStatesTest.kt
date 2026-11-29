@@ -128,8 +128,11 @@ class ParkStatesTest {
         parking.holds(x, 3).assert().isTrue()
         parking.running(x)!!.await().assert().isFalse()
         parking.skipping(x).assert().isFalse()
+        // A parking while it runs is kept for its end (#7412): from the earlier ordinal, 1, the entries stay skipped.
         parking.park(x, 1, entry(x, 1))
-        parking.holds(x, 1).assert().isFalse()
+        parking.holds(x, 1).assert().isTrue()
+        parking.park(x, 2, entry(x, 2))
+        parking.holds(x, 1).assert().isTrue()
         parking.skipped(x, resolved = true)
         parking.holds(x, 3).assert().isFalse()
         parking.running(x).assert().isNull()
@@ -153,5 +156,17 @@ class ParkStatesTest {
         // Ending a skip that does not run changes nothing.
         parking.skipped(x, resolved = true)
         parking.holds(x, 3).assert().isTrue()
+    }
+
+    @Test
+    fun `a skip that resolves nothing leaves the aggregate parked by the parking made while it ran`() {
+        // Claimed with no parking held, as after a retry resolved it; the entry its lane ran before it then parked.
+        val parking = parking()
+        parking.skipping(x).assert().isTrue()
+        parking.park(x, 5, entry(x, 5))
+        parking.skipped(x, resolved = false)
+        parking.holds(x, 4).assert().isFalse()
+        parking.holds(x, 5).assert().isTrue()
+        parking.heldOf(x)!!.entry.fromVersion.assert().isEqualTo(5)
     }
 }
