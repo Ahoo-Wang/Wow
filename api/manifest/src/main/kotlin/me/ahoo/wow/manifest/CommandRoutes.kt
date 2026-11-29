@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.schedule.ScheduleJobs
 
 /**
  * The REST routes of a command, and the names they reserve.
@@ -35,8 +36,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *   system name: `wow.lifecycle.restore-aggregate`);
  * - an aggregate's snapshot rebuild: `POST /{context}/{aggregate}/wow.snapshot.rebuild-snapshot`, the ids in its body
  *   ([unaddressed] of the system name);
- * - a context's schedule jobs: `POST /{context}/wow.schedule/{id}/<segment>`, the job's name as the id
- *   ([jobRoute]: `.../enable-job`, `.../reschedule-job`, `.../disable-job`).
+ * - a context's schedule jobs: `POST /{context}/schedule/{id}/wow.schedule.<segment>`, the routes by id of its
+ *   built-in job aggregate, the job's name as the id ([jobRoute] of the system name: `.../wow.schedule.enable-job`,
+ *   `.../wow.schedule.reschedule-job`, `.../wow.schedule.disable-job`).
  *
  * An aggregate whose id is its owner's (`@AggregateRoot(idSource = OWNER)`) has, beside every route by id, the same route
  * without `{id}`, which an owner-level caller sends for its own aggregate: `POST /{context}/{aggregate}/{segment}`
@@ -74,8 +76,8 @@ object CommandRoutes {
     /** The method of the route of `wow.lifecycle.DeleteAggregate` ([deleteRoute]). */
     const val DELETE: String = "DELETE"
 
-    /** The path segment a context's schedule jobs are routed under ([jobRoute]). */
-    const val JOBS: String = "wow.schedule"
+    /** The path segment a context's schedule jobs are routed under, its built-in job aggregate's name ([jobRoute]). */
+    const val JOBS: String = ScheduleJobs.AGGREGATE
 
     private val ACRONYM_END = Regex("([A-Z]+)([A-Z][a-z])")
     private val WORD_END = Regex("([a-z0-9])([A-Z])")
@@ -158,11 +160,12 @@ object CommandRoutes {
 
     /**
      * The route of the schedule job command [name] (`wow.schedule.EnableJob`) of [context], to the job the path's id
-     * names: `POST /{context}/wow.schedule/{id}/enable-job`.
+     * names: `POST /{context}/schedule/{id}/wow.schedule.enable-job`, a route by id of the context's job aggregate
+     * ending in the system name, as an aggregate's lifecycle commands' do.
      */
     @InternalWowApi
     fun jobRoute(context: String, name: String): RouteManifest =
-        RouteManifest(POST, "/$context/$JOBS/$ID/${segment(name.substringAfterLast('.'))}")
+        RouteManifest(POST, "/$context/$JOBS/$ID/${segment(name)}")
 
     /** Whether [segment], the last segment of a command route, is one the framework keeps for itself. */
     fun isReserved(segment: String): Boolean =

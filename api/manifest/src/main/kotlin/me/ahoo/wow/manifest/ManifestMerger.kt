@@ -262,10 +262,12 @@ object ManifestMerger {
         val serviceRoutes = contexts.flatMap { (source, context) ->
             context.routes.map { it.route to "service route ${context.name}.${it.name} ($source)" }
         }
-        // Below its context, a service route's first segment is neither an aggregate's nor the jobs', so the routes
-        // of the context's aggregates and jobs stay theirs; no segment is one the framework keeps for itself.
+        // Below its context, a service route's first segment is neither an aggregate's nor, in a context with jobs,
+        // the job aggregate's, so the routes of the context's aggregates and jobs stay theirs; no segment is one the
+        // framework keeps for itself.
         val reservedServiceRoutes = contexts.flatMap { (source, context) ->
-            val taken = context.aggregates.map { it.name }.toSet() + CommandRoutes.JOBS
+            val jobs = listOfNotNull(CommandRoutes.JOBS.takeIf { context.commands.isNotEmpty() })
+            val taken = context.aggregates.map { it.name }.toSet() + jobs
             context.routes.filter { route ->
                 val segments = route.route.path.removePrefix("/${context.name}/").split('/')
                 segments.first() in taken || segments.any(CommandRoutes::isReserved)

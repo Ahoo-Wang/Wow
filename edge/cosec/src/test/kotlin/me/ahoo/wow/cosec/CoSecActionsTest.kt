@@ -70,7 +70,7 @@ class CoSecActionsTest {
         ).assert().isEqualTo("shop:wow.snapshot.RebuildSnapshot snapshot/cart")
         resolve(
             "POST",
-            "/shop/wow.schedule/report/enable-job"
+            "/shop/schedule/report/wow.schedule.enable-job"
         ).assert().isEqualTo("shop:wow.schedule.EnableJob schedule/report")
     }
 

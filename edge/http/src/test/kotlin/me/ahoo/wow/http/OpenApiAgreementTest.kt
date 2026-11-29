@@ -196,7 +196,7 @@ class OpenApiAgreementTest {
          * Who sends it: the operator for an operational command (the snapshot rebuild, a job's), which only it may
          * send, and for a read; another caller for any other command, so that no command changes what the reads read.
          */
-        val user: String = if (!command || "/wow.snapshot." in path || "/wow.schedule/" in path) OPERATOR else WRITER
+        val user: String = if (!command || "/wow.snapshot." in path || "/wow.schedule." in path) OPERATOR else WRITER
 
         /** The names of its parameters: a shared one by its component, an inline one by its name. */
         val parameters: List<String> = described.path("parameters").values().map { parameter ->
@@ -682,7 +682,7 @@ class OpenApiAgreementTest {
 
     /** The id a path names: the job's, the aggregate a [command] acts on, apart from the one the reads read. */
     private fun idOf(path: String, command: Boolean): String = when {
-        path.startsWith("/$CONTEXT/wow.schedule/") -> REPORT.name
+        path.startsWith("/$CONTEXT/schedule/") -> REPORT.name
         path.startsWith("/$CONTEXT/basket/") -> if (command) WRITER else OPERATOR
         else -> if (command) "c-command" else CART
     }
