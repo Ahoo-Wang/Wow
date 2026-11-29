@@ -2405,7 +2405,13 @@
           "errors" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/wow.Manifest.Error"
+              "$ref" : "#/components/schemas/wow.Manifest.Error",
+              "properties" : {
+                "code" : {
+                  "type" : "string",
+                  "pattern" : "^[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9][A-Za-z0-9_-]*)*$"
+                }
+              }
             },
             "description" : "The context's own error codes."
           },
@@ -2498,7 +2504,8 @@
         "required" : [ "name", "state", "snapshot", "commands", "events", "queries" ],
         "properties" : {
           "name" : {
-            "type" : "string"
+            "type" : "string",
+            "pattern" : "^[A-Za-z][A-Za-z0-9_-]*$"
           },
           "requires" : {
             "type" : "array",
@@ -2637,7 +2644,8 @@
         "required" : [ "name", "aliases", "schema", "creation", "routes" ],
         "properties" : {
           "name" : {
-            "type" : "string"
+            "type" : "string",
+            "pattern" : "^(?:[A-Za-z][A-Za-z0-9_-]*|wow(?:\\.[A-Za-z][A-Za-z0-9_-]*)+)$"
           },
           "aliases" : {
             "type" : "array",
@@ -2705,7 +2713,8 @@
         "required" : [ "name", "aliases", "revision", "schema" ],
         "properties" : {
           "name" : {
-            "type" : "string"
+            "type" : "string",
+            "pattern" : "^(?:[A-Za-z][A-Za-z0-9_-]*|wow(?:\\.[A-Za-z][A-Za-z0-9_-]*)+)$"
           },
           "aliases" : {
             "type" : "array",
@@ -2793,6 +2802,7 @@
         "properties" : {
           "name" : {
             "type" : "string",
+            "pattern" : "^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*)*$",
             "description" : "processor.function"
           },
           "kind" : {

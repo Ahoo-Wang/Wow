@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
@@ -71,7 +72,7 @@ object ManifestSchema {
                 "aggregates" to array(ref(AGGREGATE)),
                 "subscriptions" to array(ref(SUBSCRIPTION)),
                 "published" to array(ref(PUBLISHED)),
-                "errors" to array(ref(ERROR), "The context's own error codes."),
+                "errors" to array(contextError(), "The context's own error codes."),
                 "commands" to array(ref(COMMAND), "The context's own system commands: its job commands."),
                 "routes" to array(ref(SERVICE_ROUTE), "The context's service routes, whose handlers are its own code."),
             ),
@@ -99,7 +100,7 @@ object ManifestSchema {
             AGGREGATE to objectOf(
                 "An aggregate type: its state, snapshots, commands, events and query models.",
                 listOf("name", "state", "snapshot", "commands", "events", "queries"),
-                "name" to string(),
+                "name" to matching(NAME),
                 "requires" to strings("The markers a reader must understand to read the aggregate."),
                 "description" to string(),
                 "state" to ref(STATE),
@@ -139,7 +140,7 @@ object ManifestSchema {
             COMMAND to objectOf(
                 "A command of an aggregate or a context, and the routes that send it.",
                 listOf("name", "aliases", "schema", "creation", "routes"),
-                "name" to string(),
+                "name" to matching(TYPE_NAME),
                 "aliases" to strings("The command's former names."),
                 "schema" to schemaRef(),
                 "creation" to enumOf(Creation.entries, "Whether the command creates its aggregate."),
@@ -162,7 +163,7 @@ object ManifestSchema {
             EVENT to objectOf(
                 "An event of an aggregate and its revision.",
                 listOf("name", "aliases", "revision", "schema"),
-                "name" to string(),
+                "name" to matching(TYPE_NAME),
                 "aliases" to strings("The event's former names."),
                 "revision" to integer(),
                 "schema" to schemaRef(),
@@ -201,7 +202,7 @@ object ManifestSchema {
             SUBSCRIPTION to objectOf(
                 "A subscription of a bounded context: what it reads and what its handler derives.",
                 listOf("name", "kind", "source", "function"),
-                "name" to string("processor.function"),
+                "name" to matching(SUBSCRIPTION_NAME, "processor.function"),
                 "kind" to enumOf(SubscriptionKind.entries),
                 "source" to ref(SOURCE),
                 "function" to ref(FUNCTION),
@@ -275,12 +276,30 @@ object ManifestSchema {
     private const val RETRY = "Retry"
     private const val JOB = "Job"
 
+    /*
+     * The grammars of NameRules, the rules the compiler holds a domain to and the contract generators hold a Manifest
+     * to, on the entries they hold: an aggregate's name, a command's or an event's (a name or one of the framework's
+     * own), a subscription's (names joined by dots), and a context's error code. The framework's own error codes, the
+     * Manifest's `errors`, are held to none.
+     */
+    private const val NAME = NameRules.NAME_PATTERN
+    private const val TYPE_NAME = "(?:${NameRules.NAME_PATTERN}|${NameRules.FRAMEWORK_NAME_PATTERN})"
+    private const val SUBSCRIPTION_NAME = "${NameRules.NAME_PATTERN}(?:\\.${NameRules.NAME_PATTERN})*"
+
     private fun obj(vararg entries: Pair<String, Any?>): Map<String, Any?> =
         entries.filter { it.second != null }.toMap(LinkedHashMap())
 
     private fun ref(name: String): Map<String, Any?> = obj("\$ref" to "#/\$defs/$name")
 
     private fun string(description: String? = null) = obj("type" to "string", "description" to description)
+
+    /** A string the whole of which [regex] matches. */
+    private fun matching(regex: String, description: String? = null) =
+        obj("type" to "string", "pattern" to "^$regex$", "description" to description)
+
+    /** An entry of a context's errors: an [ERROR] whose code is a code of [NameRules]. */
+    private fun contextError() =
+        ref(ERROR) + obj("properties" to obj("code" to matching(NameRules.CODE_PATTERN)))
 
     private fun boolean(description: String? = null) = obj("type" to "boolean", "description" to description)
 
