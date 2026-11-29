@@ -93,6 +93,17 @@ internal object ManifestFixtures {
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
 
+    /**
+     * The `$defs` of `SealedTypeSchemasTest.Canvas`, a state that holds a sealed type of a type id and no listed subtypes,
+     * one subclass of a `@Sensitive` property (#7299): `manifest/sealed-state.defs.json`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val SEALED_DEFS: Map<String, Any?> by lazy {
+        val text = checkNotNull(javaClass.classLoader.getResource("manifest/sealed-state.defs.json")).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+    const val SEALED_STATE = "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest\$Canvas"
+
     /** A Manifest of one aggregate `shop.order` with the state [state] (a `$defs` key) among [defs]. */
     fun manifest(
         defs: Map<String, Any?> = ORDER_DEFS,

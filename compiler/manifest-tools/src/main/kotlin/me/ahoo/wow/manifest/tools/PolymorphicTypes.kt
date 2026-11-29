@@ -1,0 +1,161 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import java.lang.reflect.Modifier
+
+/**
+ * The classes Wow's JSON writes a value of a polymorphic type as, a type with a type id (`@JsonTypeInfo`, on it or, as
+ * Jackson finds it, on any of its supertypes: [idOwnerOf]), so that a schema describes each of them (#7299):
+ *
+ * - a type that lists its subtypes (`@JsonSubTypes`): those, as the generator reads them;
+ * - a sealed type that lists none, a Kotlin sealed class or interface or a Java sealed class or interface, its type id
+ *   its own or inherited: its concrete subclasses at any depth, an `object` among them, as Wow's mapper finds them (the
+ *   Kotlin module reads a Kotlin type's sealed subclasses, Jackson a Java type's permitted ones) and names each
+ *   (`@JsonTypeName`, else its class's name without its package, `Outer$Inner`), which the generator's Jackson module
+ *   writes as its discriminator;
+ * - a final class: itself, its type id beside its properties, as the Jackson module writes it (finding the type id
+ *   where Jackson does, [TypeIdContext]);
+ * - any other, an open or abstract class or an interface that lists no subtypes of its own: none the build can know,
+ *   since Jackson writes the class of each value. A schema of the base alone would make a masked read prune every
+ *   property of a subtype, and an open one could not mask a `@Sensitive` field of a subtype it does not name, so the
+ *   build refuses such a type ([problems]), and a sealed one with a subclass that is open (not final, not sealed), and a
+ *   type whose type id no schema can name (a use other than `NAME` or `CLASS`, or an `EXTERNAL_PROPERTY`). So does a
+ *   property that declares a type id itself and lists no subtypes, which the generator describes as its declared type
+ *   alone.
+ */
+internal object PolymorphicTypes {
+    private val NAMED_IDS = setOf(JsonTypeInfo.Id.NAME, JsonTypeInfo.Id.CLASS)
+
+    /**
+     * The class that declares the type id of [type], found as Jackson finds a class annotation: on [type], else on its
+     * interfaces, each before its own superinterfaces, else on its superclass, in the same order; null for none.
+     */
+    fun idOwnerOf(type: Class<*>): Class<*>? =
+        supertypesOf(type).firstOrNull { it.isAnnotationPresent(JsonTypeInfo::class.java) }
+
+    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
+        yield(type)
+        type.interfaces.forEach { yieldAll(supertypesOf(it)) }
+        type.superclass?.let { yieldAll(supertypesOf(it)) }
+    }
+
+    /** The type id Jackson writes [type] with, its own or inherited; null when it has none, or `NONE`. */
+    private fun typeIdOf(type: Class<*>): JsonTypeInfo? =
+        idOwnerOf(type)?.getAnnotation(JsonTypeInfo::class.java)?.takeIf { it.use != JsonTypeInfo.Id.NONE }
+
+    /** Whether [type] lists its subtypes (`@JsonSubTypes`). */
+    fun listsSubtypes(type: Class<*>): Boolean = type.isAnnotationPresent(JsonSubTypes::class.java)
+
+    /** Whether no class extends [type]: a final class, a Kotlin `object` or data class, a Java record. */
+    private fun isFinal(type: Class<*>): Boolean = !type.isInterface && Modifier.isFinal(type.modifiers)
+
+    /** Whether no schema can name a subclass by [typeId]. */
+    private fun isUnnamed(typeId: JsonTypeInfo): Boolean =
+        typeId.use !in NAMED_IDS || typeId.include == JsonTypeInfo.As.EXTERNAL_PROPERTY
+
+    /** The direct subclasses of the sealed [type], as Wow's mapper finds them; none for a type that is not sealed. */
+    private fun sealedSubclasses(type: Class<*>): List<Class<*>> = when {
+        type.isAnnotationPresent(Metadata::class.java) -> type.kotlin.sealedSubclasses.map { it.java }
+        type.isSealed -> type.permittedSubclasses.orEmpty().toList()
+        else -> emptyList()
+    }
+
+    /** The subclasses of the sealed [type] a value is written as: the subclasses of a sealed subclass, at any depth. */
+    private fun leavesOf(type: Class<*>): List<Class<*>> = sealedSubclasses(type).flatMap { subclass ->
+        if (sealedSubclasses(subclass).isEmpty()) listOf(subclass) else leavesOf(subclass)
+    }.distinct()
+
+    /**
+     * The classes a value of [type] is written as when it is a sealed type of a type id, its own or inherited, that lists
+     * no subtypes, a schema of which [problemOf] finds nothing to refuse; null for any other type.
+     */
+    fun sealedAlternatives(type: Class<*>): List<Class<*>>? = when {
+        typeIdOf(type) == null || listsSubtypes(type) || isFinal(type) -> null
+        // A type of a type id that lists no subtypes, is not final and has no problem is a sealed one with leaves.
+        else -> leavesOf(type).takeIf { problemOf(type) == null }
+    }
+
+    /**
+     * The subtypes Wow's JSON writes a value of [type] as, that a walk of what it writes visits ([WrittenTypes]): a
+     * Kotlin or Java sealed type's subclasses, and those its `@JsonSubTypes` lists.
+     */
+    fun subtypesOf(type: Class<*>): List<Class<*>> {
+        val listed = type.getAnnotation(JsonSubTypes::class.java)?.value?.map { it.value.java }.orEmpty()
+        return (sealedSubclasses(type) + listed).distinct()
+    }
+
+    /** Why no schema can describe what Wow's JSON writes of [type]; null when one can, or it has no type id. */
+    fun problemOf(type: Class<*>): String? {
+        val owner = idOwnerOf(type) ?: return null
+        val typeId = typeIdOf(type) ?: return null
+        val declared = if (owner == type) {
+            "it declares a type id (@JsonTypeInfo)"
+        } else {
+            "it has the type id ${owner.name} declares (@JsonTypeInfo)"
+        }
+        if (listsSubtypes(type)) return null
+        val unnamed = "its type id (use = ${typeId.use}, include = ${typeId.include}) is one no schema can name: " +
+            "declare use = NAME or CLASS"
+        if (isFinal(type)) return unnamed.takeIf { isUnnamed(typeId) }
+        val leaves = leavesOf(type)
+        val open = leaves.firstOrNull { !isFinal(it) }
+        return when {
+            leaves.isEmpty() ->
+                "$declared and lists no subtypes of its own, so Jackson writes the class of each value, which this " +
+                    "build cannot know"
+
+            open != null ->
+                "its subclass ${open.name} is not final and not sealed, so the classes its values are written as " +
+                    "cannot be known"
+
+            isUnnamed(typeId) -> unnamed
+            else -> null
+        }
+    }
+
+    /**
+     * Why the property of [step], one that declares a type id itself ([WrittenTypes.Step.typeId]), cannot be described:
+     * the generator describes it as its declared type alone, unless it lists its subtypes or its type is a final class.
+     */
+    private fun propertyProblemOf(step: WrittenTypes.Step): String? {
+        val typeId = step.typeId?.takeIf { it.use != JsonTypeInfo.Id.NONE } ?: return null
+        if (step.listsSubtypes || isFinal(step.type) && !isUnnamed(typeId)) return null
+        return "the property declares a type id (@JsonTypeInfo) itself and lists no subtypes, which the generator " +
+            "describes as its declared type alone: declare the type id and its subtypes on the type"
+    }
+
+    /**
+     * Where the [roots], the classes a fragment refers to, hold a polymorphic type no schema can describe
+     * ([problemOf]), anywhere in what Wow's JSON writes of them, each named by its path and the class; a class or a
+     * property whose schema the module declares ([declared], the keys of `wow { schemaOverrides }`) is not looked into.
+     */
+    fun problems(roots: Collection<Class<*>>, declared: Set<String>): List<String> = buildList {
+        val walk = WrittenTypes { step ->
+            (step.type.name in declared || step.property in declared).also { skipped ->
+                val problem = if (skipped) null else propertyProblemOf(step) ?: problemOf(step.type)
+                problem?.let { add("${step.path} (${step.type.name}): $it") }
+            }
+        }
+        roots.distinct().forEach(walk::walk)
+    }.distinct()
+
+    /** The failure of [problems], naming each and the three ways out. */
+    fun problem(problems: List<String>): String =
+        "Polymorphic types no schema can describe: ${problems.joinToString("; ")}. Declare the classes a value is " +
+            "written as with @JsonSubTypes, make the type a sealed class or interface, or declare its schema in " +
+            "wow { schemaOverrides.put(\"<the class's binary name>\", \"<JSON Schema>\") }."
+}

@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
@@ -53,6 +54,19 @@ data class Unwrapped(val sku: String, @get:JsonUnwrapped val address: Address)
 
 /** A state Jackson writes as its properties alone. */
 data class Plain(val sku: String)
+
+/** A sealed type of a type id and no `@JsonSubTypes`: Wow's JSON finds its subclasses, an `object` among them (#7299). */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+sealed interface ReviewShape {
+    data class Circle(val radius: Int) : ReviewShape
+
+    data class Square(val side: Int, val label: String) : ReviewShape
+
+    data object Dot : ReviewShape
+}
+
+/** A state that holds one. */
+data class Drawing(val main: ReviewShape)
 
 /**
  * A class Jackson writes more of than its properties (`@JsonAnyGetter`, `@JsonAppend`) is described as open
@@ -115,5 +129,21 @@ class OpenClassSchemasTest {
         schema.containsKey("additionalProperties").assert().isFalse()
         // Nor is a map or a nested class opened.
         schemaOf(Address::class.java).containsKey("additionalProperties").assert().isFalse()
+    }
+
+    @Test
+    fun `a sealed type of a type id and no listed subtypes declares what Wow's JSON writes of each subclass`() {
+        // Described as its base alone, it declared only `kind`, and a masked read pruned every subclass's property.
+        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Drawing::class.java)).defs
+        val main = Polymorphs.property(defs, Drawing::class.java, "main")
+        val alternatives = Polymorphs.alternatives(defs, main)
+        val values = listOf(ReviewShape.Circle(7), ReviewShape.Square(3, "s"), ReviewShape.Dot)
+        val kinds = values.map { StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(it as ReviewShape)) }
+        alternatives.map { Polymorphs.constOf(it, "kind") }.assert()
+            .containsExactlyInAnyOrderElementsOf(kinds.map { it["kind"].asString() })
+        kinds.forEach { tree ->
+            val alternative = alternatives.single { Polymorphs.constOf(it, "kind") == tree["kind"].asString() }
+            declared(alternative).assert().describedAs(tree.toString()).containsAll(tree.propertyNames().toSet())
+        }
     }
 }
