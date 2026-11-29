@@ -527,7 +527,8 @@ abstract class SnapshotStoreSpec {
 
     /**
      * Removes [aggregate]'s table, its index, table or collection, under its record, as an operator would; false when
-     * the store cannot, which skips the cases that need it.
+     * the store cannot, which skips the cases that need it. A store whose spec does not override it is not checked for
+     * a table removed under its record (`SnapshotRebuildStore`'s contract): its spec says how its structure is removed.
      */
     protected open suspend fun removeTable(aggregate: AggregateType): Boolean = false
 

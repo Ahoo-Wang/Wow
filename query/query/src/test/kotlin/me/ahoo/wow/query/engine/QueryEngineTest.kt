@@ -163,6 +163,9 @@ class QueryEngineTest {
         assertThrows<QueryDatasetUnavailableException> {
             runBlocking { gateway.list(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
         }
+        assertThrows<QueryDatasetUnavailableException> {
+            runBlocking { gateway.stream(ListQuery(MatchAllFilter, limit = 10), alice).toList() }
+        }
         // A state read is the log's: its visibility is still decided.
         engine.reads.admitted(alice, state(order, "east"))!!["items"].asInt().assert().isEqualTo(2)
     }

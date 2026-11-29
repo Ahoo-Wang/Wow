@@ -32,6 +32,8 @@ internal class ElasticsearchSnapshotIndexes(
     private val names: ElasticsearchNames,
     private val context: String,
     private val ddl: Ddl,
+    /** The store's configured name, which its warnings name. */
+    private val store: String,
     /** Whether [aggregate]'s table has a record, read when its index is missing: true records it removed. */
     private val removedUnder: suspend (aggregate: String) -> Boolean,
 ) {
@@ -93,17 +95,25 @@ internal class ElasticsearchSnapshotIndexes(
     /**
      * Forgets that [index] was made sure of: its alias is gone (deleted under a running node, or never created under
      * `none`), and the next use makes sure of it again, which under `auto` creates the pair afresh, empty, when its
-     * table has no record yet, and otherwise finds it removed.
+     * table has no record yet, and otherwise finds it removed. A snapshot index's miss is told by the store, which
+     * asks then whether it was removed; the registry's is told here.
      */
     fun forget(index: String) {
-        if (index == names.snapshotTables) tablesEnsured = false else ensured -= index
+        if (index != names.snapshotTables) {
+            ensured -= index
+            return
+        }
+        tablesEnsured = false
         if (ddl.creates) {
             logger.warn {
-                "The Elasticsearch alias [$index] is missing, its index deleted under a running node: a snapshot index " +
-                    "whose table has a record is not created again, and what it held comes back only from the log."
+                "The Elasticsearch alias [$index] of the store $store is missing, its index deleted under a running " +
+                    "node: ddl auto creates it again at the next use, empty."
             }
         }
     }
+
+    /** Whether [aggregate]'s snapshot index has its alias now. */
+    suspend fun exists(aggregate: String): Boolean = indices.exists(names.snapshots(context, aggregate))
 
     private companion object {
         /** The store's own: these lines moved from it, and an operator's filter names it. */

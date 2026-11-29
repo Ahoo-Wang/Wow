@@ -305,6 +305,7 @@ internal class MongoStore(
             ddl = ddl,
             sharding = sharding,
             operationTimeout = operationTimeout,
+            store = name,
         ).let { Opened.of(it, it::createSchema) }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =

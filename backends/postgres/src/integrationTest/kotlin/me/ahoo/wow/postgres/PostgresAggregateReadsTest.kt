@@ -151,6 +151,36 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
     }
 
     @Test
+    fun `a load whose join misses a table dropped under a running store finds it removed, and joins it no more`():
+        Unit = runBlocking {
+        val counted = CountedDataSource(PostgresFixture.dataSource)
+        val context = PostgresFixture.newContext()
+        val type = AggregateType(context, "order")
+        val log = PostgresEventLog(counted.dataSource, context, 1).also { it.createSchema() }
+        for (version in 1..3) {
+            log.append(stream("a", version, aggregate = type))
+        }
+        val ref = type.ref("tenant", "a")
+        val store = PostgresSnapshotStore(counted.dataSource, context)
+        store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+        store.save(snapshot(ref, 2)).assert().isTrue()
+        val table = PostgresSnapshotTables(context, type.name).snapshot
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { it.execute("DROP TABLE $table") }
+        }
+        val tails = log.snapshotTailsWith(store)
+        // The first load's join misses the table: it asks, and reads the log alone instead of failing.
+        val first = tails.readWithSnapshot(ref, 1)
+        first.snapshot.assert().isNull()
+        first.tail.streams.map { it.version }.assert().containsExactly(1, 2, 3)
+        store.table(type)!!.removed.assert().isTrue()
+        // The next one sends no join.
+        val mark = counted.begin()
+        tails.readWithSnapshot(ref, 1).tail.streams.map { it.version }.assert().containsExactly(1, 2, 3)
+        counted.since(mark).none { it.contains(table) }.assert().isTrue()
+    }
+
+    @Test
     fun `snapshots of another context or database are not read with the tail`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
         val log = PostgresFixture.log(1, context)

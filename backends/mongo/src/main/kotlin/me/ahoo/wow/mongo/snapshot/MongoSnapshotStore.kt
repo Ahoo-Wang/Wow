@@ -45,6 +45,7 @@ import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
+import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
@@ -106,6 +107,8 @@ class MongoSnapshotStore(
     sharding: MongoSharding = MongoSharding.AUTO,
     /** How long each of its calls may take (`wow.mongo.operation-timeout`, [MongoTimeouts]). */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
+    /** The store's configured name, which its warnings name. */
+    store: String = MongoStoreProvider.TYPE,
 ) : SnapshotStore, SnapshotRebuildStore {
     /** This store rewrites its snapshots in place: it is its own rebuild control plane. */
     override val rebuilds: SnapshotRebuildStore get() = this
@@ -135,7 +138,7 @@ class MongoSnapshotStore(
     private val removed = ConcurrentHashMap.newKeySet<String>()
 
     /** The registry of the snapshot collections, [TABLES]. */
-    private val tables = MongoSnapshotTables(database, ddl)
+    private val tables = MongoSnapshotTables(database, ddl, store)
 
     /**
      * Nothing to create up front: each aggregate type's collection is created on its first use ([createCollection]),

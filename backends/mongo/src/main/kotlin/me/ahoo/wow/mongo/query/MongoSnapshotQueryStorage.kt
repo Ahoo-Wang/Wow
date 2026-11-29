@@ -22,6 +22,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 
 /**
@@ -44,6 +45,11 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     val options: MongoQueryOptions = MongoQueryOptions(),
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val readPreference: ReadPreference? = null,
+    /**
+     * How the store manages its snapshot collections: one that does not (`none`) cannot tell a removed collection,
+     * and its collections are indexed whatever their owner index.
+     */
+    private val storeDdl: Ddl = Ddl.AUTO,
 ) : CachedQueryBindings<AggregateType>({ it }) {
     private val database = client.getDatabase(databaseName)
 
@@ -73,7 +79,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
             ) { "${it.collection} is not a snapshot collection of context $context." }
         }
         // A collection removed under its table's record is not created again, nor indexed.
-        val kept = indexes.filterNot { MongoSnapshotTables.removedUnder(database, it.collection) }
+        val kept = indexes.filterNot { MongoSnapshotTables.removedUnder(database, it.collection, storeDdl) }
         return MongoQueryIndexes.manage(database, options.indexDdl, kept) { index ->
             MongoSnapshotStore.ensure(database, context, index.aggregate)
         }

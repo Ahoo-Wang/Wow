@@ -34,6 +34,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STALE_VERSION
@@ -79,6 +80,8 @@ class ElasticsearchSnapshotStore internal constructor(
     private val context: String,
     private val ddl: Ddl = Ddl.AUTO,
     private val refresh: Refresh = Refresh.False,
+    /** The store's configured name, which its warnings name. */
+    private val store: String = ElasticsearchStoreProvider.TYPE,
 ) : SnapshotStore, SnapshotRebuildStore {
     /** This store rewrites its snapshots in place: it is its own rebuild control plane. */
     override val rebuilds: SnapshotRebuildStore get() = this
@@ -93,7 +96,7 @@ class ElasticsearchSnapshotStore internal constructor(
         get() = if (refresh == Refresh.WaitFor) WAIT_FOR_WRITES_IN_FLIGHT else SnapshotStore.DEFAULT_WRITES_IN_FLIGHT
 
     private val indexes =
-        ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, ::removedUnder)
+        ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, store, ::removedUnder)
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -120,35 +123,49 @@ class ElasticsearchSnapshotStore internal constructor(
     }
 
     /**
-     * Whether [aggregate]'s index, which a write missed, was removed under its table's record, then served no more;
-     * creating nothing, so that one with no record is created by its next use, as before.
+     * Whether [aggregate]'s index, which a call missed, was removed under its table's record, then served no more;
+     * creating nothing, so that one with no record is created by its next use, as before. A store whose structures it
+     * does not manage (`none`) cannot tell, and its miss fails as it did. Told once, here.
      */
-    private suspend fun missed(aggregate: String): Boolean =
-        removedUnder(aggregate).also { if (it) indexes.removed(aggregate) }
+    private suspend fun missed(aggregate: String): Boolean {
+        if (!ddl.checks) return false
+        val removed = removedUnder(aggregate)
+        if (removed) {
+            indexes.removed(aggregate)
+        } else if (ddl.creates) {
+            logger.warn {
+                "The Elasticsearch alias [${names.snapshots(context, aggregate)}] of the store $store is missing, its " +
+                    "index deleted under a running node: ddl auto creates it again at the next use, empty."
+            }
+        }
+        return removed
+    }
 
     /**
-     * Whether [aggregate]'s table has a record, its index found missing: it was then removed under it, which its record
-     * says from now on ([SnapshotTable.removed]).
+     * Whether [aggregate]'s table was removed under its record, its index found missing ([ElasticsearchSnapshotTables
+     * .removedUnder]: the record read first, then the index), which its record says from now on ([SnapshotTable.removed]).
      */
     private suspend fun removedUnder(aggregate: String): Boolean {
+        if (!ElasticsearchSnapshotTables.removedUnder(client, names, context, aggregate)) return false
         val index = indexes.tables()
-        var recorded = false
-        decide(index, names.snapshots(context, aggregate)) { stored ->
+        val alias = names.snapshots(context, aggregate)
+        var marked = false
+        decide(index, alias) { stored ->
             val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
-            recorded = table != null
             if (table == null || table.removed) {
                 Decision.Keep(true)
             } else {
+                marked = true
                 Decision.Write(ElasticsearchSnapshotTables.document(table.copyWith(removed = true)), true)
             }
         }
-        if (recorded) {
+        if (marked) {
             logger.warn {
-                "The Elasticsearch alias [${names.snapshots(context, aggregate)}] is missing under its table's record " +
-                    "in [$index]: the snapshots it held were removed, and the store serves it no more."
+                "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in [$index]: " +
+                    "the snapshots it held were removed, and the store serves it no more."
             }
         }
-        return recorded
+        return true
     }
 
     override suspend fun save(snapshot: SnapshotRecord): Boolean {
@@ -381,7 +398,15 @@ class ElasticsearchSnapshotStore internal constructor(
             after?.let { search.searchAfter(FieldValue.of(it.tenantId), FieldValue.of(it.id)) }
             search
         }
-        val hits = whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }.hits().hits()
+        val hits = unlessRemoved(type.name, emptyList()) {
+            try {
+                whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }.hits().hits()
+            } catch (failure: ElasticsearchException) {
+                if (!ElasticsearchFailures.isIndexNotFound(failure)) throw failure
+                indexes.forget(index)
+                throw missingAlias(index)
+            }
+        }
         return hits.mapNotNull { it.source() }.map { source ->
             type.ref(
                 source.path(TENANT_ID).stringValue(),

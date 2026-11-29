@@ -54,7 +54,7 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 - **节点记录一条错误**，在启动时和发现这张表被删除时，指名类型、存储以及恢复它的办法。此后这张表的记录对每个节点都标明 `removed`。
 - **把表放回去也不会让它重新对外服务**，无论是从备份还是手工：一旦记录，它就保持删除状态，直到从日志开头重新填充。
 
-存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 和 PostgreSQL 在第一条错过索引或表的语句处发现，无论先到的是哪一种：写入（此时什么也不写，也不算失败）、加载（此时改读日志）或查询（此时被拒绝）。不会有聚合因此被搁置。MongoDB 在下一轮维护时发现（`wow.snapshot.maintenance-interval`）。在那一轮之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。`ddl: none` 下的存储无从判断；原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）也不算不在。
+存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 和 PostgreSQL 在第一条错过索引或表的语句处发现，无论先到的是哪一种：写入（此时什么也不写，也不算失败）、查询（此时被拒绝），在 PostgreSQL 上还有加载；两者上错过它的加载都改读日志。不会有聚合因此被搁置，也不会为它建出任何东西。MongoDB 在下一轮维护时发现（`wow.snapshot.maintenance-interval`）。在那一轮之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。在 MongoDB 上，集合的标记是它的属主索引 `owner_ix`，存储在记录这张表之前与集合一起建出：只删掉 `owner_ix`、保留文档的集合，同样被当作已移除（[MongoDB](./mongodb#the-collections)）。`ddl: none` 下的存储无从判断，也不据此下任何结论；原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）也不算不在。
 
 ## 访问属性 {#access-attributes}
 

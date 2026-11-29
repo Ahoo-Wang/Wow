@@ -15,8 +15,10 @@ package me.ahoo.wow.elasticsearch.snapshot
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch.core.GetRequest
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.spi.snapshot.SnapshotFill
@@ -54,17 +56,28 @@ internal object ElasticsearchSnapshotTables {
         }
     """.trimIndent()
 
-    /** Whether [aggregate]'s table in [context] has a record: an index of it missing then was removed under it. */
-    suspend fun recorded(
+    /**
+     * Whether [aggregate]'s table in [context] was removed under its record, read only: its record says so, or it has a
+     * record and its index is missing. The record is read first, then the index: a first claim makes the index before
+     * it writes the record, so an index still missing once its record was read was removed, not yet to be made by a
+     * claim running meanwhile. Asked only of a store that manages its structures.
+     */
+    suspend fun removedUnder(
         client: ElasticsearchAsyncClient,
         names: ElasticsearchNames,
         context: String,
         aggregate: String,
-    ): Boolean = try {
-        client.exists { it.index(names.snapshotTables).id(names.snapshots(context, aggregate)) }
-            .awaitElasticsearch().value()
-    } catch (failure: ElasticsearchException) {
-        if (ElasticsearchFailures.isIndexNotFound(failure)) false else throw failure
+    ): Boolean {
+        val alias = names.snapshots(context, aggregate)
+        val request = GetRequest.of { it.index(names.snapshotTables).id(alias).realtime(true) }
+        val record = try {
+            client.get(request, ObjectNode::class.java).awaitElasticsearch()
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) return false
+            throw failure
+        }
+        val source = record.source()?.takeIf { record.found() } ?: return false
+        return tableOf(source).removed || !ElasticsearchIndices(client).exists(alias)
     }
 
     fun tableOf(source: ObjectNode) = SnapshotTable(

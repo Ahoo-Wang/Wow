@@ -213,7 +213,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      * Whether this table is missing under its record on [connection]: then it was removed, which its record says from
      * now on ([me.ahoo.wow.spi.snapshot.SnapshotTable.removed]). Asked only of a store that manages its structures.
      */
-    fun removedUnder(connection: Connection): Boolean {
+    fun removedUnder(connection: Connection, store: String): Boolean {
         if (!PostgresFormat.tableExists(connection, TABLES)) return false
         val removed = connection.prepareStatement(markRemoved).use { update ->
             update.setString(1, base)
@@ -222,9 +222,10 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         }
         if (removed) {
             logger.warn(
-                "The table {} is missing under its record in {}: the snapshots it held were removed, and the store " +
-                    "serves it no more.",
+                "The table {} of the store {} is missing under its record in {}: the snapshots it held were removed, " +
+                    "and the store serves it no more.",
                 base,
+                store,
                 TABLES,
             )
         }

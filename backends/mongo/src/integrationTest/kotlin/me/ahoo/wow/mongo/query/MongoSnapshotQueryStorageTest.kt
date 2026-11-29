@@ -282,6 +282,24 @@ class MongoSnapshotQueryStorageTest {
         }
 
     @Test
+    fun `the indexes of a store that does not manage its collections should be managed whatever its owner index`():
+        Unit = runBlocking {
+        val type = newType()
+        val indexes = MongoQueryIndexes.plan(
+            type.context,
+            type.name,
+            QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX)),
+        )
+        store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+        database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
+            .dropIndex(MongoSnapshotStore.OWNER_INDEX)
+        // Under ddl none the store cannot tell a removed collection: nothing is concluded from the missing index.
+        val none =
+            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, storeDdl = Ddl.NONE)
+        none.manageIndexes(indexes).created.assert().containsExactly(STATUS_INDEX.name)
+    }
+
+    @Test
     fun `auto creates the indexes, validate and none only look`(): Unit = runBlocking {
         val type = newType()
         val schema = schema(type)

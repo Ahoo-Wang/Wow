@@ -116,6 +116,22 @@ class ElasticsearchSnapshotQueriesTest {
         }
 
     @Test
+    fun `a query of a store that does not manage its indices answers a missing index as empty, its record kept`():
+        Unit = runBlocking {
+        store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
+        val none = ElasticsearchSnapshotQueries(
+            ElasticsearchFixture.client,
+            ElasticsearchFixture.names,
+            store = "es",
+            storeDdl = Ddl.NONE,
+        )
+        val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(none))
+        none.binding(type).backend.countBounded(counted).count.assert().isEqualTo(0L)
+        store.table(type)!!.removed.assert().isFalse()
+    }
+
+    @Test
     fun `a missing index of a store with no table registry yet is empty, removed under no record`(): Unit = runBlocking {
         // Under a prefix nothing was written with: neither the index nor the registry of the tables exists.
         val names = ElasticsearchNames("q" + System.nanoTime().toString(RADIX))

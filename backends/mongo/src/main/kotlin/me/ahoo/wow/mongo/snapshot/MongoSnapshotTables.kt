@@ -41,7 +41,12 @@ import org.bson.Document
  * missing under its record was removed ([checked]); its record says so from then on. Read before anything creates the
  * collection, the index tells it even after an insert recreated the collection, which MongoDB does for any write.
  */
-internal class MongoSnapshotTables(private val database: MongoDatabase, private val ddl: Ddl) {
+internal class MongoSnapshotTables(
+    private val database: MongoDatabase,
+    private val ddl: Ddl,
+    /** The store's configured name, which its warning names. */
+    private val store: String,
+) {
     /**
      * The registry, its format record claimed before this store first reads or writes it: a revision's claim may come
      * before any snapshot collection is made sure of, and its insert would create the registry without its record.
@@ -62,8 +67,8 @@ internal class MongoSnapshotTables(private val database: MongoDatabase, private 
         }
         tables.updateOne(Filters.eq(ID, structure), Updates.set(REMOVED, true))
         logger.warn {
-            "The collection $structure, or its index $OWNER_INDEX, is missing under its record in $TABLES: the " +
-                "snapshots it held were removed, and the store serves it no more."
+            "The collection $structure of the store $store, or its index $OWNER_INDEX, is missing under its record in " +
+                "$TABLES: the snapshots it held are taken as removed, and the store serves it no more."
         }
         return table.copyWith(removed = true)
     }
@@ -124,13 +129,13 @@ internal class MongoSnapshotTables(private val database: MongoDatabase, private 
         private val logger = KotlinLogging.logger(MongoSnapshotStore::class.java.name)
 
         /**
-         * Whether [structure]'s table in [database] was removed under its record, read only: its record says so, or
-         * the collection or its owner index is missing. What creates a snapshot collection beside the store asks it
-         * first, so that it does not create one again.
+         * Whether [structure]'s table in [database] was removed under its record, read only: its record says so, or,
+         * for a store that manages its structures ([ddl]), the collection or its owner index is missing. What creates
+         * a snapshot collection beside the store asks it first, so that it does not create one again.
          */
-        fun removedUnder(database: MongoDatabase, structure: String): Boolean {
+        fun removedUnder(database: MongoDatabase, structure: String, ddl: Ddl): Boolean {
             val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
-            return record.getBoolean(REMOVED, false) || !indexed(database, structure)
+            return record.getBoolean(REMOVED, false) || ddl.checks && !indexed(database, structure)
         }
 
         /** Whether [structure]'s collection has its owner index, which the store creates with it. */

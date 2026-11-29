@@ -96,6 +96,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      * name stands for, each with its aliases), so that another node creating the pair meanwhile cannot make an alias
      * read as an index of its own name.
      */
+    /** Whether [alias] names anything, the pair Wow writes through or not. */
+    suspend fun exists(alias: String): Boolean = resolve(alias) != Found.Missing
+
     private suspend fun resolve(alias: String): Found {
         val indices = try {
             client.indices().get { it.index(alias) }.awaitElasticsearch().indices()

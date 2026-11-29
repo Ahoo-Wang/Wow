@@ -48,7 +48,14 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ElasticsearchQueries(private val store: ElasticsearchStore) : StoreQueries {
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries =
-        ElasticsearchSnapshotQueries(store.queryClient, store.names, options.indexDdl, store.rewriteRate, store.name)
+        ElasticsearchSnapshotQueries(
+            store.queryClient,
+            store.names,
+            options.indexDdl,
+            store.rewriteRate,
+            store.name,
+            store.config.ddl,
+        )
 
     /**
      * The `events` queries of the store: over the events indices its event search Sink writes, for the aggregate types
@@ -88,6 +95,11 @@ internal class ElasticsearchSnapshotQueries(
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** The store's name, which the refusal of a removed index names; its type's when none is given. */
     private val store: String = ElasticsearchStoreProvider.TYPE,
+    /**
+     * How the store manages its snapshot indices: one that does not (`none`) cannot tell a removed index from one not
+     * made yet, so its missing index is answered as empty, as before.
+     */
+    private val storeDdl: Ddl = Ddl.AUTO,
 ) : SnapshotStoreQueries {
     private val mappingResolver = ElasticsearchIndexMappingResolver(client) { ElasticsearchSnapshotIndex.typeMapping() }
     private val stateMappings =
@@ -107,7 +119,7 @@ internal class ElasticsearchSnapshotQueries(
             ElasticsearchQueryBackend(type, client, index, SnapshotDocuments) {
                 // An index missing under its table's record was removed: refused, never answered as empty. One with no
                 // record does not exist yet.
-                if (ElasticsearchSnapshotTables.recorded(client, names, type.context, type.name)) {
+                if (storeDdl.checks && ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name)) {
                     throw QueryDatasetUnavailableException.snapshotsRemoved(type, store)
                 }
             },
@@ -129,7 +141,7 @@ internal class ElasticsearchSnapshotQueries(
                 ElasticsearchSnapshotIndex.FORMAT,
                 ElasticsearchSnapshotIndex.DEFINITION,
                 indexDdl,
-            ) { ElasticsearchSnapshotTables.recorded(client, names, type.context, type.name) }
+            ) { ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name) }
         }
     }
 

@@ -29,7 +29,10 @@ import javax.sql.DataSource
  */
 internal class PostgresRemovedTables(
     private val dataSource: DataSource,
+    private val context: String,
     private val ddl: Ddl,
+    /** The store's configured name, which its warning names. */
+    private val store: String,
     /** The tables of an aggregate name, made sure of. */
     private val tables: (String) -> PostgresSnapshotTables,
 ) {
@@ -48,9 +51,13 @@ internal class PostgresRemovedTables(
      */
     fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { missed(it, aggregateName) }
 
-    /** [missed] on [connection], which a failed transaction left usable. */
+    /**
+     * [missed] on [connection], which a failed transaction or statement left usable. It creates nothing: a type with no
+     * record, its table not made yet, is not removed, and nothing is made for it here.
+     */
     fun missed(connection: Connection, aggregateName: String): Boolean =
-        (ddl.checks && tables(aggregateName).removedUnder(connection)).also { if (it) removed += aggregateName }
+        (ddl.checks && PostgresSnapshotTables(context, aggregateName).removedUnder(connection, store))
+            .also { if (it) removed += aggregateName }
 
     /**
      * [block] on [aggregateName]'s tables, or [served] when its table was removed under its record: found so before,

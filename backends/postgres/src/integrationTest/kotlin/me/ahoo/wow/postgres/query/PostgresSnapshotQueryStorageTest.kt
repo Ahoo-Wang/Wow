@@ -236,10 +236,12 @@ class PostgresSnapshotQueryStorageTest {
                 .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
             // The query that missed it recorded it: the store serves it no more.
             snapshots.table(type)!!.removed.assert().isTrue()
-            // One with no record does not exist yet: empty, as before.
+            // One with no record does not exist yet: empty, as before, and the query makes no table for it.
             val unclaimed = AggregateType(type.context, "unclaimed")
             checkNotNull(queries.binding(unclaimed)).backend
                 .count(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(unclaimed))).assert().isZero()
+            val made = PostgresSnapshotTables(type.context, unclaimed.name).base
+            PostgresFixture.dataSource.connection.use { PostgresFormat.tableExists(it, made) }.assert().isFalse()
         }
 
     @Test

@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 
 /**
@@ -67,12 +68,19 @@ class SnapshotRemovedTableTest {
         @Volatile
         var gone = false
 
+        /** The records asked for, and the marks of a table rebuilding. */
+        val reads = AtomicInteger()
+        val rebuildingMarks = AtomicInteger()
+
         override val rebuilds: SnapshotRebuildStore get() = this
 
         private fun SnapshotTable.read() =
             if (gone) SnapshotTable.of(revision, rebuilding, backfilled, fill, removed = true) else this
 
-        override suspend fun table(type: AggregateType): SnapshotTable? = memory.table(type)?.read()
+        override suspend fun table(type: AggregateType): SnapshotTable? {
+            reads.incrementAndGet()
+            return memory.table(type)?.read()
+        }
 
         override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
             memory.claim(type, revision, fill, lower).read()
@@ -82,10 +90,17 @@ class SnapshotRemovedTableTest {
             revision: Int,
             rebuilding: Boolean?,
             backfilled: Boolean?,
-        ): SnapshotTable? = memory.mark(type, revision, rebuilding, backfilled)?.read()
+        ): SnapshotTable? {
+            if (rebuilding == true) rebuildingMarks.incrementAndGet()
+            return memory.mark(type, revision, rebuilding, backfilled)?.read()
+        }
     }
 
-    private fun maintenance(revision: Int, store: SnapshotStore) = SnapshotMaintenance(
+    private fun maintenance(
+        revision: Int,
+        store: SnapshotStore,
+        leases: InMemoryLeaseStore = InMemoryLeaseStore(),
+    ) = SnapshotMaintenance(
         CONTEXT,
         GROUP,
         "node",
@@ -94,7 +109,7 @@ class SnapshotRemovedTableTest {
         kernel,
         codec,
         log,
-        InMemoryLeaseStore(),
+        leases,
         listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
     )
@@ -122,6 +137,26 @@ class SnapshotRemovedTableTest {
         table.backfilled.assert().isFalse()
         store.load(ref).assert().isNull()
         raised.removedFrom(AggregateType(CONTEXT, "other")).assert().isNull()
+    }
+
+    @Test
+    fun `a rebuild request and a stop should write and mark nothing on a removed table, its record read by the round`():
+        Unit = runBlocking {
+        val store = RemovedTables()
+        val leases = InMemoryLeaseStore()
+        val ref = commit("a")
+        // A node of revision 2 holds the table; one of revision 1, met afterwards, reads it at another revision.
+        maintenance(2, store, leases).prepare()
+        store.gone = true
+        val older = maintenance(1, store, leases)
+        older.prepare()
+        val reads = store.reads.get()
+        older.rebuild(ref)
+        older.stop()
+        store.rebuildingMarks.get().assert().isZero()
+        store.load(ref).assert().isNull()
+        // The request read the record the round read: nothing is asked of the store per aggregate.
+        store.reads.get().assert().isEqualTo(reads)
     }
 
     @Test

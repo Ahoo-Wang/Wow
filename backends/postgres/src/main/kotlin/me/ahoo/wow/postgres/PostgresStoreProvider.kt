@@ -190,7 +190,7 @@ internal class PostgresStore(
             .also { logs[context] = it }.let { Opened.of(it, it::createSchema) }
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
-        PostgresSnapshotStore(timed, context, ddl = ddl).also {
+        PostgresSnapshotStore(timed, context, ddl = ddl, store = name).also {
             it.covered = context in covered
             snapshotStores[context] = it
         }.let { Opened.of(it, it::createSchema) }

@@ -26,6 +26,7 @@ import me.ahoo.wow.postgres.PostgresBatches
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
+import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
@@ -78,6 +79,8 @@ class PostgresSnapshotStore(
      * ([me.ahoo.wow.postgres.PostgresBatches.ARRAYS_ABOVE]); 0 binds every batch so.
      */
     private val arraysAbove: Int = PostgresBatches.ARRAYS_ABOVE,
+    /** The store's configured name, which its warnings name. */
+    private val store: String = PostgresStoreProvider.TYPE,
 ) : SnapshotStore, SnapshotRebuildStore {
     private val failedBinds = AtomicLong()
 
@@ -98,7 +101,7 @@ class PostgresSnapshotStore(
     private val created = EnsuredOnce<String, PostgresSnapshotTables>()
 
     /** The aggregate types whose table was removed under its record: served no more ([SnapshotTable.removed]). */
-    private val removed = PostgresRemovedTables(dataSource, ddl, ::tables)
+    private val removed = PostgresRemovedTables(dataSource, context, ddl, store, ::tables)
 
     /**
      * Nothing to create up front: each aggregate type's table is created on its first use ([createTable]), since the
@@ -122,7 +125,7 @@ class PostgresSnapshotStore(
         PostgresSnapshotTables(context, aggregateName).also { tables ->
             dataSource.autoCommitted { connection ->
                 // A table missing under its record was removed, and is not created again.
-                if (ddl.checks && tables.removedUnder(connection)) {
+                if (ddl.checks && tables.removedUnder(connection, store)) {
                     removed.found(aggregateName)
                     return@autoCommitted
                 }
@@ -145,10 +148,11 @@ class PostgresSnapshotStore(
     internal fun removed(aggregateName: String): Boolean = tables(aggregateName).let { aggregateName in removed }
 
     /**
-     * Whether [aggregateName]'s table, which a query missed, was removed under its record, dropped under a running
-     * node ([PostgresRemovedTables.missed]): the query is then refused, not answered as of an empty table.
+     * Whether [aggregateName]'s table, which a query or a read with its tail missed, was removed under its record
+     * ([PostgresRemovedTables.missed]), asked on [connection] when the read holds one; it creates nothing.
      */
-    internal fun missed(aggregateName: String): Boolean = removed.missed(aggregateName)
+    internal fun missed(aggregateName: String, connection: Connection? = null): Boolean =
+        if (connection == null) removed.missed(aggregateName) else removed.missed(connection, aggregateName)
 
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }

@@ -228,14 +228,14 @@ class SnapshotMaintenance(
     /**
      * Stops the runs and leaves this node's revision memberships, so a rollback need not wait for them to expire. Call
      * it once the node's subscriptions stopped: a table claimed at another revision than this node's is marked
-     * rebuilding once more, for the stale marks its last refused saves left.
+     * rebuilding once more, for the stale marks its last refused saves left; a removed one is left as its record says.
      */
     suspend fun stop() {
         loop?.cancel()
         loop = null
         tables.forEach { (key, table) ->
             val (store, type) = key
-            if (table.revision != revisionOf(type)) {
+            if (table.revision != revisionOf(type) && !table.removed) {
                 rebuildsOf(store).mark(type, table.revision, rebuilding = true)
             }
         }
@@ -310,7 +310,9 @@ class SnapshotMaintenance(
 
     /**
      * Whether every target of [ref] was rewritten in place, none left for the node of another revision. The snapshot is
-     * read and replayed once, by the first target that writes it, and that one record is written to every target.
+     * read and replayed once, by the first target that writes it, and that one record is written to every target. Each
+     * target's record is the one this node's last round read (a store is asked only for a table no round read yet), so
+     * a request or a walk over many aggregates asks a store nothing per aggregate; a removed table is left as it is.
      */
     private suspend fun rebuild(
         model: AggregateModel<*>,
@@ -335,7 +337,10 @@ class SnapshotMaintenance(
                 fellBack()
                 return@forEach
             }
-            val table = rebuilds.table(ref.type)
+            val table = tables[name to ref.type] ?: rebuilds.table(ref.type)
+            if (table?.removed == true) {
+                return@forEach
+            }
             if (table == null || table.revision == model.stateRevision) {
                 once()?.let { rebuilds.rewrite(it) }
             } else {

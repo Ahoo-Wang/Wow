@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -63,6 +64,32 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             store.load(type.ref("tenant", "b")).assert().isNull()
             // Read at a start, the index tells it although the collection is there again.
             store(context).table(type)!!.removed.assert().isTrue()
+        }
+
+    @Test
+    fun `a collection whose owner index alone was dropped should be taken as removed, its documents kept`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val type = AggregateType(context, "aggregate")
+            store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(MongoSnapshotStore.collectionName(context, type.name))
+            collection.dropIndex(MongoSnapshotStore.OWNER_INDEX)
+            // The index is the store's mark of its collection (Operate > MongoDB): without it, the round reads removal.
+            store.table(type)!!.removed.assert().isTrue()
+            store.load(type.ref("tenant", "a")).assert().isNull()
+            store.save(snapshot("a", 2, aggregate = type)).assert().isFalse()
+            collection.countDocuments().assert().isEqualTo(1L)
+            // Under ddl none the store cannot tell: a record found removed stays so, but none is concluded.
+            val other = AggregateType(context, "other")
+            store.claim(other, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(MongoSnapshotStore.collectionName(context, other.name))
+                .dropIndex(MongoSnapshotStore.OWNER_INDEX)
+            MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.NONE)
+                .table(other)!!.removed.assert().isFalse()
         }
 
     private fun store(context: String = MongoLogFixture.newContext()) =
