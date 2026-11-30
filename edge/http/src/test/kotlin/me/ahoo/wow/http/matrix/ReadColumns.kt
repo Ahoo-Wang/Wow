@@ -136,7 +136,8 @@ fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
             node.overHttp(node.http.post("/$CONTEXT/cart/snapshot/query", LIST, null, headersOf(case))) { node.asked() }
         ReadColumn.SERVICE_ROUTE_QUERIES ->
             node.overHttp(node.http.post("/$CONTEXT/reads", null, null, headersOf(case))) { node.asked() }
-        ReadColumn.IN_PROCESS -> node.listing { node.api.of(case.row.sender) }
+        // In process, a refusal is the problem of the read side's own error: its message is the detail.
+        ReadColumn.IN_PROCESS -> node.listing({ it.message.orEmpty() }) { node.api.of(case.row.sender) }
         ReadColumn.KOTLIN_CLIENT_USER -> node.overClient(case, user = true)
         ReadColumn.KOTLIN_CLIENT_SERVICE -> node.overClient(case, user = false)
     }
@@ -192,12 +193,15 @@ private class ReadNode(case: ReadCase) {
         Refused(answer.body!!["code"].asString(), answer.body["detail"].asString())
     }
 
-    /** The list of the cart's snapshots through the queries [queries] gives, read as the store was asked. */
-    fun listing(queries: () -> Queries): ReadAnswer = try {
+    /**
+     * The list of the cart's snapshots through the queries [queries] gives, read as the store was asked; a problem's
+     * code and [detail]: by default the client's wording of a peer's problem ([detailOf]).
+     */
+    fun listing(detail: (WowProblemException) -> String = ::detailOf, queries: () -> Queries): ReadAnswer = try {
         runBlocking { queries().snapshots(cartType).list(ListQuery(MatchAllFilter)).toList() }
         asked()
     } catch (refused: WowProblemException) {
-        Refused(refused.code, detailOf(refused))
+        Refused(refused.code, detail(refused))
     } catch (refused: RuntimeException) {
         // A refusal of the read side in process is a query error, its code beside its message.
         val error = refused as? QueryError ?: throw refused

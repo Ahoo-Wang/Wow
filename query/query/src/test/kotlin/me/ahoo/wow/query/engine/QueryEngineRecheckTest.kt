@@ -162,11 +162,33 @@ class QueryEngineRecheckTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Model::class)
+    fun `a caller that is no service with a subject the framework reserves is refused on every entry (#7642)`(
+        model: Model,
+    ) {
+        val reserved = Caller(tenantId = "acme", subject = "system:importer")
+        QueryEntry.entries.forEach { entry ->
+            val refused = assertThrows<QueryTargetException> {
+                runBlocking { engine().read(model, order, QueryCaller(reserved, entry)) }
+            }
+            refused.errorCode.assert().describedAs("$entry").isEqualTo(QueryErrors.FORBIDDEN)
+        }
+        // A service identity of the same name reads.
+        val service = QueryCaller(Caller.ofService("importer", "acme"), QueryEntry.IN_PROCESS)
+        runBlocking { engine().read(model, order, service) }
+    }
+
     @Test
     fun `a state read's caller is checked before the state is read`(): Unit = runBlocking {
         val elsewhere = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = TargetScope.of("acme"))
         val named = QueryCaller(alice, QueryEntry.HTTP, targetScope = TargetScope.of("other"))
-        listOf(elsewhere to QueryErrors.MALFORMED, named to QueryErrors.FORBIDDEN).forEach { (caller, code) ->
+        val reserved = QueryCaller(Caller(tenantId = "acme", subject = "service:billing"), QueryEntry.IN_PROCESS)
+        listOf(
+            elsewhere to QueryErrors.MALFORMED,
+            named to QueryErrors.FORBIDDEN,
+            reserved to QueryErrors.FORBIDDEN,
+        ).forEach { (caller, code) ->
             var read = false
             assertThrows<QueryTargetException> {
                 runBlocking { engine().reads.observed(ledger, StateRead.LATEST, caller) { read = true } }

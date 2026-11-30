@@ -52,9 +52,6 @@ class ReadMatrixTest {
 
         /** The cells that answer otherwise on `main`, each with the issue that holds it. */
         val KNOWN: List<KnownDifference<ReadAnswer>> = listOf(
-            // #7642: the node's query API takes its caller as given, and nothing on the read side refuses a subject
-            // the framework reserves, which the edge and the write side's admission refuse.
-            KnownDifference(IdentityRows.RESERVED_SUBJECT.key, ReadColumn.IN_PROCESS.key, 7642, ACME),
             // #7509: the root of a service-mode peer read whose subject takes a reserved prefix is read as a trusted
             // service.
             KnownDifference(IdentityRows.RESERVED_SUBJECT.key, ReadColumn.KOTLIN_CLIENT_SERVICE.key, 7509, ACME),

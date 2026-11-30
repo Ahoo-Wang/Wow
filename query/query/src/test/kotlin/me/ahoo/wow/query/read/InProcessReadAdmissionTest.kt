@@ -43,12 +43,17 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 
 /**
- * The node's queries of a caller acting in a target its entry admitted (`TenantQueryApi.of` a target, #7641), as a
- * service route's call reads: each read of a type held to the read side's one rule of a target, so a type whose
- * tenant is fixed refuses a target naming another, as a query route does, where a caller acting in its own tenant
- * reads the fixed one.
+ * The node's own queries admit their caller as every read entry does:
+ *
+ * - a caller acting in a target its entry admitted (`TenantQueryApi.of` a target, #7641), as a service route's call
+ *   reads: each read of a type held to the read side's one rule of a target, so a type whose tenant is fixed refuses a
+ *   target naming another, as a query route does, where a caller acting in its own tenant reads the fixed one;
+ * - a caller that is no service and carries a subject the framework reserves is refused every read (#7642), as the
+ *   edge and the write side's admission refuse it.
+ *
+ * A refused caller learns nothing of what it asked for: a missing aggregate's state is refused as an existing one's.
  */
-class InProcessTargetedQueriesTest {
+class InProcessReadAdmissionTest {
     private val cart = AggregateType("shop", "cart")
     private val manifest = Manifest(
         contexts = listOf(
@@ -132,5 +137,28 @@ class InProcessTargetedQueriesTest {
     @Test
     fun `a caller acting in its own tenant reads a type's fixed one, as before`() {
         listed(api.of(acting("other"))).assert().containsExactly("warehouse")
+    }
+
+    @Test
+    fun `a caller whose subject the framework reserves is refused every read, a missing state as an existing one`() {
+        listOf("service:billing", "SYSTEM:importer").forEach { subject ->
+            val queries = api.of(Caller.of(tenantId = "warehouse", subject = subject))
+            val expected = "The caller's subject $subject starts with ${subject.substringBefore(':').lowercase()}:, " +
+                "which the framework reserves for its own (a service identity, or a component of its own): a caller " +
+                "of a request may not take it."
+            listOf<suspend () -> Unit>(
+                { queries.snapshots(cart).list(ListQuery(MatchAllFilter)).toList() },
+                { queries.snapshots(cart).state("c-1") },
+                { queries.snapshots(cart).state("c-missing") },
+            ).forEach { read ->
+                val refused = assertThrows<WowProblemException> { runBlocking { read() } }
+                refused.code.assert().describedAs(subject).isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.message.assert().isEqualTo(expected)
+            }
+        }
+        // A service identity, and trusted code, read as before.
+        listed(api.of(Caller.ofService("billing", "warehouse"))).assert().containsExactly("warehouse")
+        val trusted = runBlocking { api.trusted().snapshots(cart).list(ListQuery(MatchAllFilter)).toList() }
+        trusted.size.assert().isEqualTo(1)
     }
 }

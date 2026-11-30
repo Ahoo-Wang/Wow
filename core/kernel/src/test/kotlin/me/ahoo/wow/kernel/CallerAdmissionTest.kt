@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -207,6 +208,20 @@ class CallerAdmissionTest {
         val root = TargetScope.of("acme", Scope("bob"))
         (CallerAdmission.admit(cart, service, root, null, TenantPolicy.CALLERS, called = true, acting = "acme"))
             .assert().isInstanceOf(CallerAdmission::class.java)
+    }
+
+    @Test
+    fun `the recorded caller of a command no end user sent is admitted as the subject-less caller of its scope`() {
+        // A decide function that sends as its timer-fired or service-mode command's recorded caller sends as the
+        // anonymous caller in the command's tenant and scope (#7642): admitted as one, never with a reserved subject,
+        // which is refused (the row above).
+        listOf(Operator.system("timer", "acme"), Operator.of("service:billing", "acme")).forEach { operator ->
+            val ref = cart.ref("acme", "c-1")
+            val command = Command("c-1", "r-1", ref, "body", scope = Scope("bob"), operator = operator)
+            (CallerAdmission.admit(cart, command.recordedCaller, null, null, TenantPolicy.CALLERS) as CallerAdmission)
+                .let { listOf(it.tenantId, it.scope, it.operator) }.assert().describedAs(operator.id)
+                .isEqualTo(listOf("acme", Scope("bob"), null))
+        }
     }
 
     @Test
