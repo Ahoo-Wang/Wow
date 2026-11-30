@@ -49,7 +49,7 @@ until a revision is published or its sources come back.
 | `DraftDataset` | editor, admin | Drafts the dataset `<context>.<name>` from a definition checked against the catalog |
 | `ReviseDataset` | editor, admin | Replaces the dataset's definition, checked again |
 | `PublishDataset` | editor, admin | Compiles the definition as the next version and creates its view; queries then read it |
-| `RollbackDataset` | editor, admin | Switches queries back to an earlier version, its view created again if gone |
+| `RollbackDataset` | editor, admin | Switches queries back to an earlier version when its definition compiles today as it was published (its view created again if gone); otherwise publishes that definition as the next version, or requests it of an approver |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any computing from sensitive values or lowering a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source |

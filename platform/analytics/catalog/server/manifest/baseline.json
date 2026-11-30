@@ -115,7 +115,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset",
         "creation" : "none",
-        "produces" : [ "DatasetRolledBack" ],
+        "produces" : [ "DatasetPublicationRequested", "DatasetPublished", "DatasetRolledBack" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/rollback-dataset"
