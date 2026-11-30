@@ -56,14 +56,14 @@ class MongoSealTailTest : MongoLogFixtures() {
 
         val reader = SealNode(MongoLogFixture.client, context, "reader")
         var during: TailBatch? = null
-        // The seal's `insertMany`s of the late stream's sequences so far: one a collection, in the block's order.
+        // The seal's `insertMany`s of Z's block so far, from its first sequence: one a collection, in the block's order.
         var seals = 0
         // Node A seals Z's block. Between its two collections' seals, a tail reads once, then Z's insert lands.
         val sealer = SealNode(
             faulty(
                 many = { documents, insert ->
                     if (documents.all { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_SEALED } &&
-                        documents.first().getLong(MongoEventLog.SEQUENCE) == late &&
+                        documents.first().getLong(MongoEventLog.SEQUENCE) == first &&
                         ++seals == 2
                     ) {
                         during = reader.reads.read(0, first)
@@ -80,7 +80,7 @@ class MongoSealTailTest : MongoLogFixtures() {
             MongoNames.of(MongoEventLog.PREFIX, context, ORDER),
             MongoNames.of(MongoEventLog.PREFIX, context, REFUND),
         )
-        sealer.placeholders.seal(0, late, block)
+        sealer.placeholders.seal(0, block)
         sealer.blocks().assert().doesNotContain(block)
 
         // The tail goes on from where the read during the seal left it: Z's committed stream is delivered.
@@ -115,7 +115,7 @@ class MongoSealTailTest : MongoLogFixtures() {
             "sealer",
         )
         val block = sealer.blocks().single()
-        assertThrownBy<MongoException> { sealer.placeholders.seal(0, first + 1, block) }
+        assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
         sealer.blocks().assert().containsExactly(block)
 
         // A node's tail waits at the seal's first placeholder, and seals the block again after the grace: refund

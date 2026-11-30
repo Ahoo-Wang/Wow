@@ -49,7 +49,7 @@ class MongoSealBlockTest : MongoLogFixtures() {
             val (context, first, late) = halfSealed()
             // A second node, a subscription started at the log's end, waits further on and seals from there.
             val second = SealNode(MongoLogFixture.client, context, "second")
-            second.placeholders.seal(0, late + 2, second.blocks().single())
+            second.placeholders.seal(0, second.blocks().single())
             // The block is off the list: the late sequence must be taken in refund too, or Z's late insert lands there
             // and a tail that already stepped over order's placeholder never reads it.
             refunds(context).find(Filters.eq("_id", positionId(0, late))).first().assert().isNotNull()
@@ -67,7 +67,7 @@ class MongoSealBlockTest : MongoLogFixtures() {
         val first = zombie.sequenceOf(stream("o-1", 1, aggregate = order))
         val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
         val block = sealer.blocks().single()
-        assertThrownBy<MongoException> { sealer.placeholders.seal(0, first + 1, block) }
+        assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
         val now = checkNotNull(reader.counter())
         reader.counters.replaceOne(Filters.eq("_id", 0), before, ReplaceOptions())
         try {
@@ -116,7 +116,7 @@ class MongoSealBlockTest : MongoLogFixtures() {
         // Another node seals Z's block in order, and stops before refund. The block is still Z's current one.
         val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
         val block = sealer.blocks().single()
-        assertThrownBy<MongoException> { sealer.placeholders.seal(0, lostAt, block) }
+        assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
 
         // Z's own tail fills the lost sequence, meets the seal's placeholder there, and then must finish the seal
         // itself: no other node's tail runs here.
@@ -166,7 +166,7 @@ class MongoSealBlockTest : MongoLogFixtures() {
         refunds(context).deleteOne(Filters.eq("_id", positionId(0, late)))
         val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
         val block = sealer.blocks().single()
-        assertThrownBy<MongoException> { sealer.placeholders.seal(0, late, block) }
+        assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
         sealer.blocks().assert().containsExactly(block)
         return Triple(context, first, late)
     }

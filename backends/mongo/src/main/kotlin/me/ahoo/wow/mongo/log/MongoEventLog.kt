@@ -93,7 +93,7 @@ import kotlin.time.Duration.Companion.seconds
  * a missing sequence: an append of some node may still land there. A sequence this node never gave out of its
  * current block cannot fill, and is closed at once with the rest of the block. Any other missing for [STALL_GRACE] is
  * resolved through the counter's open blocks ([MongoMissingSequences]): this node's own remainder is closed, its own
- * unfilled sequence filled, another node's block sealed; entries past it while it waits may also be in a collection
+ * unfilled sequence filled, another node's block (or a seal begun) sealed; entries past it may also be in a collection
  * this log does not know yet, so it reads the registry again. A node that hands a partition off closes its block's remainder then ([handedOff]),
  * and an append run without the partition's lease takes exactly its own sequence: neither leaves the next owner's tail
  * a grace to wait. A node that stops without handing off, a crash or a lost lease, still does, once per open block.
@@ -424,7 +424,7 @@ class MongoEventLog(
             last = batch.through
             val missing = batch.missing
             // Once it closed a remainder, the tail reads again at once: the placeholder lets it on.
-            val closed = missingSequences.met(missing)
+            val closed = missingSequences.met(missing, batch.sealing)
             if (!batch.again && !closed) {
                 val pace = pacer.await(partition, mark, batch.entries.isNotEmpty(), idle, woken && missing == null)
                 idle = pace.idle
@@ -533,7 +533,7 @@ class MongoEventLog(
         /** A block's unused remainder. */
         const val GAP_CLOSED = "closed"
 
-        /** A sequence of a block another node sealed. */
+        /** A sequence of a block a seal covered: final only once the block is off the counter's list (#7597). */
         const val GAP_SEALED = "sealed"
 
         const val ID = "_id"

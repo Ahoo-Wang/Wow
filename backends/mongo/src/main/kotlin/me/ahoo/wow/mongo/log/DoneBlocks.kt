@@ -21,7 +21,9 @@ import kotlin.time.TimeSource
 
 /**
  * The done blocks a log's tails take out of the counter's list ([MongoSequencer]): a listed block a tail read went
- * through (each of its sequences an entry or a placeholder) is done, but its node's next reservation in the partition
+ * through, from before its first sequence (each of its sequences an entry or a final placeholder: a seal's inside a
+ * listed block stops the read, so a half-sealed block is never read through, #7597), is done, but its node's next
+ * reservation in the partition
  * takes it out in the update it makes anyway. So a tail takes it out only once it has been seen read through for
  * [grace]: by then a live node has reserved again (at load, within a second), and a block still listed is a stopped
  * node's, which leaves by time.
@@ -39,14 +41,20 @@ internal class DoneBlocks(
     private val seen = ConcurrentHashMap<Key, TimeMark>()
 
     /**
-     * Of [listed], [partition]'s blocks as the counter lists them, those to take out now: wholly at or below [through],
-     * the sequence a read went through without a gap, and seen so for [grace].
+     * Of [listed], [partition]'s blocks as the counter lists them, those to take out now: wholly after [after], where
+     * the read began, and at or below [through], the sequence it went through without a gap, so that the read went
+     * through every sequence of it (#7597: a tail that began past a block read none of it); and seen so for [grace].
      */
-    fun due(partition: Int, listed: List<MongoSequencer.OpenBlock>, through: Long): List<MongoSequencer.OpenBlock> {
+    fun due(
+        partition: Int,
+        listed: List<MongoSequencer.OpenBlock>,
+        after: Long,
+        through: Long,
+    ): List<MongoSequencer.OpenBlock> {
         // Forgotten only once no longer listed: another tail of the partition, behind this one, keeps its sighting.
         val keys = listed.associateBy { Key(partition, it.node, it.from) }
         seen.keys.removeIf { it.partition == partition && it !in keys }
-        return keys.filter { (_, block) -> block.to <= through }
+        return keys.filter { (_, block) -> block.from > after && block.to <= through }
             .filter { (key, _) -> seen.computeIfAbsent(key) { time.markNow() }.elapsedNow() >= grace }
             .onEach { (key, _) -> seen.remove(key) }
             .values.toList()

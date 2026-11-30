@@ -71,17 +71,21 @@ internal class MongoTailReads(
      * window's end, or when the counter's open blocks name a collection this log does not know, or a sequence is
      * missing (a collection created since: the registry is read again).
      *
-     * **A seal's placeholder is final only once its block is off the counter's list** (#7597). A seal writes its
-     * placeholders one collection after another ([MongoLogPlaceholders.seal]), so until the last is written the
-     * block's node may still insert its stream at a sealed sequence into a collection not sealed yet; the seal takes
-     * the block off the list only once every collection holds the sequence, acknowledged by a majority or held by one.
-     * So a seal's placeholder inside a block the counter lists is not stepped over: the run stops there, as at a
-     * missing sequence, and the tail waits, its missing-sequence path sealing the block again after the grace when
-     * the seal that began never ends ([MongoMissingSequences]). The counter is this aggregation's first stage, and
-     * each `$unionWith` branch is read after it at a majority snapshot no older than the counter's, so a block read
-     * off the list has its sequence held in every collection a branch reads. A closing's placeholder and a fill's are
-     * final as they are: their node wrote them for sequences none of its appends can still take. The check costs no
-     * round trip: the counter's blocks are this read's own.
+     * **A seal's placeholder is final only against a counter that knew its block and no longer lists it** (#7597). A
+     * seal writes its placeholders, over the whole block, one collection after another ([MongoLogPlaceholders.seal]),
+     * so until the last is written the block's node may still insert its stream at a sealed sequence into a collection
+     * not sealed yet. What takes a block off the list waits until no write of its node can land in it unread: a seal,
+     * once every collection holds every sequence of the block (acknowledged by a majority, or held by one); a tail that
+     * read through every sequence of it, from before its first ([DoneBlocks]); its own node's next reservation, which
+     * takes out only its done blocks, each sequence it gave written. So a seal's placeholder inside a block the
+     * counter lists, or past the counter's own sequence (a counter this read got before the block was reserved, its
+     * later batches reading the placeholder), is not stepped over: the run stops there, as at a missing sequence, and
+     * the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]). The counter
+     * is this aggregation's first stage, and on a replica set each `$unionWith` branch is read after it at a majority
+     * snapshot no older than the counter's, so a block that counter knew and no longer lists has every sequence held
+     * in every collection a branch reads (a sharded cluster after a shard's failover is #7619's). A closing's
+     * placeholder and a fill's are final as they are: their node wrote them for sequences none of its appends can
+     * still take. The check costs no round trip: the counter is this read's own.
      */
     fun read(partition: Int, last: Long): TailBatch {
         val known = collections.known()
@@ -114,29 +118,46 @@ internal class MongoTailReads(
             }
         }
         val blocks = sequencer.openBlocks(counter)
-        val unsealed = unsealed(sealed, blocks)
+        val unsealed = unsealed(sealed, blocks, counter?.getLong(SEQUENCE) ?: 0L)
         (sealed - unsealed).forEach { gaps.merge(it, it, ::maxOf) }
         val (run, next) = finalRun(entries, gaps, last, tailBatch)
         val pastRun = pastRun(next, entries, gaps, unsealed)
         val missing = next.takeIf { pastRun || pastWindow(counter, next, end, partition, known) }
-        val names = known.map { it.name }.toSet()
-        val unknown = blocks.any { block -> block.collections.any { it !in names } }
-        val again = when {
-            next > end -> true
-            unknown || missing != null -> registryChanged(partition, blocks, names, unknown)
-
-            else -> false
-        }
+        val again = again(partition, next, end, blocks, known.map { it.name }.toSet(), missing)
         // A listed block wholly at or below the run this read went through (`through`: each of its sequences an entry
         // or a placeholder) is done, whoever's it is: taken out of the counter's list once seen so for a grace, its
         // node's next reservation having not come by then (DoneBlocks). A write only then; none on a poll before.
-        doneBlocks.due(partition, blocks, through = next - 1).forEach { sequencer.remove(partition, it) }
-        return TailBatch(run, through = next - 1, missing, again)
+        doneBlocks.due(partition, blocks, after = last, through = next - 1).forEach { sequencer.remove(partition, it) }
+        return TailBatch(run, through = next - 1, missing, again, sealing = missing != null && missing in unsealed)
     }
 
-    /** Of [sealed], the sequences of the seals' placeholders read, those inside a block of [blocks]: not final yet. */
-    private fun unsealed(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>): Set<Long> =
-        sealed.filterTo(HashSet()) { sequence -> blocks.any { sequence in it.from..it.to } }
+    /**
+     * Whether to read again at once: the run reached the window's end ([end]), or the counter's [blocks] name a
+     * collection [names] lacks, or a sequence is [missing] (a collection created since: the registry is read again).
+     */
+    private fun again(
+        partition: Int,
+        next: Long,
+        end: Long,
+        blocks: List<MongoSequencer.OpenBlock>,
+        names: Set<String>,
+        missing: Long?,
+    ): Boolean {
+        val unknown = blocks.any { block -> block.collections.any { it !in names } }
+        return when {
+            next > end -> true
+            unknown || missing != null -> registryChanged(partition, blocks, names, unknown)
+            else -> false
+        }
+    }
+
+    /**
+     * Of [sealed], the sequences of the seals' placeholders read, those not final yet: inside a block of [blocks], or
+     * past [reserved], the counter's own sequence, where its list cannot know the block yet (a counter this read got
+     * before the block was reserved, its later batches reading the placeholder).
+     */
+    private fun unsealed(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>, reserved: Long): Set<Long> =
+        sealed.filterTo(HashSet()) { sequence -> sequence > reserved || blocks.any { sequence in it.from..it.to } }
 
     /**
      * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal not done
@@ -369,7 +390,14 @@ internal class MongoTailReads(
  * One read of a tail: its [entries], the last sequence of its final run ([through], past placeholders), the first
  * missing sequence with something past it, and whether to read again at once.
  */
-internal class TailBatch(val entries: List<LogEntry>, val through: Long, val missing: Long?, val again: Boolean)
+internal class TailBatch(
+    val entries: List<LogEntry>,
+    val through: Long,
+    val missing: Long?,
+    val again: Boolean,
+    /** Whether [missing] is a seal's placeholder not final yet: a seal begun that did not reach every collection. */
+    val sealing: Boolean = false,
+)
 
 // The log's category, which the head's line on a collection another node registered keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
