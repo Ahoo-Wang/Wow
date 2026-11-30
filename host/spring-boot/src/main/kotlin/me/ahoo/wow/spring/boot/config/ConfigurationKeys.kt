@@ -80,23 +80,27 @@ class ConfigurationKeys(
         .map { it.chop(2) }
         .toSet() + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
 
-    /** The keys and variables of [environment] under `wow` that nothing reads, in the order it lists them. */
+    /**
+     * The keys and variables of [environment] under `wow` that nothing reads, as far as the check can tell for how
+     * they are written, in the order it lists them.
+     */
     fun unknown(environment: ConfigurableEnvironment): List<String> =
         refusals(environment).filter { it.kind == Kind.UNKNOWN }.map { it.key }
 
     /**
      * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
-     * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, and a Service's
-     * variables the binder reads.
+     * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, a Service's
+     * variables the binder reads, and those under an entry another source gives an empty value.
      */
     fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
     /**
      * Refuses the startup when [environment] has a key or a variable [refused] lists, each kind under its own heading
      * with what to do: of an unknown key, the module that declares it when that module is not on the class path; of
-     * an unknown variable under a map, how a variable writes a map's entry; a key of an earlier version is unknown as
-     * any other, the message pointing at the migration guide. It never prints a value. The variables of Kubernetes'
-     * Services it leaves alone are logged once.
+     * an unknown variable under a map, how a variable writes a map's entry; of a key under an entry given an empty
+     * value, the entry and the source that empties it (#7656); a key of an earlier version is unknown as any other,
+     * the message pointing at the migration guide. It never prints a value. The variables of Kubernetes' Services it
+     * leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
         val refusals = refusals(environment) { links ->
@@ -116,6 +120,10 @@ class ConfigurationKeys(
             kinds[Kind.MISREAD]?.let { "Wow configuration keys read wrongly: ${linesOf(it)}." },
             VARIABLES.takeIf { variables.isNotEmpty() },
             ENTRIES.takeIf { variables.any { isUnderMap(it.name) } },
+            kinds[Kind.EMPTIED]?.let {
+                "Wow configuration keys under an entry given an empty value: ${linesOf(it)}. Nothing reads them: " +
+                    "Spring binds such an entry as its defaults, and reads no key under it from any source."
+            },
         ).joinToString(" ")
         val fix = Kind.entries.filter { it in kinds }.joinToString(" ") { it.fix }
         throw WowConfigurationException(refusals.first().key, null, message, fix)
@@ -137,6 +145,12 @@ class ConfigurationKeys(
 
         /** The binder reads it into what it was not meant for. */
         MISREAD("Write each key read wrongly as its note says."),
+
+        /** Nothing reads it, since another source gives an entry above it an empty value. */
+        EMPTIED(
+            "Remove the empty value at each entry a note names (written {} or with nothing after it): the keys the " +
+                "other sources give under that entry then set it.",
+        ),
     }
 
     /**
@@ -168,7 +182,13 @@ class ConfigurationKeys(
                 key in links || bound.isRead(source, key) || isOwned(source, key)
             }.map { key ->
                 val name = BoundKeys.nameOf(source, key)
-                Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = variables)
+                val emptied = name?.let(bound::emptiedAbove)
+                if (emptied != null) {
+                    val note = "${emptied.name} is given an empty value in ${emptied.source}"
+                    Refusal(key, name, note, Kind.EMPTIED, variables)
+                } else {
+                    Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = variables)
+                }
             }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
@@ -258,7 +278,7 @@ class ConfigurationKeys(
         val element = failure.target.type.asCollection().getGeneric(0).resolve()
         return when {
             type.isEnum -> "one of " + valuesOf(type)
-            Map::class.java.isAssignableFrom(type) || type.name.startsWith(SETTINGS) ->
+            BoundKeys.takesKeys(failure.target) ->
                 "a value where settings go: set the keys under ${failure.name}, as the configuration reference lists them"
             element?.isEnum == true -> "one or more of " + valuesOf(element)
             else -> "cannot be read as ${type.simpleName}"
@@ -330,9 +350,6 @@ class ConfigurationKeys(
 
         /** The root of Wow's keys: only the metadata's keys under it are bound, never Spring Boot's own. */
         private val WOW = ConfigurationPropertyName.of("wow")
-
-        /** The package of Wow's nested settings, which take keys under them, not a value. */
-        private const val SETTINGS = "me.ahoo.wow."
 
         /** Why a variable of the application's own under a Wow group is refused too, and what to do. */
         const val VARIABLES: String = "An environment variable under a Wow group is read as configuration; rename a " +

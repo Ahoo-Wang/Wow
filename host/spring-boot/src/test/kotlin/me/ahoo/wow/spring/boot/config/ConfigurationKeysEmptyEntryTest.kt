@@ -19,6 +19,8 @@ import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.SpringApplication
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.boot.support.SpringApplicationJsonEnvironmentPostProcessor
 import org.springframework.core.env.MapPropertySource
@@ -119,6 +121,25 @@ class ConfigurationKeysEmptyEntryTest {
             "Remove the empty value",
             ConfigurationKeys.VARIABLES,
         )
+    }
+
+    /** A value of Wow's own that the binder converts from one text, as a key's type may be. */
+    class Zone(val value: String)
+
+    @Test
+    fun `a key under a value the binder converts from its text is unknown, no entry emptied above it`() {
+        val zone = ConfigurationPropertyName.of("wow.acme.zone")
+        val variable = mapOf("WOW_ACME_ZONE_REGION" to "north")
+        // A value of Wow's own, set.
+        val value = ConfigurationKeys(mapOf(zone to Bindable.of(Zone::class.java)))
+        assertThrows<WowConfigurationException> { value.check(environment("wow:\n  acme:\n    zone: eu\n", variable)) }
+            .message.assert().contains("Unknown Wow configuration keys: WOW_ACME_ZONE_REGION.")
+            .doesNotContain("empty value")
+        // A text, given an empty value: the binder reads it as an empty text.
+        val text = ConfigurationKeys(mapOf(zone to Bindable.of(String::class.java)))
+        assertThrows<WowConfigurationException> { text.check(environment("wow:\n  acme:\n    zone: ''\n", variable)) }
+            .message.assert().contains("Unknown Wow configuration keys: WOW_ACME_ZONE_REGION.")
+            .doesNotContain("empty value")
     }
 
     @Test
