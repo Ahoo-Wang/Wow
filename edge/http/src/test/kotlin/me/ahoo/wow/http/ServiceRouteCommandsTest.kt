@@ -15,10 +15,16 @@ package me.ahoo.wow.http
 
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.client.send
+import me.ahoo.wow.api.client.stream
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.read.Queries
@@ -155,6 +161,60 @@ class ServiceRouteCommandsTest {
         routed.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         routed.body["detail"].asString().assert().isEqualTo(direct.body["detail"].asString())
         node.commands.assert().isEmpty()
+    }
+
+    @Test
+    fun `every way a handler sends takes the call's target, and a request's own scope replaces the call's`() {
+        val sent = CopyOnWriteArrayList<Pair<Caller?, CommandRequest<*>>>()
+        val recording = HttpNode(
+            manifest = manifest,
+            serviceRoutes = ServiceRoutes(
+                handlers.filter { it.name != "relay" } + sender,
+                commands = RecordingClient(sent),
+                queries = queryApi,
+            ),
+        )
+        listOf("send", "wait", "stream", "scoped").forEach { how ->
+            recording.post("/$CONTEXT/relay/$how/c-1", null, headers = elsewhere).status.assert().describedAs(how)
+                .isEqualTo(200)
+        }
+        sent.map { (caller, _) -> caller?.tenantId to caller?.subject }.distinct().assert()
+            .containsExactly(TENANT to "alice")
+        sent.map { (_, request) -> request.targetScope.let { listOf(it?.tenantId, it?.scope?.ownerId) } }.assert()
+            .containsExactly(
+                listOf("other", "bob"),
+                listOf("other", "bob"),
+                listOf("other", "bob"),
+                listOf("other", "carol"),
+            )
+    }
+
+    /** `relay` sending through each of the client's calls, and with a scope of the request's own. */
+    private val sender = handler("relay") { call, request ->
+        val id = request.path("id", String::class)
+        when (request.path("how", String::class)) {
+            "send" -> call.commands.send(AddItem("kiwi"), id)
+            "stream" -> call.commands.stream(AddItem("lime"), id).toList()
+            "scoped" -> call.commands.wait(AddItem("plum"), id) { targetScope(TargetScope.of(scope = Scope("carol"))) }
+            else -> call.commands.wait(AddItem("pear"), id)
+        }
+        call.seen()
+    }
+
+    /** A client that answers nothing and keeps each request it is given, with the caller it sends as, in [sent]. */
+    private class RecordingClient(
+        private val sent: MutableList<Pair<Caller?, CommandRequest<*>>>,
+        private val caller: Caller? = null,
+    ) : CommandClient {
+        override fun of(caller: Caller): CommandClient = RecordingClient(sent, caller)
+        override suspend fun send(request: CommandRequest<*>): CommandResult = record(request)
+        override suspend fun wait(request: CommandRequest<*>): CommandResult = record(request)
+        override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow { emit(record(request)) }
+
+        private fun record(request: CommandRequest<*>): CommandResult {
+            sent += caller to request
+            return mockk(relaxed = true)
+        }
     }
 
     @Test
