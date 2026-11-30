@@ -68,6 +68,9 @@ internal class ElasticsearchStateMappings(
     /** The logical schemas each index was found to map already, so a load maps nothing twice. */
     private val managed = ConcurrentHashMap<String, LogicalQuerySchema>()
 
+    /** The indices [warnUnmappedAccess] warned of, each once. */
+    private val warned = ConcurrentHashMap.newKeySet<String>()
+
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
      * (`validate`): the fields it created, and those it found missing or mapped otherwise.
@@ -91,6 +94,24 @@ internal class ElasticsearchStateMappings(
         if (payload.rewrites) rewrite(index, plan.created)
         managed[index] = schema
         return QueryIndexReport(created = plan.created, invalid = plan.invalid)
+    }
+
+    /**
+     * Where the store's `ddl` maps nothing and no start check refuses what an index lacks (an events index under
+     * `validate` and `none`, a snapshot index under `none`): warns once per index of the access attributes [schema]
+     * declares and an existing [index] does not map. A policy that compares one refuses every [model] query it governs
+     * until the index maps it, and nothing else would tell the operator.
+     */
+    suspend fun warnUnmappedAccess(index: String, schema: LogicalQuerySchema, model: String) {
+        if (index in warned) return
+        val missing = manage(index, schema, create = false).missing
+        if (missing.isEmpty() || !warned.add(index)) return
+        log.warn {
+            "Elasticsearch index [$index] does not map the access attributes $missing, and its store's ddl maps " +
+                "none: a policy that compares one of them refuses every $model query it governs until the index " +
+                "maps it. Map each by its declared kind, as ddl auto does: a string as a keyword, an integer as a " +
+                "long, a boolean as a boolean."
+        }
     }
 
     /**

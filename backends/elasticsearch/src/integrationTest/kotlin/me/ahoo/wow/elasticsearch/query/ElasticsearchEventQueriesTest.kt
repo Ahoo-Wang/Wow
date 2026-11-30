@@ -159,10 +159,27 @@ class ElasticsearchEventQueriesTest {
     }
 
     @Test
-    fun `under validate no body field or access attribute is mapped`(): Unit = runBlocking {
+    fun `under validate nothing is mapped, and a load warns once of the access attributes the index lacks`():
+        Unit = runBlocking {
         createIndex()
-        schema(ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.VALIDATE))
+        val validating =
+            ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.VALIDATE)
+        val warnings = ElasticsearchFixture.warningsOf(index) {
+            schema(validating)
+            // Loaded again, as a schema is revalidated: the index is warned of once.
+            schema(validating)
+        }
         fields().keys.none { it.startsWith("events.body.") || it.startsWith("access.") }.assert().isTrue()
+        warnings.size.assert().isEqualTo(1)
+        warnings.single().assert().contains(
+            "access.department",
+            "access.sharedWith",
+            "access.pages",
+            "access.published",
+            "access.owner",
+            "access.space",
+            "every events query",
+        )
     }
 
     @Test

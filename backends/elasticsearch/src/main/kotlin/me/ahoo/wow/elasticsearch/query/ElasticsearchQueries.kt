@@ -85,7 +85,9 @@ internal class ElasticsearchPool(private val store: ElasticsearchStore) : StoreP
  * The snapshot queries of one Elasticsearch store: each aggregate type's backend over its snapshot index, and the
  * mapping of its state fields and of its declared access attributes ([ElasticsearchPayload.Access]). Under `auto` an
  * index's fields are mapped as its schema is first loaded, and at startup ([manageIndexes]), which also creates a
- * missing index ([prepare]); under `validate` the missing ones are reported; under `none` nothing is touched.
+ * missing index ([prepare]); under `validate` the missing ones are reported; under `none` nothing is touched, and a
+ * load warns once of the access attributes an index lacks
+ * ([ElasticsearchStateMappings.warnUnmappedAccess]).
  */
 internal class ElasticsearchSnapshotQueries(
     private val client: ElasticsearchAsyncClient,
@@ -129,6 +131,8 @@ internal class ElasticsearchSnapshotQueries(
                 if (indexDdl.creates) {
                     stateMappings.manage(index, logical)
                     accessMappings.manage(index, logical)
+                } else if (!indexDdl.checks) {
+                    accessMappings.warnUnmappedAccess(index, logical, QueryModel.SNAPSHOT.toString())
                 }
             },
         )

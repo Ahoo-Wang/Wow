@@ -261,6 +261,14 @@ class ElasticsearchSnapshotQueriesTest {
         val validating = queries(Ddl.VALIDATE)
         validating.manageIndexes(type, QueryIndexPlan.of(schema(validating, ACCESS), emptyList())).missing
             .assert().contains(*ACCESS_FIELDS)
+        // Under none nothing maps them and no start check refuses them: a load warns once, naming them.
+        val none = queries(Ddl.NONE)
+        val warnings = ElasticsearchFixture.warningsOf(index) {
+            schema(none, ACCESS)
+            schema(none, ACCESS)
+        }
+        warnings.size.assert().isEqualTo(1)
+        warnings.single().assert().contains(*ACCESS_FIELDS).contains("every snapshot query")
         val queries = queries()
         queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), ACCESS), emptyList())).created
             .assert().contains(*ACCESS_FIELDS)

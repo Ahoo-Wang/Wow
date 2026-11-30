@@ -37,7 +37,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Under the store's `ddl=auto` the fields of the events' bodies are mapped from their schemas as the aggregate's
  * schema is first loaded ([ElasticsearchPayload.EventBodies]): a field the events declare alike is mapped once, one
  * they declare with different types is not. So are the access attributes, the declared ones by their kinds and the
- * built-in owner and space as strings ([ElasticsearchPayload.Access]). Under `validate` and `none` nothing is mapped.
+ * built-in owner and space as strings ([ElasticsearchPayload.Access]). Under `validate` and `none` nothing is mapped,
+ * and a load warns once of the access attributes an index lacks ([ElasticsearchStateMappings.warnUnmappedAccess]).
  * The index itself is the Sink's to create: before its first write every query answers nothing.
  */
 internal class ElasticsearchEventQueries(
@@ -64,6 +65,8 @@ internal class ElasticsearchEventQueries(
                 if (indexDdl.creates) {
                     bodyMappings.manage(index, logical)
                     accessMappings.manage(index, logical)
+                } else {
+                    accessMappings.warnUnmappedAccess(index, logical, QueryModel.EVENTS.toString())
                 }
             },
         )

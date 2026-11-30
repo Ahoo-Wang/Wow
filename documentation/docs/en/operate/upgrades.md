@@ -37,7 +37,7 @@ The warehouse's flat view follows the same rule: a writer replaces it only with 
 
 ## Your code: access attributes
 
-A new or removed access attribute needs nothing: the nodes walk the history once the last node of the version before has stopped. On Elasticsearch under `ddl: validate`, map a new attribute on each snapshot index first: a node refuses to start while one lacks it ([Elasticsearch](./elasticsearch#field-mapped-later)). An attribute derived another way, its name, type and multiplicity unchanged, raises `@AggregateRoot(accessRevision = n)`, which walks the history the same way; a rollback walks it again ([Rebuild and Replay](./replay#access-attributes)). Wow cannot see a changed derivation: without a new revision the history keeps the earlier values until each aggregate commits again.
+A new or removed access attribute needs nothing: the nodes walk the history once the last node of the version before has stopped. On Elasticsearch under `ddl: validate`, map a new attribute on each snapshot index first: a node refuses to start while one lacks it. Under `auto` too, a retyped attribute that a snapshot index maps with its earlier kind refuses the start until the index is recreated ([Elasticsearch](./elasticsearch#field-mapped-later)). An attribute derived another way, its name, type and multiplicity unchanged, raises `@AggregateRoot(accessRevision = n)`, which walks the history the same way; a rollback walks it again ([Rebuild and Replay](./replay#access-attributes)). Wow cannot see a changed derivation: without a new revision the history keeps the earlier values until each aggregate commits again.
 
 ## Your code: the contract
 
