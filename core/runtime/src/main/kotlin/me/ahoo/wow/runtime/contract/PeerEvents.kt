@@ -73,6 +73,24 @@ class PeerEvents(
         return events.map { event -> if (event is StateEventPayload) decode(names, event, codec) else event }
     }
 
+    /**
+     * Refuses [events], a published stream's of the aggregate [aggregate], when one of them is an event a handler of
+     * [type] takes, at a revision its contract does not declare (#7604): the handling fails, so the subscription retries
+     * and parks the aggregate, as the service's own subscriptions do for a revision their model cannot read, rather than
+     * passing the commit over as if it held another event. It is asked once a commit, before any call, so a commit is
+     * handled whole or not at all. A handler of no type, the whole stream's, takes every revision, as a [PublishedEvent].
+     */
+    fun requireRevisions(aggregate: AggregateType, events: List<Any>, type: Class<*>?) {
+        if (type == null) return
+        val names = known[aggregate.toString()].orEmpty()
+        events.forEach { event ->
+            if (event !is StateEventPayload) return@forEach
+            val known = names[event.name]?.takeIf { it.revision != event.revision } ?: return@forEach
+            val declared = classOf(known.binary)?.takeIf { type.isAssignableFrom(it) } ?: return@forEach
+            throw PeerRevisionException(event.name, event.revision, known.revision, declared)
+        }
+    }
+
     private fun decode(names: Map<String, Known>, event: StateEventPayload, codec: EventCodec): Any {
         val known = names[event.name]?.takeIf { it.revision == event.revision }
         val type = known?.let { classOf(it.binary) }
@@ -124,3 +142,17 @@ class PeerEvents(
         }
     }
 }
+
+/**
+ * A published record holds the event [name] at revision [found], while the contract on the node's class path declares
+ * it at [declared], as the class [type] a handler takes: the handler cannot read it, so its handling fails and the
+ * subscription parks the aggregate (#7604). A newer revision is read once the consumer takes the producer's new
+ * contract and the entry is retried; an older one, which no class of the newer contract reads, stays parked until an
+ * operator decides.
+ */
+internal class PeerRevisionException(val name: String, val found: Int, val declared: Int, val type: Class<*>) :
+    IllegalStateException(
+        "$name is at revision $found, and the contract on the class path declares revision $declared, which " +
+            "${type.name} is: a handler of it cannot read the event. Deploy the producer first, then the consumers " +
+            "on its contract, then retry what parked; a handler of the whole stream takes every revision.",
+    )

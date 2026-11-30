@@ -64,6 +64,9 @@ class SourcedRevisionTest {
     /** The same event in release N+1, at revision 2. */
     data class ShippedV2(val n: Int, val carrier: String? = null)
 
+    /** Another event of the sales order, at revision 1 in both releases. */
+    data class Noted(val n: Int)
+
     private val topics = InMemoryTopics(2).also { it.create(TOPIC, 2) }
     private val channel = LoopbackClusterChannel()
     private val seen = CopyOnWriteArrayList<Any>()
@@ -125,6 +128,7 @@ class SourcedRevisionTest {
                                         (if (revision == 1) ShippedV1::class.java else ShippedV2::class.java).name,
                                     ),
                                 ),
+                                EventManifest(name = "Noted", schema = Manifest.schemaRef(Noted::class.java.name)),
                             ),
                         ),
                     ),
@@ -176,7 +180,7 @@ class SourcedRevisionTest {
             topics.publish(record(1, 2), topic = TOPIC)
             eventually { parkedReason(older) != null || seen.isNotEmpty() }
             seen.assert().isEmpty()
-            parkedReason(older)!!.assert().contains("$SHIPPED is at revision 2", "declares revision 1")
+            parkedReason(older)!!.assert().contains("'$SHIPPED' is at revision 2 while the contract declares revision 1")
             older.stop()
 
             // The consumer takes the producer's new contract, then the operator retries what parked.
@@ -195,7 +199,7 @@ class SourcedRevisionTest {
         topics.publish(record(1, 1), record(2, 2), topic = TOPIC)
         eventually { parkedReason(newer) != null || seen.isNotEmpty() }
         seen.assert().isEmpty()
-        parkedReason(newer)!!.assert().contains("$SHIPPED is at revision 1", "declares revision 2")
+        parkedReason(newer)!!.assert().contains("'$SHIPPED' is at revision 1 while the contract declares revision 2")
     }
 
     @Test
@@ -205,8 +209,22 @@ class SourcedRevisionTest {
         // The handling is attempted, then the aggregate parks: whatever it called is in [seen] by then.
         eventually { parkedReason(newer) != null || seen.isNotEmpty() }
         seen.assert().isEmpty()
-        parkedReason(newer)!!.assert().contains("$SHIPPED is at revision 1", "declares revision 2")
+        parkedReason(newer)!!.assert().contains("'$SHIPPED' is at revision 1 while the contract declares revision 2")
     }
+
+    @Test
+    fun `a handler of another event should pass over a record of this one at any revision, as before`(): Unit =
+        runBlocking {
+            val newer = started(node(revision = 2, typed(Noted::class.java)))
+            val noted = orderRecord("o-1", 2, withState = false).copyWith(
+                events = listOf(StateEventPayload("sales.order.Noted", 1, WowJson.mapper.readTree("""{"n":2}"""))),
+            )
+            topics.publish(record(1, 1), noted, topic = TOPIC)
+            // The second commit is taken only once the first is passed over: one aggregate's commits are in order.
+            eventually { seen.isNotEmpty() }
+            seen.assert().containsExactly(Noted(2))
+            parkedReason(newer).assert().isNull()
+        }
 
     @Test
     fun `a handler of the whole stream should take every revision`(): Unit = runBlocking {

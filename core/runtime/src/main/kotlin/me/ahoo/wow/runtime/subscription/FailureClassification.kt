@@ -17,6 +17,7 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
+import me.ahoo.wow.runtime.contract.PeerRevisionException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
@@ -57,6 +58,10 @@ internal enum class RuntimePhrase {
     WAIT_AND_A_LATE_RECORD_RESOLVES_IT_IN_ORDER,
     OR_RETRY_BY_HAND_TO_ACCEPT_THE_GAP_AND_GO_ON_FROM_THE_NEXT_VERSION,
     OR_SKIP_TO_DROP_WHAT_IT_HOLDS,
+    PEER_EVENT,
+    IS_AT_REVISION,
+    WHILE_THE_CONTRACT_DECLARES_REVISION,
+    RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION,
 }
 
 /**
@@ -64,7 +69,8 @@ internal enum class RuntimePhrase {
  * ([UndecodableEntryException]), what it could not decode being its cause's; a version a state topic did not deliver
  * ([VersionGapException]), by its code and what each of an operator's actions does; and a saga's command to another context
  * from a context that reads no receipts ([UnreadReceiptsException]), by the handler, the command's class and its
- * target's context.
+ * target's context; and another context's event a typed handler takes at a revision its contract does not declare
+ * ([PeerRevisionException], #7604), by the event's name, the revision found and the contract's.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -92,6 +98,16 @@ internal object RuntimeDescriptions : FailureDescriber {
                 command,
             )
         }
+
+        is PeerRevisionException -> FailureDescription.of(
+            FailureDescription.phrase(RuntimePhrase.PEER_EVENT),
+            FailureDescription.name(failure.name),
+            FailureDescription.phrase(RuntimePhrase.IS_AT_REVISION),
+            FailureDescription.code(failure.found.toLong()),
+            FailureDescription.phrase(RuntimePhrase.WHILE_THE_CONTRACT_DECLARES_REVISION),
+            FailureDescription.code(failure.declared.toLong()),
+            FailureDescription.phrase(RuntimePhrase.RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION),
+        )
 
         else -> null
     }
