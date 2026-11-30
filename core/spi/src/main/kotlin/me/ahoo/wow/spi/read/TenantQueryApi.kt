@@ -44,7 +44,9 @@ interface TenantQueryApi : NodeQueryApi {
      * The queries of [caller], acting in the [target] scope its entry admitted for it (a service route's call, whose
      * `Wow-Scope` names it), and already in that target's tenant and scope: read as [QueryApi.of] reads [caller], each
      * read of a type held to the read side's one rule of a target, as a query route's is, so a type whose tenant is
-     * fixed refuses a target naming another (`wow.query.malformed`) instead of reading in the fixed one.
+     * fixed refuses a target naming another (`wow.query.malformed`) instead of reading in the fixed one. That rule holds
+     * for the node's own models; a peer's model is read for [caller] with no target, which the peer's own rules decide
+     * (#7665).
      */
     fun of(caller: Caller, target: TargetScope): Queries
 }

@@ -228,8 +228,8 @@ class RoutedQueryApi(
 
     /**
      * [caller]'s queries, acting in [target]: the node's own models through the local API's ([TenantQueryApi.of] a
-     * target), held to the read side's rule of a target; a peer's read as [caller], which the peer holds to its own
-     * rules.
+     * target), held to the read side's rule of a target; a peer's read as [caller], with no target, which the peer
+     * holds to its own rules: a peer's type whose tenant is fixed is not held to the target here (#7665).
      */
     override fun of(caller: Caller, target: TargetScope): Queries =
         Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller)

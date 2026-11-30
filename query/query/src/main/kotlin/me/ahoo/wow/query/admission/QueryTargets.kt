@@ -142,16 +142,6 @@ class QueryTargets(
     }
 
     /**
-     * Refuses [caller] when it is no service identity and its subject is one the framework reserves, as the edge and
-     * the write side's admission refuse it: [QueryErrors.FORBIDDEN], the rule's own sentence
-     * ([Caller.reservedSubjectRefusal]).
-     */
-    private fun checkSubject(caller: QueryCaller) {
-        val refusal = caller.caller?.let(Caller::reservedSubjectRefusal) ?: return
-        throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
-    }
-
-    /**
      * Refuses [target] for a read of [type] whose tenant is fixed to another than the one it names, as [of] refuses it:
      * [QueryErrors.MALFORMED], saying which tenant the type is fixed to and which the request names.
      */
@@ -169,6 +159,19 @@ class QueryTargets(
         /** Every type in its caller's tenant, and no cross-tenant read. */
         @JvmField
         val DEFAULT: QueryTargets = QueryTargets()
+
+        /**
+         * Refuses [caller] when it is no service identity and its subject is one the framework reserves, as the edge
+         * and the write side's admission refuse it: [QueryErrors.FORBIDDEN], the rule's own sentence
+         * ([Caller.reservedSubjectRefusal], #7642). The first step of every read's admission, before anything runs
+         * with the caller: a query's ([QueryAdmission]) and a state read's ([recheck], which the read facade runs
+         * first).
+         */
+        @JvmStatic
+        fun checkSubject(caller: QueryCaller) {
+            val refusal = caller.caller?.let(Caller::reservedSubjectRefusal) ?: return
+            throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
+        }
     }
 }
 

@@ -185,7 +185,10 @@ class MemoryQueries @InternalWowApi constructor(
 
     override fun of(caller: Caller): Queries = api().of(caller)
 
-    /** [caller]'s queries, acting in [target], as a node's ([InProcessQueryApi.of] a target). */
+    /**
+     * [caller]'s queries, acting in [target], as a node's ([InProcessQueryApi.of] a target). The test kit's engine has
+     * no tenant policy, so no type's tenant is fixed and a target is never refused for naming another.
+     */
     override fun of(caller: Caller, target: TargetScope): Queries = api().of(caller, target)
 
     override fun trusted(): TrustedQueries = api().trusted()

@@ -146,6 +146,8 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
+            // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
+            mapped { QueryTargets.checkSubject(caller) }
             val gateway = engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
                 engine.datasetVisibility.visible(it.dataset, caller)
             } ?: throw Misuse.Argument("No dataset $name is served.")

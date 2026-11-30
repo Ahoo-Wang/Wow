@@ -130,8 +130,11 @@ internal class StateHandler(
     private val queries: HttpQueries = HttpQueries.NONE,
     masks: PayloadMasks = PayloadMasks.NONE,
 ) {
-    /** The one read path of the state reads: the query engine's, else over [queries] and [masks]. */
-    private val facade: ReadFacade = queries.reads ?: ReadFacade(queries::visibility, masks)
+    /**
+     * The one read path of the state reads: the query engine's, else over [queries] and [masks], checking its callers
+     * against the same read side's rules as [targets] (the service's reserved targets among them).
+     */
+    private val facade: ReadFacade = queries.reads ?: ReadFacade(queries::visibility, masks, targets = targets)
 
     /** [reads] as the read facade reads a minimum version from, as the in-process `QueryApi` does. */
     private val states = CommittedStateReads { reads }
