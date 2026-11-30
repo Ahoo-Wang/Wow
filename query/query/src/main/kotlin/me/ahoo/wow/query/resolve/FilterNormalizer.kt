@@ -42,9 +42,11 @@ import me.ahoo.wow.api.query.ThisYearFilter
 import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.YesterdayFilter
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.spec.Lowering
 import me.ahoo.wow.query.spec.spec
+import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -59,7 +61,9 @@ import java.util.concurrent.TimeUnit
  * Lowers relative time and derived operators. A relative-time filter reads its days in its
  * [resolved zone][RelativeTimeFilter.resolvedTimeZone], UTC when it names none: never the JVM's zone, so nodes in
  * different zones answer a filter alike. Its window's bounds are written as the field stores time, its [Temporal]: the
- * filter carries no encoding of its own.
+ * filter carries no encoding of its own. A bound the field cannot hold, past the instant's range or past a `Long` of
+ * its epoch unit, is the caller's value mismatch on the field, never a server fault or a bound saturated to the end of
+ * the range.
  */
 @InternalWowApi
 class FilterNormalizer {
@@ -69,13 +73,16 @@ class FilterNormalizer {
      * `IS_NULL`/`IS_NOT_NULL`, the empty-string predicates to equality), or relative time to a range at [now], encoded
      * as [temporal], the field's encoding, stores time. Admission calls this with the encoding it resolved, so
      * lowering never looks a field up again; a relative-time filter is admitted only on a field that keeps time. On a
-     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]).
+     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]). A
+     * window bound the field cannot hold is refused as a value mismatch on [logical], the field as the caller names it
+     * (in an element scope, its whole path), or on the filter's own field when not given.
      */
     internal fun lower(
         expression: FilterExpression,
         now: Instant,
         temporal: Temporal?,
         date: Boolean = false,
+        logical: QueryField<*>? = null,
     ): FilterExpression = when (val lowering = expression.spec.lowering) {
         null -> expression
         is Lowering.Rewrite -> lowering.lower(expression)
@@ -84,7 +91,13 @@ class FilterNormalizer {
             val resolved = checkNotNull(temporal) {
                 "Admission resolves the temporal of a relative-time filter on [${relative.field.path}]."
             }
-            Window(relative, now, resolved).lower()
+            try {
+                Window(relative, now, resolved).lower()
+            } catch (_: DateTimeException) {
+                throw QueryViolation.ValueMismatch(logical ?: relative.field).rejection()
+            } catch (_: ArithmeticException) {
+                throw QueryViolation.ValueMismatch(logical ?: relative.field).rejection()
+            }
         }
     }.let { if (date) DateOperands.lower(it) else it }
 
@@ -156,10 +169,20 @@ class FilterNormalizer {
             Temporal.Date -> epoch(moment.toInstant(), TimeUnit.MILLISECONDS)
         }
 
-        private fun epoch(instant: Instant, unit: TimeUnit): Long = Math.addExact(
-            unit.convert(instant.epochSecond, TimeUnit.SECONDS),
-            unit.convert(instant.nano.toLong(), TimeUnit.NANOSECONDS),
-        )
+        /**
+         * [instant] as a count of [unit] since the epoch, truncated as [TimeUnit.convert] truncates. A count a `Long`
+         * cannot hold throws [ArithmeticException], where [TimeUnit.convert] would saturate to the end of the range.
+         */
+        private fun epoch(instant: Instant, unit: TimeUnit): Long {
+            val perSecond = unit.convert(1, TimeUnit.SECONDS)
+            // A unit coarser than a second divides, and cannot overflow.
+            val seconds = if (perSecond == 0L) {
+                unit.convert(instant.epochSecond, TimeUnit.SECONDS)
+            } else {
+                Math.multiplyExact(instant.epochSecond, perSecond)
+            }
+            return Math.addExact(seconds, unit.convert(instant.nano.toLong(), TimeUnit.NANOSECONDS))
+        }
     }
 
     private fun FilterExpression.isConstant(): Boolean = this === MatchAllFilter || this === MatchNoneFilter

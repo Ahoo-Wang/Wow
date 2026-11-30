@@ -424,7 +424,8 @@ internal class QueryResolver(
             ) { QueryViolation.MetricFilterArrayField(reference.logical) }
         }
         val date = reference.effective.temporal == Temporal.Date && !at.metric
-        val lowered = normalizer.lower(expression.withPredicateField(reference.name), now, temporal, date)
+        val lowered =
+            normalizer.lower(expression.withPredicateField(reference.name), now, temporal, date, reference.logical)
         return registered(lowered, reference, at.scope)
     }
 

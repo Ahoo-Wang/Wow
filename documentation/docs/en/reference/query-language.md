@@ -193,6 +193,8 @@ Each takes `field`, and optionally `timeZone` (an IANA zone such as `Asia/Shangh
 | `earlier-days` | `days` | Before the last `days` days |
 | `before-now`, `after-now` | `offset`: an ISO-8601 duration, `PT0S` by default | Before or after the server's now plus `offset` (`-PT30M` looks back half an hour) |
 
+A window whose bound the field cannot hold, an offset past the range of instants or a moment past a 64-bit count of the field's epoch unit, is refused (`value-mismatch`).
+
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/relative-time.json -->
 
 ```json
