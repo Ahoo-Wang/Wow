@@ -87,11 +87,21 @@ class Command<C : Any> @InternalWowApi constructor(
      * `queries.of(scope.command.recordedCaller)` reads what the command's caller sees, in the tenant and scope the
      * command acts in.
      *
+     * A command no end user sent, whose operator's id the framework reserves for its own (a service's own command, a
+     * timer's or a job's, `service:` and `system:` in any letter case, [Caller.reservedPrefixOf]), records no subject:
+     * it acts for no end user, and a caller that is no service carries no reserved subject, which the read side and
+     * admission both refuse ([Caller.reservedSubjectRefusal], #7642). Its operator stays on the command and on the
+     * events it commits.
+     *
      * It is the same however the command came to be decided: admitted from a request, derived by a saga, taken from a
      * command topic, or decided again after a version conflict, so a decision that reads with it reads the same.
      */
     val recordedCaller: Caller
-        get() = Caller.of(tenantId = ref.tenantId, scope = scope, subject = operator?.id)
+        get() = Caller.of(
+            tenantId = ref.tenantId,
+            scope = scope,
+            subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
+        )
 
     /** This Command with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

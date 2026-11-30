@@ -155,10 +155,21 @@ class Caller @InternalWowApi constructor(
         @JvmStatic
         fun reservedSubjectRefusal(caller: Caller): String? {
             val subject = caller.subject?.takeUnless { caller.service } ?: return null
-            val prefix = RESERVED_SUBJECT_PREFIXES.firstOrNull { subject.startsWithIgnoringAsciiCase(it) } ?: return null
+            val prefix = reservedPrefixOf(subject) ?: return null
             return "The caller's subject $subject starts with $prefix, which the framework reserves for its own " +
                 "(a service identity, or a component of its own): a caller of a request may not take it."
         }
+
+        /**
+         * The prefix of [RESERVED_SUBJECT_PREFIXES] [subject] starts with, ASCII letters compared without regard to
+         * case, or null when it starts with none: the one predicate of a reserved subject, which
+         * [reservedSubjectRefusal] and a command's recorded caller ([me.ahoo.wow.api.decide.Command.recordedCaller])
+         * both ask.
+         */
+        @InternalWowApi
+        @JvmStatic
+        fun reservedPrefixOf(subject: String): String? =
+            RESERVED_SUBJECT_PREFIXES.firstOrNull { subject.startsWithIgnoringAsciiCase(it) }
 
         /** Whether this starts with [prefix], ASCII letters compared without regard to case. */
         private fun String.startsWithIgnoringAsciiCase(prefix: String): Boolean =

@@ -112,8 +112,14 @@ class QueryTargets(
      * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
      * whose reads carry the call's `Wow-Scope`): a type whose tenant is fixed refuses a target naming another, by the
      * one rule of a read's target ([checkTarget]), as [of] refuses it on a query route.
+     *
+     * Before all that, whatever the entry, a caller that is no service identity whose subject the framework reserves
+     * (`service:`, `system:`, in any letter case) is [QueryErrors.FORBIDDEN] ([Caller.reservedSubjectRefusal], #7642):
+     * the edge's and the write side's refusal again, for a read no edge stands in front of (the node's own `QueryApi`
+     * with a caller the application built).
      */
     fun recheck(type: AggregateType, caller: QueryCaller) {
+        checkSubject(caller)
         val target = caller.targetScope
         if (caller.entry != QueryEntry.HTTP) {
             target?.let { checkTarget(type, it) }
@@ -133,6 +139,16 @@ class QueryTargets(
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
         }
         target?.let { checkTarget(type, it) }
+    }
+
+    /**
+     * Refuses [caller] when it is no service identity and its subject is one the framework reserves, as the edge and
+     * the write side's admission refuse it: [QueryErrors.FORBIDDEN], the rule's own sentence
+     * ([Caller.reservedSubjectRefusal]).
+     */
+    private fun checkSubject(caller: QueryCaller) {
+        val refusal = caller.caller?.let(Caller::reservedSubjectRefusal) ?: return
+        throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
     }
 
     /**
