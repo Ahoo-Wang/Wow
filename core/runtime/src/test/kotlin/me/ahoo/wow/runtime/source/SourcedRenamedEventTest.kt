@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -53,7 +54,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * A handler of another context's event renamed with `@Alias` (#7567): the consumer holds the new contract, while the
  * topic still holds records under the former name, those published before the rename and those a node of the
  * producer's earlier code publishes until it is upgraded. Each reaches the handler as the renamed event, at the
- * contract's revision.
+ * contract's revision; at another revision it parks the aggregate, as a record under the current name does (#7604).
  */
 class SourcedRenamedEventTest {
     /** The sales context's event, `Shipped` since it was renamed from `Dispatched`. */
@@ -148,19 +149,26 @@ class SourcedRenamedEventTest {
         node.topicSubscriptions.getValue(TOPIC).awaitStarted()
         topics.publish(
             record(1, "sales.order.Dispatched", 2),
-            // The former name of another revision than the contract's: no Shipped, so the handler passes it over.
-            record(2, "sales.order.Dispatched", 1),
-            record(3, "sales.order.Shipped", 2),
+            record(2, "sales.order.Shipped", 2),
+            // The former name at another revision than the contract's is what the current name there is (#7604): the
+            // handler of Shipped cannot read it, so the aggregate parks, naming it.
+            record(3, "sales.order.Dispatched", 1),
             topic = TOPIC,
         )
-        // One aggregate's records are handled in order: once the third is, the first two were taken or passed over.
-        eventually { seen.any { it.version == 3 } }
-        seen.map { it.version }.assert().containsExactly(1, 3)
-        seen.map { it.events.single() }.assert().containsExactly(Shipped(1), Shipped(3))
+        // One aggregate's records are handled in order: once the third parks, the first two were handled.
+        eventually { node.parked.get(SHIPPING, order("o-1")) != null }
+        seen.map { it.version }.assert().containsExactly(1, 2)
+        seen.map { it.events.single() }.assert().containsExactly(Shipped(1), Shipped(2))
+        node.parked.get(SHIPPING, order("o-1"))!!.entry.let {
+            it.fromVersion.assert().isEqualTo(3)
+            it.reason.assert()
+                .contains("'sales.order.Dispatched' is at revision 1 while the contract declares revision 2")
+        }
     }
 
     private companion object {
         const val BANK = "bank"
+        val SHIPPING = SubscriptionId(BANK, "Shipping.onShipped")
         const val PREFIX = "test."
         const val TOPIC = PREFIX + ORDER_TOPIC
 
