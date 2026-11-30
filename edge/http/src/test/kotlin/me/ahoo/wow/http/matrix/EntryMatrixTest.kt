@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.matrix
 
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.runtime.matrix.Cell
 import me.ahoo.wow.runtime.matrix.KnownDifference
 import me.ahoo.wow.runtime.matrix.Matrix
@@ -44,7 +45,19 @@ class EntryMatrixTest {
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
     companion object {
+        /** A service route admits its call by the read side's target rule, whose refusal says "read" (#7630). */
+        private val READ_REFUSAL =
+            EntryAnswer.Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope.")
+
         /** The cells that answer otherwise on `main`, each with the issue that holds it. */
-        val KNOWN: List<KnownDifference<EntryAnswer>> = emptyList()
+        val KNOWN: List<KnownDifference<EntryAnswer>> = listOf(
+            KnownDifference(TargetRows.ELSEWHERE_WITHOUT_REACH.key, EntryColumn.SERVICE_ROUTE.key, 7630, READ_REFUSAL),
+            KnownDifference(
+                TargetRows.ELSEWHERE_WITHOUT_REACH.key,
+                EntryColumn.SERVICE_ROUTE_OF_CALLER.key,
+                7630,
+                READ_REFUSAL,
+            ),
+        )
     }
 }
