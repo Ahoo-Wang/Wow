@@ -181,24 +181,30 @@ class QueryBulkhead(
             return
         }
         contended.incrementAndGet()
-        if (maxWait != Duration.ZERO && enqueue()) {
-            // The block records the hand-over: withTimeoutOrNull drops the block's result when its timer, or the
-            // caller's cancellation, lands after the semaphore handed the permit over and before the block returned.
-            var taken = false
-            try {
-                withTimeoutOrNull(maxWait) {
-                    permits.acquire()
-                    taken = true
-                }
-            } catch (cancelled: CancellationException) {
-                if (taken) release()
-                throw cancelled
-            } finally {
-                waiting.decrementAndGet()
+        if (maxWait == Duration.ZERO || !enqueue()) throw busy()
+        awaitPermit()
+    }
+
+    /**
+     * Waits in the queue, whose slot [enqueue] took, at most [maxWait] for the semaphore to hand over a permit, and
+     * leaves the queue. The block records the hand-over: withTimeoutOrNull drops the block's result when its timer, or
+     * the caller's cancellation, lands after the semaphore handed the permit over and before the block returned. Called
+     * last in [acquire], so that a permit free at once allocates nothing.
+     */
+    private suspend fun awaitPermit() {
+        var taken = false
+        try {
+            withTimeoutOrNull(maxWait) {
+                permits.acquire()
+                taken = true
             }
-            if (taken) return
+        } catch (cancelled: CancellationException) {
+            if (taken) release()
+            throw cancelled
+        } finally {
+            waiting.decrementAndGet()
         }
-        throw busy()
+        if (!taken) throw busy()
     }
 
     /** Gives a permit [acquire] took back, or keeps it back when the [limit] was lowered below the running queries. */
