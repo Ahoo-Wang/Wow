@@ -19,10 +19,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.NodeQueryApi
-import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.client.PeerClients
 import me.ahoo.wow.client.RoutedQueryApi
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.http.read.CommittedStateReads
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.manifest.Manifest
@@ -34,7 +34,6 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.ManifestTypes
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryFilter
@@ -76,7 +75,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
-import tools.jackson.databind.JsonNode
 import java.nio.file.Path
 
 /**
@@ -518,13 +516,8 @@ class QueryAutoConfiguration {
                     ReadModels.Model(model.type, model.stateType) { name -> model.findEventType(name)?.type }
                 },
             ),
-            latest = object : CommittedStates {
-                override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? =
-                    reads.ifAvailable?.latest(ref)
-
-                override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
-                    (reads.ifAvailable ?: StateReads.NONE).latest(ref, minVersion)
-            },
+            // The public port's bridge, so that a read of a minimum version answers in process as over HTTP.
+            latest = CommittedStateReads { reads.ifAvailable ?: StateReads.NONE },
             defaultListSize = properties.budgets.inProcess.defaultListSize,
             chunkSize = properties.stream.chunkSize,
         )

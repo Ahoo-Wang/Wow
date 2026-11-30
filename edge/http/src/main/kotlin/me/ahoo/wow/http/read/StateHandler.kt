@@ -66,12 +66,17 @@ import java.time.format.DateTimeParseException
  *   `ETag: "<version>-<digest>"` ([EntityTags]), the digest a hash of the body as the caller reads it, so a state
  *   whose version stays while what is read of it changes (a state revision rebuilt; an upcaster; the
  *   masks) is tagged anew; 304 when `If-None-Match` names that tag. The latest state is the snapshot, else, before the
- *   aggregate's first snapshot, its log replayed, each read alike. `?at=` takes an ISO-8601 instant
- *   (an offset is read as the instant it names, `+` written `%2B`) and reads the state after the last commit at or
- *   before it. `?minVersion=` (read your writes) reads the latest state at that version or later,
- *   a lagging snapshot caught up with the log ([StateReads.latest] of a version); a state the caller may see that
- *   stays below it through the read's wait is 409 `wow.query.min-version-not-reached`, the problem's `version` its
- *   current version, with `Retry-After`. It reads no version or time besides (400).
+ *   aggregate's first snapshot or with its snapshots off, its log replayed, each read alike. `?at=` takes an ISO-8601
+ *   instant (an offset is read as the instant it names, `+` written `%2B`) and reads the state after the last commit
+ *   at or before it. `?minVersion=` (read your writes) reads the latest state at that version or later, a lagging
+ *   snapshot caught up with the log, by the read facade's one rule, which the node's in-process `QueryApi` follows too
+ *   ([ReadFacade.reached]): the caller is checked on the latest state first; one that hides the aggregate from it and
+ *   is a snapshot below the version is caught up with the log once, without waiting, and the caller checked on the
+ *   state reached, else it is 404 at once, a catch-up past the bound included; a caller who may see a state below the
+ *   version waits for it, and is checked on the state the wait ends at, which below the version is 409
+ *   `wow.query.min-version-not-reached`, the problem's `version` that state's, with `Retry-After`. An aggregate with
+ *   no commit yet is waited for by every caller, so the time a 404 takes tells a missing aggregate from a hidden one.
+ *   It reads no version or time besides (400).
  *
  *   Of an aggregate whose id is its owner's, `GET /{context}/{aggregate}/state` (and `…/state/trace`) reads the
  *   caller's own, its id the owner of the scope it reads in; a caller with no owner names the id (400
@@ -81,12 +86,14 @@ import java.time.format.DateTimeParseException
  *   at most [MAX_TRACE_LIMIT]: replaying is not free), each with its events and the state after it. The
  *   next page starts after the last commit's version.
  *
- * A read that replays the log (a state at a version or a time, a trace, the latest state before the first snapshot)
- * runs under the replay gate of [reads], the query bulkhead of the aggregate's log store (429 `wow.query.busy` when it
- * is full), and replays a bounded number of commits: a state further away is 400 `wow.query.invalid` with the
- * violation `REPLAY_TOO_LONG` on the parameter that asks for it. Before it replays anything else, the
- * caller is checked on the aggregate's latest state, as a read of it would be: a caller who may not see it never
- * makes the log be read beyond that state, which is the log replayed only before the aggregate's first snapshot.
+ * A read that replays the log (a state at a version or a time, a trace, the latest state before the first snapshot or
+ * with snapshots off, the catch-up of a minimum version) runs under the replay gate of [reads], the query bulkhead of
+ * the aggregate's log store (429 `wow.query.busy` when it is full), and replays a bounded number of commits: a state
+ * further away is 400 `wow.query.invalid` with the violation `REPLAY_TOO_LONG` on the parameter that asks for it.
+ * Before it replays anything else, the caller is checked on the aggregate's latest state, as a read of it would be: a
+ * caller who may not see it makes the log be read no further than that state, which is the log replayed only before
+ * the aggregate's first snapshot or with its snapshots off, and, for a `?minVersion=` read of a snapshot below that
+ * version, one bounded catch-up of it that does not wait (above).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
  * the ones `Wow-Scope` names for a caller that may act across scopes (403 `wow.auth.forbidden` for another), unless
@@ -117,6 +124,9 @@ internal class StateHandler(
 ) {
     /** The one read path of the state reads: the query engine's, else over [queries] and [masks]. */
     private val facade: ReadFacade = queries.reads ?: ReadFacade(queries::visibility, masks)
+
+    /** [reads] as the read facade reads a minimum version from, as the in-process `QueryApi` does. */
+    private val states = CommittedStateReads { reads }
 
     suspend fun handle(request: ServerRequest, type: AggregateType): ServerResponse {
         val reader = reader(request, type, STATE_PARAMETERS)
@@ -223,16 +233,9 @@ internal class StateHandler(
          * outside the caller's [scope] or when the query policies of its type hide it, each answered alike.
          */
         suspend fun visible(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> =
-            found(load) ?: throw StateNotFoundException(ref, Reason.MISSING)
-
-        /**
-         * The state [load] reads, as [caller] sees it, or null when there is none: [StateNotFoundException] when it is
-         * outside the caller's [scope] or when the query policies of its type hide it.
-         */
-        private suspend fun found(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode>? =
             when (val read = facade.read(caller, load, { it }) { checkScope(it.scope) }) {
                 is ReadFacade.Read.Visible -> read.view to read.state
-                ReadFacade.Read.Missing -> null
+                ReadFacade.Read.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
                 ReadFacade.Read.Hidden -> throw StateNotFoundException(ref, Reason.HIDDEN)
             }
 
@@ -246,36 +249,17 @@ internal class StateHandler(
         }
 
         /**
-         * The latest state at [minVersion] or later, as [caller] sees it. The caller is checked on the latest state
-         * before the log is caught up with, as for the aggregate's history, and that state answers when it has reached
-         * [minVersion]; else the state the catch-up reaches is checked in turn, since it is the one answered. An
-         * aggregate with no commit yet has no state to check the caller on: its first commit is waited for as by any
-         * caller. Only a state it may see answers that it is below [minVersion], checked on the latest state once the
-         * wait ran out: a hidden one, and one with no commit, are not found.
+         * The latest state at [minVersion] or later, as [caller] sees it, by the read facade's rule of a minimum version
+         * ([ReadFacade.reached]); a state it may see that stays below [minVersion] through the wait is 409 with that
+         * state's version.
          */
-        suspend fun reached(minVersion: Int): Pair<Snapshot<JsonNode>, JsonNode> {
-            val latest = found { reads.latest(ref) }
-            if (latest != null && latest.first.version >= minVersion) return latest
-            var notReached: MinVersionNotReachedException? = null
-            val read = visible {
-                try {
-                    reads.latest(ref, minVersion)
-                } catch (behind: MinVersionNotReachedException) {
-                    notReached = behind
-                    if (behind.version == 0) null else reads.latest(ref)
-                }
-            }
-            notReached?.let { behind ->
-                throw ProblemException(
-                    statuses.problemOf(
-                        FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED,
-                        behind.message!!,
-                        ref.type.context
-                    )
-                        .copyWith(version = behind.version),
-                )
-            }
-            return read
+        suspend fun reached(minVersion: Int): Pair<Snapshot<JsonNode>, JsonNode> = try {
+            facade.reached(caller, ref, minVersion, states) { checkScope(it.scope) }.let { it.view to it.state }
+        } catch (behind: MinVersionNotReachedException) {
+            throw ProblemException(
+                statuses.problemOf(FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED, behind.message!!, ref.type.context)
+                    .copyWith(version = behind.version),
+            )
         }
 
         fun checkScope(state: Scope) {
@@ -290,11 +274,12 @@ internal class StateHandler(
      * or later when it names one.
      */
     private class Asked(val version: Int?, val at: Instant?, val minVersion: Int? = null) {
-        /** The query parameter that asks for a replay, or `""` for the latest state. */
+        /** The query parameter that asks for a replay, or `""` for the latest state without a minimum version. */
         val parameter: String
             get() = when {
                 version != null -> WowPaths.VERSION
                 at != null -> WowPaths.AT
+                minVersion != null -> WowPaths.MIN_VERSION
                 else -> ""
             }
 

@@ -23,7 +23,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
-import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ReplayLimitExceededException
@@ -41,6 +40,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -202,17 +202,16 @@ class KernelStateReadsTest {
         }
 
     @Test
-    fun `a minimum version not committed yet is waited for, and past the wait it fails with the current version`():
+    fun `a minimum version not committed yet is waited for, and past the wait the state read last answers`():
         Unit = runBlocking {
         addItems(1)
-        val failure = runCatching { waiting(30.milliseconds).latest(cart, 2) }.exceptionOrNull()
-        (failure as MinVersionNotReachedException).version.assert().isEqualTo(1)
-        failure.minVersion.assert().isEqualTo(2)
-        failure.ref.assert().isEqualTo(cart)
-        (
-            runCatching { waiting(Duration.ZERO).latest(cart.type.ref("t", "none"), 1) }.exceptionOrNull()
-                as MinVersionNotReachedException
-            ).version.assert().isEqualTo(0)
+        // The entry checks its caller on this state before it tells the caller that version.
+        waiting(30.milliseconds).latest(cart, 2)!!.let { last ->
+            last.version.assert().isEqualTo(1)
+            last.state["items"].asInt().assert().isEqualTo(1)
+            last.scope.assert().isEqualTo(Scope("alice", null))
+        }
+        waiting(Duration.ZERO).latest(cart.type.ref("t", "none"), 1).assert().isNull()
         // Committed while the read waits: it is read.
         val loads = AtomicInteger()
         val counted = object : SnapshotStore by snapshots {
@@ -240,8 +239,45 @@ class KernelStateReadsTest {
         }
         runCatching { KernelStateReads(registry, emptyMap(), minVersionWait = (-1).seconds) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
-        (runCatching { StateReads.NONE.latest(cart, 1) }.exceptionOrNull() as MinVersionNotReachedException)
-            .version.assert().isEqualTo(0)
+        StateReads.NONE.latest(cart, 1).assert().isNull()
+    }
+
+    @Test
+    fun `a catch-up replays the snapshot to the log's head once, under the gate and the bound, and never waits`():
+        Unit = runBlocking {
+        val gated = AtomicInteger()
+        val counted = KernelStateReads(
+            registry,
+            mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(log), snapshots)),
+            object : ReplayGate {
+                override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
+                    read().also { gated.incrementAndGet() }
+            },
+            maxReplay = 2,
+            // A wait it took would outlast the test.
+            minVersionWait = 1.hours,
+        )
+        addItems(3)
+        // No snapshot to catch up from: its latest state is its log already; nothing is replayed.
+        counted.caughtUp(cart).assert().isNull()
+        gated.get().assert().isZero()
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 3 }, 2, Scope.NONE, 1L, 2000L))
+        counted.caughtUp(cart)!!.let { head ->
+            head.version.assert().isEqualTo(3)
+            head.state["items"].asInt().assert().isEqualTo(6)
+            head.lastEventTime.assert().isEqualTo(3000L)
+            head.firstEventTime.assert().isEqualTo(1L)
+        }
+        gated.get().assert().isEqualTo(1)
+        // At the head already, it reads the head again; past the bound it is refused.
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 6 }, 3, Scope.NONE, 1L, 3000L))
+        counted.caughtUp(cart)!!.version.assert().isEqualTo(3)
+        addItems(6, from = 4)
+        (runCatching { counted.caughtUp(cart) }.exceptionOrNull() as StateReplayLimitException).limit
+            .assert().isEqualTo(2)
+        counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert().isNull()
+        counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert().isNull()
+        StateReads.NONE.caughtUp(cart).assert().isNull()
     }
 
     @Test
@@ -304,8 +340,8 @@ class KernelStateReadsTest {
         KernelStateReads.DEFAULT_MAX_REPLAY.assert().isEqualTo(10_000)
     }
 
-    private suspend fun addItems(count: Int) {
-        (1..count).forEach { version ->
+    private suspend fun addItems(count: Int, from: Int = 1) {
+        (from..count).forEach { version ->
             log.append(
                 EventStreamRecord(
                     ref = cart,
