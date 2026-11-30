@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AggregateType, SnapshotQueryClient } from '../src/index.js';
 import {
@@ -247,5 +249,24 @@ describe("an aggregation's exact numbers", () => {
       }),
     );
     expect(line).toEqual({ sku: KEY, line: Number(KEY) });
+  });
+
+  it('is what json-values.md says the client reads exactly and what it rounds', () => {
+    const page = (language: string) =>
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            `../../../documentation/docs/${language}/reference/json-values.md`,
+            import.meta.url,
+          ),
+        ),
+        'utf8',
+      );
+    expect(page('en')).toContain(
+      "an aggregation's computed metric values (a sum, a maximum); an aggregation's `terms` key over such a field, and the value of an `any`, `first` or `last` metric over one, are read as their text.",
+    );
+    expect(page('zh')).toContain(
+      '聚合查询中计算得出的指标值（求和、最大值）；聚合查询中以这类字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，按文本读取。',
+    );
   });
 });

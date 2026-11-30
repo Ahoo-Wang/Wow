@@ -14,18 +14,13 @@
 import type { AggregationQuery } from './dsl/aggregation/index.js';
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
-import {
-  eventNumbers,
-  marksNumberAt,
-  recordNumbers,
-  type TextNumbers,
-} from './exactJson.js';
+import { eventNumbers, recordNumbers, type TextNumbers } from './exactJson.js';
 import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import { filterNumbers } from './filterNumbers.js';
 import { FrameworkErrorCodes, WowProblemError } from './problem.js';
+import { bodyNumbers, rowNumbers } from './queryNumbers.js';
 import type {
   CountQuery,
   CountResult,
@@ -267,11 +262,16 @@ export class QueryModelClient<R, FIELDS extends string = string> {
   }
 
   /**
-   * The groups and metrics of an aggregation, one row per group. A `terms`
-   * group's key over a field this client reads as its exact text (an
-   * `int64`, `bigint` or `decimal` field the generated types say `string`
-   * of) is read so too, so two groups never read as one key; a metric's
-   * value is a computed number, read as a `number`.
+   * The groups and metrics of an aggregation, one row per group. A field
+   * this client reads as its exact text (an `int64`, `bigint` or `decimal`
+   * field the generated types say `string` of) stays exact wherever the
+   * query names it, each field read where the server reads it: under the
+   * elements the query expands, against the innermost one. An operand of
+   * the root's filter, of each element's and of each metric's is written as
+   * the number it spells; a `terms` group's key, and the value of an `any`,
+   * `first` or `last` metric, a value of its field, are read as their text,
+   * so two groups never read as one key. A computed value (a histogram's
+   * bucket, a count, a sum, a maximum, a percentile) is read as a `number`.
    *
    * @experimental
    */
@@ -280,29 +280,13 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     options?: RequestOptions,
   ): Promise<ROW[]> {
     return (
-      await this.post('aggregate', query, this.rowNumbers(query), options)
+      await this.post(
+        'aggregate',
+        query,
+        rowNumbers(query, this.textNumbers),
+        options,
+      )
     ).json();
-  }
-
-  /**
-   * The marks of an aggregation's rows: the alias of each `terms` group over
-   * a field the records' marks name, as its exact text. Its rows are the
-   * query's own shape, which no schema declares: only a key keeps its field's.
-   */
-  private rowNumbers(
-    query: AggregationQuery<FIELDS, string>,
-  ): TextNumbers | undefined {
-    const aliases = (query.groupBy ?? []).flatMap(group =>
-      (group.type as string) === 'terms' &&
-      'field' in group &&
-      group.field !== undefined &&
-      marksNumberAt(this.textNumbers, group.field)
-        ? [group.alias]
-        : [],
-    );
-    return aliases.length === 0
-      ? undefined
-      : { '*': Object.fromEntries(aliases.map(alias => [alias, true])) };
   }
 
   /**
@@ -335,19 +319,10 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     };
   }
 
-  /** The marks of a query's body: its filter's exact operands. */
-  private queryNumbers(query: object): TextNumbers | undefined {
-    const filter = filterNumbers(
-      (query as { filter?: unknown }).filter,
-      this.textNumbers,
-    );
-    return filter === undefined ? undefined : { filter };
-  }
-
   /**
-   * Posts a query of `kind`, its answer's exact numbers `numbers`: the
+   * Posts a query of `kind`, its answer's exact numbers `numbers`: each
    * filter's operands on a field the records hold as exact text are written
-   * as the numbers they spell (`filterNumbers`).
+   * as the numbers they spell (`bodyNumbers`).
    */
   private post(
     kind: string,
@@ -362,7 +337,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       path: this.path,
       headers: { Accept: accept, [WowHeaders.LAST_EVENT_ID]: lastEventId },
       body: { ...query, kind },
-      numbers: { body: this.queryNumbers(query), answer: numbers },
+      numbers: { body: bodyNumbers(query, this.textNumbers), answer: numbers },
       options,
     });
   }

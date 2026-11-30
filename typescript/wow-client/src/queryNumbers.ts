@@ -1,0 +1,144 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  AggregationElement,
+  AggregationMetric,
+  AggregationQuery,
+} from './dsl/aggregation/index.js';
+import { marksNumberAt, recordNumbers, type TextNumbers } from './exactJson.js';
+import { filterNumbers } from './filterNumbers.js';
+
+/**
+ * The scope of each of an aggregation's elements, the prefix of the fields
+ * read under it: the paths of the elements up to it, joined. The server
+ * resolves an element's path, and every field read under it, relative to
+ * the element before it (`AggregationResolution`).
+ */
+function elementScopes(
+  elements: readonly AggregationElement[] | undefined,
+): string[] {
+  const scopes: string[] = [];
+  let scope = '';
+  for (const element of elements ?? []) {
+    scope = `${scope}${element.path}.`;
+    scopes.push(scope);
+  }
+  return scopes;
+}
+
+/** The scope of an aggregation's innermost element; the record's, `''`, without one. */
+function innerScope(scopes: readonly string[]): string {
+  return scopes[scopes.length - 1] ?? '';
+}
+
+/** The marks of each item of `items` by its index, those that mark something. */
+function indexed<T>(
+  items: readonly T[] | undefined,
+  marks: (item: T, index: number) => TextNumbers | undefined,
+): TextNumbers | undefined {
+  return recordNumbers(
+    Object.fromEntries(
+      (items ?? []).map((item, index) => [String(index), marks(item, index)]),
+    ),
+  );
+}
+
+/**
+ * The marks of a query's body that write each filter's exact operands as
+ * the numbers they spell (internal, #7320, #7499): the root filter's, read
+ * against the record; each element's, against that element; each metric's,
+ * against the innermost element, as the server reads them. `undefined`
+ * when nothing is marked.
+ *
+ * @param query - The query, as it is sent; any kind
+ * @param records - The marks of the records the query reads
+ */
+export function bodyNumbers(
+  query: object,
+  records: TextNumbers | undefined,
+): TextNumbers | undefined {
+  const { filter, elements, metrics } = query as Partial<AggregationQuery>;
+  const scopes = elementScopes(elements);
+  const inner = innerScope(scopes);
+  return recordNumbers({
+    filter: filterNumbers(filter, records),
+    elements: indexed(elements, (element, index) =>
+      recordNumbers({
+        filter: filterNumbers(element.filter, records, scopes[index]),
+      }),
+    ),
+    metrics: indexed(metrics, metric =>
+      recordNumbers({
+        filter: filterNumbers(
+          'filter' in metric ? metric.filter : undefined,
+          records,
+          inner,
+        ),
+      }),
+    ),
+  });
+}
+
+/**
+ * The field whose stored value a metric answers, a value of the field and
+ * not a computed number: an `ANY`, `FIRST` or `LAST` metric's.
+ */
+function storedField(metric: AggregationMetric): string | undefined {
+  return metric.type === 'any' ||
+    metric.type === 'first' ||
+    metric.type === 'last'
+    ? metric.field
+    : undefined;
+}
+
+/**
+ * The marks of an aggregation's rows (internal, #7045, #7499): the alias of
+ * each value that is a value of a field the records' marks name, read as
+ * its exact text: a `terms` group's key, its field read against the
+ * innermost element or, with a `ROOT` scope, the record; an `ANY`, `FIRST`
+ * or `LAST` metric's value, against the innermost element. Its rows are
+ * the query's own shape, which no schema declares: only these keep their
+ * field's. A computed value (a histogram's bucket, a count, a sum) is a
+ * number.
+ *
+ * @param query - The aggregation, as it is sent
+ * @param records - The marks of the records the query reads
+ */
+export function rowNumbers(
+  query: AggregationQuery,
+  records: TextNumbers | undefined,
+): TextNumbers | undefined {
+  const inner = innerScope(elementScopes(query.elements));
+  const aliases = [
+    ...(query.groupBy ?? []).flatMap(group =>
+      group.type === 'terms' &&
+      group.field !== undefined &&
+      marksNumberAt(
+        records,
+        `${group.scope === 'root' ? '' : inner}${group.field}`,
+      )
+        ? [group.alias]
+        : [],
+    ),
+    ...query.metrics.flatMap(metric => {
+      const field = storedField(metric);
+      return field !== undefined && marksNumberAt(records, `${inner}${field}`)
+        ? [metric.alias]
+        : [];
+    }),
+  ];
+  return aliases.length === 0
+    ? undefined
+    : { '*': Object.fromEntries(aliases.map(alias => [alias, true])) };
+}
