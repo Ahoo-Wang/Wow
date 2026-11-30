@@ -158,7 +158,7 @@ API (`AggregationQuery`, `FilterOperator.EXPRESSION`) is not marked.
 
 ## Boundaries
 
-- ✅ Adding filter operators or expression types in `dsl/filter/` (enum member, type-union member, one delegating method on `filter`)
+- ✅ Adding filter operators or expression types in `dsl/filter/` (table member, type-union member, one delegating method on `filter`)
 - ✅ Adding aggregation groups or metrics in `dsl/aggregation/`
 - ✅ Writing new tests
 - ⚠️ Changing a client's signature — wow-react, wow-view-engine, wow-view-store and wow-generator's output build on it

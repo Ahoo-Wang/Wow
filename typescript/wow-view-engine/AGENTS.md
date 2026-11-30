@@ -147,7 +147,7 @@ src/
     contrast.css              — High contrast: text 7:1, edges 4.5:1, its own palette, the chart patterns pinned on
   shadcn-bridge.css           — A host's shadcn tokens as the `--fve-*` values (`input`, `ring`, status and chart colours and shadows excepted, the font stack included), only while no preset is named, an optional entry copied into `dist` as written
   model/                      — Types and constants only; imports nothing
-    analysis.ts               — Wow aggregation enums as stored literals, the date units coarsest first (`ANALYSIS_DATE_UNITS`); which metric types measure one field (`FIELD_METRIC_TYPES`)
+    analysis.ts               — Wow's aggregation types as stored literals, the date units coarsest first (`ANALYSIS_DATE_UNITS`); which metric types measure one field (`FIELD_METRIC_TYPES`)
     chart.ts                  — ChartSpec — one sub-object per chart family (a waterfall's and a treemap's among them), every reference a group or metric alias; `CHART_TYPES`, `CHART_FAMILY`, `CHART_COLOR_SLOTS` (the palette's size, which a pie folds at); the cartesian family is `cartesian.ts`'s
     cartesian.ts              — The cartesian family (bar, line, area, combo): `CartesianSpec`, its series and axes, how a missing point reads (`CARTESIAN_MISSING`); what it draws over its marks — reference lines at a number or a statistic (`REFERENCE_STATISTICS`), target bands, extremes, derived series (`DERIVED_KINDS`, `MAX_MOVING_WINDOW`)
     config.ts                 — ViewConfig — what each view kind stores, and which of its members only draw the result (`presentationMembers`)
@@ -166,7 +166,7 @@ src/
     storeError.ts             — ViewStoreError
     text.ts                   — `text(key)`: a key standing where a label goes, a marked string; `say` says one where it is shown or leaves the engine, in a catalogue or a resolver (D2, words at the leaf); `withText` walks a value for its keys (host-integration.md 3.1)
     values.ts                 — `includesValue`: whether a list holds a value read from outside, narrowing it to the list's own type
-    wire.ts                   — the protocol's values: each wow-client enum as a literal-typed view (`literals`), the one place every layer reads a Wow wire value (D353); internal, in no entry
+    wire.ts                   — the protocol's values: each wow-client table under the engine's plural name (`FilterOperators`), the one place every layer reads a Wow wire value (D353); internal, in no entry
     index.ts                  — Types and constants only: definitions are code and configs are data, so this layer describes both and depends on nothing else
   filter/                     — Filter kernel — imports model only
     compile.ts                — compileFilter → FilterExpression; `FilterCompileContext` is the moment and zone a relative condition resolves against
