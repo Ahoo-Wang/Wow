@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.http
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
@@ -25,9 +29,11 @@ import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.read.CommittedStateReads
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -115,5 +121,49 @@ class StateMinVersionAgreementTest {
             overHttp(id, user, minVersion).assert().describedAs("HTTP $read").isEqualTo(expected)
             inProcess(id, user, minVersion).assert().describedAs("in process $read").isEqualTo(expected)
         }
+    }
+
+    @Test
+    fun `a read over HTTP below its version is the caller's to retry, logged at debug without a stack trace`() {
+        behind("c-http")
+        val logged = queryLog { overHttp("c-http", "alice", 4).assert().isEqualTo(Outcome.NotReached(3)) }
+        logged.assertRejected("c-http")
+    }
+
+    @Test
+    fun `a read in process below its version is the caller's to retry, logged at debug without a stack trace`() {
+        behind("c-local")
+        val logged = queryLog { inProcess("c-local", "alice", 4).assert().isEqualTo(Outcome.NotReached(3)) }
+        logged.assertRejected("c-local")
+    }
+
+    /** Alice's cart [id] at version 3, its snapshot too: a read of version 4 waits, and stays below it. */
+    private fun behind(id: String) {
+        node.addItems(cartType.ref(TENANT, id), 3)
+        node.snapshot(cartType.ref(TENANT, id), 3)
+    }
+
+    /** What the query log ([QueryLogObserver]) writes while [read] runs, at debug and above. */
+    private fun queryLog(read: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(QueryLogObserver::class.java.name) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val level = logger.level
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            read()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
+        return synchronized(appender) { appender.list.toList() }
+    }
+
+    /** One rejection of the read of cart [id] below its version: at debug, by its message, with no stack trace. */
+    private fun List<ILoggingEvent>.assertRejected(id: String) {
+        map { it.level }.assert().containsExactly(Level.DEBUG)
+        single().formattedMessage.assert()
+            .endsWith("rejected: ${cartType.ref(TENANT, id)} is at version 3, not yet at 4.")
+        single().throwableProxy.assert().isNull()
     }
 }
