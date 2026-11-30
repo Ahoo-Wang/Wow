@@ -84,8 +84,9 @@ class CommandWire(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandWire(" +
-        "type=$type, id=$id, requestId=$requestId, ref=$ref, body=$body, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant)"
+        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant)"
 
     private fun valueFields(): List<Any?> =
         listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant)

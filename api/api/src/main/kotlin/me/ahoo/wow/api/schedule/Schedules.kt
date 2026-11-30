@@ -215,7 +215,8 @@ class SetSchedule @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "SetSchedule(key=$key, rule=$rule, commandType=$commandType, command=$command)"
+    // Its command's type alone: the body holds the command's write-only values, which no text shows.
+    override fun toString(): String = "SetSchedule(key=$key, rule=$rule, commandType=$commandType)"
 
     private fun valueFields(): List<Any?> = listOf(key, rule, commandType, command)
 
@@ -277,8 +278,8 @@ class ScheduleSet @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String =
-        "ScheduleSet(key=$key, rule=$rule, target=$target, commandType=$commandType, command=$command)"
+    // Its command's type alone: the body holds the command's write-only values, which no text shows.
+    override fun toString(): String = "ScheduleSet(key=$key, rule=$rule, target=$target, commandType=$commandType)"
 
     private fun valueFields(): List<Any?> = listOf(key, rule, target, commandType, command)
 

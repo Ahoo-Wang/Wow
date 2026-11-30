@@ -156,9 +156,10 @@ class Timer @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String =
         "Timer(id=$id, owner=$owner, key=$key, version=$version, partition=$partition, rule=$rule, dueAt=$dueAt, " +
-            "target=$target, commandType=$commandType, body=$body, slot=$slot, causation=$causation, " +
+            "target=$target, commandType=$commandType, slot=$slot, causation=$causation, " +
             "headers=$headers, operator=$operator, status=$status, attempts=$attempts, outcome=$outcome, " +
             "scope=$scope, slotDueAt=$slotDueAt, skipped=$skipped)"
 

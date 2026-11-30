@@ -100,7 +100,8 @@ internal object StructuralDiff {
                 expected == actual -> Unit
                 shown.expected.isMissingNode && shown.actual.isMissingNode ->
                     into += "${label(path)}: a write-only value differs, not shown"
-                else -> into += "${label(path)}: expected ${expected.render()}, was ${actual.render()}"
+                // Shown as Wow's JSON writes them, a write-only value left out.
+                else -> into += "${label(path)}: expected ${shown.expected.render()}, was ${shown.actual.render()}"
             }
         }
     }
