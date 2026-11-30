@@ -145,10 +145,11 @@ A few are single seams the node takes one bean of: the `CallerResolver`, the `Gl
 
 ## Configuration is checked
 
-Spring binds the keys it knows and ignores the rest, so a misspelled key would silently do nothing. The host compares every `wow.*` key of the environment with the configuration metadata on the class path when it starts:
+Spring binds the keys it knows and ignores the rest, so a misspelled key would silently do nothing. When it starts, the host binds every `wow.*` key of the configuration metadata on the class path, and every option a provider declares, as it then binds them, and refuses any `wow.*` key or `WOW_` variable that this binding does not read:
 
 - An unknown key stops the start, naming it: a mistyped setting would leave a default in place, and some defaults allow everything. A key of an earlier version is refused as any other is, and the message points at the migration guide's configuration page, which maps it to today's; a key of a module that is not on the class path (`wow.cosid.*` without wow-cosid) with that module.
 - Under a map of settings, such as `wow.aggregates`, `wow.stores`, `wow.callers` and `wow.peers`, each entry's own keys are checked to their leaves.
+- A value its key cannot take, and two entries of a map that Spring takes for one name, stop the start too ([Keys are checked](../operate/configuration#keys-are-checked)).
 
 An environment variable under a Wow group, such as `WOW_KAFKA_…`, is checked the same way. [Configuration Keys](../reference/configuration) lists every key.
 

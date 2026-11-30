@@ -19,15 +19,20 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
+import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.http.PeerDiscoveries
 import me.ahoo.wow.spring.boot.startHost
 import me.ahoo.wow.spring.boot.store.ProviderOptionKeys
 import me.ahoo.wow.spring.boot.store.StoreProviders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
 import java.io.File
+import java.time.Duration
 
 /**
  * The `wow.*` keys no property names (review A5-9): every one refuses the startup (decision D302), a key of an earlier
@@ -41,6 +46,15 @@ class ConfigurationKeysTest {
     private fun environment(vararg properties: Pair<String, String>) = MockEnvironment().apply {
         properties.forEach { (key, value) -> setProperty(key, value) }
     }
+
+    /** The key Spring reads [variable], an environment variable, as. */
+    private fun nameOf(variable: String): String = BoundKeys.nameOf(
+        SystemEnvironmentPropertySource(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            mapOf(variable to "")
+        ),
+        variable,
+    ).toString()
 
     /** An environment whose [variables] come as the operating system's do. */
     private fun variables(vararg variables: Pair<String, String>) = MockEnvironment().apply {
@@ -86,15 +100,32 @@ class ConfigurationKeysTest {
                 "wow.stores.main.data-source" to "writes",
                 "wow.stores.main.query-data-source" to "reads",
                 "wow.stores.main.query.max-concurrent" to "4",
+                "wow.stores.docs.type" to "mongo",
                 "wow.stores.docs.client" to "mongo",
                 "wow.stores.docs.database" to "shop",
+                "wow.stores.acme.type" to "acme",
                 "wow.stores.acme.region" to "eu-1",
             ),
         ).assert().isEmpty()
-        keys.unknown(environment("wow.stores.main.options.data-source" to "writes", "wow.stores.main.colour" to "red"))
-            .assert().containsExactlyInAnyOrder("wow.stores.main.options.data-source", "wow.stores.main.colour")
-        keys.unknown(variables("WOW_STORES_MAIN_DATASOURCE" to "writes", "WOW_STORES_MAIN_COLOUR" to "red"))
-            .assert().containsExactly("WOW_STORES_MAIN_COLOUR")
+        keys.unknown(
+            environment(
+                "wow.stores.main.type" to "postgres",
+                "wow.stores.main.options.data-source" to "writes",
+                "wow.stores.main.colour" to "red",
+            ),
+        ).assert().containsExactlyInAnyOrder("wow.stores.main.options.data-source", "wow.stores.main.colour")
+        keys.unknown(
+            variables(
+                "WOW_STORES_MAIN_TYPE" to "postgres",
+                "WOW_STORES_MAIN_DATASOURCE" to "writes",
+                "WOW_STORES_MAIN_COLOUR" to "red",
+            ),
+        ).assert().containsExactly("WOW_STORES_MAIN_COLOUR")
+        // A store's option is read under a store the configuration has: one without a type is no store, and its
+        // options are read by nothing.
+        keys.unknown(
+            environment("wow.stores.docs.client" to "mongo")
+        ).assert().containsExactly("wow.stores.docs.client")
     }
 
     @Test
@@ -178,8 +209,7 @@ class ConfigurationKeysTest {
             "WOW_EXECUTOR_MAXINFLIGHT" to "8",
             "WOW_KAFKA_COMMANDINTAKE_ENABLED" to "true",
             "WOW_CALLERS_BASKET_COMMANDS_0" to "shop.cart.Add",
-            "WOW_PEERS_ESHOPORDERING_URL" to "http://ordering:9090",
-            "WOW_AGGREGATES_SHOP_CART_TENANT" to "acme",
+            "WOW_PEERS_ORDERING_URL" to "http://ordering:9090",
             "WOW_COSEC_CROSSSCOPE_ROLES_0" to "admin",
             "WOWZA_ANYTHING" to "x",
             "JAVA_HOME" to "/jdk",
@@ -201,16 +231,11 @@ class ConfigurationKeysTest {
             "WOW_PEERS_ESHOP_ORDERING_PUBLIC_URL" to "http://ordering",
             "WOW_CALLERS_BASKET_COMMANDS_0" to "shop.cart.Add",
         )
+        // The entry eshop-ordering, which a variable reaches in the legacy form once the configuration defines it.
+        environment.setProperty("wow.peers.eshop-ordering.url", "http://ordering:9090")
         keys.unknown(environment).assert().isEmpty()
-        ConfigurationKeys.namesOf("WOW_COSEC_TENANT_LEVEL_ROLES").map { it.toString() }
-            .assert().contains("wow.cosec.tenant.level.roles", "wow.cosec.tenant-level.roles")
-        // An index ends a word, and the next element is a property of the indexed value.
-        ConfigurationKeys.namesOf("WOW_VIEW_STORE_SYSTEM_VIEWS_0_ID").map { it.toString() }
-            .assert().contains("wow.view-store.system-views[0].id")
-        // Doubled underscores are not words, and a long variable is read in its canonical form alone.
-        ConfigurationKeys.namesOf("WOW__STATE__CACHE").map { it.toString() }.assert().contains("wow.state-cache")
-        val long = "WOW_A_B_C_D_E_F_G_H_I_J_K_L_M"
-        ConfigurationKeys.namesOf(long).assert().containsExactly(ConfigurationKeys.nameOf(long))
+        // A list of beans under an owned prefix, its index ending a word.
+        keys.unknown(variables("WOW_VIEW_STORE_SYSTEM_VIEWS_0_ID" to "v")).assert().isEmpty()
         // A stale key in the legacy form is refused, pointing at the migration guide.
         assertThrows<WowConfigurationException> { keys.check(variables("WOW_KAFKA_COMMAND_INTAKE" to "true")) }
             .message.assert().contains("WOW_KAFKA_COMMAND_INTAKE", ConfigurationKeys.MIGRATION)
@@ -218,25 +243,23 @@ class ConfigurationKeysTest {
 
     @Test
     fun `a WOW_ variable whose first word is not a Wow group is left alone, whatever its later words (#6404)`() {
-        // The legacy form reads an underscore as a key's dash, but never the one after WOW: no key starts `wow-`, so
-        // WOW_BENCH_MONGO_CACHE_GB is not `wow-bench.mongo.cache.gb`, under the group `mongo`. Each shape of key the
-        // legacy form serves still maps.
-        val mapped = mapOf(
-            // A kebab key under a group, one of three words, a kebab group, an indexed kebab key, a map's entry.
-            "WOW_COSEC_TENANT_LEVEL_ROLES" to "wow.cosec.tenant-level.roles",
-            "WOW_LOG_MAX_POLL_INTERVAL" to "wow.log.max-poll-interval",
-            "WOW_STATE_CACHE_CAPACITY" to "wow.state-cache.capacity",
-            "WOW_VIEW_STORE_SYSTEM_VIEWS_0_ID" to "wow.view-store.system-views[0].id",
-            "WOW_PEERS_ESHOP_ORDERING_PUBLIC_URL" to "wow.peers.eshop-ordering.public-url",
+        // Spring never reads the underscore after WOW as a key's dash: no key starts `wow-`, so WOW_BENCH_MONGO_CACHE_GB
+        // is no variable of the group `mongo`. Each shape of key the legacy form serves is read: a kebab key under a
+        // group, one of three words, a kebab group, an indexed kebab key.
+        val read = variables(
+            "WOW_COSEC_TENANT_LEVEL_ROLES" to "employee",
+            "WOW_LOG_MAX_POLL_INTERVAL" to "5s",
+            "WOW_STATE_CACHE_CAPACITY" to "100",
+            "WOW_COSEC_CROSS_SCOPE_ROLES_0" to "admin",
         )
-        mapped.forEach { (variable, key) ->
-            ConfigurationKeys.namesOf(variable).map { it.toString() }.assert().contains(key)
-        }
-        keys.unknown(variables(*mapped.keys.map { it to "x" }.toTypedArray())).assert().isEmpty()
+        val properties = Binder.get(read).bind(WowProperties.PREFIX, WowProperties::class.java).get()
+        properties.cosec.tenantLevel.roles.assert().containsExactly("employee")
+        properties.log.maxPollInterval.assert().isEqualTo(Duration.ofSeconds(5))
+        properties.stateCache.capacity.assert().isEqualTo(100)
+        properties.cosec.crossScope.roles.assert().containsExactly("admin")
+        keys.unknown(read).assert().isEmpty()
         // A tool's, an application's and a bare variable: their first word is no group, though a later one is.
         val alone = listOf("WOW_BENCH_MONGO_CACHE_GB", "WOW_BENCH_NODE_STOP_SECONDS", "WOW_APP_KAFKA_URL", "WOW_HOME")
-        (mapped.keys + alone).flatMap { ConfigurationKeys.namesOf(it) }.map { it.toString() }
-            .filter { it.startsWith("wow-") }.assert().isEmpty()
         val tools = variables(*alone.map { it to "x" }.toTypedArray())
         keys.unknown(tools).assert().isEmpty()
         keys.check(tools)
@@ -269,7 +292,7 @@ class ConfigurationKeysTest {
         // The shipped files teach one form, the canonical one, dashes dropped: the legacy one reads two ways
         // (WOW_LOG_MAX_POLL_INTERVAL could be max.poll.interval).
         variables.filter { variable ->
-            keys.unknown(environment(ConfigurationKeys.nameOf(variable).toString() to "x")).isNotEmpty()
+            keys.unknown(environment(nameOf(variable) to "x")).isNotEmpty()
         }.assert().describedAs("Write a shipped variable in the canonical form, the key's dashes dropped.").isEmpty()
     }
 
@@ -298,8 +321,7 @@ class ConfigurationKeysTest {
             ConfigurationKeys.MIGRATION,
         )
         failure.message.assert().contains(ConfigurationKeys.VARIABLES)
-        ConfigurationKeys.nameOf("WOW_CALLERS_BASKET_COMMANDS_0").toString()
-            .assert().isEqualTo("wow.callers.basket.commands[0]")
+        nameOf("WOW_CALLERS_BASKET_COMMANDS_0").assert().isEqualTo("wow.callers.basket.commands[0]")
     }
 
     @Test
@@ -317,7 +339,7 @@ class ConfigurationKeysTest {
     @Test
     fun `a WOW_ environment variable of an absent module names the module`() {
         val failure = assertThrows<WowConfigurationException> {
-            ConfigurationKeys(emptyList()).check(variables("WOW_COSID_AGGREGATEGENERATOR" to "cosid"))
+            ConfigurationKeys(emptyMap()).check(variables("WOW_COSID_AGGREGATEGENERATOR" to "cosid"))
         }
         failure.message.assert().contains("WOW_COSID_AGGREGATEGENERATOR (needs wow-cosid on the class path)")
     }
@@ -343,7 +365,6 @@ class ConfigurationKeysTest {
         // domain command to the service (D226), so the typo refuses the startup.
         val mistyped = environment(
             "wow.callers.basket.command[0]" to "shop.order.SubmitOrder",
-            "wow.callers.basket" to "t",
             "wow.peers.ordering.uri" to "http://ordering:9090",
             // The tokens D300 removed are unknown keys now: a deployment that still sets one does not start.
             "wow.callers.ordering.tokens" to "a,b",
@@ -353,7 +374,6 @@ class ConfigurationKeysTest {
         )
         keys.unknown(mistyped).assert().containsExactlyInAnyOrder(
             "wow.callers.basket.command[0]",
-            "wow.callers.basket",
             "wow.peers.ordering.uri",
             "wow.callers.ordering.tokens",
             "wow.calls.token",
@@ -362,6 +382,14 @@ class ConfigurationKeysTest {
         )
         val failure = assertThrows<IllegalStateException> { keys.check(mistyped) }
         failure.message.assert().contains("wow.callers.basket.command[0]")
+        // A value where a service's permits go is read, and refused as one the binder cannot convert.
+        val scalar = environment("wow.callers.basket" to "t")
+        keys.unknown(scalar).assert().isEmpty()
+        keys.refused(scalar).assert().containsExactly("wow.callers.basket")
+        assertThrows<BindException> { Binder.get(scalar).bind(WowProperties.PREFIX, WowProperties::class.java) }
+            .message.assert().contains("wow.callers.basket")
+        assertThrows<WowConfigurationException> { keys.check(scalar) }.message.assert()
+            .contains("wow.callers.basket (from mockProperties: a value where settings go")
     }
 
     @Test

@@ -299,9 +299,9 @@ internal class BeanStoreResources(
 
 /** The `wow.<type>.<key>` settings the providers of the node declare for every instance of their type. */
 internal object ProviderOptionKeys {
-    /** The keys of the [ProviderOption.Scope.TYPE] options of each provider type, as `wow.<type>.<key>`. */
-    fun of(providers: List<Pair<String, List<ProviderOption<*>>>>): List<String> =
+    /** The [ProviderOption.Scope.TYPE] options of each provider type, each with its key, `wow.<type>.<key>`. */
+    fun of(providers: List<Pair<String, List<ProviderOption<*>>>>): List<Pair<String, ProviderOption<*>>> =
         providers.flatMap { (type, options) ->
-            options.filter { it.scope == ProviderOption.Scope.TYPE }.map { "wow.$type.${it.key}" }
+            options.filter { it.scope == ProviderOption.Scope.TYPE }.map { "wow.$type.${it.key}" to it }
         }
 }

@@ -161,8 +161,9 @@ import tools.jackson.databind.json.JsonMapper
 )
 class WowAutoConfiguration {
     /**
-     * Checks the environment's `wow.*` keys against the configuration metadata and the options the node's providers
-     * declare (`wow.<type>.<key>`, [ProviderOptionKeys]) at startup, refusing the unknown ones ([ConfigurationKeys]).
+     * Checks the environment's `wow.*` keys and `WOW_…` variables at startup by binding the keys of the configuration
+     * metadata and the options the node's providers declare (`wow.<type>.<key>`, [ProviderOptionKeys]; a store's,
+     * under each store) as the host binds them, refusing what that binding does not read ([ConfigurationKeys]).
      * Never lazy, so it runs whatever `spring.main.lazy-initialization` says (#6851): nothing depends on it.
      */
     @Bean
