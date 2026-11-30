@@ -142,26 +142,34 @@ class TargetDdlShardingTest {
     }
 
     @Test
-    fun `ddl none creates nothing, refuses a first append without the log's keys, and imports into a schema made`() {
-        // The schema is the operator's: nothing is created or checked as the run starts, and the first append into a
-        // log collection that does not exist is refused, naming it, rather than made bare without its keys (#7545).
+    fun `ddl none creates nothing, and refuses a first write to a collection without its keys, by name`() {
+        // The schema is the operator's: nothing is created or checked as the run starts, and the first write to a
+        // collection that does not exist is refused, naming it, rather than made bare without its keys (#7545).
         val empty = "wow_v10_ddl_none_${System.nanoTime()}"
-        // The checkpoints kept in the target too: under none their collections are not made ready either.
-        run("import", "--config", config(empty, """{ "ddl": "none" }""", inTarget = true))
-            .assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
+        run("import", "--config", config(empty, """{ "ddl": "none" }""")).assert().isEqualTo(MigrateData.FAILED)
         failed().assert().startsWith("FAILED The collection wow_log__example__").contains("does not exist")
             .contains("ddl none")
+        // With the checkpoints kept in the target, its first write is the checkpoint lease's, which the run does not
+        // answer itself: `main` prints the exception and exits 1.
+        val err = ByteArrayOutputStream()
+        exitCodeOf(PrintStream(err, true)) {
+            run("import", "--config", config(empty, """{ "ddl": "none" }""", inTarget = true))
+        }.assert().isEqualTo(MigrateData.FAILED)
+        err.toString().assert().contains("The collection wow_lease does not exist").contains("lease_key")
         // No log collection of an aggregate, no format record, no index but the _id one, no shard key.
         val database = client.getDatabase(empty)
         val names = database.listCollectionNames().toList()
-        names.assert().doesNotContain("wow_format", "wow_log__example__order", "wow_log__example__cart")
+        names.assert().doesNotContain("wow_format", "wow_log__example__order", "wow_log__example__cart", "wow_lease")
         names.forEach { name ->
             database.getCollection(name).listIndexes().map { it.getString("name") }.toList().assert()
                 .describedAs(name).containsExactly("_id_")
         }
         shardKeys(empty).assert().isEmpty()
+    }
 
-        // A schema an earlier run made, as a migration tool makes it: a run under none only uses it.
+    @Test
+    fun `ddl none imports into a schema an earlier run made`() {
+        // As a migration tool makes it: a run under none only uses it.
         val existing = "wow_v10_ddl_none_made_${System.nanoTime()}"
         run("import", "--config", config(existing, "{}", inTarget = true))
             .assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
