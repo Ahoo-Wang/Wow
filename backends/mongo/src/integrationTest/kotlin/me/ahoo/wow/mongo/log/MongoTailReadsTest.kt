@@ -100,6 +100,44 @@ class MongoTailReadsTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `a sequence with only a closing's placeholder past it is missing`(): Unit = runBlocking {
+        // Node Z's insert at `late` has not landed (taken out here), and Z handed off: past it lies its block's closing.
+        val context = MongoLogFixture.newContext()
+        val order = AggregateType(context, "order")
+        val zombie = MongoLogFixture.log(1, context, listOf(order.name))
+        val first = (zombie.append(stream("o-1", 1, aggregate = order)) as AppendOutcome.Committed).position.sequence
+        val late = (zombie.append(stream("o-2", 1, aggregate = order)) as AppendOutcome.Committed).position.sequence
+        zombie.handedOff(0)
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "order"))
+            .deleteOne(Filters.and(Filters.eq(MongoEventLog.PARTITION, 0), Filters.eq(MongoEventLog.SEQUENCE, late)))
+        val batch = SealNode(MongoLogFixture.client, context, "reader").reads.read(0, first)
+        batch.through.assert().isEqualTo(first)
+        batch.missing.assert().describedAs("waited at, so that the tail resolves it after the grace").isEqualTo(late)
+        batch.sealing.assert().isFalse()
+    }
+
+    @Test
+    fun `a seal's placeholder read without the partition's counter, or without its sequence, is not final`(): Unit =
+        runBlocking {
+            // Node Z's block, sealed whole by another node and off the list: its placeholders are final.
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val zombie = MongoLogFixture.log(1, context, listOf(order.name))
+            val first =
+                (zombie.append(stream("o-1", 1, aggregate = order)) as AppendOutcome.Committed).position.sequence
+            val node = SealNode(MongoLogFixture.client, context, "node")
+            val block = node.blocks().single()
+            node.placeholders.seal(0, block)
+            node.reads.read(0, first).through.assert().isEqualTo(block.to)
+            // A damaged store: without its counter, or with one that has no sequence, a read cannot know the block.
+            node.counters.deleteOne(Filters.eq("_id", 0))
+            node.reads.read(0, first).through.assert().describedAs("without the counter").isEqualTo(first)
+            node.counters.insertOne(Document("_id", 0))
+            node.reads.read(0, first).through.assert().describedAs("with a counter without its sequence")
+                .isEqualTo(first)
+        }
+
+    @Test
     fun `the head counts the streams of a collection another node registered after this log read the registry`(): Unit =
         runBlocking {
             // A partition's new owner read the registry before its previous owner committed a new aggregate type's

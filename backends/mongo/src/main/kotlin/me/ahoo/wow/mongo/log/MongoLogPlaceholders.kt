@@ -38,7 +38,8 @@ import org.bson.Document
 /**
  * The placeholders of a context's log on MongoDB: a document at each sequence no stream took, so the tail never waits
  * on one. The appends write them for the sequences their streams did not take ([MongoLogAppender]); the tail for the
- * ones it resolves ([MongoSequencer.resolve]): a block's remainder closed, a sequence filled, a block sealed.
+ * ones it resolves ([MongoSequencer.resolve]): a block's remainder closed, a sequence filled, a block sealed. When a
+ * seal's placeholder is final, [MongoTailReads.read] says; the others are final at once.
  *
  * **What settles a sequence** (#6745): this node's own write of it, acknowledged by a majority
  * without a write concern error, or a majority read that finds a stream or a placeholder at its position after a
@@ -164,15 +165,18 @@ internal class MongoLogPlaceholders(
     }
 
     /**
-     * Seals [block] from [from], another node's or one of this node that it never knew: a placeholder at each of its
-     * sequences left in each collection it may write, so a write of that node still to come meets a taken position;
-     * then takes it out of the counter's list, once every collection is sealed: its placeholders acknowledged, those
-     * that met a duplicate key held by a majority. A seal not acknowledged (a write concern error) or not held keeps the
-     * block listed, so the tail seals it again (#6745).
+     * Seals [block], another node's or one this node no longer holds: a placeholder at each of its sequences, the
+     * whole block, in each collection it may write, so a write of that node still to come meets a taken position; then
+     * takes it out of the counter's list, once every collection holds every sequence: its placeholders acknowledged,
+     * those that met a duplicate key held by a majority (#7597). The whole block, not the sequences from the one a
+     * tail waits at: an earlier one a seal stopped before reaching every collection would otherwise leave the list
+     * unsealed somewhere, and its seal's placeholder elsewhere final. A seal not acknowledged (a write concern error)
+     * or not held keeps the block listed, so the tail seals it again (#6745).
      */
-    fun seal(partition: Int, from: Long, block: MongoSequencer.OpenBlock) {
-        val ids = (from..block.to).map { positionId(partition, it) }
-        val sealed = block.collections.map { name -> sealIn(collections.named(name), partition, from, block.to, ids) }
+    fun seal(partition: Int, block: MongoSequencer.OpenBlock) {
+        val ids = (block.from..block.to).map { positionId(partition, it) }
+        val sealed =
+            block.collections.map { name -> sealIn(collections.named(name), partition, block.from, block.to, ids) }
         if (sealed.all { it }) {
             sequencer.remove(partition, block)
         }

@@ -29,7 +29,8 @@ import org.bson.Document
  * block cannot fill: it is closed at once with the rest of the block ([MongoSequencer.unallocated]). Any other,
  * missing for [STALL_GRACE], is resolved through the counter's open blocks ([MongoSequencer.resolve]), read from
  * [counters] as a majority committed them: this node's own remainder is closed, its own unfilled sequence filled,
- * another node's block sealed. One per tail.
+ * another node's block sealed, and a seal begun that did not reach every collection finished, whoever's block it is
+ * (#7597). One per tail.
  *
  * **What bounds the closes at once.** The grace paced the closes of a partition to one a second; these are not paced,
  * and the tail reads again at once after each. Each closes one block of this node, and is met only when a sequence
@@ -59,9 +60,10 @@ internal class MongoMissingSequences(
 
     /**
      * The tail's read found [missing], null for none: closed at once when it is this node's never given out, else
-     * resolved once it has been missing for the grace. True when it was closed at once: the tail reads again unpaced.
+     * resolved once it has been missing for the grace, and sealed whoever's block holds it when it is a seal's
+     * placeholder not final yet ([sealing], #7597). True when it was closed at once: the tail reads again unpaced.
      */
-    suspend fun met(missing: Long?): Boolean {
+    suspend fun met(missing: Long?, sealing: Boolean): Boolean {
         if (missing != null && closedAtOnce(missing)) {
             stalled = 0L
             unheld = 0
@@ -80,7 +82,7 @@ internal class MongoMissingSequences(
             }
 
             System.nanoTime() - since >= STALL_GRACE.inWholeNanoseconds -> {
-                dispatcher.mongo { resolve(missing) }
+                dispatcher.mongo { resolve(missing, sealing) }
                 since = System.nanoTime()
             }
         }
@@ -96,13 +98,21 @@ internal class MongoMissingSequences(
 
     /**
      * Resolves [sequence], missing past the grace while something lies past it, through the counter's open blocks
-     * ([MongoSequencer.resolve]).
+     * ([MongoSequencer.resolve]). A seal's placeholder not final yet ([sealing]) is a seal begun that did not reach
+     * every collection: the block that holds it is sealed, by its own node's tail too, whose lane would wait at a
+     * sequence it gave out; the seal is idempotent, and a write of that node still to come meets a taken position.
      */
-    private fun resolve(sequence: Long) {
+    private fun resolve(sequence: Long, sealing: Boolean) {
         val counter = counters.find(Filters.eq(ID, partition)).first()
         val blocks = sequencer.openBlocks(counter)
         unheld(sequence, blocks)
-        when (val resolution = sequencer.resolve(partition, sequence, blocks)) {
+        val holder = blocks.holding(sequence)
+        val resolution = if (sealing && holder != null) {
+            MongoSequencer.Resolution.Seal(holder)
+        } else {
+            sequencer.resolve(partition, sequence, blocks)
+        }
+        when (resolution) {
             MongoSequencer.Resolution.Wait -> Unit
             is MongoSequencer.Resolution.Close -> placeholders.close(resolution.closing, deadline = null)
             is MongoSequencer.Resolution.Fill ->
@@ -119,9 +129,10 @@ internal class MongoMissingSequences(
     }
 
     /**
-     * Seals [block] from [sequence], unless it names a collection the registry does not list (#6768). The seal places
-     * a placeholder at each of its sequences in every collection it names; a tail that does not read one of them would
-     * find the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
+     * Seals [block], the whole of it ([MongoLogPlaceholders.seal]), unless it names a collection the registry does not
+     * list (#6768): [sequence], the one the tail waits at, is only what its error names. The seal places a placeholder
+     * at each of the block's sequences in every collection it names; a tail that does not read one of them would find
+     * the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
      * tail waits at [sequence], and warns of the collection ([MongoTailReads]), until a node records it, as a node of
      * this version does at its first use of the type, or an operator does.
      *
@@ -134,7 +145,7 @@ internal class MongoMissingSequences(
         val refusal = collections.sealRefusal(block.collections)
         if (refusal == null) {
             refusedSeals = 0
-            placeholders.seal(partition, sequence, block)
+            placeholders.seal(partition, block)
             return
         }
         if (refusedSeals++ % UNHELD_REPEAT == 0) {
@@ -154,7 +165,7 @@ internal class MongoMissingSequences(
      * checked that no stream is at that position (Operate › MongoDB).
      */
     private fun unheld(sequence: Long, blocks: List<MongoSequencer.OpenBlock>) {
-        if (blocks.any { sequence in it.from..it.to }) {
+        if (blocks.holding(sequence) != null) {
             unheld = 0
             return
         }
