@@ -85,7 +85,9 @@ class WebhookNotifierTest {
         posted["event"].asString().assert().isEqualTo("parked")
         posted["service"].asString().assert().isEqualTo("shop-service")
         posted["group"].asString().assert().isEqualTo("shop-service.shop")
-        posted["at"].asString().assert().isEqualTo("2023-11-14T22:13:20Z")
+        // Epoch milliseconds, as every time in the entry is; the summary writes it for people.
+        posted["at"].isIntegralNumber.assert().isTrue()
+        posted["at"].asLong().assert().isEqualTo(FAILED_AT)
         posted["entry"]["subscription"].asString().assert().isEqualTo("shop.CartSaga.onOrderCreated")
         posted["entry"]["aggregate"]["id"].asString().assert().isEqualTo("c-1")
         posted["entry"]["fromPosition"].asLong().assert().isEqualTo(42L)
@@ -96,6 +98,7 @@ class WebhookNotifierTest {
         text.assert().contains("> from version: 2, position 42")
         text.assert().contains("> reason: java.lang.IllegalStateException: down")
         text.assert().contains("> retries: 0 of 10, next retry at 2023-11-14T22:16:20Z")
+        text.assert().endsWith("> at: 2023-11-14T22:13:20Z")
     }
 
     @Test

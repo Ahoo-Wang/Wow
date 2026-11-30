@@ -33,8 +33,8 @@ import kotlin.time.toJavaDuration
  * Posts each [ParkedNotice] of [kinds] to the webhook at [uri], as JSON, through the JDK's HTTP
  * [client] within [timeout]: a response other than 2xx fails the notification, which the runtime logs.
  *
- * - [Format.GENERIC]: `{"event", "service", "group", "at", "entry", "text"}`, `entry` as the operator's routes write it
- *   ([parkedRoutes]) and `text` a Markdown summary.
+ * - [Format.GENERIC]: `{"event", "service", "group", "at", "entry", "text"}`, `at` in epoch milliseconds as every time
+ *   in `entry` is, `entry` as the operator's routes write it ([parkedRoutes]) and `text` a Markdown summary.
  * - [Format.WECOM]: a WeCom (企业微信) group robot's Markdown message, `{"msgtype": "markdown", "markdown": {"content"}}`,
  *   as 9.x's compensation webhook sent it; a robot that answers an `errcode` other than 0 fails the notification.
  *
@@ -83,7 +83,7 @@ class WebhookNotifier(
             "event" to WireNames.of(notice.kind),
             "service" to service,
             "group" to notice.group,
-            "at" to Instant.ofEpochMilli(notice.at).toString(),
+            "at" to notice.at,
             "entry" to viewOf(ParkedView(notice.entry, notice.spec, notice.group)),
             "text" to textOf(notice),
         )
