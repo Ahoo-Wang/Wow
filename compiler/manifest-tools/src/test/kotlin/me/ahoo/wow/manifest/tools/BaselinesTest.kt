@@ -79,6 +79,8 @@ class BaselinesTest {
         assertThrows<IllegalStateException> { gate() }.message.assert().contains(
             "The Manifest of project ':shop-server' has 1 breaking change(s) within its compatibility line 10 " +
                 "(version 10.2.0):\n  - $CART.commands[AddItem]: command removed\n",
+            // An alias keeps a renamed command's senders, not an event's readers (#7521).
+            "keep a renamed command's old name as an alias and an event's name",
             "add a new event beside the old one",
             "a break needs the service's next major version, then run updateWowManifestBaseline of project ':shop-server'",
         ).doesNotContain(directory.path)
