@@ -168,7 +168,7 @@ CI 正是用这个 `tsconfig.json` 编译本页的代码。
 
 ### 精确数字 {#exact-numbers}
 
-Kotlin 的 `Long`、`BigInteger` 或 `BigDecimal` 字段（schema 格式为 `int64`、`bigint` 或 `decimal`），在生成的类型中是 `string`，按服务写出的样子精确地保存数字；JavaScript 的 `number` 会对它们取整。线上仍然传输 JSON 数字：聚合的描述符列出这些字段，客户端从响应的文本中读取它们，并在命令体中不加引号地写回去；查询的过滤条件也一样：这类字段上的比较操作数（`value`、`values` 中的每一个、`BETWEEN` 的两个边界，经由 `and`、`or`、`nor` 与 `elementMatch`）是这样的文本时，按它表示的数字写出，所以从记录读到的键按服务读取该字段的方式比较。不是 JSON 数字的操作数仍是字符串。
+Kotlin 的 `Long`、`BigInteger` 或 `BigDecimal` 字段（schema 格式为 `int64`、`bigint` 或 `decimal`），在生成的类型中是 `string`，按服务写出的样子精确地保存数字；JavaScript 的 `number` 会对它们取整。线上仍然传输 JSON 数字：聚合的描述符列出这些字段，客户端从响应的文本中读取它们，并在命令体中不加引号地写回去；查询的过滤条件也一样，根上的过滤条件以及聚合查询中元素和指标的过滤条件，每个字段都按服务读取它的位置读取（在元素之下时相对于该元素）：这类字段上的比较操作数（`value`、`values` 中的每一个、`BETWEEN` 的两个边界，经由 `and`、`or`、`nor` 与 `elementMatch`）是这样的文本时，按它表示的数字写出，所以从记录读到的键按服务读取该字段的方式比较。不是 JSON 数字的操作数仍是字符串。
 
 这在任何深度、Manifest 描述了其值的每条路径上都成立：状态、事件、命令体、查询的记录，以及服务路由的请求体和响应（它没有描述的两类值见下文）。递归类型（`children` 仍是树的树）只在上下文的 `textNumbers.ts` 中标记一次，值到达哪里就在哪里读取。联合类型的各个分支保留各自的数字：一个值是 `decimal` 或由它们组成的对象时，按它实际是哪一种读取；由某个取常量值的成员区分的对象（Jackson 的 `@JsonTypeInfo` 写出子类型的方式）各自按自己的标记读取。如果分支对同一个数字的读法不同（一个精确、一个按数字），又没有这样的成员可以区分，生成就会失败（退出码 4），并指明 schema、路径和两种格式：给这些分支加上判别字段，或者使用同一种数字格式。
 
@@ -231,10 +231,10 @@ export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValid
 | `textNumbersOr(marks)` | 精确数字，或以 `marks` 标记的对象或数组，取决于值是哪一种 | `decimal \| { amount: decimal }` 用 `textNumbersOr({ amount: true })` |
 | `textNumbersBy(member, cases)` | 按对象成员 `member` 的字符串值选择该对象的标记 | `textNumbersBy('kind', { decimal: { amount: true } })` |
 
-有两类值读取时不带标记，其中的大数字仍会被取整（聚合查询中以带标记的字段分组的 `terms` 键，与该字段一样按文本读取，所以两个分组不会读成同一个键）：
+有两类值读取时不带标记，其中的大数字仍会被取整（聚合查询中以带标记的字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，即该字段的一个值，与该字段一样按文本读取，在元素之下也是如此，所以两个分组不会读成同一个键）：
 
 - 命令结果的 `results` 是服务自己的值，Manifest 没有给出它们的 schema：命令在其中返回的 `Long` 或 `BigDecimal` 会以 JavaScript `number` 到达。请把这样的值以字符串返回，或者从聚合的状态中读取。
-- 聚合查询的指标值：对精确字段求和或取最大值，结果超出 `number` 能表示的范围时会被取整。
+- 聚合查询中计算得出的指标值：对精确字段求和或取最大值，结果超出 `number` 能表示的范围时会被取整。
 
 Kotlin 的 `Double` 或 `Float` 是 `number`。持有非数或无穷的值以字符串 `"NaN"`、`"Infinity"` 或 `"-Infinity"` 到达，与 Wow 的 JSON 写出的一样（[JSON 值](../reference/json-values)），尽管它的类型写着 `number`：可能持有这类值的字段要检查 `typeof value === 'string'`。为一个状态很少持有的值放宽每个 double，会让每个调用方都多一层负担。
 
