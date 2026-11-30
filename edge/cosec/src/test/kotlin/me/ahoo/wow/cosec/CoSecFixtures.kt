@@ -50,11 +50,13 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.callRoutes
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.http.wowRoutes
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
@@ -62,14 +64,17 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.wait.LocalSignalSender
@@ -305,7 +310,8 @@ fun editor(): Caller = Caller(
 
 /**
  * An in-memory node serving [cartModel], or the cart named [aggregate] of [context], behind [wowRoutes], its commands and its state
- * reads, authenticated by [callers] behind CoSec's [cosec].
+ * reads, authenticated by [callers] behind CoSec's [cosec]; with the service [routes] of its context, which [handlers]
+ * serve, their commands sent through the node's own client.
  */
 class CoSecNode(
     callers: CallerResolver,
@@ -316,6 +322,8 @@ class CoSecNode(
     aggregate: String = "cart",
     context: String = CONTEXT,
     rebuilds: Boolean = false,
+    routes: List<ServiceRouteManifest> = emptyList(),
+    handlers: List<ServiceRouteHandler> = emptyList(),
 ) {
     private val registry = WaitRegistry()
     private val kernel = Kernel(InMemoryEventLog(partitions = 2))
@@ -323,7 +331,9 @@ class CoSecNode(
         listOf(if (aggregate == "cart" && context == CONTEXT) cartModel else cartModelOf(aggregate, context)) +
             listOfNotNull(SnapshotRebuildModel.model(context, setOf(aggregate)).takeIf { rebuilds }),
     )
-    private val manifest = cartManifest(aggregate, context)
+    private val manifest = cartManifest(aggregate, context).let { manifest ->
+        manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = routes) })
+    }
     private val reads = KernelStateReads(
         models,
         mapOf(context to KernelStateReads.ContextReads(kernel, InMemorySnapshotStore())),
@@ -349,7 +359,14 @@ class CoSecNode(
         WebTestClient.bindToRouterFunction(callRoutes(manifest, gateway, internalCallers)).build()
     val client: WebTestClient = WebTestClient
         .bindToRouterFunction(
-            wowRoutes(manifest, gateway, reads = reads, callerResolver = callers, options = options),
+            wowRoutes(
+                manifest,
+                gateway,
+                reads = reads,
+                callerResolver = callers,
+                options = options,
+                routes = ServiceRoutes(handlers, commands = InProcessCommandClient(gateway)),
+            ),
         )
         .webFilter<WebTestClient.RouterFunctionSpec>(CoSecTestBindings.filter(cosec.pipeline))
         .build()

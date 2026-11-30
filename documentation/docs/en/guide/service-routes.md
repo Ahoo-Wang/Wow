@@ -56,7 +56,7 @@ Each parameter binds by its kind:
 | --- | --- |
 | Named as a variable of the path (`{categoryId}`) | That path segment: a `String`, an `Int`, a `Long`, a `Double`, a `Boolean` or an enum; never nullable |
 | Annotated `@RouteQuery` | The query parameter of its name, or of `@RouteQuery(name)`, of the same types: optional when the parameter is nullable, required otherwise |
-| A `RouteCall` | The call: the admitted caller, its tenant and scope, the request id, and the commands and queries the handler runs as that caller |
+| A `RouteCall` | The call: the authenticated caller, the tenant and scope the call acts in, the request id, and the commands and queries the handler runs as that caller, there |
 | The one other parameter, on a `POST`, `PUT` or `PATCH` | The request body ([below](#bodies)) |
 
 The storefront's category listing takes a path variable, an optional query parameter and the call:
@@ -87,7 +87,9 @@ suspend fun categoryListings(call: RouteCall, categoryId: String, @RouteQuery li
 }
 ```
 
-- A handler sees no HTTP request. `call.queries` reads as the caller, so the route sees what the caller may see ([Query Snapshots](./queries)); `call.commands` sends as the caller ([Call Other Services](./calling-services)).
+- A handler sees no HTTP request. `call.queries` reads as the caller, so the route sees what the caller may see ([Query Snapshots](./queries)); `call.commands` sends as the caller ([Call Other Services](./calling-services)). Both act in the call's tenant and scope.
+- A caller that may act across scopes names another tenant or scope in `Wow-Scope`, as on a command route, and any caller names a target the service reserves. `call.caller` is still the caller in its own tenant and scope, and `call.tenantId` and `call.scope` are where the call acts. A command the handler sends there through `call.commands` records the caller as its operator, in its own tenant, acting elsewhere ([Who the caller is](../concepts/identity#who-the-caller-is)); its right to act there, the platform tenant's refusal of a caller of another tenant and the authorizers are asked of the caller itself, for a command this service admits. A request that names a target of its own (`targetScope`) replaces the tenant and the scope it names; what it leaves out stays the call's. The target is the caller's alone: `call.commands.of(another)` sends as that caller in its own tenant and scope.
+- `call.caller` says who calls, not where the call acts. A `CommandClient` or a `QueryApi` of your own given it, `of(call.caller)`, acts in the caller's own tenant and scope, not in the `Wow-Scope` target: send through `call.commands` and read through `call.queries`.
 - A path variable or query parameter that does not read as its type, or a body that does not read as the route's request, is answered `400 wow.route.malformed`, its violation naming the parameter (`body` for the body). A missing required query parameter is answered the same.
 
 ## Bodies
