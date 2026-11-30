@@ -36,6 +36,20 @@ import org.springframework.core.io.ByteArrayResource
 class ConfigurationKeysEmptyEntryTest {
     private val keys = ConfigurationKeys.of(javaClass.classLoader)
 
+    private companion object {
+        /** What a note says when a key under the entry can write the entry's name. */
+        const val REMOVE = "remove that value"
+
+        /** What a note says when a variable under the entry cannot write the entry's name. */
+        const val KEEP = "a name no variable writes: give the entry a key of its own in the application's file in " +
+            "place of that value"
+
+        /** What the heading says of the spelling of the keys under such an entry. */
+        const val SPELLING_LATER = "their spelling is checked once their entry reads them"
+
+        const val FIX_SPELLING = "Fix the spelling"
+    }
+
     /**
      * An environment of [variables], as the operating system gives them, over the application's [yaml] file; [json]
      * as `SPRING_APPLICATION_JSON` gives it, and a [second] file that comes before the application's.
@@ -74,18 +88,15 @@ class ConfigurationKeysEmptyEntryTest {
             WowProperties.of(environment).callers.getValue("basket").commands.assert().describedAs(entry).isEmpty()
             keys.refused(environment).assert().describedAs(entry).containsExactly("WOW_CALLERS_BASKET_COMMANDS_0")
             refusal(environment).assert().describedAs(entry)
-                .contains(
-                    "WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml)",
-                    "Remove the empty value",
-                )
-                .doesNotContain("spelling", ConfigurationKeys.VARIABLES, ConfigurationKeys.ENTRIES)
+                .contains("WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml: $REMOVE)")
+                .doesNotContain(FIX_SPELLING, ConfigurationKeys.VARIABLES, ConfigurationKeys.ENTRIES, KEEP)
         }
     }
 
     @Test
     fun `a key of another source under an entry in brackets given an empty value is refused the same way`() {
         val entries = listOf("\"[ordering-service]\": {}", "\"[ordering-service]\":")
-        val cause = "(wow.callers[ordering-service] is given an empty value in application.yaml)"
+        val cause = "(wow.callers[ordering-service] is given an empty value in application.yaml: $REMOVE)"
         entries.forEach { entry ->
             val file = "wow:\n  callers:\n    $entry\n"
             // SPRING_APPLICATION_JSON comes before the file, and gives the list.
@@ -96,7 +107,7 @@ class ConfigurationKeysEmptyEntryTest {
             WowProperties.of(json).callers.getValue("ordering-service").commands.assert().describedAs(entry).isEmpty()
             refusal(json).assert().describedAs(entry)
                 .contains("wow.callers.[ordering-service].commands[0] $cause")
-                .doesNotContain("spelling")
+                .doesNotContain(FIX_SPELLING, KEEP)
             // A second file that comes before the application's gives the list.
             val second = environment(
                 file,
@@ -104,7 +115,7 @@ class ConfigurationKeysEmptyEntryTest {
             )
             refusal(second).assert().describedAs(entry)
                 .contains("wow.callers[ordering-service].commands[0] $cause")
-                .doesNotContain("spelling")
+                .doesNotContain(FIX_SPELLING, KEEP)
         }
     }
 
@@ -116,11 +127,75 @@ class ConfigurationKeysEmptyEntryTest {
         )
         refusal(environment).assert().contains(
             "Unknown Wow configuration keys: WOW_CLUSTER_FORWARDTIMOUT.",
-            "WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml)",
-            "Fix the spelling of the unknown keys",
-            "Remove the empty value",
+            "WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml: $REMOVE)",
+            FIX_SPELLING,
             ConfigurationKeys.VARIABLES,
         )
+        // A key under the entry is checked for its spelling once the entry reads it, and the text says so.
+        val misspelt = environment(
+            "wow:\n  callers:\n    basket: {}\n",
+            mapOf("WOW_CALLERS_BASKET_COMANDS_0" to "Checkout"),
+        )
+        refusal(misspelt).assert()
+            .contains("WOW_CALLERS_BASKET_COMANDS_0 (wow.callers.basket is given an empty value", SPELLING_LATER)
+            .doesNotContain(FIX_SPELLING)
+    }
+
+    @Test
+    fun `a variable under an entry whose name it cannot write is told to keep the entry with a key in the file`() {
+        // Removed, the empty value would let the variable make another entry, orderingservice, and leave
+        // ordering-service without its list.
+        val canonical = environment(
+            "wow:\n  callers:\n    ordering-service: {}\n",
+            mapOf("WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0" to "Checkout"),
+        )
+        keys.refused(canonical).assert().containsExactly("WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0")
+        refusal(canonical).assert()
+            .contains(
+                "WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0 (wow.callers.ordering-service is given an empty value in " +
+                    "application.yaml, $KEEP)",
+                ConfigurationKeys.ENTRIES,
+            )
+            .doesNotContain(REMOVE, FIX_SPELLING)
+        // A variable in the legacy form, under a peer's dashed entry, is under that entry as the environment's mapper
+        // compares names, and told the same.
+        val legacy = environment(
+            "wow:\n  peers:\n    eshop-ordering:\n",
+            mapOf("WOW_PEERS_ESHOP_ORDERING_URL" to "http://ordering"),
+        )
+        keys.refused(legacy).assert().containsExactly("WOW_PEERS_ESHOP_ORDERING_URL")
+        refusal(legacy).assert()
+            .contains(
+                "WOW_PEERS_ESHOP_ORDERING_URL (wow.peers.eshop-ordering is given an empty value in application.yaml, " +
+                    "$KEEP)",
+            )
+            .doesNotContain("Unknown Wow configuration keys", REMOVE)
+        // As told: the entry keeps a key of its own in the file, and the variable, in the legacy form, overrides it.
+        val kept = environment(
+            "wow:\n  callers:\n    ordering-service:\n      commands: []\n",
+            mapOf("WOW_CALLERS_ORDERING_SERVICE_COMMANDS_0" to "Checkout"),
+        )
+        WowProperties.of(kept).callers.getValue("ordering-service").commands.assert().containsExactly("Checkout")
+        keys.refused(kept).assert().isEmpty()
+    }
+
+    @Test
+    fun `an empty value at a group of settings is told as an empty value, not as a misspelt key`() {
+        listOf("cluster:", "cluster: {}").forEach { group ->
+            val environment = environment("wow:\n  $group\n", mapOf("WOW_CLUSTER_FORWARDTIMEOUT" to "7s"))
+            WowProperties.of(environment).cluster.forwardTimeout.assert().describedAs(group).isNull()
+            keys.refused(environment).assert().describedAs(group).containsExactly("wow.cluster")
+            refusal(environment).assert().describedAs(group)
+                .contains(
+                    "Wow configuration groups given an empty value: wow.cluster (in application.yaml).",
+                    "Remove the empty value at each group named",
+                )
+                .doesNotContain("Unknown Wow configuration keys", FIX_SPELLING)
+        }
+        // A misspelt group given an empty value is unknown, as before.
+        refusal(environment("wow:\n  clustr:\n")).assert()
+            .contains("Unknown Wow configuration keys: wow.clustr.")
+            .doesNotContain("given an empty value")
     }
 
     /** A value of Wow's own that the binder converts from one text, as a key's type may be. */

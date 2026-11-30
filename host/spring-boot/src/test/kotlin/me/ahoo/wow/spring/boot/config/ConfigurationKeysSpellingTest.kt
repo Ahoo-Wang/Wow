@@ -18,11 +18,16 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.SpringApplication
+import org.springframework.boot.support.SpringApplicationJsonEnvironmentPostProcessor
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertiesPropertySource
+import org.springframework.core.env.SimpleCommandLinePropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
 import java.time.Duration
+import java.util.Properties
 
 /**
  * Which keys the configuration key check looks at (#7637): every key Spring reads under `wow`, however its root is
@@ -70,6 +75,42 @@ class ConfigurationKeysSpellingTest {
         misspelt.forEach { variable ->
             keys.unknown(environment(mapOf(variable to "7s"))).assert().describedAs(variable).containsExactly(variable)
         }
+    }
+
+    @Test
+    fun `a root in brackets, and a dotted name of the environment in capitals, are read and checked`() {
+        val read = environment(files = mapOf("[wow].cluster.forward-timeout" to "7s"))
+        WowProperties.of(read).cluster.forwardTimeout.assert().isEqualTo(Duration.ofSeconds(7))
+        keys.refused(read).assert().isEmpty()
+        keys.unknown(environment(files = mapOf("[wow].cluster.forward-timout" to "7s"))).assert()
+            .containsExactly("[wow].cluster.forward-timout")
+        keys.unknown(environment(mapOf("WOW.cluster.forward-timout" to "7s"))).assert()
+            .containsExactly("WOW.cluster.forward-timout")
+    }
+
+    @Test
+    fun `the root's spellings are checked in a system property, SPRING_APPLICATION_JSON and the command line`() {
+        val misspelt = "Wow.cluster.forward-timout"
+        val properties = environment().apply {
+            propertySources.addFirst(
+                PropertiesPropertySource(
+                    StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME,
+                    Properties().apply { setProperty(misspelt, "7s") },
+                ),
+            )
+        }
+        keys.unknown(properties).assert().containsExactly(misspelt)
+        val json = environment().apply {
+            propertySources.addFirst(
+                MapPropertySource("json", mapOf("spring.application.json" to """{"Wow":{"cluster":{"forward-timout":"7s"}}}""")),
+            )
+            SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(this, SpringApplication())
+        }
+        keys.unknown(json).assert().containsExactly(misspelt)
+        val commandLine = environment().apply {
+            propertySources.addFirst(SimpleCommandLinePropertySource("--$misspelt=7s"))
+        }
+        keys.unknown(commandLine).assert().containsExactly(misspelt)
     }
 
     @Test
