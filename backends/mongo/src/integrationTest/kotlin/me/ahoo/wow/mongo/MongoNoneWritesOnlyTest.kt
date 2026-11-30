@@ -13,9 +13,18 @@
 
 package me.ahoo.wow.mongo
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.mongodb.client.model.Filters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -34,6 +43,7 @@ import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -114,6 +124,44 @@ class MongoNoneWritesOnlyTest {
                 .isLessThanOrEqualTo(TIMEOUT.inWholeMilliseconds)
         }
 
+    @Test
+    fun `a seal of a block naming a collection that does not exist waits, saying so, until it exists with its keys`(): Unit =
+        runBlocking {
+            val database = newDatabase()
+            val context = MongoLogFixture.newContext("none")
+            val order = AggregateType(context, ORDER)
+            val refund = AggregateType(context, REFUND)
+            val auto = log(database, context, Ddl.AUTO, listOf(ORDER))
+            // A read records refund's collection, which nobody created; the stopped node's block then names it.
+            log(database, context, Ddl.NONE).readEntries(refund.ref("t", "r")).toList()
+            log(database, context, Ddl.NONE).append(stream(order.ref("t", "o-1")))
+            val node = log(database, context, Ddl.NONE)
+            node.append(stream(order.ref("t", "o-2")))
+            val logger = LoggerFactory.getLogger(MongoEventLog::class.java) as Logger
+            val errors = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(errors)
+            val delivered = ArrayList<String>()
+            val tailing = launch(Dispatchers.IO) { node.tail(0, 1).collect { delivered += it.stream.ref.id } }
+            try {
+                val refunds = MongoNames.of("wow_log", context, REFUND)
+                withTimeout(WAIT) {
+                    while (synchronized(errors.list) { errors.list.none { it.level == Level.ERROR } }) delay(POLL)
+                }
+                synchronized(errors.list) { errors.list.first { it.level == Level.ERROR }.formattedMessage }.assert()
+                    .contains("The tail of partition 0 of $context waits at sequence 2")
+                    .contains("The collection $refunds does not exist")
+                collectionExists(database, refunds).assert().isFalse()
+                delivered.assert().isEmpty()
+
+                auto.createCollection(REFUND)
+                withTimeout(WAIT) { while (delivered.isEmpty()) delay(POLL) }
+                delivered.assert().containsExactly("o-2")
+            } finally {
+                tailing.cancelAndJoin()
+                logger.detachAppender(errors)
+            }
+        }
+
     /** The collections whose indexes [CountedMongo.client] listed since [mark]. */
     private fun listed(mark: Int): List<String?> =
         CountedMongo.since(mark).filter { it.name == LIST_INDEXES }.map { it.collection }
@@ -124,6 +172,9 @@ class MongoNoneWritesOnlyTest {
 
     private companion object {
         const val LIST_INDEXES = "listIndexes"
+        const val REFUND = "refund"
+        const val WAIT = 15_000L
+        const val POLL = 50L
         val TTL = 3.seconds
         val TIMEOUT = 20.seconds
     }

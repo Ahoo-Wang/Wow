@@ -144,6 +144,22 @@ internal class MongoLogCollections(
         return of(type.name)
     }
 
+    /**
+     * Why a seal may not write into the collections [names] under `ddl: none`: the refusal of the first that does not
+     * exist or lacks a unique key ([MongoUniqueKeys]), else null. A seal writes into every collection a block names, and
+     * would create a missing one without its keys.
+     */
+    fun sealRefusal(names: List<String>): String? {
+        names.forEach { name ->
+            try {
+                keys.beforeWrite(database.getCollection(name))
+            } catch (refused: IllegalStateException) {
+                return refused.message
+            }
+        }
+        return null
+    }
+
     /** The name of [aggregate]'s log collection, `wow_log__<context>__<aggregate>`. */
     fun logNameOf(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
 

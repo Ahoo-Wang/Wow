@@ -54,6 +54,9 @@ internal class MongoMissingSequences(
     /** How many graces in a row the sequence waited at has had no open block holding it. */
     private var unheld = 0
 
+    /** How many seals in a row this tail could not write under `ddl: none`, a collection missing or without its keys. */
+    private var refusedSeals = 0
+
     /**
      * The tail's read found [missing], null for none: closed at once when it is this node's never given out, else
      * resolved once it has been missing for the grace. True when it was closed at once: the tail reads again unpaced.
@@ -121,10 +124,25 @@ internal class MongoMissingSequences(
      * find the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
      * tail waits at [sequence], and warns of the collection ([MongoTailReads]), until a node records it, as a node of
      * this version does at its first use of the type, or an operator does.
+     *
+     * Under `ddl: none` neither is a block sealed while a collection it names does not exist or lacks its unique keys
+     * (#7545): the seal would create it without them. The tail waits, with an error naming the partition and the
+     * collection, at its first grace and then every [UNHELD_REPEAT], until the collection exists with its keys.
      */
     private fun sealListed(sequence: Long, block: MongoSequencer.OpenBlock) {
-        if (block.collections.all(collections::lists)) {
+        if (!block.collections.all(collections::lists)) return
+        val refusal = collections.sealRefusal(block.collections)
+        if (refusal == null) {
+            refusedSeals = 0
             placeholders.seal(partition, sequence, block)
+            return
+        }
+        if (refusedSeals++ % UNHELD_REPEAT == 0) {
+            logger.error {
+                "The tail of partition $partition of $context waits at sequence $sequence: the block it seals, node " +
+                    "${block.node}'s, names a log collection a seal may not write under ddl none, and every tail of " +
+                    "the partition waits until it can. $refusal"
+            }
         }
     }
 
