@@ -33,7 +33,8 @@ import java.io.File
  */
 class OutputOneOfCompatibilityTest {
     private val number = mapOf("type" to "number")
-    private val integer = mapOf("type" to "integer")
+    // An Int, which a number (a Double) holds exactly: of the two, only the overlap matters here.
+    private val integer = mapOf("type" to "integer", "format" to "int32")
     private val string = mapOf("type" to "string")
     private fun oneOf(vararg alternatives: Map<String, Any?>) = mapOf("oneOf" to alternatives.toList())
     private fun anyOf(vararg alternatives: Map<String, Any?>) = mapOf("anyOf" to alternatives.toList())

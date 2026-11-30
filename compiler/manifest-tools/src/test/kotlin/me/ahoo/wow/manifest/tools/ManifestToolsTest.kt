@@ -589,7 +589,7 @@ class ManifestToolsTest {
         )
         ManifestTools.undecidedCommands(derived, emptyList()).assert().isEmpty()
         ManifestTools.undecidedCommands(deriving("shop", Manifest.schemaRef("shop.aggregate.Nowhere")), emptyList())
-            .assert().containsExactly("shop/CartSaga.onEvent derives shop.aggregate.Nowhere")
+            .map { it.toString() }.assert().containsExactly("shop/CartSaga.onEvent derives shop.aggregate.Nowhere")
     }
 
     class CreateCart(val id: String)

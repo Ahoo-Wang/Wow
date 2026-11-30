@@ -29,10 +29,12 @@ import me.ahoo.wow.api.wire.WireNames
  * reader of a newer writer's Manifest reads the keys it does not know past, and an enumeration's values are those of
  * this writer: a reader reads one it does not know leniently ([ManifestTree.read]).
  *
- * It states the invariants [ManifestTree.read] refuses a Manifest on beyond its keys and types, so a tool that writes
- * a Manifest the schema accepts writes one the reader reads: a state revision is at least 1, a path variable is always
- * required, a written `retry` other than `none` gives its `retryAfter` and `none` gives none, and no declared access
- * attribute takes a built-in one's name ([AccessAttributeName.BUILT_IN]).
+ * It states what [ManifestTree.read] refuses of one entry beyond its keys and types: a state revision from 1 to an
+ * Int's maximum, a path variable that is not required, a written `retry` other than `none` without its `retryAfter`
+ * or `none` with one, and a declared access attribute of a built-in one's name ([AccessAttributeName.BUILT_IN]). It
+ * does not state what the reader refuses across entries or by what it knows itself: two contexts of one name, two
+ * aggregates of one name in a context, and a `requires` marker the reader does not understand ([ManifestFeatures]).
+ * A tool that writes a Manifest checks those itself.
  *
  * It is the one description of the format: the OpenAPI document's `wow.Manifest` is this schema, and the TypeScript
  * types of the Manifest are checked against its published copy, [RESOURCE].
@@ -146,7 +148,7 @@ object ManifestSchema {
             ),
             SNAPSHOT to objectOf(
                 "Whether an aggregate keeps snapshots, and the revision of their state.",
-                listOf("enabled"), "enabled" to boolean(), "stateRevision" to obj("type" to "integer", "minimum" to 1)
+                listOf("enabled"), "enabled" to boolean(), "stateRevision" to obj("type" to "integer", "minimum" to 1, "maximum" to Int.MAX_VALUE)
             ),
             QUERY to objectOf(
                 "A query model of an aggregate (snapshot, events) and its routes.",

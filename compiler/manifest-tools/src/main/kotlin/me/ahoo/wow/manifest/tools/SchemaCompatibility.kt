@@ -70,17 +70,18 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
  * | a lower bound (`minLength`, `minItems`, `minProperties`, `minimum`, `exclusiveMinimum`) raised / lowered | breaking / additive |
  * | an upper bound (`maxLength`, `maxItems`, `maxProperties`, `maximum`, `exclusiveMaximum`) lowered / raised | breaking / additive |
- * | a numeric `format` (`int32`, `int64`, `bigint`, `float`, `decimal`, none) narrowed / widened | breaking / additive |
- * | a numeric `format` changed to one neither holds the other of | breaking |
+ * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s or a `Year`'s by its `x-wow-class`) | breaking / additive |
+ * | a number's range changed to one neither holds the other of | breaking |
+ * | a number's range spelt another way (`number` and `number` of `format: double`) | none |
  * | any other validation keyword (`format`, `pattern`, …) changed | breaking |
  * | a validation keyword, a bound included, added / removed | breaking / additive |
  *
  * One rule decides each row: a change that refuses a value the old schema accepted (narrowed) breaks what is read, an
  * input and a stored record; a change that allows a value the old schema did not (widened) breaks what is written,
- * an output. A numeric `format` is a range of its `type`, a `number` of none a `Double` ([WireTypes.holds]): `int64`
- * to `int32` (a `Long` to an `Int`) refuses a number old clients sent, and `int32` to `int64` produces one an `Int`
- * reader cannot hold; two formats neither of which holds the other break both ways, as a `Double` and a `BigDecimal`
- * do (a `Double`'s `NaN` is written as a string no `BigDecimal` reads, and a `Double` rounds a decimal's digits). A value of `oneOf` must match exactly one alternative, so
+ * an output. A number is a range ([WireTypes.holds]): `int64` to `int32` (a `Long` to an `Int`) refuses a number old
+ * clients sent, and `int32` to `int64` produces one an `Int` reader cannot hold; two ranges neither of which holds the
+ * other break both ways, as a `Double` and a `BigDecimal` do (a `Double`'s `NaN` is written as a string no
+ * `BigDecimal` reads, and a `Double` rounds a decimal's digits), and as an `integer` and a `number` of no format do. A value of `oneOf` must match exactly one alternative, so
  * an alternative added or widened that shares a JSON type with another (an `integer` is a `number`) may make a value
  * old clients sent match two, refused: breaking for what is read, unless a property both require holds values that
  * cannot coincide, a discriminator (`kind: {"const": "wallet"}` beside `"card"`), so a discriminated `oneOf` may grow.
@@ -192,6 +193,7 @@ internal class SchemaCompatibility(
                 compareFalse(path, old, new)
             } else {
                 compareTypes(path, old, new)
+                compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
                 compareChild("$path[]", old, new, ITEMS)
@@ -472,8 +474,8 @@ internal class SchemaCompatibility(
                 val newValue = new[keyword]
                 when {
                     oldValue == newValue -> Unit
-                    keyword == FORMAT && listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) ->
-                        compareRange(path, old, new)
+                    // A number's range, which its format is part of ([compareNumbers]).
+                    keyword == FORMAT && listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
                     keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
                     newValue == null -> widened(path, "$keyword $oldValue lifted")
                     oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
@@ -483,17 +485,19 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * A numeric format of [old] or [new] changed, each a range of its type ([WireTypes.rangeOf]): it breaks when the
-         * reader does not hold every value the writer writes ([WireTypes.holds]), and says what the reader loses
-         * ([WireTypes.lossOf]). An input's and a stored record's reader is the new schema, reading what the old one
-         * took; an output's readers are the old schema's, reading what the new one writes.
+         * The range of the numbers of [old] and [new], when either describes numbers and the other numbers too or any
+         * value ([WireTypes.rangeOf]: the class each reads back as, its format, its type); one range under two
+         * spellings is no change. It breaks when its reader does not hold every value its writer writes
+         * ([WireTypes.holds]), and says what the reader loses ([WireTypes.lossOf]): an input's and a stored record's
+         * reader is the new schema, reading what the old one took; an output's readers are the old schema's.
          */
-        private fun compareRange(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldFormat = old[FORMAT] as String?
-            val newFormat = new[FORMAT] as String?
-            val oldRange = WireTypes.rangeOf(old[TYPE], oldFormat)
-            val newRange = WireTypes.rangeOf(new[TYPE], newFormat)
-            val description = "format changed from ${oldFormat ?: "any"} to ${newFormat ?: "any"}"
+        private fun compareNumbers(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            val numbers = listOf(old, new).count(WireTypes::isNumber)
+            if (numbers == 0 || listOf(old, new).any { !WireTypes.isNumber(it) && !isAnyValue(it) }) return
+            val oldRange = WireTypes.rangeOf(old)
+            val newRange = WireTypes.rangeOf(new)
+            if (oldRange == newRange) return
+            val description = "range changed from ${WireTypes.describe(old)} to ${WireTypes.describe(new)}"
             val (reader, writer) = if (direction == SchemaDirection.OUTPUT) oldRange to newRange else newRange to oldRange
             if (WireTypes.holds(reader, writer)) {
                 additive(path, description)
@@ -501,6 +505,9 @@ internal class SchemaCompatibility(
                 breaking(path, "$description: ${WireTypes.lossOf(reader, writer)}")
             }
         }
+
+        /** Whether [schema] takes any value: it says nothing of a value's shape (a type, a reference, an enum…). */
+        private fun isAnyValue(schema: Map<String, Any?>): Boolean = SHAPES.none { it in schema }
 
         /**
          * A bound moved: a lower one raised, or an upper one lowered, accepts fewer values (the Jakarta constraints of a
@@ -533,6 +540,9 @@ internal class SchemaCompatibility(
         const val STATE = "state"
         const val READ_ONLY = "readOnly"
         val ALTERNATIVES = listOf(ANY_OF, ONE_OF)
+
+        /** The keywords that say what a value is: a schema with none of them takes any value. */
+        val SHAPES = setOf(REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF) + ALTERNATIVES
 
         val HANDLED = setOf(
             REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF, QueryKeywords.ALIAS_KEYWORD,

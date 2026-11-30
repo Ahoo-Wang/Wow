@@ -80,12 +80,14 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "number"),
                 mapOf("type" to "integer"),
                 "BREAKING s: type narrowed from [number] to [integer]",
+                "BREAKING s: range changed from no format (a Double) to no format (any integer): a BigInteger reads no Double with a fraction",
             ),
             row(
                 "integer widened to number",
                 mapOf("type" to "integer"),
                 mapOf("type" to "number"),
                 "ADDITIVE s: type widened from [integer] to [number]",
+                "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a BigInteger past 2^53",
             ),
             row(
                 "type changed",
@@ -119,6 +121,7 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "array", "items" to mapOf("type" to "number")),
                 mapOf("type" to "array", "items" to mapOf("type" to "integer")),
                 "BREAKING s[]: type narrowed from [number] to [integer]",
+                "BREAKING s[]: range changed from no format (a Double) to no format (any integer): a BigInteger reads no Double with a fraction",
             ),
             row(
                 "map value field removed",
@@ -451,8 +454,9 @@ class SchemaCompatibilityTest {
 
     @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
-        val integer = mapOf("type" to "integer")
-        fun alternatives(keyword: String, vararg types: String) = mapOf(keyword to types.map { mapOf("type" to it) })
+        val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
+        fun alternatives(keyword: String, vararg types: String) =
+            mapOf(keyword to types.map { if (it == "integer") integer else mapOf("type" to it) })
         // 7 matched [integer] alone; with number beside it, it matches two, and oneOf refuses it.
         changes(alternatives("oneOf", "integer"), alternatives("oneOf", "integer", "number")).assert()
             .containsExactlyInAnyOrder(

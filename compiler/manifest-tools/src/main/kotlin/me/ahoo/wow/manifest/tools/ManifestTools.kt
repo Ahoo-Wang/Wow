@@ -94,11 +94,7 @@ object ManifestTools {
         val unresolved = manifest.unresolvedSchemaRefs
         check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
         val undecided = undecidedCommands(manifest, contracts.map { it.manifest })
-        check(undecided.isEmpty()) {
-            "The Manifest's sagas derive or call commands no context decides:\n" +
-                undecided.joinToString("\n") { "- $it" } + "\nDepend on the api module of the context that decides " +
-                "each command (its jar carries the context's contract), or name a command of the service."
-        }
+        check(undecided.isEmpty()) { undecidedProblem(undecided) }
         ManifestJson.write(manifest, output)
         return fragments.size
     }
@@ -205,25 +201,49 @@ object ManifestTools {
     }
 
     /**
-     * What a subscription of [manifest] derives or calls by its class's schema reference (`#/$defs/<binary name>`, a
-     * command no module of its context decides) that no context of [manifest] or of the peer [contracts] decides, the
-     * system commands left out ([SystemCommandGroups.ALL]: the framework decides each somewhere): one line per
-     * subscription and command. A node refuses to start on either (`NodeChecks`), so the build refuses it first.
+     * What the subscriptions of [manifest] send that no context will take, each by subscription and command, as a node
+     * refuses it at its start (`NodeChecks`), so the build refuses it first:
+     * - a command derived by its class's schema reference (`#/$defs/<binary name>`, one no module of its context
+     *   decides) that no context of [manifest] or of the peer [contracts] decides; a system command is left out
+     *   ([SystemCommandGroups.ALL]: the framework decides each, and the saga sends it through a command topic);
+     * - a command called the same way, and a system command called, by its name or its class: a call goes to another
+     *   context's gateway, which takes no system command.
      */
-    internal fun undecidedCommands(manifest: Manifest, contracts: List<Manifest>): List<String> {
+    internal fun undecidedCommands(manifest: Manifest, contracts: List<Manifest>): List<UndecidedCommand> {
         val decided = (listOf(manifest) + contracts).flatMap { it.contexts }.flatMap { it.aggregates }
-            .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted }.map { it.schema } }.toSet() +
-            SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }
+            .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted }.map { it.schema } }.toSet()
+        val system = SystemCommandGroups.ALL.names + SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }
+        fun undecided(command: String) = Manifest.isSchemaRef(command) && command !in decided && command !in system
         return manifest.contexts.flatMap { context ->
             context.subscriptions.flatMap { subscription ->
-                listOf("derives" to subscription.derives, "calls" to subscription.calls).flatMap { (verb, commands) ->
-                    commands.orEmpty().filter { Manifest.isSchemaRef(it) && it !in decided }.map {
-                        "${context.name}/${subscription.name} $verb ${Manifest.schemaKey(it)}"
-                    }
+                val name = "${context.name}/${subscription.name}"
+                val derived = subscription.derives.orEmpty().filter(::undecided)
+                    .map { UndecidedCommand(name, called = false, Manifest.schemaKey(it), system = false) }
+                val called = subscription.calls.orEmpty().filter { undecided(it) || it in system }.map {
+                    val command = if (Manifest.isSchemaRef(it)) Manifest.schemaKey(it) else it
+                    UndecidedCommand(name, called = true, command, system = it in system)
                 }
+                derived + called
             }
         }
     }
+
+    /** The failure of the [undecided] commands, one a line, then what to do for each verb among them. */
+    private fun undecidedProblem(undecided: List<UndecidedCommand>): String {
+        val hints = listOfNotNull(
+            DERIVED_HINT.takeIf { undecided.any { !it.called } },
+            CALLED_HINT.takeIf { undecided.any { it.called } },
+        )
+        return "The Manifest's sagas derive or call commands no context decides:\n" +
+            undecided.joinToString("\n") { "- $it" } + "\n" + hints.joinToString(" ")
+    }
+
+    private const val DERIVED_HINT = "A derived command: depend on the api module of the context that decides it " +
+        "(its jar carries the context's contract), or name a command of the service."
+
+    private const val CALLED_HINT = "A called command: depend on the api module of the context that decides it (its " +
+        "jar carries the context's contract). A saga calls another context's command, never one of its own service's " +
+        "or a system command: it derives those."
 
     /**
      * The peer contracts on [classpath], as the merge reads them ([ManifestJson.contract]); what one leaves out of a
@@ -494,4 +514,19 @@ object ManifestTools {
 
     /** The plugin id of an api module, which a domain module's contract pairs with. */
     private const val API_PLUGIN = "me.ahoo.wow.api"
+}
+
+/**
+ * A command the [subscription] (`context/processor.function`) derives, or [called] calls, that no context will take
+ * ([ManifestTools.undecidedCommands]): [command] by its system name or the binary name of its class, [system] when it
+ * is a system command.
+ */
+internal data class UndecidedCommand(
+    val subscription: String,
+    val called: Boolean,
+    val command: String,
+    val system: Boolean,
+) {
+    override fun toString(): String =
+        "$subscription ${if (called) "calls" else "derives"} $command" + if (system) ", a system command" else ""
 }
