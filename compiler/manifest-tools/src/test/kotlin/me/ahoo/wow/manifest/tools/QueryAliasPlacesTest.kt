@@ -64,8 +64,11 @@ data class SystemNameState(
     @field:QueryAlias("operator.id") val by: String,
 )
 
-/** An event whose alias is the path of another of its fields where a masked read reads the event's body. */
+/** An event whose alias names another of its fields only where a mask would read it, at `state`, which no model does. */
 data class Renamed(@field:QueryAlias("state.customer") val buyer: String, val customer: String)
+
+/** An event whose alias is the path of another of its fields in the events model. */
+data class Retitled(@field:QueryAlias("events.body.label") val title: String, val label: String)
 
 /**
  * A `@QueryAlias` value is the full query path of one field, written on the property's schema in its class's
@@ -103,9 +106,9 @@ class QueryAliasPlacesTest {
     @Test
     fun `an alias on a class a state holds at two places fails the generation, naming both`() {
         refusal(stateFragment(TwoAddressesState::class.java)).assert().contains(
-            "Query aliases no read can take",
+            "Query aliases a query model would refuse",
             "shop.plan state: the alias [state.shipping.town] names state.billing.city and state.shipping.city",
-            "Put the alias on a property its payload holds at one place",
+            "Put the alias on a property held at one place",
         )
     }
 
@@ -120,17 +123,16 @@ class QueryAliasPlacesTest {
     fun `an alias two events hold under different names fails the generation, naming both events`() {
         refusal(aggregate(OneAddressState::class.java, events = listOf(Shipped::class.java, Billed::class.java)))
             .assert().contains(
-                "shop.plan events: the alias [state.shipping.town] names body.shipping.city (event Shipped) and " +
-                    "body.billing.city (event Billed)",
+                "shop.plan events: the alias [state.shipping.town] names events.body.shipping.city (event Shipped) " +
+                    "and events.body.billing.city (event Billed)",
             )
             .doesNotContain("shop.plan state")
     }
 
     @Test
-    fun `an alias a command holds at two places fails the generation`() {
-        refusal(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java))).assert().contains(
-            "shop.plan command Relocate: the alias [state.shipping.town] names body.from.city and body.to.city",
-        )
+    fun `an alias a command holds at two places is generated, as no query model holds a command`() {
+        complete(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java)))
+            .defs.keys.assert().contains(Relocate::class.java.name)
     }
 
     @Test
@@ -152,10 +154,13 @@ class QueryAliasPlacesTest {
     }
 
     @Test
-    fun `an alias that is the path of another field of its event, where its masked read reads the body, fails the generation`() {
-        refusal(aggregate(OneAddressState::class.java, events = listOf(Renamed::class.java))).assert().contains(
-            "shop.plan event Renamed: the alias [state.customer] of body.buyer names the field body.customer",
+    fun `an alias that is the path of another field of the events model fails the generation`() {
+        refusal(aggregate(OneAddressState::class.java, events = listOf(Retitled::class.java))).assert().contains(
+            "shop.plan events: the alias [events.body.label] of events.body.title (event Retitled) names the field " +
+                "events.body.label",
         )
+        // A mask reads no alias, so another field of the event at `state`, where only a mask would read it, is none.
+        complete(aggregate(OneAddressState::class.java, events = listOf(Renamed::class.java)))
     }
 
     @Test
