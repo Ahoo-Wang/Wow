@@ -200,7 +200,8 @@ class ConfigurationKeys(
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
             }
             // A Service's variable or a second entry the binder cannot convert either is told as what it is.
-            unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound)
+            unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound) +
+                rootValues(source)
         }
         return refused.distinctBy { it.key }
     }
@@ -330,11 +331,27 @@ class ConfigurationKeys(
         return when {
             type.isEnum -> "one of " + valuesOf(type)
             BoundKeys.takesKeys(failure.target) ->
-                "a value where settings go: set the keys under ${failure.name}, as the configuration reference lists them"
+                settingsGo(failure.name)
             element?.isEnum == true -> "one or more of " + valuesOf(element)
             else -> "cannot be read as ${type.simpleName}"
         }
     }
+
+    /** What a value where settings go, at [name], is told. */
+    private fun settingsGo(name: ConfigurationPropertyName): String =
+        "a value where settings go: set the keys under $name, as the configuration reference lists them"
+
+    /**
+     * The keys of [source] that give `wow` itself a value (`wow: x`), refused as a value where settings go: nothing
+     * reads it, since Spring binds Wow's settings, as their bean, from the keys under `wow` alone, and so does
+     * `WowProperties.of` (#7663). Only keys are refused, never a variable (`WOW` may be another tool's), and never an
+     * empty value, which hides nothing.
+     */
+    private fun rootValues(source: EnumerablePropertySource<*>): List<Refusal> =
+        source.propertyNames.filter { key ->
+            !isVariable(source, key) && BoundKeys.single(source, key).any { it == WOW } &&
+                !ObjectUtils.isEmpty(source.getProperty(key))
+        }.map { key -> Refusal(key, WOW, "from ${source.name}: ${settingsGo(WOW)}", Kind.UNREADABLE) }
 
     /** The constants of the enumeration [type] as the reference writes them: `auto, validate, none`. */
     private fun valuesOf(type: Class<*>): String =
