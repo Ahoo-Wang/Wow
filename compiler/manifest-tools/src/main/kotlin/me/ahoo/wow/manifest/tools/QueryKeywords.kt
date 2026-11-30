@@ -15,7 +15,6 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.classmate.TypeResolver
-import com.fasterxml.jackson.annotation.JsonValue
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
@@ -37,6 +36,7 @@ import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
+import java.lang.reflect.TypeVariable
 import java.util.Optional
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
@@ -256,25 +256,16 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         overridden: List<OverriddenMember>,
         field: String,
     ) {
+        KotlinMembers.typeOf(scope)?.heldGenerically()?.let { (wrapper, held) ->
+            error(
+                "$field holds the sensitive value type ${held.name} through the type parameter of the generic value " +
+                    "class ${wrapper.name}, which the schema describes as any value, so no read could mask it: hold " +
+                    "${held.simpleName} itself, or a value class that is not generic."
+            )
+        }
         val valueType = scope.valueType()
-        val inherited = valueType.sensitiveValueType()?.let { SensitiveRule.of(it, valueType.name) }
-        val own = sensitiveOf(annotations, field)
-        val members = overridden.mapNotNull { member ->
-            sensitiveOf(member.annotations, member.toString())?.let { Declared(member, it) }
-        }
-        val declared = if (own != null) {
-            members.forEach { (member, rule) ->
-                check(own.level >= rule.level) {
-                    "@Sensitive on $field loosens $member's ${rule.level} to ${own.level}: an overridden member's " +
-                        "sensitivity holds, a property may tighten it."
-                }
-            }
-            own
-        } else {
-            members.agreed("@Sensitive", field, SensitiveRule::declaration) {
-                "Declare @Sensitive on $field, at the stricter level, to choose the mask."
-            }
-        }
+        val inherited = valueType.sensitiveValueType()
+        val declared = sensitivityOf(annotations, overridden, field)
         if (declared != null) {
             check(scope.type.erasedType == String::class.java || inherited != null) {
                 "@Sensitive on $field: a sensitive field must have the String JVM type."
@@ -296,16 +287,6 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                 put("strategy", rule.strategy.name)
             }
         }
-    }
-
-    /** The one `@Sensitive` [annotations] declare, on a member or through an annotation class they carry. */
-    private fun sensitiveOf(annotations: List<Annotation>, declarer: String): SensitiveRule? {
-        val declared = annotations.flatMap { annotation ->
-            listOf(annotation).filterIsInstance<Sensitive>() +
-                annotation.annotationClass.java.annotations.filterIsInstance<Sensitive>()
-        }.map { SensitiveRule.of(it, declarer) }.distinct()
-        check(declared.size <= 1) { "$declarer declares several @Sensitive." }
-        return declared.singleOrNull()
     }
 
     private fun collectIndexes(scope: MemberScope<*, *>, indexes: List<QueryIndex>, field: String) {
@@ -366,6 +347,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         }
     }
 
+    /** The class of a property's values ([valuesOf]), and whether a map holds them at any depth. */
+    private data class Values(val type: Class<*>, val inMap: Boolean)
+
     /** The annotations of one kind a property inherits as a whole: its aliases, its semantic type or its text. */
     private class InheritedKind(val label: String, private val types: List<Class<out Annotation>>) {
         fun declares(annotation: Annotation): Boolean = types.any { it.isInstance(annotation) }
@@ -404,27 +388,31 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
          * else by the JVM's generics as the generator resolved them where the type is used, for a Java field and for a
          * type parameter (`items: List<T>` of a `Box<Code>`), which Kotlin's type leaves unresolved.
          */
-        fun MemberScope<*, *>.valueType(): Class<*> = KotlinMembers.typeOf(this)?.valueClass() ?: valueClassOf(type)
+        fun MemberScope<*, *>.valueType(): Class<*> = KotlinMembers.typeOf(this)?.valueClass() ?: valuesOf(type).type
 
         /**
-         * The class of [type]'s values, unwrapped as [valueClass] unwraps a Kotlin type; a nullable argument's own. A
-         * collection that holds itself (`class Chain : ArrayList<Chain>()`) is its own values.
+         * The values of [type], unwrapped as [valueClass] unwraps a Kotlin type, a nullable argument as its own type:
+         * their class, and whether a map holds them at any depth. A collection that holds itself
+         * (`class Chain : ArrayList<Chain>()`) is its own values.
          */
-        private fun valueClassOf(type: ResolvedType): Class<*> {
+        private fun valuesOf(type: ResolvedType): Values {
             var current = TypeArguments.nullableValue(type) ?: type
+            var inMap = false
             val unwrapped = mutableSetOf<ResolvedType>()
             while (unwrapped.add(current)) {
                 val container = current.erasedType.takeIf { it in CONTAINERS }
                     ?: Collection::class.java.takeIf { current.isInstanceOf(it) }
+                val map = current.isInstanceOf(Map::class.java)
+                inMap = inMap || map
                 val contained = when {
                     current.isArray -> current.arrayElementType
-                    current.isInstanceOf(Map::class.java) -> current.typeParametersFor(Map::class.java).lastOrNull()
+                    map -> current.typeParametersFor(Map::class.java).lastOrNull()
                     container != null -> current.typeParametersFor(container).singleOrNull()
                     else -> null
-                } ?: return current.erasedType
+                } ?: break
                 current = TypeArguments.nullableValue(contained) ?: contained
             }
-            return current.erasedType
+            return Values(current.erasedType, inMap)
         }
 
         /** Whether a value declared as [type] is written as its elements: a collection, or one of [CONTAINERS]. */
@@ -432,13 +420,13 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             type in CONTAINERS || Collection::class.java.isAssignableFrom(type)
 
         /**
-         * Whether the property's values are a map's, at any depth of its collections; of a Java field, which Kotlin
-         * reflection does not type, whether it is a map itself (any other container of a map is no `String` either).
+         * Whether the property's values are a map's, at any depth of its collections: by its Kotlin type, else, for a
+         * Java field and where a type parameter stands in the way, by its type as the generator resolved it.
          */
         fun MemberScope<*, *>.holdsMap(): Boolean {
-            var current: KType = KotlinMembers.typeOf(this) ?: return Map::class.java.isAssignableFrom(type.erasedType)
+            var current: KType = KotlinMembers.typeOf(this) ?: return valuesOf(type).inMap
             while (true) {
-                val declared = (current.classifier as? KClass<*>)?.java ?: return false
+                val declared = (current.classifier as? KClass<*>)?.java ?: return valuesOf(type).inMap
                 if (Map::class.java.isAssignableFrom(declared)) return true
                 if (!Iterable::class.java.isAssignableFrom(declared) && !declared.isArray) return false
                 current = current.arguments.singleOrNull()?.type ?: return false
@@ -461,30 +449,97 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         }
 
         /**
-         * The `@Sensitive` of this class when it is a sensitive value type, one Jackson writes as one value: declared
-         * on the class, on the member it is written by ([ValueMember]: a value class's property, a `@JsonValue`
-         * member), or held by that member's own value type, through its containers as a property's ([valueType]): a
-         * value class wrapping a sensitive one, or a list of them. A class carrying it must serialize as a string: a
-         * Kotlin value class or a type with a `@JsonValue` member; a class and its member that both declare one declare
-         * the same; and what they declare may tighten the level of the value type they wrap, never loosen it. A class
-         * reached again through its own member ([within]: a `@JsonValue` member listing its own kind) adds nothing.
+         * The generic value type at this type's values, through its containers, whose member a type parameter types,
+         * and the sensitive value type an argument holds where it is used (`Wrapper<Code>` of
+         * `value class Wrapper<T>(val value: T)`); null when there is none.
          */
-        fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): Sensitive? {
+        fun KType.heldGenerically(): Pair<Class<*>, Class<*>>? {
+            val declared = (classifier as? KClass<*>)?.java ?: return null
+            val contained = when {
+                Map::class.java.isAssignableFrom(declared) -> arguments.lastOrNull()?.type
+                isContainer(declared) || declared.isArray -> arguments.singleOrNull()?.type
+                else -> return heldBy(declared)
+            }
+            return contained?.heldGenerically()
+        }
+
+        /** The sensitive value type an argument of this use of [declared] holds, when its value member is generic. */
+        private fun KType.heldBy(declared: Class<*>): Pair<Class<*>, Class<*>>? {
+            if (arguments.isEmpty()) return null
+            val member = ValueMember.of(declared) ?: return null
+            val generic = member.kotlinType?.let { it.valueClass() == null } ?: (member.javaType is TypeVariable<*>)
+            if (!generic) return null
+            val held = arguments.firstNotNullOfOrNull { argument ->
+                argument.type?.valueClass()?.takeIf { it.sensitiveValueType() != null }
+            }
+            return held?.let { declared to it }
+        }
+
+        /**
+         * The `@Sensitive` a member declares in [own] (directly or through an annotation class), else the one the
+         * members it overrides ([overridden]) agree on. What it declares may tighten theirs and choose the mask, never
+         * loosen the level; two of them that differ, when it declares none, fail the generation, naming both.
+         */
+        fun sensitivityOf(own: List<Annotation>, overridden: List<OverriddenMember>, field: String): SensitiveRule? {
+            val declared = sensitiveOf(own, field)
+            val members = overridden.mapNotNull { member ->
+                sensitiveOf(member.annotations, member.toString())?.let { Declared(member, it) }
+            }
+            if (declared == null) {
+                return members.agreed("@Sensitive", field, SensitiveRule::declaration) {
+                    "Declare @Sensitive on $field, at the stricter level, to choose the mask."
+                }
+            }
+            members.forEach { (member, rule) ->
+                check(declared.level >= rule.level) {
+                    "@Sensitive on $field loosens $member's ${rule.level} to ${declared.level}: an overridden " +
+                        "member's sensitivity holds, a property may tighten it."
+                }
+            }
+            return declared
+        }
+
+        /** The one `@Sensitive` [annotations] declare, directly or through an annotation class they carry. */
+        private fun sensitiveOf(annotations: List<Annotation>, declarer: String): SensitiveRule? {
+            val declared = sensitivesOf(annotations)
+            check(declared.size <= 1) { "$declarer declares several @Sensitive." }
+            return declared.singleOrNull()?.let { SensitiveRule.of(it, declarer) }
+        }
+
+        /**
+         * The `@Sensitive` of this class when it is a sensitive value type, one Jackson writes as one value ([ValueMember]):
+         * declared on the class (directly or through an annotation class), on the member it is written by (a value
+         * class's property, a `@JsonValue` member, or a getter that member overrides), or held by that member's own
+         * value type, through its containers as a property's ([valueType]): a value class wrapping a sensitive one, or
+         * a list of them. A class carrying it must be a value type; a class and its member that both declare one
+         * declare the same; what they declare may tighten the level of the value type they wrap, never loosen it; and
+         * a `@Sensitive` on a member the type is not written by fails the generation, since no read would honour it.
+         * A class reached again through its own member ([within]: a `@JsonValue` member listing its own kind) adds
+         * nothing.
+         */
+        fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): SensitiveRule? {
             if (isPrimitive || PLATFORM_PACKAGES.any { name.startsWith(it) } || this in within) return null
-            val declared = getAnnotation(Sensitive::class.java)
-            check(declared == null || isValueClass() || hasJsonValue()) {
+            val declared = sensitiveOf(annotations.asList(), name)
+            val member = ValueMember.of(this)
+            check(declared == null || member != null) {
                 "@Sensitive on $name: only a value type, a Kotlin value class or a class with a @JsonValue member, " +
                     "may carry it."
             }
-            val member = ValueMember.of(this) ?: return declared
-            val own = member.sensitive()
+            member ?: return null
+            member.stray()?.let { stray ->
+                error(
+                    "@Sensitive on $stray: $name is written by $member alone, so only $member or $name declares its " +
+                        "sensitivity; declare it there."
+                )
+            }
+            val own = sensitivityOf(member.annotations, member.overridden, "$member")
             if (declared != null && own != null) {
                 check(own == declared) {
-                    "@Sensitive on $name, ${SensitiveRule.of(declared, name).declaration()}, and on its value " +
-                        "$member, ${SensitiveRule.of(own, "$member").declaration()}, disagree: declare it once, on $name."
+                    "@Sensitive on $name, ${declared.declaration()}, and on its value $member, ${own.declaration()}, " +
+                        "disagree: declare it once, on $name."
                 }
             }
-            val valueType = member.kotlinType?.valueClass() ?: valueClassOf(TYPES.resolve(member.javaType))
+            val valueType = member.kotlinType?.valueClass() ?: valuesOf(TYPES.resolve(member.javaType)).type
             val wrapped = valueType.sensitiveValueType(within + this)
             val stated = declared ?: own ?: return wrapped
             check(wrapped == null || stated.level >= wrapped.level) {
@@ -493,11 +548,6 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     "sensitivity of the one it wraps, never loosen it."
             }
             return stated
-        }
-
-        fun Class<*>.hasJsonValue(): Boolean = generateSequence(this) { it.superclass }.any { type ->
-            type.declaredMethods.any { it.isAnnotationPresent(JsonValue::class.java) } ||
-                type.declaredFields.any { it.isAnnotationPresent(JsonValue::class.java) }
         }
     }
 }

@@ -42,12 +42,12 @@ internal object KotlinMembers {
     }.getOrNull()
 
     /**
-     * The getter of [member]'s property: a field's, found by its bean name (`getPhone`) or, where Kotlin mangles it,
-     * through Kotlin reflection (a property of a value class's type: `getPhone-eZjBDos`, which no bean name finds); a
-     * getter's own. Null for a field without a getter.
+     * The getter of [member]'s property: a Kotlin field's, through Kotlin reflection, which knows a mangled name (a
+     * property of a value class's type: `getPhone-eZjBDos`) where a bean name would find a supertype's getter or
+     * none; a Java field's by its bean name (`getPhone`); a getter's own. Null for a field without a getter.
      */
     fun getterOf(member: MemberScope<*, *>): Method? = if (member is FieldScope) {
-        member.findGetter()?.rawMember ?: propertyOf(member)?.javaGetter
+        propertyOf(member)?.javaGetter ?: member.findGetter()?.rawMember
     } else {
         (member as MethodScope).rawMember
     }

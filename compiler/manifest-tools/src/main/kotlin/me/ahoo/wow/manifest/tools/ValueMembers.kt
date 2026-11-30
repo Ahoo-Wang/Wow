@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
+import java.lang.reflect.Method
 import java.lang.reflect.Type
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
@@ -27,36 +28,43 @@ import kotlin.reflect.jvm.javaGetter
 
 /**
  * The member a value type is written by, as Jackson writes it, one value: a Kotlin value class's property, or a
- * `@JsonValue` field or method. Its field and its getter, wherever Kotlin puts an annotation of the property, and its
- * type, which may be a container (`List<Code>`): its Kotlin type, which keeps a value class the JVM erases, and its JVM
- * type with its generics.
+ * `@JsonValue` field or method, of the type or a superclass, or the type's method implementing an interface's
+ * `@JsonValue` getter, whose annotations Jackson reads as the method's own. Its field and its getter, wherever Kotlin
+ * puts an annotation of the property; the members of supertypes its getter overrides ([OverriddenMembers]), whose
+ * `@Sensitive` it carries as a property does; and its type, which may be a container (`List<Code>`): its Kotlin type,
+ * which keeps a value class the JVM erases, and its JVM type with its generics.
  */
 internal class ValueMember private constructor(
+    /** The value type the member writes. */
+    private val type: Class<*>,
     private val owner: Class<*>,
     private val name: String,
-    elements: List<AnnotatedElement>,
+    private val elements: List<AnnotatedElement>,
+    /** The members of supertypes the member's getter overrides. */
+    val overridden: List<OverriddenMember>,
     /** The member's Kotlin type; null for a member of a Java class or a function. */
     val kotlinType: KType?,
     /** The member's JVM type, with its generics. */
     val javaType: Type,
 ) {
-    private val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
+    /** The annotations on the member's field and getter, or on its method. */
+    val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
 
     /**
-     * The one `@Sensitive` the member declares, on itself or through an annotation class it carries; null when none.
-     *
-     * @throws IllegalStateException when it declares several.
+     * A field or a method of the value type or of its superclasses, other than the member's own, that carries
+     * `@Sensitive` (directly or through an annotation class), as a failure names it; null when none does. Jackson
+     * writes the type by the member alone, so no read would honour that declaration.
      */
-    fun sensitive(): Sensitive? {
-        val declared = annotations.flatMap { annotation ->
-            listOf(annotation).filterIsInstance<Sensitive>() +
-                annotation.annotationClass.java.annotations.filterIsInstance<Sensitive>()
-        }.distinct()
-        check(declared.size <= 1) { "$this declares several @Sensitive." }
-        return declared.singleOrNull()
+    fun stray(): String? {
+        val members: List<Member> = generateSequence(type) { it.superclass }.toList()
+            .flatMap { owner -> owner.declaredFields.toList() + owner.declaredMethods.toList() }
+        return members.firstOrNull { member ->
+            val element: AnnotatedElement = member as AnnotatedElement
+            element !in elements && !member.isSynthetic && element.annotations.any(::declaresSensitive)
+        }?.let { "${it.declaringClass.name}.${nameOf(it)}" }
     }
 
-    /** The member as a failure names it: `<class>.<property>`. */
+    /** The member as a failure names it: `<class>.<property>`, or `<class>.<method>()`. */
     override fun toString(): String = "${owner.name}.$name"
 
     companion object {
@@ -68,43 +76,80 @@ internal class ValueMember private constructor(
             // A value class has one backing field: the property it wraps.
             val (property, field) = type.kotlin.declaredMemberProperties
                 .firstNotNullOf { property -> property.javaField?.let { property to it } }
+            val getter = property.javaGetter
             return ValueMember(
-                type,
-                property.name,
-                listOfNotNull(field, property.javaGetter),
-                property.returnType,
-                field.genericType,
+                type = type,
+                owner = type,
+                name = property.name,
+                elements = listOfNotNull(field, getter),
+                overridden = getter?.let { OverriddenMembers.of(type, it, field.name, property.name) }.orEmpty(),
+                kotlinType = property.returnType,
+                javaType = field.genericType,
+            )
+        }
+
+        /** The `@JsonValue` member [type] is written by, with the Kotlin property behind it. */
+        private fun jsonValueMember(type: Class<*>): ValueMember? {
+            val written = writtenMemberOf(type) ?: return null
+            val owner = written.declaringClass
+            val property = owner.kotlinProperties().firstOrNull { it.javaGetter == written || it.javaField == written }
+            val getter = written as? Method ?: property?.javaGetter
+            val field = property?.javaField ?: written as? Field
+            return ValueMember(
+                type = type,
+                owner = owner,
+                name = property?.name ?: nameOf(written),
+                elements = listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter)
+                    .distinct(),
+                overridden = getter?.let { OverriddenMembers.of(owner, it, field?.name, property?.name ?: it.name) }
+                    .orEmpty(),
+                kotlinType = property?.returnType,
+                javaType = (written as? Method)?.genericReturnType ?: (written as Field).genericType,
             )
         }
 
         /**
-         * The `@JsonValue` method or field of [type] or of the nearest superclass that declares one, with the Kotlin
-         * property behind it, whose field and getter hold the property's other annotations.
+         * The `@JsonValue` method or field of [type] or of the nearest superclass that declares one; else the method
+         * of [type] implementing a getter that an interface of it declares `@JsonValue` on, or that getter itself.
          */
-        private fun jsonValueMember(type: Class<*>): ValueMember? {
-            for (owner in generateSequence(type) { it.superclass }) {
-                val method = owner.declaredMethods.firstOrNull { it.isAnnotationPresent(JsonValue::class.java) }
-                val written: Member = method
+        private fun writtenMemberOf(type: Class<*>): Member? {
+            val classes = generateSequence(type) { it.superclass }
+            classes.firstNotNullOfOrNull { owner ->
+                jsonValueMethodAmong(owner.declaredMethods.asList())
                     ?: owner.declaredFields.firstOrNull { it.isAnnotationPresent(JsonValue::class.java) }
-                    ?: continue
-                val property = owner.kotlinProperties()
-                    .firstOrNull { it.javaGetter == written || it.javaField == written }
-                return ValueMember(
-                    owner,
-                    property?.name ?: written.name,
-                    listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter).distinct(),
-                    property?.returnType,
-                    method?.genericReturnType ?: (written as Field).genericType,
-                )
-            }
-            return null
+            }?.let { return it }
+            val declared = OverriddenMembers.supertypes(type).filter { it.isInterface }
+                .firstNotNullOfOrNull { jsonValueMethodAmong(it.declaredMethods.asList()) } ?: return null
+            return classes.firstNotNullOfOrNull { OverriddenMembers.getterAmong(it.declaredMethods.asList(), declared.name) }
+                ?: declared
         }
+
+        /**
+         * The `@JsonValue` method among [methods], the declared methods of one type, in any order: not a bridge. A
+         * Java method that implements a generic one also declares the bridge of the erased signature, which javac gives
+         * the method's annotations; the order in which the JVM lists the two is unspecified.
+         */
+        fun jsonValueMethodAmong(methods: List<Method>): Method? =
+            methods.firstOrNull { !it.isBridge && it.isAnnotationPresent(JsonValue::class.java) }
+
+        /** A field's name, or a method's with `()`. */
+        private fun nameOf(member: Member): String = if (member is Method) "${member.name}()" else member.name
 
         /** The properties a Kotlin class declares; none for a Java class. */
         private fun Class<*>.kotlinProperties(): Collection<KProperty<*>> =
             if (isAnnotationPresent(Metadata::class.java)) kotlin.declaredMemberProperties else emptyList()
     }
 }
+
+/** Whether [annotation] is `@Sensitive`, or an annotation class that carries it. */
+internal fun declaresSensitive(annotation: Annotation): Boolean =
+    annotation is Sensitive || annotation.annotationClass.java.isAnnotationPresent(Sensitive::class.java)
+
+/** The `@Sensitive` [annotations] declare, directly or through an annotation class they carry, each once. */
+internal fun sensitivesOf(annotations: List<Annotation>): List<Sensitive> = annotations.flatMap { annotation ->
+    listOf(annotation).filterIsInstance<Sensitive>() +
+        annotation.annotationClass.java.annotations.filterIsInstance<Sensitive>()
+}.distinct()
 
 /**
  * Whether this class is a Kotlin value class; false for a class Kotlin reflection cannot read, such as a synthetic
