@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * It also holds the current access record of each aggregate ([putAccess]), as the ClickHouse Sink's `_state` does: a
  * dataset bound to an aggregate ([me.ahoo.wow.query.dataset.QueryDatasetAccess]) reads each row by the record of its
- * aggregate, the one of the row's tenant (a platform dataset's, [Caller.DEFAULT_TENANT]) and of the id
+ * aggregate, the one of the row's tenant (a tenantless dataset's, [Caller.DEFAULT_TENANT]) and of the id
  * its id column holds ([me.ahoo.wow.query.dataset.DatasetAccess]); a row whose aggregate has none matches no access
  * restriction.
  *

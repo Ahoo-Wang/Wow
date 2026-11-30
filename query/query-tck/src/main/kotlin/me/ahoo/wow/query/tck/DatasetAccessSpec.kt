@@ -193,10 +193,10 @@ abstract class DatasetAccessSpec {
     }
 
     @Test
-    fun `a platform-level dataset reads the records of the platform tenant`() = blocking {
+    fun `a tenantless dataset reads the records of the default tenant`() = blocking {
         val storage = createTable(
             DatasetTable(
-                "access_platform_documents",
+                "access_tenantless_documents",
                 listOf(
                     DatasetColumn(ID, DatasetColumn.Type.STRING),
                     DatasetColumn(DOCUMENT_ID, DatasetColumn.Type.STRING)
@@ -212,8 +212,8 @@ abstract class DatasetAccessSpec {
                 AccessRecord(T1, "d2", 1, mapOf("department" to "sales")),
             ),
         )
-        val dataset = QueryDataset.of(AggregateType(CONTEXT, "access_platform_documents")) {
-            platform()
+        val dataset = QueryDataset.of(AggregateType(CONTEXT, "access_tenantless_documents")) {
+            tenantless()
             identity(ID)
             access("${aggregate.context}.${aggregate.name}", DOCUMENT_ID)
             storage(storage)

@@ -29,7 +29,7 @@ fun interface DatasetVisibility {
 
     companion object {
         /**
-         * What the scope policy lets the caller read: a platform-level dataset is seen by the callers of its tenant,
+         * What the scope policy lets the caller read: a tenantless dataset is seen by the callers of its tenant,
          * the default tenant ([Caller.DEFAULT_TENANT], not the platform tenant), only (and by a cross-tenant caller
          * that reads it), since
          * any other tenant's queries of it match nothing; and a caller whose principal sets an owner or a space sees only the datasets with that column,

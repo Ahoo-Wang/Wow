@@ -201,6 +201,22 @@ class HostDatasetQueryTest {
     }
 
     @Test
+    fun `a dataset file that names the scope's former platform key should refuse the start`(@TempDir config: Path) {
+        writeDataset(
+            config.resolve("wow/dataset"),
+            "bank.regions",
+            """{ "scope": { "platform": true }, "fields": { "code": { "types": ["string"] } } }""",
+        )
+        val failure = assertThrows<Exception> {
+            startHost("wow.query.dataset.config-directory" to config.toString()).close()
+        }
+        val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
+        causes.filterIsInstance<QuerySchemaUnavailableException>().single().message.assert()
+            .contains("bank.regions.json")
+        causes.last().message.assert().isEqualTo("Unknown dataset scope properties: [platform].")
+    }
+
+    @Test
     fun `a dataset that leaves should be forgotten by the dataset bindings`() {
         var bindings = 0
         val storage = InMemoryDatasetStorage()
