@@ -106,8 +106,9 @@ class UnmaskableShapesTest {
 
     @Test
     fun `a sensitive value type as a map's key should fail the generation, naming the property and the key`() {
+        val keyed = "${Keyed::class.java.name}.byCode"
         refusal(stateFragment(Keyed::class.java)).assert()
-            .contains("${Keyed::class.java.name}.byCode keys a map by the sensitive value type ${Code::class.java.name}")
+            .contains("$keyed keys a map by the sensitive value type ${Code::class.java.name}")
         refusal(stateFragment(NestedKeyed::class.java)).assert()
             .contains("${NestedKeyed::class.java.name}.groups keys a map by the sensitive value type")
     }

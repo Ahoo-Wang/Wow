@@ -153,6 +153,9 @@ internal class SchemaIntrospector(
         // Nor below a recursive reference, which no path reaches.
         val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
         check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
+        // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
+        val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
+        check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->
