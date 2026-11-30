@@ -15,11 +15,19 @@ package me.ahoo.wow.query.schema
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.descriptor.FieldSortDescriptor
 import me.ahoo.wow.query.schema.ManifestFixtures.schemaOf
 import me.ahoo.wow.query.schema.ManifestFixtures.stateManifest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * A string compares, sorts and pages as its text, so a value whose written form does not order as its values is
@@ -74,15 +82,48 @@ class TextOrderTest {
     }
 
     @Test
+    fun `the descriptor lists no range operator and no sort for them, and admission refuses both`() = runTest {
+        val schema = schemaOf(ManifestQuerySchemaSource(manifest))
+        val fields = schema.describe(null, null).fields.associateBy { it.path }
+        val ranges = listOf(FilterOperator.GT, FilterOperator.LT, FilterOperator.BETWEEN, FilterOperator.TODAY)
+        listOf("handlingTime", "issuedOn").forEach { name ->
+            val field = fields.getValue("state.$name")
+            field.filter.operators.assert().describedAs(name)
+                .contains(FilterOperator.EQ)
+                .doesNotContainAnyElementsOf(ranges)
+            field.sort.assert().describedAs(name).isEqualTo(FieldSortDescriptor(paged = false, cursor = false))
+        }
+        fields.getValue("state.printedAt").filter.operators.assert().containsAll(ranges)
+        fields.getValue("state.printedAt").sort.paged.assert().isTrue()
+        listOf(
+            ListQuery(sort = listOf(Sort(QueryField("state.handlingTime"), Sort.Direction.ASC))),
+            ListQuery(TodayFilter(QueryField("state.issuedOn"))),
+        ).forEach { query ->
+            assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.list(query, schema) }
+                .violation?.code.assert().isEqualTo(QueryErrorCodes.UNSUPPORTED_CAPABILITY)
+        }
+    }
+
+    @Test
     fun `a pattern orders as text when it writes its fields from the year down, each at a fixed width`() {
-        listOf("yyyy", "yyyy-MM", "yyyy-MM-dd", "yyyyMMdd", "uuuu-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss.SSS")
-            .forEach { ordered ->
-                Temporal.Formatted(ordered).storageScalar().storageFamilies(QueryCapability.RANGE).assert()
-                    .describedAs(ordered).isNotEmpty()
-            }
+        listOf(
+            "yyyy",
+            "yyyy-MM",
+            "yyyy-MM-dd",
+            "yyyyMMdd",
+            "uuuu-MM-dd'T'HH:mm",
+            "yyyy-MM-dd HH:mm:ss.SSS",
+            // A literal above `z` is text, as the formatter reads it.
+            "yyyy年MM月dd日",
+        ).forEach { ordered ->
+            Temporal.Formatted(ordered).storageScalar().storageFamilies(QueryCapability.RANGE).assert()
+                .describedAs(ordered).isNotEmpty()
+        }
         listOf(
             "dd/MM/yyyy",
+            // A pattern that starts below the year, though its text orders.
             "MM-dd",
+            "HH:mm",
             "yyyy-dd",
             "yyyy-M-d",
             "yy-MM-dd",
@@ -91,6 +132,12 @@ class TextOrderTest {
             "yyyy-MM-dd HH:mm:ssXXX",
             "yyyy-MM-dd HH:mm:ss VV",
             "EEE yyyy-MM-dd",
+            // An optional section makes its width vary.
+            "yyyy-MM-dd[ HH:mm]",
+            // Literals only write no field.
+            "'at' --",
+            // A field after the fraction.
+            "yyyy-MM-dd HH:mm:ss.SSSXXX",
         ).forEach { unordered ->
             val value = Temporal.Formatted(unordered).storageScalar()
             ordering.forEach { capability ->

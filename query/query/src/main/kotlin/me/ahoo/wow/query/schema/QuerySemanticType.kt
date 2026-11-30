@@ -263,7 +263,8 @@ private fun writesFieldsFromTheYearDown(pattern: String): Boolean {
 
 /**
  * The fields of a `DateTimeFormatter` [pattern], each its letter and how many times it repeats, quoted text and other
- * literals left out; null when an optional section (`[…]`) makes its width vary.
+ * literals left out; null when an optional section (`[…]`) makes its width vary. [pattern] is one the formatter accepted
+ * ([Temporal.Formatted] builds it first), so each quote is closed and each `]` follows a `[`.
  */
 private fun patternFields(pattern: String): List<Pair<Char, Int>>? {
     val fields = ArrayList<Pair<Char, Int>>()
@@ -271,8 +272,8 @@ private fun patternFields(pattern: String): List<Pair<Char, Int>>? {
     while (at < pattern.length) {
         val char = pattern[at]
         when {
-            char == '\'' -> at = pattern.indexOf('\'', at + 1).let { end -> if (end < 0) pattern.length else end + 1 }
-            char == '[' || char == ']' -> return null
+            char == '\'' -> at = pattern.indexOf('\'', at + 1) + 1
+            char == '[' -> return null
             char in 'A'..'Z' || char in 'a'..'z' -> {
                 var end = at
                 while (end < pattern.length && pattern[end] == char) end++
