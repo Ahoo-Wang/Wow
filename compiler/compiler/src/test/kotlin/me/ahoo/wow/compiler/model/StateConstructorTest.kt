@@ -240,6 +240,39 @@ class StateConstructorTest {
     }
 
     @Test
+    fun `a state constructor of a type parameter is a problem, named as written`() {
+        val (_, result) = compileModel(
+            "generate",
+            ManifestFragmentFixtures.context,
+            SourceFile.kotlin(
+                "Counter.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+
+                @CreateAggregate
+                data class Start(val by: Int)
+                data class Started(val by: Int)
+
+                @AggregateRoot
+                class Counter(private val state: CounterState<String>) {
+                    fun onCommand(command: Start): Started = Started(command.by)
+                }
+
+                class CounterState<T>(val id: T) {
+                    fun onSourcing(event: Started) = Unit
+                }
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains("the state CounterState needs a constructor ()")
+            .contains("its constructor is (id: T)")
+    }
+
+    @Test
     fun `a state without a constructor is a problem`() {
         val (_, result) = compileModel(
             "generate",
