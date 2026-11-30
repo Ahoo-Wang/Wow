@@ -47,10 +47,8 @@ class WowPropertiesReadersTest {
         ApplicationContextRunner()
             .withInitializer { context ->
                 val sources = context.environment.propertySources
-                sources.replace(
-                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
-                    SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables),
-                )
+                val name = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME
+                sources.replace(name, SystemEnvironmentPropertySource(name, variables))
                 YamlPropertySourceLoader().load("application.yaml", ByteArrayResource(yaml.toByteArray()))
                     .forEach(sources::addLast)
             }
