@@ -32,7 +32,11 @@ import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSource.Masked
 import me.ahoo.wow.query.dataset.QueryDatasetSource.Opaque
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.store.StoreResources
 import org.junit.jupiter.api.Test
@@ -138,6 +142,33 @@ class ClickHouseDatasetSourcesTest {
             ClickHouseSinkSchema.FLAT_SYSTEM_COLUMNS,
         )
         sinkColumns.forEach { columns -> columns.map { it.name }.assert().contains("aggregate_id", "tenant_id") }
+    }
+
+    @Test
+    fun `the Sink's materialized views should read as the tables they fill`() {
+        val stateView = checkNotNull(sources.sourceOf(over("crm_member_state_mv")))
+        stateView.description.assert()
+            .isEqualTo("crm_db.crm_member_state_mv, the ClickHouse Sink's table of crm.member")
+        stateView.columns.assert().isEqualTo(columnsOf("crm_member_state"))
+        stateView.aggregate.assert().isEqualTo(AggregateType("crm", "member"))
+        stateView.tenant.assert().isEqualTo("tenant_id")
+        columnsOf("crm_member_events_mv").assert().isEqualTo(columnsOf("crm_member_events"))
+    }
+
+    @Test
+    fun `an engine over the Sink's tables should refuse a dataset file one of them contradicts`() {
+        val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
+            tenantless()
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "crm_member_state_flat"))
+            listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+        val datasets = QueryDatasets(listOf(tenantless))
+        assertThrows<IllegalArgumentException> {
+            QueryEngine.Builder(CatalogFixtures.MANIFEST).datasets(datasets, InMemoryDatasetStorage(sources = sources))
+                .build()
+        }.message.assert()
+            .contains("declares itself tenantless, but reads crm_db.crm_member_state_flat, the ClickHouse Sink's table")
     }
 
     @Test

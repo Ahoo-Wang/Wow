@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
  * | `_state`, `_state_events` | `state`, `state_numbers` | the state's document, whole: protected paths in it |
  * | `_state_events` | `events` | each event's document, whole |
  * | `_events` | `body` | the event's document, whole |
+ * | `_state_mv`, `_events_mv` | as `_state`, `_events` | the views that fill them (`TO`), which read as their target |
  *
  * A column of a whole document is [QueryDatasetSource.Opaque] when its source protects a path in it, as is
  * `state_numbers` when the state protects a top-level value. Each of these tables holds one aggregate's rows, its id in
@@ -81,11 +82,16 @@ class ClickHouseDatasetSources(manifest: Manifest, private val database: String)
             declaresAccess = type in declaringAccess,
             tenant = TENANT_ID,
         )
+        val state = flat + documentsOf(entries[CatalogEntries.STATE])
+        val events = entries[CatalogEntries.EVENTS]?.let(::documentsOf)
+        // A materialized view `TO` a table reads as that table: the Sink's two, with the history.
         return listOfNotNull(
             source(schema.stateFlat, flat),
-            source(schema.state, flat + documentsOf(entries[CatalogEntries.STATE])),
+            source(schema.state, state),
             entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateEvents, documentsOf(it)) },
-            entries[CatalogEntries.EVENTS]?.let { source(schema.events, documentsOf(it)) },
+            entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateView, state) },
+            events?.let { source(schema.events, it) },
+            events?.let { source(schema.eventsView, it) },
         )
     }
 

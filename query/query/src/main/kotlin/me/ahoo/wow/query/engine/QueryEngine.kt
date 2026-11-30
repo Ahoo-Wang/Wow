@@ -301,11 +301,7 @@ class QueryEngine private constructor(
                 strictAccess,
                 missingAccessAtRead,
             )
-            // Each dataset is served with its source's protection, and held to its table, as its backend tells them.
-            datasetBackend?.let { backend ->
-                val sources = backend as? QueryDatasetSources ?: QueryDatasetSources.NONE
-                datasets.resolveLineage(DatasetLineages(sources, strategies, access::governs)::resolve)
-            }
+            resolveLineage(access)
             val catalog = catalog()
             val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
             val ownerships = QueryOwnership.of(manifest)
@@ -452,6 +448,21 @@ class QueryEngine private constructor(
         )
 
         /** The access policies' query policy, when an aggregate has one. */
+        /**
+         * Serves each dataset with its source's protection, held to its table, as its backend tells them
+         * ([DatasetLineages]); bindings that tell no table's source are logged once.
+         */
+        private fun resolveLineage(access: AccessPolicies) {
+            val backend = datasetBackend ?: return
+            val sources = backend as? QueryDatasetSources ?: QueryDatasetSources.NONE.also {
+                logger.warn {
+                    "The dataset bindings $backend tell no table's source: a dataset of \"lineage\": \"none\" is " +
+                        "served as declared, unchecked against its table, and any other is unavailable."
+                }
+            }
+            datasets.resolveLineage(DatasetLineages(sources, strategies, access::hasPolicy, access::has)::resolve)
+        }
+
         private fun accessPolicy(access: AccessPolicies): List<QueryPolicy> =
             if (access.governed.isEmpty()) emptyList() else listOf(AccessQueryPolicy(access))
 
