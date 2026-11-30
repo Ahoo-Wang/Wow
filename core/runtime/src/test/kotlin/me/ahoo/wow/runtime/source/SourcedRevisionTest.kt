@@ -170,7 +170,8 @@ class SourcedRevisionTest {
         events = revisions.map { StateEventPayload(SHIPPED, it, WowJson.mapper.readTree("""{"n":$version}""")) },
     )
 
-    private suspend fun parkedReason(node: ServiceNode): String? = node.parked.get(SHIPPING, order("o-1"))?.entry?.reason
+    private suspend fun parkedReason(node: ServiceNode): String? =
+        node.parked.get(SHIPPING, order("o-1"))?.entry?.reason
 
     @Test
     fun `producer first, a newer revision should park, then be handled once the contract is raised and it is retried`(): Unit =
@@ -180,7 +181,8 @@ class SourcedRevisionTest {
             topics.publish(record(1, 2), topic = TOPIC)
             eventually { parkedReason(older) != null || seen.isNotEmpty() }
             seen.assert().isEmpty()
-            parkedReason(older)!!.assert().contains("'$SHIPPED' is at revision 2 while the contract declares revision 1")
+            parkedReason(older)!!.assert()
+                .contains("'$SHIPPED' is at revision 2 while the contract declares revision 1")
             older.stop()
 
             // The consumer takes the producer's new contract, then the operator retries what parked.

@@ -519,7 +519,11 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
          * without one, before its state is decoded. A record holding an event [handler] takes at a revision its
          * contract does not declare fails first, before any call ([me.ahoo.wow.runtime.contract.PeerEvents.requireRevisions], #7604).
          */
-        private fun publishedEventsOf(entry: SubscribedEntry, handler: ProcessorBinding<*>, context: ContextNode): List<Any> {
+        private fun publishedEventsOf(
+            entry: SubscribedEntry,
+            handler: ProcessorBinding<*>,
+            context: ContextNode,
+        ): List<Any> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
             context.peerEvents.requireRevisions(record.ref.type, record.events, handler.eventType)
             return context.peerEvents.decode(record.ref.type, record.events, context.codec)
