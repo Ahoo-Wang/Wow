@@ -106,6 +106,34 @@ class CommandBodyEdgesTest {
 
     data class Toss(val a: String, val missile: Missile)
 
+    /** A sealed type whose read-only type id is a field each subtype holds, which a naming strategy renames. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind_name")
+    @JsonSubTypes(JsonSubTypes.Type(Pellet::class))
+    sealed interface Ammo
+
+    @JsonTypeName("pellet")
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+    data class Pellet(val sizeMm: Int) : Ammo {
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        val kindName: String = "pellet"
+    }
+
+    data class Fire(val a: String, val ammo: Ammo)
+
+    /** A sealed type whose read-only type id is a constructor's parameter, which a naming strategy renames. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "shot_kind")
+    @JsonSubTypes(JsonSubTypes.Type(Slug::class))
+    sealed interface Round
+
+    @JsonTypeName("slug")
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+    data class Slug(
+        val weightG: Int,
+        @param:JsonProperty(access = JsonProperty.Access.READ_ONLY) val shotKind: String = "slug",
+    ) : Round
+
+    data class Shoot(val a: String, val round: Round)
+
     /** A class written whole, its builder reading it, with a read-only property its builder does not read. */
     @JsonDeserialize(builder = Stamped.Builder::class)
     class Stamped private constructor(private val n: String) {
@@ -207,6 +235,16 @@ class CommandBodyEdgesTest {
                 "a polymorphic value whose read-only type id a naming strategy renames",
                 Toss("a", Dart(2)),
                 """{"a":"a","missile":{"type_name":"dart","weight_grams":2}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose read-only type id field a naming strategy renames",
+                Fire("a", Pellet(4)),
+                """{"a":"a","ammo":{"size_mm":4,"kind_name":"pellet"}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose read-only type id parameter a naming strategy renames",
+                Shoot("a", Slug(2)),
+                """{"a":"a","round":{"weight_g":2,"shot_kind":"slug"}}""",
             ),
             BodyRow(
                 "a value written whole leaves out its read-only property",

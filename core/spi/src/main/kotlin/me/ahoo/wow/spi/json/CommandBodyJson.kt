@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.spi.json
 
-import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.JsonMerge
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -23,7 +22,9 @@ import com.fasterxml.jackson.annotation.OptBoolean
 import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.PropertyNamingStrategy
 import tools.jackson.databind.SerializationConfig
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
@@ -32,8 +33,10 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedClass
+import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
+import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
@@ -41,6 +44,8 @@ import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.ValueSerializerModifier
+import tools.jackson.databind.util.ClassUtil
+import tools.jackson.databind.util.Converter
 
 /**
  * How a command's body built in process is written as JSON: with what its class reads (#7534, #7574), so that the body
@@ -134,10 +139,24 @@ object CommandBodyJson {
             val type = config.classIntrospectorInstance()
                 .introspectClassAnnotations(config.constructType(member.declaringClass))
             // The introspectors name a field and a constructor's parameter; a getter is named as Jackson names one.
-            val name = property.value.ifEmpty { null }
-                ?: config.annotationIntrospector.findImplicitPropertyName(config, member)
+            val implicit = config.annotationIntrospector.findImplicitPropertyName(config, member)
                 ?: (member as? AnnotatedMethod)?.let { getterName(config, type, it) }
+            val name = property.value.ifEmpty { null } ?: implicit?.let { renamed(config, type, member, it) }
             return name in readOtherwise(type)
+        }
+
+        /**
+         * [name], the implicit name of [member], as the naming strategy of [type] (`@JsonNaming`) renames it: Wow's
+         * JSON names no strategy of its own, and an explicit name is never renamed.
+         */
+        private fun renamed(config: MapperConfig<*>, type: AnnotatedClass, member: AnnotatedMember, name: String): String {
+            val declared = config.annotationIntrospector.findNamingStrategy(config, type) as? Class<*> ?: return name
+            val strategy = ClassUtil.createInstance(declared, config.canOverrideAccessModifiers()) as PropertyNamingStrategy
+            return when (member) {
+                is AnnotatedMethod -> strategy.nameForGetterMethod(config, member, name)
+                is AnnotatedField -> strategy.nameForField(config, member, name)
+                else -> strategy.nameForConstructorParameter(config, member as AnnotatedParameter, name)
+            }
         }
 
         /** The property [getter] of [type] reads, as Jackson names a getter (`getX`, `isX`). */
@@ -165,7 +184,9 @@ object CommandBodyJson {
             return beanProperties.filterTo(ArrayList()) { writer ->
                 writer.name in otherwise || (writer.name in read && writer.name !in ignored)
             }.onEach { writer ->
-                if (writer.holdsExistingTypeId() && !writer.hasSerializer()) writer.assignSerializer(WrittenWhole)
+                if ((writer.holdsExistingTypeId() || writer.readByItsOwn()) && !writer.hasSerializer()) {
+                    writer.assignSerializer(WrittenWhole)
+                }
             }
         }
 
@@ -183,14 +204,30 @@ object CommandBodyJson {
          */
         private fun readWhole(description: BeanDescription): Boolean {
             val deserialize = description.classInfo.getAnnotation(JsonDeserialize::class.java)
-            val creators = description.constructorsWithMode.map { it.metadata } +
-                description.factoryMethodsWithMode.map { it.metadata }
             return deserialize != null && (
                 deserialize.builder.java != Void::class.java ||
                     deserialize.using.java != ValueDeserializer.None::class.java
                 ) ||
-                JsonCreator.Mode.DELEGATING in creators
+                delegated(description.type)
         }
+
+        /**
+         * Whether Wow's JSON reads [type] through a delegating creator and no properties-based one: as Jackson resolves
+         * its creators, an explicit mode or not, rather than deciding it again.
+         */
+        private fun delegated(type: JavaType): Boolean {
+            val config = WowJson.mapper.deserializationConfig()
+            val introspector = config.classIntrospectorInstance()
+            val read = config.constructType(type.rawClass)
+            val creators = introspector.introspectForDeserialization(read, introspector.introspectClassAnnotations(read))
+                .potentialCreators
+            return creators.hasDelegating() && !creators.hasPropertiesBased()
+        }
+
+        /** Whether this property's value is read by a reader of its own, its deserializer or its converter. */
+        private fun BeanPropertyWriter.readByItsOwn(): Boolean = getAnnotation(JsonDeserialize::class.java)?.let {
+            it.using.java != ValueDeserializer.None::class.java || it.converter.java != Converter.None::class.java
+        } == true
 
         /** The type id this property's value carries beside it, which its holder writes (`EXTERNAL_PROPERTY`). */
         private fun BeanPropertyWriter.externalTypeId(): String? = getAnnotation(JsonTypeInfo::class.java)
@@ -202,8 +239,9 @@ object CommandBodyJson {
     }
 
     /**
-     * Writes a value whole ([whole]), a value whose holder declares its type id as an existing property of it: the
-     * value's class does not say which of its getters holds it, and the value writes it itself.
+     * Writes a value whole ([whole]) where the writer cannot tell what reads it: a value whose holder declares its type
+     * id as an existing property of it, which the value's class does not say which getter holds, and a value its
+     * property's own deserializer or converter reads.
      */
     private object WrittenWhole : ValueSerializer<Any>() {
         override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
