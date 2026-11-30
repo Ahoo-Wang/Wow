@@ -695,6 +695,8 @@ A state's query fields follow Jackson for a base class's private annotated field
 
 **The analytics catalog names a shared dimension `tenantless`.** A source with no tenant column is declared with `ReviseSource`'s `tenantless`, where it was `platform`, and `SourceRevised`, the source's state (`state.tenantless`) and a published dataset's scope (`scope.tenantless`) carry the same name; the console calls it a shared dimension. A command body that still says `platform` is refused (`unknown-property`), so a client of the catalog's commands moves with the service; the console is the service's own and moves with it. A pre-release's stores are not carried over: start the catalog of this version on empty stores ([Analytics Catalog Console](./analytics-catalog-console)).
 
+**A state read of an aggregate with snapshots off is masked and admitted as with snapshots on.** As soon as a service had a `QueryPolicy` or one governed aggregate, a state read (latest, at a version or a time) and a trace's states of an aggregate with `@AggregateRoot(snapshot = false)` were masked and admitted by an empty schema: its `@Sensitive` values were answered raw, `CONFIDENTIAL` ones included, and a governed one was read by no caller but a service. Such a read is now masked by the state's schema and admitted by its access attributes, as it is with snapshots on. Nothing changes for an aggregate whose snapshots are on, nor in a service without policies.
+
 ### The test kit {#the-test-kit}
 
 Specs written with the test DSL hold commands to what a node does with them. Rebuild the tests against this version: `aggregateSpec` and `aggregateSpecTests` take a `policy`.
