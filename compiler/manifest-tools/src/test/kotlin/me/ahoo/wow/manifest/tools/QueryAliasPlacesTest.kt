@@ -67,6 +67,12 @@ data class SystemNameState(
 /** An event whose alias names another of its fields only where a mask would read it, at `state`, which no model does. */
 data class Renamed(@field:QueryAlias("state.customer") val buyer: String, val customer: String)
 
+/** An alias that is no query path: a space in a segment. */
+data class SpacedAliasState(@field:QueryAlias("state.old name") val name: String)
+
+/** An alias that is no query path: a trailing dot. */
+data class TrailingDotAliasState(@field:QueryAlias("state.old.") val code: String)
+
 /** An event whose alias is the path of another of its fields in the events model. */
 data class Retitled(@field:QueryAlias("events.body.label") val title: String, val label: String)
 
@@ -161,6 +167,16 @@ class QueryAliasPlacesTest {
         )
         // A mask reads no alias, so another field of the event at `state`, where only a mask would read it, is none.
         complete(aggregate(OneAddressState::class.java, events = listOf(Renamed::class.java)))
+    }
+
+    @Test
+    fun `an alias that is no query path fails the generation, naming the property`() {
+        refusal(stateFragment(SpacedAliasState::class.java)).assert().contains(
+            "${SpacedAliasState::class.java.name}.name declares the alias [state.old name], which is no query path",
+        )
+        refusal(stateFragment(TrailingDotAliasState::class.java)).assert().contains(
+            "${TrailingDotAliasState::class.java.name}.code declares the alias [state.old.], which is no query path",
+        )
     }
 
     @Test
