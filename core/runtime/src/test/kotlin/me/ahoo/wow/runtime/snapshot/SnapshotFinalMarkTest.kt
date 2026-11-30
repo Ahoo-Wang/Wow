@@ -38,7 +38,10 @@ import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 
 /**
@@ -70,9 +73,22 @@ class SnapshotFinalMarkTest {
     private val log = InMemoryEventLog(2)
     private val codec = EventCodec()
     private val kernel = Kernel(log, codec)
-    private val leases = InMemoryLeaseStore()
+    private val leases = LosingLeases(InMemoryLeaseStore())
     private val ledger = InMemoryFailureLedger()
     private val type = AggregateType(CONTEXT, "counter")
+
+    /** [leases], whose renewals answer that the lease is lost once [lost] is set. */
+    private class LosingLeases(private val leases: LeaseStore) : LeaseStore by leases {
+        @Volatile
+        var lost = false
+
+        override suspend fun renew(
+            group: String,
+            partitions: Collection<Int>,
+            owner: String,
+            ttl: Duration,
+        ): List<Lease> = if (lost) emptyList() else leases.renew(group, partitions, owner, ttl)
+    }
 
     /**
      * [memory], running [beforeRebuiltMark] once before the next mark of a table rebuilt, [beforePage] before a page;
@@ -242,6 +258,22 @@ class SnapshotFinalMarkTest {
         store.load(a)!!.stateRevision.assert().isEqualTo(1)
         leases.owners("$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter").assert().isEmpty()
     }
+
+    @Test
+    fun `a check after the mark that loses its lease marks the table rebuilding again for the next run`(): Unit =
+        runBlocking {
+            val store = HookedStore()
+            stored(store, "p1", POISON, revision = 1)
+            stored(store, "p2", POISON, revision = 1)
+            val raised = maintenance(model(2, poisoned = true), store)
+            raised.prepare()
+            // Every snapshot is parked; as the claimant marks the table rebuilt, its lease is lost.
+            store.beforeRebuiltMark = { leases.lost = true }
+            raised.maintain()
+            // Its check read a page and could not renew: what it had not read yet is the next run's to check.
+            store.memory.table(type)!!.rebuilding.assert().isTrue()
+            raised.rebuilding(type).assert().isTrue()
+        }
 
     private companion object {
         const val CONTEXT = "shop"

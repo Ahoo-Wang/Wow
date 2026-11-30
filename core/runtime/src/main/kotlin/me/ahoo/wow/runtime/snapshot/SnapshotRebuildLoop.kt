@@ -116,9 +116,11 @@ internal class SnapshotRebuildLoop(
      * rebuilt at [revision], then scans it from the first once more ([unparked]). A writer writes, then marks the table
      * rebuilding: a mark of its after this one leaves the table rebuilding, and one before it followed a write that
      * returned before this scan, which lists it. A snapshot pending then that no ledger parks marks the table rebuilding
-     * again, and the run goes on: false. Meanwhile, between the two marks, a query of the table may answer that it is
-     * not rebuilding. True when the run ends here, the lease released: the table rebuilt and handed to [recorded], or
-     * found removed ([removed]), or claimed at another revision meanwhile, which the next run acts on.
+     * again, and the run goes on: false. The scan renews [lease] after each page, as the run's pages do: lost, the
+     * table is marked rebuilding again too and the run ends, the next one checking the rest. Meanwhile, between the two
+     * marks, a query of the table may answer that it is not rebuilding. True when the run ends here, the lease
+     * released: the table rebuilt and handed to [recorded], marked rebuilding again after its lease was lost, found
+     * removed ([removed]), or claimed at another revision meanwhile, which the next run acts on.
      */
     private suspend fun finish(
         store: String,
@@ -133,15 +135,12 @@ internal class SnapshotRebuildLoop(
             return true
         }
         val marked = snapshots.mark(type, revision, rebuilding = false)
-        val missed = marked?.takeUnless { it.removed }?.let { unparked(snapshots, type, revision) }
-        val ended = if (missed == null) {
+        val found = marked?.takeUnless { it.removed }?.let { unparked(snapshots, type, revision, lease) }
+        val ended = if (found == null) {
             marked
         } else {
-            logger.info {
-                "The snapshot $missed of $type in $store was pending once its table was marked rebuilt at state " +
-                    "revision $revision: the table is marked rebuilding again."
-            }
-            snapshots.mark(type, revision, rebuilding = true)?.also { if (!it.removed) return false }
+            logger.info { "${found.told(type, store, revision)}: the table is marked rebuilding again." }
+            snapshots.mark(type, revision, rebuilding = true)?.also { if (!it.removed && found.goesOn) return false }
         }
         leases.release(lease, 0, node)
         when {
@@ -149,8 +148,8 @@ internal class SnapshotRebuildLoop(
             ended == null ->
                 logger.info { "The table of $type in $store was claimed at another revision than $revision." }
 
-            // Found removed by a mark: not rebuilt, whatever the mark set.
-            ended.removed -> recorded(ended)
+            // Found removed by a mark, or marked rebuilding again for the next run: not rebuilt.
+            ended.removed || ended.rebuilding -> recorded(ended)
 
             else -> {
                 recorded(ended)
@@ -162,16 +161,51 @@ internal class SnapshotRebuildLoop(
 
     /**
      * The first snapshot of [type] pending at [revision] that no ledger parks ([MaintenanceSkips.parked]), scanning from
-     * the first; null when every one pending is parked, or none is.
+     * the first, or the loss of [lease], which the scan renews after each page as the run does; null when every one
+     * pending is parked, or none is.
      */
-    private suspend fun unparked(snapshots: SnapshotRebuildStore, type: AggregateType, revision: Int): AggregateRef? {
+    private suspend fun unparked(
+        snapshots: SnapshotRebuildStore,
+        type: AggregateType,
+        revision: Int,
+        lease: String,
+    ): Found? {
         var after: AggregateRef? = null
         do {
             val page = snapshots.pending(type, revision, after, options.rebuildPageSize)
-            page.firstOrNull { skips?.parked(it) != true }?.let { return it }
+            page.firstOrNull { skips?.parked(it) != true }?.let { return Found.Unparked(it) }
             after = page.lastOrNull()
+            if (after != null && leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty()) {
+                return Found.LeaseLost
+            }
         } while (after != null)
         return null
+    }
+
+    /** What the scan after the final mark found, so the table is marked rebuilding again ([finish]). */
+    private sealed interface Found {
+        /** Whether the run goes on: what was found is its to rewrite. */
+        val goesOn: Boolean
+
+        fun told(type: AggregateType, store: String, revision: Int): String
+
+        /** A snapshot pending that no ledger parks: written, or marked stale, before the mark. */
+        class Unparked(private val ref: AggregateRef) : Found {
+            override val goesOn: Boolean get() = true
+
+            override fun told(type: AggregateType, store: String, revision: Int): String =
+                "The snapshot $ref of $type in $store was pending once its table was marked rebuilt at state revision " +
+                    revision
+        }
+
+        /** The rebuild lease, lost before the scan's end: the next run, of whichever node, checks the rest. */
+        object LeaseLost : Found {
+            override val goesOn: Boolean get() = false
+
+            override fun told(type: AggregateType, store: String, revision: Int): String =
+                "The check of $type in $store after its table was marked rebuilt at state revision $revision lost " +
+                    "its rebuild lease"
+        }
     }
 
     /**

@@ -13,6 +13,14 @@
 
 package me.ahoo.wow.elasticsearch.snapshot
 
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch.indices.RefreshRequest
+import co.elastic.clients.json.JsonpMapper
+import co.elastic.clients.transport.ElasticsearchTransport
+import co.elastic.clients.transport.Endpoint
+import co.elastic.clients.transport.TransportOptions
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -20,10 +28,13 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
 
 /**
  * At the store's default refresh (`none`) a write is searchable only after the index's next refresh, and `pending` is
@@ -79,5 +90,53 @@ class ElasticsearchSnapshotPendingTest {
             store.save(snapshot(type, id, 5, 2)).assert().isFalse()
             rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
         }
+    }
+
+    @Test
+    fun `a refresh the account is not granted fails naming the index and the privilege`(): Unit = runBlocking {
+        val context = ElasticsearchFixture.newContext()
+        val type = AggregateType(context, "aggregate")
+        val client = ElasticsearchAsyncClient(Unrefreshable(ElasticsearchFixture.client._transport()))
+        val store = ElasticsearchSnapshotStore(client, ElasticsearchFixture.names, context)
+        store.save(snapshot(type, "c0", 2, 3)).assert().isTrue()
+        val refused = assertThrows<StorageRefusedException> { runBlocking { store.pending(type, 3, limit = 10) } }
+        refused.message.assert().contains("wow_snapshot__${context}__aggregate").contains("maintenance")
+        // A page after a ref refreshes nothing: what the scan's first page made searchable is read.
+        store.pending(type, 3, type.ref("tenant", "c0"), limit = 10).assert().isEmpty()
+    }
+
+    /** [delegate], refusing every refresh as Elasticsearch refuses one to an account without the privilege. */
+    private class Unrefreshable(private val delegate: ElasticsearchTransport) : ElasticsearchTransport {
+        override fun <RequestT, ResponseT, ErrorT> performRequest(
+            request: RequestT,
+            endpoint: Endpoint<RequestT, ResponseT, ErrorT>,
+            options: TransportOptions?,
+        ): ResponseT = delegate.performRequest(request, endpoint, options)
+
+        override fun <RequestT, ResponseT, ErrorT> performRequestAsync(
+            request: RequestT,
+            endpoint: Endpoint<RequestT, ResponseT, ErrorT>,
+            options: TransportOptions?,
+        ): CompletableFuture<ResponseT> = if (request is RefreshRequest) {
+            val error = ErrorResponse.of { response ->
+                response.status(FORBIDDEN).error {
+                    it.type("security_exception").reason("action [indices:admin/refresh] is unauthorized")
+                }
+            }
+            CompletableFuture.failedFuture(ElasticsearchException(endpoint.id(), error))
+        } else {
+            delegate.performRequestAsync(request, endpoint, options)
+        }
+
+        override fun jsonpMapper(): JsonpMapper = delegate.jsonpMapper()
+
+        override fun options(): TransportOptions = delegate.options()
+
+        /** The fixture's client stays open for the other tests. */
+        override fun close() = Unit
+    }
+
+    private companion object {
+        const val FORBIDDEN = 403
     }
 }
