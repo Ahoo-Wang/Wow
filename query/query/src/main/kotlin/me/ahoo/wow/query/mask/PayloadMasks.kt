@@ -70,12 +70,14 @@ import java.util.concurrent.ConcurrentHashMap
  * as a body of its command type (`commandType`, `context.aggregate.Command`) is, by its schema in [manifest] or, for a
  * command of another context, in one of [peers], the contracts of the contexts the node sends commands to. A command
  * whose type none of them names, or that names no type, or that is not an object, is masked whole, `null`, as an event
- * the Manifest does not know is. A writer's mask answers only what that schema declares of the command, as a read
- * does: the command is the serialisation of whichever node scheduled it, of a type with no revision, so a node of an
- * older version publishes one a newer node scheduled without the properties its own schema does not declare, a
- * `@Sensitive` one among them. A write-only property of the command (`writeOnly`), which the command was stored with
- * since its timer sends it with it, is one no schema declares to a read: every read and every writer's mask removes it,
- * `@Sensitive` or not, so no response and no published record holds it.
+ * the Manifest does not know is, and so is one whose schema the Manifest does not carry. A writer's mask answers only
+ * what that schema declares of the command, as a read does: the command is the serialisation of whichever node
+ * scheduled it, of a type with no revision, so a node of an older version publishes one a newer node scheduled without
+ * the properties its own schema does not declare, a `@Sensitive` one among them. A write-only property of the command
+ * (`writeOnly`), which the command was stored with since its timer sends it with it, is removed by every read and
+ * every writer's mask, `@Sensitive` or not, wherever the schema marks it: in an open object, in any alternative of a
+ * union. A command whose schema holds one below a recursive reference, where no walk reaches, is masked whole. So no
+ * response and no published record holds one.
  *
  * [NONE] masks nothing, not even what it knows no schema for ([masksUnknown] false): it is for a read that is not
  * masked at all.
@@ -94,6 +96,9 @@ class PayloadMasks(
 
     /** Each schema compiled as a snapshot's `state` is ([declared]), by where it is; empty when its Manifest has none. */
     private val schemas = ConcurrentHashMap<SchemaKey, Optional<QueryModelSchema>>()
+
+    /** Whether a scheduled command of each schema can be answered ([answers]). */
+    private val answerable = ConcurrentHashMap<SchemaKey, Boolean>()
 
     /** The schema of each scheduled command type, by its name; empty when no Manifest names it. */
     private val commandSchemas = ConcurrentHashMap<String, Optional<CommandSchema>>()
@@ -200,12 +205,21 @@ class PayloadMasks(
         val event = body as? ObjectNode ?: return unknown(body)
         val command = event.get(COMMAND) ?: return event
         val schema = event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
-        if (schema == null || !command.isObject) {
+        // Without its schema, or below a recursion, the node cannot tell which values no response holds.
+        if (schema == null || !command.isObject || !answers(SchemaKey(schema.context, schema.ref, schema.source))) {
             event.set(COMMAND, unknown(command))
             return event
         }
         event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source), command))
         return event
+    }
+
+    /**
+     * Whether a command of [key]'s schema can be answered: the Manifest carries the schema, and it holds no write-only
+     * value below a recursive reference, which no walk reaches ([DeclaredOnly.hidesWriteOnly]).
+     */
+    private fun answers(key: SchemaKey): Boolean = answerable.computeIfAbsent(key) {
+        schema(it)?.let { declared -> !DeclaredOnly.hidesWriteOnly(declared.root) } == true
     }
 
     /** [payload] masked whole, as what the node finds no schema for is; as it is for [NONE]. */
