@@ -40,12 +40,12 @@ public abstract class JavaToken {
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Badge that && Objects.equals(label, that.label);
+            return other instanceof Badge that && Objects.equals(kind, that.kind) && Objects.equals(label, that.label);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hashCode(label);
+            return Objects.hash(kind, label);
         }
     }
 }
