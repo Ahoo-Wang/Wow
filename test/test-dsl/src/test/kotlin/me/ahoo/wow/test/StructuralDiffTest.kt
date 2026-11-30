@@ -44,6 +44,13 @@ class StructuralDiffTest {
     fun `a property one side lacks should be nothing`() {
         StructuralDiff.of(Order("o", emptyList(), mapOf("k" to 1)), Order("o", emptyList()))
             .assert().containsExactly("note.k: expected 1, was nothing")
+        StructuralDiff.of(Order("o", emptyList()), Order("o", emptyList(), mapOf("k" to 1)))
+            .assert().containsExactly("note.k: expected nothing, was 1")
+    }
+
+    @Test
+    fun `a command against none should show the command as its target reads it`() {
+        StructuralDiff.ofCommands(null, Other("a")).assert().containsExactly("the value: expected null, was {\"id\":\"a\"}")
     }
 
     @Test

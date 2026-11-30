@@ -61,6 +61,16 @@ class CommandBodyJavaTest {
                 carried = false,
                 why = "Nothing reads it from the object to write it: it stays where it was set.",
             ),
+            BodyRow(
+                "a Java bean's read-only flag, read through an is getter, given a value in code",
+                JavaFlagBody().apply {
+                    sku = "s-1"
+                    isActive = true
+                },
+                """{"sku":"s-1"}""",
+                carried = false,
+                why = "Its class ignores it when it reads: the value set in code stays where it was set.",
+            ),
         )
     }
 }

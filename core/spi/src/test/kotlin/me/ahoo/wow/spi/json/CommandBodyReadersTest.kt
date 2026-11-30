@@ -21,17 +21,23 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
+import com.fasterxml.jackson.annotation.OptBoolean
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.exc.InvalidDefinitionException
+import tools.jackson.databind.jsontype.TypeSerializer
 
 /**
  * The contract of [CommandBodyJson] (#7534) for a property its class reads as something other than a field, and for a
@@ -58,6 +64,34 @@ class CommandBodyReadersTest {
 
     data class Award(val a: String, val badge: Badge)
 
+    /** A sealed type whose type id is a read-only getter named apart from its property, `sort`. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "sort")
+    @JsonSubTypes(JsonSubTypes.Type(Star::class))
+    sealed interface Medal {
+        @get:JsonProperty("sort", access = JsonProperty.Access.READ_ONLY)
+        val sortName: String
+    }
+
+    @JsonTypeName("star")
+    data class Star(val points: Int) : Medal {
+        override val sortName: String get() = "star"
+    }
+
+    data class Honor(val a: String, val medal: Medal)
+
+    /** A sealed type whose type id is a stored field of each subtype, marked read-only. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(Ribbon::class))
+    sealed interface Prize
+
+    @JsonTypeName("ribbon")
+    data class Ribbon(val color: String) : Prize {
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        val kind: String = "ribbon"
+    }
+
+    data class Win(val a: String, val prize: Prize)
+
     /** A type whose type id its property declares, a getter each subtype computes. */
     @JsonSubTypes(JsonSubTypes.Type(Leaf::class, name = "leaf"))
     interface Part {
@@ -71,6 +105,31 @@ class CommandBodyReadersTest {
     data class Assemble(
         val a: String,
         @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+        val part: Part,
+    )
+
+    /** Writes a part as its class writes it whole, the type id among its properties. */
+    class PartWriter : ValueSerializer<Part>() {
+        override fun serialize(value: Part, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("kind", value.kind)
+            gen.writeNumberProperty("width", (value as Leaf).width)
+            gen.writeEndObject()
+        }
+
+        override fun serializeWithType(
+            value: Part,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: TypeSerializer,
+        ) = serialize(value, gen, ctxt)
+    }
+
+    /** A property whose type id is an existing property of its value, which a serializer of its own writes. */
+    data class Mount(
+        val a: String,
+        @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+        @param:JsonSerialize(using = PartWriter::class)
         val part: Part,
     )
 
@@ -153,6 +212,38 @@ class CommandBodyReadersTest {
 
     data class Fill(val a: String, val basket: Basket)
 
+    data class Slot(var label: String = "")
+
+    /** A class that does not merge into the value its getter gives (`@JsonMerge(FALSE)`): it reads it into nothing. */
+    class Tray(private val inner: Slot = Slot()) {
+        @get:JsonMerge(OptBoolean.FALSE)
+        val slot: Slot get() = inner
+
+        override fun equals(other: Any?): Boolean = other is Tray && other.inner == inner
+
+        override fun hashCode(): Int = inner.hashCode()
+    }
+
+    data class Stack(val a: String, val tray: Tray)
+
+    /** A type read as the one class it names (`@JsonDeserialize(as)`), which has a computed getter. */
+    @JsonDeserialize(`as` = Plain::class)
+    interface Plot
+
+    data class Plain(val width: Int) : Plot {
+        val area: Int get() = width * width
+    }
+
+    data class Field(val a: String, val plot: Plot)
+
+    /** A class whose identity a sequence generates, beside its properties. */
+    @JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator::class, property = "@id")
+    data class Card(val name: String) {
+        val label: String get() = "card $name"
+    }
+
+    data class Deal(val a: String, val card: Card)
+
     /** A class whose identity is a property it computes. */
     @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator::class, property = "id")
     data class Node(val name: String) {
@@ -192,6 +283,21 @@ class CommandBodyReadersTest {
                 """{"a":"a","badge":{"kind":"pin","size":1}}""",
             ),
             BodyRow(
+                "a polymorphic value whose type id is a read-only getter named apart from its property",
+                Honor("a", Star(3)),
+                """{"a":"a","medal":{"sort":"star","points":3}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose type id is a read-only field",
+                Win("a", Ribbon("red")),
+                """{"a":"a","prize":{"kind":"ribbon","color":"red"}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose type id its property declares, written by a serializer of its own",
+                Mount("a", Leaf(4)),
+                """{"a":"a","part":{"kind":"leaf","width":4}}""",
+            ),
+            BodyRow(
                 "a polymorphic value whose type id its property declares, a computed getter of its subtype",
                 Assemble("a", Leaf(2)),
                 """{"a":"a","part":{"kind":"leaf","width":2}}""",
@@ -217,6 +323,15 @@ class CommandBodyReadersTest {
                 Fill("a", Basket(mutableListOf("x"))),
                 """{"a":"a","basket":{"items":["x"]}}""",
             ),
+            BodyRow(
+                "a value its class does not merge into, given a value in code",
+                Stack("a", Tray(Slot("x"))),
+                """{"a":"a","tray":{}}""",
+                carried = false,
+                why = "Its class reads the getter's value into nothing (@JsonMerge(FALSE)): it stays where it was set.",
+            ),
+            BodyRow("a value read as the one class its type names", Field("a", Plain(2)), """{"a":"a","plot":{"width":2}}"""),
+            BodyRow("a value whose identity a sequence generates", Deal("a", Card("c")), """{"a":"a","card":{"@id":1,"name":"c"}}"""),
             BodyRow("a write-only private val", Locked("a", "1234"), """{"a":"a","pin":"1234"}"""),
         )
     }
