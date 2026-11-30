@@ -340,9 +340,9 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     }
 
     @Test
-    fun `a platform-level dataset is the platform tenant's and other tenants read nothing`() = runTest {
-        val platform = QueryDataset.of(orders.name) {
-            platform()
+    fun `a tenantless dataset is the default tenant's and other tenants read nothing`() = runTest {
+        val tenantless = QueryDataset.of(orders.name) {
+            tenantless()
             identity("order_id")
             field("order_id") {
                 types(QueryValueType.STRING)
@@ -356,7 +356,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val backend = RecordingBackend()
         val city = EqualFilter(QueryField("city"), "Hangzhou")
         suspend fun count(tenant: String) {
-            gateway(backend, platform, listOf(ScopeQueryPolicy()))
+            gateway(backend, tenantless, listOf(ScopeQueryPolicy()))
                 .count(CountQuery(city), QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP))
                 .assert().isEqualTo(CountResult(1, exact = true))
         }
@@ -365,13 +365,13 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         count("t1")
         ((backend.admitted.last().query as CountQuery).filter).assert().isSameAs(MatchNoneFilter)
 
-        // A tenant filter naming the platform tenant matches every record of a platform-level dataset.
+        // A tenant filter naming the default tenant matches every record of a tenantless dataset.
         val pinned = QueryCaller(entry = QueryEntry.HTTP).withScope(
             QueryScope(authenticated = TenantIdFilter(Caller.DEFAULT_TENANT)),
         )
-        gateway(backend, platform).count(CountQuery(MatchAllFilter), pinned)
+        gateway(backend, tenantless).count(CountQuery(MatchAllFilter), pinned)
             .assert().isEqualTo(CountResult(1, exact = true))
-        platform.profile.systemField(SystemField.TENANT_ID).assert().isNull()
+        tenantless.profile.systemField(SystemField.TENANT_ID).assert().isNull()
     }
 
     @Test

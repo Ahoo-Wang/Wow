@@ -175,24 +175,31 @@ class QueryDatasetTest {
     }
 
     @Test
-    fun `a dataset without a tenant column is declared platform-level`(@TempDir config: Path) {
-        write(config, "analytics.erp", """{ "scope": { "platform": true }, "fields": { "sku": {} } }""")
+    fun `a dataset without a tenant column is declared tenantless`(@TempDir config: Path) {
+        write(config, "analytics.erp", """{ "scope": { "tenantless": true }, "fields": { "sku": {} } }""")
         val dataset = files(config).load(AggregateType("analytics", "erp"))
-        dataset.scope.platform.assert().isTrue()
+        dataset.scope.tenantless.assert().isTrue()
         dataset.scope.tenant.assert().isNull()
         dataset.scope.fields.assert().isEmpty()
         dataset.profile.fixedTenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
         dataset.profile.systemField(SystemField.TENANT_ID).assert().isNull()
         assertThrows<IllegalArgumentException> {
             QueryDataset.of(ORDERS) { field("sku") { types(QueryValueType.STRING) } }
-        }.message.assert().contains("platform-level")
-        assertThrows<IllegalArgumentException> { QueryDatasetScope(QueryField("t"), platform = true) }
+        }.message.assert().contains("tenantless")
+        assertThrows<IllegalArgumentException> { QueryDatasetScope(QueryField("t"), tenantless = true) }
         QueryDataset.of(ORDERS) {
-            platform()
+            tenantless()
             field("sku") { types(QueryValueType.STRING) }
-        }.scope.platform.assert().isTrue()
+        }.scope.tenantless.assert().isTrue()
         orders().scope.fixedTenantId.assert().isNull()
         orders().profile.fixedTenantId.assert().isNull()
+    }
+
+    @Test
+    fun `the scope's former platform key is an unknown property`() {
+        assertThrows<IllegalArgumentException> {
+            QueryDataset.parse(ORDERS, """{ "scope": { "platform": true }, "fields": { "sku": {} } }""")
+        }.message.assert().isEqualTo("Unknown dataset scope properties: [platform].")
     }
 
     @Test
@@ -280,9 +287,9 @@ class QueryDatasetTest {
             """{ "scope": [], $fields }""",
             """{ "scope": { "tenant": "t", "region": "r" }, $fields }""",
             """{ $scope, $fields, "storage": [] }""",
-            """{ "scope": { "tenant": "t", "platform": true }, $fields }""",
-            """{ "scope": { "platform": false }, $fields }""",
-            """{ "scope": { "platform": "yes" }, $fields }""",
+            """{ "scope": { "tenant": "t", "tenantless": true }, $fields }""",
+            """{ "scope": { "tenantless": false }, $fields }""",
+            """{ "scope": { "tenantless": "yes" }, $fields }""",
             // Tag columns are no longer bound: a scope that names them is refused.
             """{ "scope": { "tenant": "t", "tags": { "region": "t" } }, $fields }""",
             """{ "scope": { "tenant": "t", "access": [] }, $fields }""",

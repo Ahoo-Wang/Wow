@@ -99,7 +99,7 @@ class DatasetRoutesTest {
     }
 
     private fun regionsDataset() = QueryDataset.of(regions) {
-        platform()
+        tenantless()
         identity("code")
         storage(InMemoryDatasetStorage.binding("regions"))
         field("code") {
@@ -276,7 +276,7 @@ class DatasetRoutesTest {
     fun `the list should name the datasets the caller sees`() {
         val listed = node.get("/wow/dataset", "alice")
         listed.status.assert().isEqualTo(200)
-        // The platform-level dataset is the platform tenant's only.
+        // The tenantless dataset is the default tenant's only.
         listed.body!!.values().map { it["name"].asString() }.assert().containsExactly("shop.sales")
         val entry = listed.body!![0]
         entry["context"].asString().assert().isEqualTo("shop")
@@ -375,7 +375,7 @@ class DatasetRoutesTest {
         val tenant = QueryCaller(Caller(tenantId = TENANT), entry = QueryEntry.HTTP)
         DatasetVisibility.DEFAULT.visible(salesDataset(), tenant).assert().isTrue()
         DatasetVisibility.DEFAULT.visible(regionsDataset(), tenant).assert().isFalse()
-        // A cross-tenant caller sees the platform-level dataset when it reads the platform tenant (decision D254 ⑦).
+        // A cross-tenant caller sees the tenantless dataset when it reads the default tenant (decision D254 ⑦).
         val operator = Caller(tenantId = TENANT, crossScope = true)
         DatasetVisibility.DEFAULT.visible(
             regionsDataset(),

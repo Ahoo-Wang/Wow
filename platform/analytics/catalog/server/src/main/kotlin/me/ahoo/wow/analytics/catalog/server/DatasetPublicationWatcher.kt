@@ -205,7 +205,7 @@ class DatasetPublicationWatcher(
         fun datasetOf(artifact: DatasetArtifact): QueryDataset =
             QueryDataset.of(AggregateType(artifact.context, artifact.name)) {
                 val scope = artifact.scope
-                scope.tenant?.let { tenant(it) } ?: platform()
+                scope.tenant?.let { tenant(it) } ?: tenantless()
                 scope.owner?.let { owner(it) }
                 scope.space?.let { space(it) }
                 artifact.identity?.let { identity(it) }

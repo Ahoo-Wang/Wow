@@ -68,14 +68,14 @@ class ClickHouseDatasetAccessSqlTest {
     }
 
     @Test
-    fun `a platform-level dataset should join on the id alone, in the platform tenant`() {
-        val platform = QueryDataset.of(AggregateType("bi", "orders")) {
-            platform()
+    fun `a tenantless dataset should join on the id alone, in the default tenant`() {
+        val tenantless = QueryDataset.of(AggregateType("bi", "orders")) {
+            tenantless()
             identity("id")
             access("bi.document", "id")
             field("id") { types(QueryValueType.STRING) }
         }
-        sql(MatchAllFilter, MatchAllFilter, platform).assert().isEqualTo(
+        sql(MatchAllFilter, MatchAllFilter, tenantless).assert().isEqualTo(
             "`id` IN (SELECT aggregate_id FROM `wow`.`bi_document_state` FINAL " +
                 "WHERE tenant_id = {p0:String} AND access != '' AND 1)",
         )

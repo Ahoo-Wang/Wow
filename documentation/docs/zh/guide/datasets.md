@@ -41,7 +41,7 @@ outline: deep
 | `title` | 数据集叫什么 |
 | `identity` | 标识一行的列 |
 | `eventTime` | 相对时间过滤默认读取的列 |
-| `scope` | 每一行的租户、所有者和空间所在的列：只有作用域包含某一行的调用方才能看到它。改用 `"platform": true` 则表示每个租户都能读取的数据集。`access` 指明每一行属于哪个聚合，此时由该聚合的访问策略决定能读哪些行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
+| `scope` | 每一行的租户、所有者和空间所在的列：只有作用域包含某一行的调用方才能看到它。改用 `"tenantless": true` 则声明一张没有租户列的表：它的每一行都属于默认租户，由该租户的调用方读取。`access` 指明每一行属于哪个聚合，此时由该聚合的访问策略决定能读哪些行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
 | `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` |
 | `lineage` | 它的保护从哪里来：`source`（默认）或 `none`（[见下文](#protection)） |
 | `fields` | 每一列：它的 `types`、`nullable`、可选的 `semantic` 类型、`enum` 值和 `description` |

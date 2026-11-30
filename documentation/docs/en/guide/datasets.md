@@ -41,7 +41,7 @@ A dataset is a JSON file named `<context>.<dataset>.json`, on the class path und
 | `title` | What the dataset is called |
 | `identity` | The column that identifies a row |
 | `eventTime` | The column a relative-time filter reads by default |
-| `scope` | The columns of each row's tenant, owner and space: a row is shown only to callers whose scope it is in. `"platform": true` instead marks a dataset every tenant reads. `access` names the aggregate each row is of, whose access policy then decides the rows ([below](#rows-of-an-aggregate-with-an-access-policy)) |
+| `scope` | The columns of each row's tenant, owner and space: a row is shown only to callers whose scope it is in. `"tenantless": true` instead declares a table with no tenant column, whose rows are all the default tenant's and read by its callers. `access` names the aggregate each row is of, whose access policy then decides the rows ([below](#rows-of-an-aggregate-with-an-access-policy)) |
 | `storage` | The backend's binding: on ClickHouse, the `table` it reads |
 | `lineage` | Where its protection comes from: `source`, the default, or `none` ([below](#protection)) |
 | `fields` | Each column: its `types`, `nullable`, an optional `semantic` type, `enum` values and a `description` |

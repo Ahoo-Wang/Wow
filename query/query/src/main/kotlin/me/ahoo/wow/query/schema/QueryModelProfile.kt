@@ -67,7 +67,7 @@ abstract class QueryModelProfile internal constructor(val model: QueryModel) {
     open val firstEventTimeField: QueryField<*>? = null
 
     /**
-     * The one tenant every record belongs to, for a model with no tenant field (a platform-level dataset); `null`
+     * The one tenant every record belongs to, for a model with no tenant field (a tenantless dataset); `null`
      * otherwise. A tenant filter then matches every record when it names this tenant and none when it names another.
      */
     open val fixedTenantId: String? = null

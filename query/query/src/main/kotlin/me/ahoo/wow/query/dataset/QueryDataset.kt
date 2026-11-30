@@ -51,9 +51,9 @@ class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateTyp
 }
 
 /**
- * Which columns of a dataset hold its caller scope: the [tenant] (or, for a [platform]-level dataset, none), the
+ * Which columns of a dataset hold its caller scope: the [tenant] (or, for a [tenantless] dataset, none), the
  * [owner] and the [space]; and, when its rows are an aggregate's, the [access] of that aggregate. A dataset either
- * names its tenant column or declares that it is platform-level, never both.
+ * names its tenant column or declares that it is tenantless, never both.
  */
 @ExperimentalWowApi
 class QueryDatasetScope @InternalWowApi constructor(
@@ -64,19 +64,19 @@ class QueryDatasetScope @InternalWowApi constructor(
      * The dataset has no tenant column: every record belongs to the default tenant ([Caller.DEFAULT_TENANT]), whose
      * callers read it; not the platform tenant ([Caller.PLATFORM_TENANT]).
      */
-    val platform: Boolean = false,
+    val tenantless: Boolean = false,
     /** The aggregate whose access policy decides the rows a caller reads; null for none. */
     val access: QueryDatasetAccess? = null,
 ) {
     init {
-        require((tenant != null) != platform) {
-            "A dataset declares either its tenant column or that it is platform-level, and not both."
+        require((tenant != null) != tenantless) {
+            "A dataset declares either its tenant column or that it is tenantless, and not both."
         }
     }
 
-    /** The one tenant every record of a [platform] dataset belongs to; `null` for a dataset with a tenant column. */
+    /** The one tenant every record of a [tenantless] dataset belongs to; `null` for a dataset with a tenant column. */
     val fixedTenantId: String?
-        get() = if (platform) Caller.DEFAULT_TENANT else null
+        get() = if (tenantless) Caller.DEFAULT_TENANT else null
 
     /** Every column this scope names. */
     val fields: List<QueryField<*>>
@@ -90,9 +90,9 @@ class QueryDatasetScope @InternalWowApi constructor(
             tenant: QueryField<*>? = null,
             owner: QueryField<*>? = null,
             space: QueryField<*>? = null,
-            platform: Boolean = false,
+            tenantless: Boolean = false,
             access: QueryDatasetAccess? = null,
-        ): QueryDatasetScope = QueryDatasetScope(tenant, owner, space, platform, access)
+        ): QueryDatasetScope = QueryDatasetScope(tenant, owner, space, tenantless, access)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -101,9 +101,9 @@ class QueryDatasetScope @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "QueryDatasetScope(tenant=$tenant, owner=$owner, space=$space, platform=$platform, access=$access)"
+        "QueryDatasetScope(tenant=$tenant, owner=$owner, space=$space, tenantless=$tenantless, access=$access)"
 
-    private fun valueFields(): List<Any?> = listOf(tenant, owner, space, platform, access)
+    private fun valueFields(): List<Any?> = listOf(tenant, owner, space, tenantless, access)
 }
 
 /**
@@ -212,7 +212,7 @@ class QueryDataset @InternalWowApi constructor(
 @ExperimentalWowApi
 class QueryDatasetBuilder(private val name: AggregateType) {
     private var tenant: QueryField<*>? = null
-    private var platform: Boolean = false
+    private var tenantless: Boolean = false
     private var owner: QueryField<*>? = null
     private var space: QueryField<*>? = null
     private var access: QueryDatasetAccess? = null
@@ -228,9 +228,9 @@ class QueryDatasetBuilder(private val name: AggregateType) {
         tenant = QueryField(field)
     }
 
-    /** Declares the dataset platform-level: its table has no tenant column ([QueryDatasetScope.platform]). */
-    fun platform() {
-        platform = true
+    /** Declares the dataset tenantless: its table has no tenant column ([QueryDatasetScope.tenantless]). */
+    fun tenantless() {
+        tenantless = true
     }
 
     fun owner(field: String) {
@@ -289,8 +289,8 @@ class QueryDatasetBuilder(private val name: AggregateType) {
         val masked = declared.mapValues { (field, declaration) ->
             sensitive[field]?.let { declaration.copy(maskRule = DeclarationValue.Set(it)) } ?: declaration
         }
-        require(tenant != null || platform) {
-            "Dataset [$name] must declare its tenant field or that it is platform-level."
+        require(tenant != null || tenantless) {
+            "Dataset [$name] must declare its tenant field or that it is tenantless."
         }
         return QueryDataset(
             name = name,
@@ -298,7 +298,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
                 tenant = tenant,
                 owner = owner,
                 space = space,
-                platform = platform,
+                tenantless = tenantless,
                 access = access,
             ),
             declaration = QuerySchemaDeclaration(masked),

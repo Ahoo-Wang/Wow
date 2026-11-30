@@ -598,6 +598,8 @@ A dataset definition's case-insensitive text test, `containsIgnoreCase`, `starts
 
 A state's query fields follow Jackson for a base class's private annotated fields (`state.who` where it was `state.owner`): a query that names the old field is refused.
 
+**A dataset without a tenant column is `tenantless`.** A dataset file declares a table with no tenant column with `"scope": { "tenantless": true }`, where it said `"platform": true`: the word named the platform tenant, `(platform)`, and the rows of such a dataset are the default tenant's. A file that still says `"platform"` stops the node's start, naming the file, with `Unknown dataset scope properties: [platform].` Rename the key in each dataset file, on the class path under `META-INF/wow/dataset/` and in `<wow.query.dataset.config-directory>/wow/dataset/`. In Kotlin, `QueryDatasetBuilder.platform()` is `tenantless()` and `QueryDatasetScope.platform` is `tenantless`, also as `QueryDatasetScope.of`'s parameter ([Datasets](../guide/datasets)).
+
 ### The test kit {#the-test-kit}
 
 Specs written with the test DSL hold commands to what a node does with them. Rebuild the tests against this version: `aggregateSpec` and `aggregateSpecTests` take a `policy`.

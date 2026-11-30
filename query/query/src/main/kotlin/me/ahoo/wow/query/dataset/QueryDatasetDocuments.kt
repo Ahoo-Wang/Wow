@@ -65,9 +65,9 @@ import tools.jackson.databind.node.ObjectNode
  * }
  * ```
  *
- * `scope` names either the `tenant` column or `"platform": true`; its `access`, when the rows are an aggregate's, names
- * the aggregate (`context.aggregate`) whose access policy decides the rows a caller reads and the column holding each
- * row's aggregate id ([QueryDatasetAccess]). A field is a query schema declaration (`kind`,
+ * `scope` names either the `tenant` column or `"tenantless": true`; its `access`, when the rows are an aggregate's,
+ * names the aggregate (`context.aggregate`) whose access policy decides the rows a caller reads and the column holding
+ * each row's aggregate id ([QueryDatasetAccess]). A field is a query schema declaration (`kind`,
  * `types`, `nullable`, `enum`, `semantic`, `description`, `properties`, `items`, `values`) and may also declare its
  * sensitivity (`sensitive`: `level`, `keepPrefix`, `keepSuffix`). `storage` is the backend's opaque binding.
  *
@@ -82,7 +82,7 @@ internal object QueryDatasetProperties {
     const val EVENT_TIME = "eventTime"
     const val SCOPE = "scope"
     const val TENANT = "tenant"
-    const val PLATFORM = "platform"
+    const val TENANTLESS = "tenantless"
     const val OWNER = "owner"
     const val SPACE = "space"
     const val ACCESS = "access"
@@ -111,7 +111,7 @@ internal object QueryDatasetProperties {
 
     /** The lineages a file may state: [QueryDatasetLineage.DECLARED] is the analytics catalog's alone. */
     internal val FILE_LINEAGES = listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE)
-    internal val SCOPE_PROPERTIES = setOf(TENANT, OWNER, SPACE, PLATFORM, ACCESS)
+    internal val SCOPE_PROPERTIES = setOf(TENANT, OWNER, SPACE, TENANTLESS, ACCESS)
     internal val ACCESS_PROPERTIES = setOf(AGGREGATE, ID)
     internal val SENSITIVE_PROPERTIES = setOf(LEVEL, KEEP_PREFIX, KEEP_SUFFIX)
     internal val FIELD_PROPERTIES =
@@ -141,22 +141,22 @@ internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDatas
     scope.requireOnly(QueryDatasetProperties.SCOPE_PROPERTIES, "dataset scope")
     val storage = root.get(QueryDatasetProperties.STORAGE) ?: QueryJson.mapper.createObjectNode()
     require(storage is ObjectNode) { "Dataset [${QueryDatasetProperties.STORAGE}] must be an object." }
-    val platform = scope.get(QueryDatasetProperties.PLATFORM)?.let {
+    val tenantless = scope.get(QueryDatasetProperties.TENANTLESS)?.let {
         require(it.isBoolean && it.booleanValue()) {
-            "Dataset [${QueryDatasetProperties.SCOPE}.${QueryDatasetProperties.PLATFORM}] must be true when present."
+            "Dataset [${QueryDatasetProperties.SCOPE}.${QueryDatasetProperties.TENANTLESS}] must be true when present."
         }
         true
     } ?: false
     val tenant = scope.fieldOf(QueryDatasetProperties.TENANT)
-    require((tenant != null) != platform) {
+    require((tenant != null) != tenantless) {
         "Dataset [${QueryDatasetProperties.SCOPE}] declares exactly one of " +
-            "[${QueryDatasetProperties.TENANT}] (its tenant column) and [${QueryDatasetProperties.PLATFORM}]."
+            "[${QueryDatasetProperties.TENANT}] (its tenant column) and [${QueryDatasetProperties.TENANTLESS}]."
     }
     return QueryDataset(
         name = name,
         scope = QueryDatasetScope(
             tenant = tenant,
-            platform = platform,
+            tenantless = tenantless,
             owner = scope.fieldOf(QueryDatasetProperties.OWNER),
             space = scope.fieldOf(QueryDatasetProperties.SPACE),
             access = scope.get(QueryDatasetProperties.ACCESS)?.let(::accessOf),

@@ -168,7 +168,7 @@ class DatasetPublicationWatcherTest {
             ),
         )
         val dataset = DatasetPublicationWatcher.datasetOf(artifact)
-        dataset.scope.platform.assert().isTrue()
+        dataset.scope.tenantless.assert().isTrue()
         dataset.eventTime.assert().isEqualTo(QueryField("month"))
         dataset.declaration.fields.getValue(QueryField("name")).maskRule.toString().assert().doesNotContain("DISPLAY")
         dataset.declaration.fields.getValue(QueryField("member")).semanticType.toString().assert()

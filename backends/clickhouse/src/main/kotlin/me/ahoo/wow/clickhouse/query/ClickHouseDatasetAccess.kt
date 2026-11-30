@@ -52,7 +52,7 @@ import me.ahoo.wow.query.schema.QueryViolation
  *   WHERE tenant_id IN (<the query's tenants>) AND access != '' AND <predicate>)
  * ```
  *
- * - The pair is the aggregate's key: an id is unique within its tenant. A platform-level dataset's rows are of the
+ * - The pair is the aggregate's key: an id is unique within its tenant. A tenantless dataset's rows are of the
  *   aggregates of its tenant ([Caller.DEFAULT_TENANT]), so it joins on the id alone. The tenants the query
  *   restricts its rows to at its root (the caller's scope) also restrict the records read, which the table's key
  *   orders by; a query restricted to none reads every tenant's.
