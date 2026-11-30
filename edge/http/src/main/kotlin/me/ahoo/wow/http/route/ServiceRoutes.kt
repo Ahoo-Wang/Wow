@@ -262,7 +262,9 @@ internal class ServiceRouteHandling(
 
     /**
      * A call as its handler sees it: the authenticated [caller], and beside it the tenant and scope the call acts in,
-     * [acting]'s. Its reads run as [acting], the caller in that tenant and scope. Its commands are sent as [caller] in
+     * [acting]'s. Its reads run as [acting], the caller in that tenant and scope, in the [target] its `Wow-Scope`
+     * named ([RouteCallQueries]): each read of a type held to the read side's rule of a target, as a query route's is
+     * (a type whose tenant is fixed refuses a target naming another). Its commands are sent as [caller] in
      * the [target] its `Wow-Scope` named ([RouteCallCommands]): admission records the caller as their operator, in its
      * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526).
      */
@@ -288,9 +290,8 @@ internal class ServiceRouteHandling(
         override val queries: Queries
             get() = RouteCallQueries.of(
                 checkNotNull(queryApi) { "This node gives its service routes no query API." },
-                caller,
-                acting.tenantId,
-                acting.scope,
+                acting,
+                target,
             )
     }
 

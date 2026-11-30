@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -183,6 +184,9 @@ class MemoryQueries @InternalWowApi constructor(
     }
 
     override fun of(caller: Caller): Queries = api().of(caller)
+
+    /** [caller]'s queries, acting in [target], as a node's ([InProcessQueryApi.of] a target). */
+    override fun of(caller: Caller, target: TargetScope): Queries = api().of(caller, target)
 
     override fun trusted(): TrustedQueries = api().trusted()
 

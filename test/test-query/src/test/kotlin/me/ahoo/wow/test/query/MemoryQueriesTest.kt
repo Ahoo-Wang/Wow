@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.dsl.listQuery
@@ -83,6 +84,17 @@ class MemoryQueriesTest {
         // A handler of a commit of the tenant reads it whole, as on a node.
         queries.tenant("acme").snapshots<Cart>().list(listQuery { }).toList().map { it.ref.id }
             .assert().containsExactlyInAnyOrder("c-1", "c-2")
+    }
+
+    @Test
+    fun `a caller acting in a target should read in it, as on a node`(): Unit = runBlocking {
+        val queries = memoryQueries {
+            snapshot(CART, "c-1", Cart(2), tenantId = "acme", owner = Scope("alice"))
+            snapshot(CART, "c-2", Cart(5), tenantId = "acme", owner = Scope("bob"))
+        }
+        val ops = Caller.of(tenantId = "acme", scope = Scope("bob"), subject = "ops", crossScope = true)
+        queries.of(ops, TargetScope.of(scope = Scope("bob"))).snapshots<Cart>().list(listQuery { }).toList()
+            .map { it.ref.id }.assert().containsExactly("c-2")
     }
 
     @Test

@@ -106,16 +106,19 @@ class QueryTargets(
 
     /**
      * Checks again, as the engine admits [caller]'s read of [type], what [of] decided for an
-     * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.target] and the
+     * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.targetScope] and the
      * [tenants it reads][QueryCaller.crossTenant] are refused unless its identity may name them ([admit]), and a type
      * whose tenant is fixed is read in it alone. A caller [of] built passes; one built otherwise reaches no further. An
-     * in-process caller is trusted by its entry.
+     * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
+     * whose reads carry the call's `Wow-Scope`): a type whose tenant is fixed refuses a target naming another, by the
+     * one rule of a read's target ([checkTarget]), as [of] refuses it on a query route.
      */
     fun recheck(type: AggregateType, caller: QueryCaller) {
+        val target = caller.targetScope
         if (caller.entry != QueryEntry.HTTP) {
+            target?.let { checkTarget(type, it) }
             return
         }
-        val target = caller.targetScope
         val reads = caller.crossTenant
         val identity = caller.caller
         if (identity == null) {
@@ -125,10 +128,23 @@ class QueryTargets(
             return
         }
         admit(identity, target, reads)
-        val fixed = tenants.fixedTenant(type) ?: return
-        val outside = if (reads != null) !reads.covers(fixed) else target?.tenantId.let { it != null && it != fixed }
-        if (outside) {
+        val fixed = tenants.fixedTenant(type)
+        if (reads != null && fixed != null && !reads.covers(fixed)) {
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
+        }
+        target?.let { checkTarget(type, it) }
+    }
+
+    /**
+     * Refuses [target] for a read of [type] whose tenant is fixed to another than the one it names, as [of] refuses it:
+     * [QueryErrors.MALFORMED], saying which tenant the type is fixed to and which the request names.
+     */
+    private fun checkTarget(type: AggregateType, target: TargetScope) {
+        val named = target.tenantId ?: return
+        try {
+            tenants.tenantOf(type, named, null)
+        } catch (conflict: TenantConflictException) {
+            throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
         }
     }
 

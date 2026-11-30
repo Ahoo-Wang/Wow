@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test
 
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -27,6 +28,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.spi.read.TenantQueryApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -162,6 +164,15 @@ class RouteCallsTest {
                 stock.ref("t1", "pad"),
             )
         }
+
+    @Test
+    fun `a route call in a target reads a node's queries in that target, by its rule of a target (#7641)`() {
+        val inTarget: Queries = mockk()
+        val node: TenantQueryApi = mockk()
+        val bob = Scope(ownerId = "bob")
+        every { node.of(ops.copyWith(tenantId = "t2", scope = bob), TargetScope.of("t2", bob)) } returns inTarget
+        routeCall(caller = ops, tenantId = "t2", scope = bob, queries = node).queries.assert().isSameAs(inTarget)
+    }
 
     @Test
     fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =

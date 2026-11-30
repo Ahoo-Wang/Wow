@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.send
@@ -28,6 +29,7 @@ import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.CommandResult
@@ -204,6 +206,26 @@ class HostClientsTest {
                 SERVICE,
             )
         }.message.assert().contains("[ledger]")
+    }
+
+    @Test
+    fun `a caller acting in a target should read the node's own models in it, and a peer's as itself (#7641)`() {
+        val target = TargetScope.of("other")
+        val acting = dave.copyWith(tenantId = "other")
+        val ledger = AggregateType("ledger", "entry")
+        val inTarget = mockk<Queries>(relaxed = true)
+        val localQueries = mockk<TenantQueryApi>(relaxed = true)
+        every { localQueries.of(acting, target) } returns inTarget
+        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(acting, target)
+        // The node's own models through the local API's queries in the target, held to the rule of a target.
+        queries.snapshots(ledger).assert().isSameAs(inTarget.snapshots(ledger))
+        queries.events(ledger).assert().isSameAs(inTarget.events(ledger))
+        // A peer's over HTTP, as the caller acting there.
+        queries.events(account).javaClass.name.assert().contains("HttpQueryApi")
+        // A local API that is no TenantQueryApi reads as the caller acting there.
+        val plain = mockk<NodeQueryApi>(relaxed = true)
+        RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(acting, target).snapshots(ledger)
+            .assert().isSameAs(plain.of(acting).snapshots(ledger))
     }
 
     @Test
