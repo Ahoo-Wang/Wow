@@ -23,6 +23,7 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
+import java.time.Duration
 
 /**
  * Two entries of a map that are one name to Spring (#7515), as Spring compares names: the check refuses the keys that
@@ -85,6 +86,37 @@ class ConfigurationKeysEntriesTest {
         val entry = key.split('.').take(3).joinToString(".")
         val environment = environment(mapOf(variable to "http://p"), mapOf("$entry.url" to "http://l"))
         Binder.get(environment).bind(key, String::class.java).get().assert().isEqualTo("http://p")
+        keys.refused(environment).assert().isEmpty()
+    }
+
+    @Test
+    fun `a variable in neither of Spring's forms is read by nothing, and refused`() {
+        // Some dashes left out and some written as underscores: max-poll-interval, and an entry's beside a setting's.
+        val mixed = environment(
+            mapOf("WOW_LOG_MAX_POLLINTERVAL" to "5s", "WOW_PEERS_ESHOP_ORDERING_PUBLICURL" to "http://p"),
+            mapOf("wow.peers.eshop-ordering.url" to "http://l"),
+        )
+        bound(mixed).let { properties ->
+            properties.log.maxPollInterval.assert().isEqualTo(WowProperties().log.maxPollInterval)
+            properties.peers.getValue("eshop-ordering").publicUrl.assert().isNull()
+        }
+        keys.unknown(mixed).assert()
+            .containsExactlyInAnyOrder("WOW_LOG_MAX_POLLINTERVAL", "WOW_PEERS_ESHOP_ORDERING_PUBLICURL")
+    }
+
+    @Test
+    fun `beside the chart's settings a variable adds a setting they leave out, and changes none they hold`() {
+        // The chart renders its settings as SPRING_APPLICATION_JSON, which Spring Boot puts above the variables.
+        val environment = environment(
+            mapOf("WOW_PEERS_ESHOP_ORDERING_TIMEOUT" to "5s", "WOW_PEERS_ESHOP_ORDERING_URL" to "http://variable"),
+        ).apply {
+            propertySources.addFirst(
+                MapPropertySource("spring.application.json", mapOf("wow.peers.eshop-ordering.url" to "http://tree")),
+            )
+        }
+        val peer = bound(environment).peers.getValue("eshop-ordering")
+        peer.timeout.assert().isEqualTo(Duration.ofSeconds(5))
+        peer.url.toString().assert().isEqualTo("http://tree")
         keys.refused(environment).assert().isEmpty()
     }
 
