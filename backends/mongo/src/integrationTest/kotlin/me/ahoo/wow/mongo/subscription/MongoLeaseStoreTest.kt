@@ -110,7 +110,7 @@ class MongoLeaseStoreTest : LeaseStoreSpec() {
 
     private companion object {
         /** A lease's group, which a lease document is keyed by. */
-        const val GROUP = "subscription_group"
+        const val GROUP = "lease_group"
 
         /** A member's service, which a member document is keyed by with its node. */
         const val SERVICE = "service"

@@ -159,6 +159,51 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
 
+**租约与检查点的组名为 `lease_group`。** 在 PostgreSQL 与 MongoDB 上，`wow_lease` 与 `wow_checkpoint` 把租约或检查点所属的组命名为 `lease_group`，以前叫 `subscription_group`；运维人员针对它们的语句（例如 [Kafka](./kafka) 一页中的语句）都改用 `lease_group`。较早的 10.0 beta 写下的存储不会被沿用，与预发布版本的其他存储一样。若仍要保留，先停止以它保存租约的每个服务的每个节点，再运行下面的语句，然后启动本版本。这里没有滚动升级：共用一个数据库的服务共用它的租约与检查点，而任一版本的节点都看不到另一版本写下的租约，因此在 MongoDB 上一个分区会有两个所有者。
+
+在 PostgreSQL 上（主键随列改名）：
+
+<!-- sample: backends/postgres/src/integrationTest/resources/upgrade/lease-group.sql -->
+
+```sql
+ALTER TABLE wow_lease RENAME COLUMN subscription_group TO lease_group;
+ALTER TABLE wow_checkpoint RENAME COLUMN subscription_group TO lease_group;
+```
+
+在 MongoDB 上，在存储所在数据库的 `mongosh` 中运行（若 `lease_key` 或 `checkpoint_key` 已被删除，去掉对应的 `dropIndex`）：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group.js -->
+
+```js
+db.wow_lease.dropIndex('lease_key');
+db.wow_lease.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+db.wow_checkpoint.dropIndex('checkpoint_key');
+db.wow_checkpoint.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+```
+
+然后以 `ddl: auto` 启动，它会创建这两个索引。在 `ddl: validate` 下，先创建它们：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group-indexes.js -->
+
+```js
+db.wow_lease.createIndex(
+  { lease_group: 1, partition: 1 },
+  { unique: true, name: 'lease_key' },
+);
+db.wow_checkpoint.createIndex(
+  { lease_group: 1, subscription: 1, partition: 1 },
+  { unique: true, name: 'checkpoint_key' },
+);
+```
+
+不运行这些语句时，`ddl: auto` 与 `ddl: validate` 会拒绝启动。PostgreSQL 指出表缺少的键（`wow_checkpoint has no unique key on (lease_group, subscription, partition)`），MongoDB 指出不一致的索引（`The index lease_key of wow_lease is not the one this version of Wow creates`）。MongoDB 的拒绝信息给出的办法（删除索引后以 `ddl: auto` 启动）对改名的字段不够：每个文档仍然没有 `lease_group`，新的唯一索引会遇到重复值，启动再次失败。请按上面的语句改名字段。在 `ddl: none` 下什么都不检查。在 PostgreSQL 上，每次租约与检查点调用都因缺少该列而失败，节点不持有任何分区，也不运行任何订阅。在 MongoDB 上，节点看不到较早的租约与检查点：它会取得较早节点可能仍持有的分区，于是一个分区有两个所有者，其中的条目被处理两次，并且每个订阅都从它的起始位置重新开始。
+
 **快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
 
 **`wow_catalog` 以小写名称记录其取值并保留不认识的敏感级别，ClickHouse Sink 会拒绝表里没有位置的插入。** `ownership` 为 `owner` 或 `tenant`，敏感值的 `level` 为 `display` 或 `confidential`，`access` 为 `policy` 或 `default`；自行读取 `wow_catalog` 的工具应读取这些名称。节点不认识的敏感级别（更新版本的）会按原样保存在 `wow_catalog` 中，并按 `CONFIDENTIAL` 脱敏，绝不更少。Sink 的每次插入在任何 `ddl` 模式下都会拒绝表里没有对应列或元组元素的字段，而以前 ClickHouse 会把它丢掉：在 `ddl: none` 下保留的预发布版表会让聚合被搁置，直到重建（删掉它并提高 Sink 的代数）。搁置条目的原因写明 ClickHouse 的错误码，节点搁置时的警告日志写明字段。
