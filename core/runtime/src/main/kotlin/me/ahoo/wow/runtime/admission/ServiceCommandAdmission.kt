@@ -39,7 +39,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
  *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
- *    is refused as admission refuses its request ([AdmissionIdentity.unaddressed]).
+ *    is refused as admission refuses its request; so is one that names no aggregate and does not create one, as
+ *    [FrameworkCodes.COMMAND_MALFORMED], "`<command type>` needs an aggregate id.", the gateway's words
+ *    ([AdmissionIdentity.unaddressed]).
  * 5. It is sent in that tenant, and a creation that names no aggregate takes the id its request created, or a new
  *    one, from [creations].
  *
@@ -69,8 +71,8 @@ internal class ServiceCommandAdmission(
             AggregateIds.refused(ref.id)?.let { return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
         }
         invalid(model, command, ref)?.let { return it }
-        // One that names none of an aggregate whose id is its owner's, and has no owner, is the sender's mistake.
-        unaddressed(model, command)?.let { return ErrorInfo(it.code, it.message) }
+        // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
+        unaddressed(model, command)?.let { return it }
         return null
     }
 

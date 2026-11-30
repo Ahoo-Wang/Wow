@@ -73,7 +73,8 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   context takes it
  *   there, at the target's intake. One to an aggregate whose id is its owner's takes its owner's, and is rejected
  *   without one, as [FrameworkCodes.COMMAND_MALFORMED] ([AdmissionIdentity.unaddressed]), the answer admission gives
- *   its request: no aggregate decides it, and it is not retried.
+ *   its request: no aggregate decides it, and it is not retried. So is one that names no aggregate and does not create
+ *   one, a schedule's included: "`<command type>` needs an aggregate id.", as the gateway refuses its request.
  * - **Other contexts**: the commands to aggregates of contexts outside the saga's own are sent
  *   to their contexts' command topics through the sender ([CommandSender.sendAll]), those of one topic as one batch, and
  *   are done once the broker has acknowledged them, a durable ACCEPTED; its outcome is the target's, and a rejection comes back as a receipt to the [ReplyTo] the caller gives

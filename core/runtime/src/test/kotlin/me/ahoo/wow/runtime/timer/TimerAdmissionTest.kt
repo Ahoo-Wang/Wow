@@ -134,6 +134,16 @@ class TimerAdmissionTest {
         }
 
     @Test
+    fun `a command that names no aggregate and creates none is rejected, as the gateway refuses it`(): Unit =
+        runBlocking {
+            // #7494: it cannot be given an id. Before, admission's assignment threw, and the timer parked after its
+            // retries.
+            val removing = timer(CART.unassigned(TENANT)).copyWith(commandType = "$CART.RemoveItems")
+            firer.fire(removing).assert().isEqualTo(TimerOutcomes.REJECTED)
+            log.findByRequestId(CART, SHARED, removing.requestId).assert().isNull()
+        }
+
+    @Test
     fun `a command naming an id admission refuses, or taking such an owner's, is rejected`(): Unit = runBlocking {
         // #6594: a timer creates no aggregate the gateway's routes could not reach.
         firer.fire(timer(CART.ref(TENANT, "a/b"))).assert().isEqualTo(TimerOutcomes.REJECTED)
