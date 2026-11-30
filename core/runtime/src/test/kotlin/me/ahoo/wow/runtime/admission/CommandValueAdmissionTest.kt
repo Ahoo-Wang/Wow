@@ -58,7 +58,7 @@ class CommandValueAdmissionTest {
     class Unwritable {
         @Suppress("unused")
         val broken: String = ""
-            get() = error("No JSON here.")
+            get() = error("No JSON here, $field.")
     }
 
     class Cart
