@@ -58,7 +58,7 @@ class ClickHouseSinkProvider : SinkProvider {
         BATCH_SIZE,
         INSERT_INTERVAL,
         DEDUPLICATION_WINDOW,
-        SINK_GENERATION,
+        GENERATION,
         AGGREGATES,
     )
 
@@ -143,10 +143,10 @@ class ClickHouseSinkProvider : SinkProvider {
          * (#7097).
          */
         @JvmField
-        val SINK_GENERATION: ProviderOption.Defaulted<Int> = ProviderOption.int(
+        val GENERATION: ProviderOption.Defaulted<Int> = ProviderOption.int(
             "sink.generation",
             "the generation of the Sink's subscriptions, 1 by default: raised, they start again as " +
-                "wow.clickhouse-sink-g<generation>.<aggregate>, new subscriptions, and write every published stream " +
+                "wow.clickhouse-sink@<generation>.<aggregate>, new subscriptions, and write every published stream " +
                 "again from the beginning of the log, once the Sink's tables were dropped. Only raise it: a lower one " +
                 "resumes that generation's checkpoints.",
             1,
@@ -193,7 +193,7 @@ class ClickHouseSinkProvider : SinkProvider {
          * The processor name of the subscriptions [config] gives its Sink ([ClickHouseSinks.processorOf]), in its
          * `sink.generation`, refused naming the key when it is below 1.
          */
-        fun processorOf(config: SinkConfig): String = ClickHouseSinks.processorOf(atLeast(config, SINK_GENERATION, 1))
+        fun processorOf(config: SinkConfig): String = ClickHouseSinks.processorOf(atLeast(config, GENERATION, 1))
 
         /** [option] of [config], refused naming its key when it is below [least]. */
         private fun atLeast(config: SinkConfig, option: ProviderOption.Defaulted<Int>, least: Int): Int =

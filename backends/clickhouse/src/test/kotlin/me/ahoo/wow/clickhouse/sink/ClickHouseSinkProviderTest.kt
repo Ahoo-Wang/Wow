@@ -65,7 +65,7 @@ class ClickHouseSinkProviderTest {
             .assert().isEqualTo("wow.clickhouse-sink")
         ClickHouseSinkProvider.processorOf(
             SinkConfig.of("clickhouse", "clickhouse", mapOf(endpoint, "sink.generation" to "2")),
-        ).assert().isEqualTo("wow.clickhouse-sink-g2")
+        ).assert().isEqualTo("wow.clickhouse-sink@2")
         assertThrows<IllegalArgumentException> { ClickHouseSinks.processorOf(0) }
     }
 

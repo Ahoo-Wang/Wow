@@ -69,11 +69,11 @@ class SubscriptionOrphansTest {
     fun `a sink's other generation is an orphan with its parked entries, and no other name of Wow's is`(): Unit =
         runBlocking {
             // The Elasticsearch sink raised to 2: its generation 1 left behind.
-            checkpoints.save(GROUP, "wow.elasticsearch-sink-g2.account", 0, 4)
+            checkpoints.save(GROUP, "wow.elasticsearch-sink@2.account", 0, 4)
             checkpoints.save(GROUP, "wow.elasticsearch-sink.account", 0, 3)
             // The ClickHouse sink lowered back to 1: the generation 3 it ran left behind.
             checkpoints.save(GROUP, "wow.clickhouse-sink.account", 1, 2)
-            checkpoints.save(GROUP, "wow.clickhouse-sink-g3.account", 1, 6)
+            checkpoints.save(GROUP, "wow.clickhouse-sink@3.account", 1, 6)
             // Wow's names of no sink this group runs.
             checkpoints.save(GROUP, "wow.transport-sink.account", 0, 8)
             checkpoints.save(GROUP, "wow.snapshot.rebuild", 0, 9)
@@ -93,7 +93,7 @@ class SubscriptionOrphansTest {
                 checkpoints,
                 ledger,
                 listOf(
-                    Subscription("wow.elasticsearch-sink-g2.account", SubscriptionFilter("shop")) { },
+                    Subscription("wow.elasticsearch-sink@2.account", SubscriptionFilter("shop")) { },
                     Subscription("wow.clickhouse-sink.account", SubscriptionFilter("shop")) { },
                 ),
                 testOptions(),
@@ -101,8 +101,8 @@ class SubscriptionOrphansTest {
             runtime.orphans(runtime.saved(), maxParked = 10).assert().containsExactly(
                 OrphanCheckpoints(
                     GROUP,
-                    "wow.clickhouse-sink-g3.account",
-                    listOf(Checkpoint.of("wow.clickhouse-sink-g3.account", 1, 6)),
+                    "wow.clickhouse-sink@3.account",
+                    listOf(Checkpoint.of("wow.clickhouse-sink@3.account", 1, 6)),
                     0,
                 ),
                 OrphanCheckpoints(

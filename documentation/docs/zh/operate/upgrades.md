@@ -210,7 +210,11 @@ db.wow_checkpoint.createIndex(
 
 **ClickHouse Sink 的表把事件数据命名为 `body`。** `_state_events.events` 是 `Array(Tuple(name, revision, body))`，`_events` 有 `body` 列，原来都叫 `payload`；数据集与查询读取 `body`，目录中的敏感路径是 `events.body.<path>` 与 `body.<path>`。10.0 预发布版写的表随升级重建，与它的其他存储一样：Sink 会拒绝它们并指出列；删掉它们并提高 Sink 的代数，由新一代从日志重新填充。表里可以有运维自己的列，Sink 不会改动它们。
 
+**ClickHouse Sink 的表把状态的指纹命名为 `schema_fingerprint`，把事件在所属提交中的位置命名为 `event_index`。** `_state_events` 与 `_state` 有 `schema_fingerprint` 列，`_events` 有 `event_index` 列，以前分别是 `state_fingerprint` 与 `sequence`；读取它们的数据集或查询改用新列名。10.0 预发布版写下的表随升级重建。在 `ddl: auto` 与 `ddl: validate` 下，Sink 在第一次写入之前拒绝这些表，并指出每一列；在 `ddl: none` 下，ClickHouse 拒绝它的插入。无论哪种情况，聚合都会停放，直到表被重建。先把每个节点滚动更新到本版本，并把 `wow.clickhouse.sink.generation` 加一。然后删除 Sink 的表与视图（[表](./clickhouse#the-tables)），新的一代会从日志重新填充它们；其间停放的条目由自动重试重试，或由运维人员在运维控制台中重试。**只有在前一版本的最后一个节点退出之后才能删除 Sink 的表：** 在 `ddl: auto` 下，前一版本的节点会在下一次检查表时（每分钟一次）按它自己的布局重新创建缺失的表，而本版本的 Sink 会拒绝那张表。Kotlin 中，`ClickHouseSinkProvider.SINK_GENERATION` 改为 `GENERATION`。
+
 Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代从日志重新填满：清空它（删除具体索引 `<name>--1`，或删掉 Sink 的表），把 `wow.stores.<name>.sink.generation`（Elasticsearch）或 `wow.clickhouse.sink.generation`（ClickHouse）加一，再滚动重启节点。这项配置默认 1，保持 Sink 原有的名字；只能调高。旧一代的检查点和停放条目留着，ops 服务把它们列为 `orphans`，启动时也会告警；跳过它的停放条目。
+
+**Sink 加高后的一代以 `@<n>` 命名。** 加高到第 n 代的 Sink，其订阅命名为 `<processor>@<n>.<aggregate>`（`wow.clickhouse-sink@2.order`、`wow.elasticsearch-sink@2.order`），与快照表的回填（`…#order@2`）一致，以前命名为 `<processor>-g<n>.<aggregate>`。第 1 代（默认）的 Sink 名称不变。在本版本之前加高过代数的 Sink 以新名称作为新的订阅运行。它从日志开头把它的流再次写入同样的表或索引，这些表或索引对每个提交只保留一份：Elasticsearch 中答以 409 的 `create` 视为已写入，ClickHouse 的 `ReplacingMergeTree` 会把重放的行合并掉。旧名称留下的检查点与停放条目既不会在启动时告警，也不会列为孤儿。删除这些检查点：在 PostgreSQL 上用 `DELETE FROM wow_checkpoint WHERE subscription ~ '^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\.'`，在 MongoDB 上用 `db.wow_checkpoint.deleteMany({ subscription: /^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\./ })`；并跳过它的停放条目。
 
 停放条目最近一次自动重试的开始时刻改名为 `lastRetryAt`，与 `nextRetryAt` 并列：SPI（`ParkedAggregate`、`ParkedAmendment.Restate`）、服务发给 ops 的记录、运维路由的 JSON 与 ops 控制台都随之改名。失败台账把它存为 `last_retry_at`，MongoDB 与 PostgreSQL都一样。预发布版本的存储不带过来；要在已有的 MongoDB 存储里保留这个值，启动本版本之前先改名：`db.wow_failure_ledger.updateMany({retry_at: {$exists: true}}, {$rename: {retry_at: "last_retry_at"}})`。
 

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 /**
  * The warehouse is filled again from the log by a new generation of the ClickHouse Sink (#7097): once its tables are
  * dropped, a host started with `wow.clickhouse.sink.generation` raised runs the Sink as
- * `wow.clickhouse-sink-g<n>.<aggregate>`, new subscriptions, which write every commit from the beginning of the log.
+ * `wow.clickhouse-sink@<n>.<aggregate>`, new subscriptions, which write every commit from the beginning of the log.
  * Raised without dropping the tables, the next generation writes every commit again, and the tables'
  * `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each once for a read with `FINAL`.
  */
@@ -54,7 +54,7 @@ class ClickHouseSinkGenerationTest {
         execute("DROP DATABASE $database")
         execute("CREATE DATABASE $database")
         startHost(*properties(2), sources = SOURCES).use { host ->
-            host.node.context(BANK).views.readers.keys.assert().contains("wow.clickhouse-sink-g2.account")
+            host.node.context(BANK).views.readers.keys.assert().contains("wow.clickhouse-sink@2.account")
             host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
             // Its latest commit written: the Sink, started from the beginning, wrote every earlier one first.
             eventually { versions().contains(DEPOSITS + 2) }
