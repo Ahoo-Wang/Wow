@@ -28,9 +28,6 @@ private const val REF = "\$ref"
 /** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
 private const val PREFIX_ITEMS = "prefixItems"
 
-/** The class a value is written from, as `manifest-tools` writes it: an object of one closes it ([closes]). */
-private const val CLASS = "x-wow-class"
-
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
@@ -234,7 +231,8 @@ internal class ManifestSchemaReader(
      * of than its properties carry); a schema of neither, a free object, is open.
      */
     private fun Map<*, *>.closes(): Boolean =
-        (this[CLASS] is String || "properties" in this) && this["additionalProperties"].let { it == null || it == false }
+        (this[CLASS_KEYWORD] is String || "properties" in this) &&
+            this["additionalProperties"].let { it == null || it == false }
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
@@ -368,7 +366,11 @@ internal class ManifestSchemaReader(
         const val DURATION_FORMAT = "duration"
         const val TIME_FORMAT = "time"
 
-        /** The one class `format: time` holds that orders as its text: a time with no offset, written at fixed widths. */
+        /**
+         * The one class `format: time` holds that orders as its text: a time with no offset, its hour, minute and second
+         * at fixed widths. Its fraction varies in length, and it still orders: the fraction is left-aligned, and a text
+         * that is a prefix of another is the smaller value (`10:00:00.5` before `10:00:00.51`).
+         */
         const val LOCAL_TIME = "java.time.LocalTime"
         val NULL_BRANCH = QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.NULL),
