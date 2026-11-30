@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.kernel
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -37,13 +39,17 @@ import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * A schedule refuses a command that holds a write-only value that is not null: the event log would hold it for good,
- * and every Sink would copy it. A decide function or a processor that schedules one fails with a misuse naming the
- * command's type and each value's path, never a value, and nothing is committed or recorded; a write-only value that is
- * null is stored as `null`, which is no secret.
+ * A schedule stores its command as Wow's JSON writes the command's object, on every path: no write-only value, no
+ * property the class does not read. It refuses a command that holds a write-only value that is not null, or a value
+ * the two writings cannot pair, which it would lose: a decide function or a processor that schedules one fails with a
+ * misuse naming the command's type and each value's path, never a value, and nothing is committed or recorded; a
+ * `SetSchedule` carrying one, a schedule's of a schedule's included, is rejected by its target and stores nothing.
  */
 class ScheduledWriteOnlyTest {
-    /** Places an order that schedules its own unlock, with the [pin] a client gave, or carries [payload]. */
+    /**
+     * Places an order that schedules its own unlock, with the [pin] a client gave, or carries [payload], or schedules
+     * [payload] itself when it is a schedule.
+     */
     data class Place(
         @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = null,
         val payload: Any? = null,
@@ -60,20 +66,52 @@ class ScheduledWriteOnlyTest {
     /** A value with a write-only code, held where the command's type says nothing of it. */
     data class Secret(val label: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String)
 
+    /** A command whose write-only PIN its class reads in its constructor and keeps no property of. */
+    class Knock(val note: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) pin: String?) {
+        init {
+            require(pin == null || pin.isNotEmpty()) { "A PIN is not empty." }
+        }
+    }
+
+    /** A command with a write-only code of a number. */
+    data class Dial(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: Int?)
+
+    /** A command whose computed text cannot be written. */
+    data class Fragile(val note: String) {
+        @Suppress("unused")
+        val shown: String get() = error("not shown")
+    }
+
+    /** A value written as an array, its write-only PIN an item of it. */
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonPropertyOrder("note", "pin")
+    data class Tap(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String?)
+
+    /** A value written as an array with a computed item, as many items as its writing with the write-only PIN. */
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonPropertyOrder("note", "pin", "length")
+    data class LongTap(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String?) {
+        @Suppress("unused")
+        val length: Int get() = note.length
+    }
+
     class Order(val id: String)
 
     private val model = aggregate<Order>("test", "order") {
         initial { Order(it.id) }
         decide<Place>(Creation.REQUIRED) { _, body ->
-            if (body.payload != null) {
-                schedule("carry", ScheduleRule.after(30.minutes), Carry(body.payload))
-            } else {
-                schedule("unlock", ScheduleRule.after(30.minutes), Unlock("door", body.pin))
+            when (val payload = body.payload) {
+                is SetSchedule -> schedule("outer", ScheduleRule.after(30.minutes), payload)
+                null -> schedule("unlock", ScheduleRule.after(30.minutes), Unlock("door", body.pin))
+                else -> schedule("carry", ScheduleRule.after(30.minutes), Carry(payload))
             }
             Decision.events(Placed(0))
         }
         decide<Unlock> { _, _ -> Decision.NoOp }
         decide<Carry> { _, _ -> Decision.NoOp }
+        decide<Knock> { _, _ -> Decision.NoOp }
+        decide<Dial> { _, _ -> Decision.NoOp }
+        decide<Fragile> { _, _ -> Decision.NoOp }
         evolve<Placed> { }
     }
     private val log = InMemoryEventLog(partitions = 1)
@@ -102,11 +140,34 @@ class ScheduledWriteOnlyTest {
     }
 
     @Test
-    fun `a write-only value that is null is scheduled, stored as null`() = runTest {
+    fun `a write-only value that is null is scheduled, and the stored command, Wow's JSON, leaves it out`() = runTest {
         val events = (place(Place()) as CommandOutcome.Committed).stream.events
 
-        events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
-            .contains(""""command":{"note":"door","pin":null}""")
+        events.single { it.name == Schedules.SCHEDULE_SET }.body.assert().contains(""""command":{"note":"door"}""")
+    }
+
+    @Test
+    fun `a value written as an array, a write-only item in it, is refused, whether or not its items pair by count`() =
+        runTest {
+            for (payload in listOf(Tap("door", "1234"), LongTap("door", "1234"))) {
+                val failure = runCatching { place(Place(payload = payload)) }.exceptionOrNull()
+
+                failure.assert().describedAs("$payload").isInstanceOf(Misuse.Argument::class.java)
+                failure!!.message.assert().contains("test.order.Carry", "payload").doesNotContain("1234")
+            }
+            log.read(ref).toList().assert().isEmpty()
+        }
+
+    @Test
+    fun `a decide function's schedule of a schedule runs the inner command through the same check`() = runTest {
+        val inner = JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", "1234")
+        val failure = runCatching {
+            place(Place(payload = SetSchedule("inner", ScheduleRule.after(30.minutes), "test.order.Unlock", inner)))
+        }.exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.Argument::class.java)
+        failure!!.message.assert().contains("test.order.Unlock", "pin").doesNotContain("1234")
+        log.read(ref).toList().assert().isEmpty()
     }
 
     @Test
@@ -138,9 +199,80 @@ class ScheduledWriteOnlyTest {
             log.read(ref).toList().assert().isEqualTo(before)
         }
 
-    private suspend fun setSchedule(command: ObjectNode) = kernel.execute(
+    @Test
+    fun `a SetSchedule's stored command is its class's object as Wow's JSON writes it, nothing else of the request`() =
+        runTest {
+            place(Place())
+            // A property Knock lacks, and the write-only PIN it reads in its constructor and keeps no property of.
+            val command = JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", "1234").put("extra", 1)
+
+            val committed = setSchedule(command, "test.order.Knock") as CommandOutcome.Committed
+
+            committed.stream.events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
+                .endsWith(""""commandType":"test.order.Knock","command":{"note":"door"}}""")
+        }
+
+    @Test
+    fun `a SetSchedule whose command is a schedule holding a write-only value is rejected, storing no schedule`() =
+        runTest {
+            place(Place())
+            val before = log.read(ref).toList()
+
+            val rejected = setSchedule(scheduleOf("test.order.Unlock"), Schedules.SET_SCHEDULE) as CommandOutcome.Rejected
+
+            rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            rejected.rejection.message.assert().contains("test.order.Unlock", "pin").doesNotContain("1234")
+            log.read(ref).toList().assert().isEqualTo(before)
+        }
+
+    @Test
+    fun `a SetSchedule whose command is a schedule of a command type the aggregate does not decide is rejected`() =
+        runTest {
+            place(Place())
+            val before = log.read(ref).toList()
+
+            val rejected = setSchedule(scheduleOf("test.order.Lost"), Schedules.SET_SCHEDULE) as CommandOutcome.Rejected
+
+            rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+            rejected.rejection.message.assert().contains("test.order.Lost")
+            log.read(ref).toList().assert().isEqualTo(before)
+        }
+
+    @Test
+    fun `a SetSchedule whose command does not read names its type and Jackson's path, not the value`() = runTest {
+        place(Place())
+
+        val command = JsonNodeFactory.instance.objectNode().put("note", "door").put("code", "98x76")
+        val rejected = setSchedule(command, "test.order.Dial") as CommandOutcome.Rejected
+
+        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        rejected.rejection.message.assert().contains("test.order.Dial", "code").doesNotContain("98x76")
+    }
+
+    @Test
+    fun `a SetSchedule whose command cannot be written is rejected, never a failure`() = runTest {
+        place(Place())
+        val before = log.read(ref).toList()
+
+        val outcome = setSchedule(JsonNodeFactory.instance.objectNode().put("note", "door"), "test.order.Fragile")
+
+        outcome.assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        (outcome as CommandOutcome.Rejected).rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        outcome.rejection.message.assert().contains("test.order.Fragile")
+        log.read(ref).toList().assert().isEqualTo(before)
+    }
+
+    /** A SetSchedule, as a tree, of an Unlock holding a PIN, of the command type [type]. */
+    private fun scheduleOf(type: String): ObjectNode = JsonNodeFactory.instance.objectNode().apply {
+        put("key", "inner")
+        putObject("rule").put("type", "after").put("millis", 1_800_000)
+        put("commandType", type)
+        putObject("command").put("note", "door").put("pin", "1234")
+    }
+
+    private suspend fun setSchedule(command: ObjectNode, type: String = "test.order.Unlock") = kernel.execute(
         model,
-        Command("c-2", "r-2", ref, SetSchedule("unlock", ScheduleRule.after(30.minutes), "test.order.Unlock", command)),
+        Command("c-2", "r-2", ref, SetSchedule("unlock", ScheduleRule.after(30.minutes), type, command)),
     )
 
     @Test

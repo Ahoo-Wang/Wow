@@ -14,11 +14,13 @@
 package me.ahoo.wow.test
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
@@ -107,6 +109,24 @@ class CommandDiffSpecTest {
                     )
                 assertThrownBy<AssertionError> { expectScheduled("lock", Unlock("l-1", null)) }
                     .hasMessageNotContaining("1234")
+            }
+        }
+
+    /** An order that schedules its own unlock with the PIN it was asked to unlock with. */
+    private val pinningModel: AggregateModel<Order> = aggregate("shop", "order") {
+        initial { Order(it.id) }
+        decide<Unlock>(Creation.REQUIRED) { _, body ->
+            schedule("unlock", ScheduleRule.after(30.minutes), Unlock(body.locker, body.pin))
+            Decision.events(Opened(body.locker))
+        }
+        evolve<Opened> { }
+    }
+
+    @Test
+    fun `an aggregate that schedules a write-only value that is not null fails its command, the value not shown`() =
+        aggregateSpec(pinningModel) {
+            whenCommand(Unlock("l-1", "1234")) {
+                expectError<Misuse.Argument> { message.assert().contains("shop.order.Unlock", "pin").doesNotContain("1234") }
             }
         }
 
