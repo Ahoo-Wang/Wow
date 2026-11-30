@@ -18,12 +18,14 @@ import org.springframework.boot.context.properties.bind.AbstractBindHandler
 import org.springframework.boot.context.properties.bind.BindContext
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationProperty
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName.Form
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
+import org.springframework.boot.origin.PropertySourceOrigin
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertySource
@@ -45,6 +47,17 @@ internal class BoundKeys private constructor(
 ) {
     /** The values the binder found and could not convert, each with the property source it came from. */
     val failures: List<Failure> get() = reads.failures
+
+    /**
+     * The entry above [key] of [source] that the binder bound from an empty value at the entry's own name, which it
+     * reads no key under from any source: `basket: {}` in a file hides `WOW_CALLERS_BASKET_COMMANDS_0`. The key is
+     * under the entry as its source's mapping compares names, a variable's legacy form included
+     * (`WOW_PEERS_ESHOP_ORDERING_URL` under `eshop-ordering`). None when there is none.
+     */
+    fun emptiedAbove(source: PropertySource<*>, key: String): Emptied? {
+        val single = single(source, key)
+        return reads.emptied.firstOrNull { single.containsDescendantOf(it.name) == ConfigurationPropertyState.PRESENT }
+    }
 
     /**
      * The name the binder read [key] of [source] as, written as the binder asked for it (`wow.peers.eshop-ordering.url`
@@ -96,14 +109,24 @@ internal class BoundKeys private constructor(
     )
 
     /**
-     * What the binder read: the names it bound, or failed to convert ([failures]), the lists among them, and every name
-     * it tried.
+     * Settings the binder bound from an empty value at their own [name], written as the property [source] (its name)
+     * writes it: the binder may have asked for it in another spelling (`orderingservice` for `ordering-service`).
+     */
+    class Emptied(
+        val name: ConfigurationPropertyName,
+        val source: String,
+    )
+
+    /**
+     * What the binder read: the names it bound, or failed to convert ([failures]), the lists among them, the settings
+     * it bound from an empty value ([emptied]), and every name it tried.
      */
     private class Reads : AbstractBindHandler() {
         val names = LinkedHashSet<ConfigurationPropertyName>()
         val lists = HashSet<ConfigurationPropertyName>()
         val attempted = HashSet<ConfigurationPropertyName>()
         val failures = mutableListOf<Failure>()
+        val emptied = mutableListOf<Emptied>()
 
         override fun <T : Any> onStart(
             name: ConfigurationPropertyName,
@@ -117,7 +140,9 @@ internal class BoundKeys private constructor(
         /**
          * A name the binder bound is read. When it built settings or a map from the keys under the name, a value at the
          * name itself, which the binder passed over, goes where settings go, and is recorded as a failure with its
-         * source, as one the binder could not convert; an empty one is none, as the binder takes it.
+         * source, as one the binder could not convert; an empty one is none, as the binder takes it. When it bound
+         * settings from an empty value at the name itself, it took their defaults and read no key under the name from
+         * any source: the settings are recorded as [emptied] ([emptiedBy]).
          */
         override fun onSuccess(
             name: ConfigurationPropertyName,
@@ -135,8 +160,24 @@ internal class BoundKeys private constructor(
                         failures += Failure(name, source.underlyingSource, target)
                     }
                 }
+            } else {
+                emptiedBy(name, target, context.configurationProperty)
             }
             return super.onSuccess(name, target, context, result)
+        }
+
+        /**
+         * Records the settings at [name], of [target]'s type, as [emptied] when the [property] they were bound from is
+         * an empty value, named as the key that gave it, with the name of its property source: the property's origin
+         * holds both ([PropertySourceOrigin], the key as the source writes it), and the binder may have asked for the
+         * name in another spelling (`orderingservice` for `ordering-service`).
+         */
+        private fun emptiedBy(name: ConfigurationPropertyName, target: Bindable<*>, property: ConfigurationProperty?) {
+            val origin = property?.origin as? PropertySourceOrigin ?: return
+            if (takesKeys(target) && ObjectUtils.isEmpty(property.value)) {
+                val source = origin.propertySource
+                emptied += Emptied(nameOf(source, origin.propertyName) ?: name, source.name)
+            }
         }
 
         /**
@@ -192,8 +233,17 @@ internal class BoundKeys private constructor(
         private val STRING_MAP: Bindable<Map<String, String>> =
             Bindable.mapOf(String::class.java, String::class.java)
 
+        /** The package of Wow's nested settings, which take keys under them, not a value. */
+        private const val SETTINGS = "me.ahoo.wow."
+
         /** How the host reads [option], a provider's setting: one value, or a map's entries one by one. */
         fun bindableOf(option: ProviderOption<*>): Bindable<*> = if (option.isMap) STRING_MAP else STRING
+
+        /** Whether [target] takes keys under its name, not a value: a map, or Wow's nested settings. */
+        fun takesKeys(target: Bindable<*>): Boolean {
+            val type = target.type.resolve(Any::class.java)
+            return !type.isEnum && (Map::class.java.isAssignableFrom(type) || type.name.startsWith(SETTINGS))
+        }
 
         /**
          * Binds [keys] (each by name, as its type) and the [storeOptions] of each store over [environment], and finds
