@@ -71,7 +71,7 @@ internal class MongoLogDocuments(private val context: String) {
         .append(
             EVENTS,
             stream.events.map {
-                Document(NAME, it.name).append(REVISION, it.revision).append(BODY, ExactBson.document(it.payload))
+                Document(NAME, it.name).append(REVISION, it.revision).append(BODY, ExactBson.document(it.body))
             },
         )
         .apply {

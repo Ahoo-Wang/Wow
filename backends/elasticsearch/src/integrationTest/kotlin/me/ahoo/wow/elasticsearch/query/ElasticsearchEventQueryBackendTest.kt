@@ -92,7 +92,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
             commandType = stream.commandType,
             commitTime = stream.commitTime,
             events = stream.events.map {
-                StateEventPayload.of(it.name, it.revision, WowJson.mapper.readTree(it.payload))
+                StateEventPayload.of(it.name, it.revision, WowJson.mapper.readTree(it.body))
             },
             scope = stream.scope,
             operator = stream.operator,

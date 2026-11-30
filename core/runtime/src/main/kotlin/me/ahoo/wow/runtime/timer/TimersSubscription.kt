@@ -84,14 +84,14 @@ class TimersSubscription(
         stream.events.forEach { event ->
             when (event.name) {
                 Schedules.SCHEDULE_SET -> {
-                    val timer = timerOf(stream, json.readValue(event.payload, ScheduleSet::class.java))
+                    val timer = timerOf(stream, json.readValue(event.body, ScheduleSet::class.java))
                     if (store.put(timer)) {
                         written(timer)
                     }
                 }
 
                 Schedules.SCHEDULE_CANCELLED ->
-                    store.cancel(owner, json.readValue(event.payload, ScheduleCancelled::class.java).key, version)
+                    store.cancel(owner, json.readValue(event.body, ScheduleCancelled::class.java).key, version)
             }
         }
     }

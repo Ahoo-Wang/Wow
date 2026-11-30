@@ -143,7 +143,7 @@ object EventStreamRecords {
             events.addObject()
                 .put(EventFields.NAME, event.name)
                 .put(EventFields.REVISION, event.revision)
-                .set(EventFields.BODY, WowJson.mapper.readTree(event.payload))
+                .set(EventFields.BODY, WowJson.mapper.readTree(event.body))
         }
         return record
     }
@@ -174,7 +174,7 @@ object EventStreamRecords {
                         WowJson.mapper.writeValueAsString(event.get(EventFields.BODY)),
                     ),
                 ) ?: return@forEach
-                val payload = WowJson.mapper.readTree(read.payload)
+                val payload = WowJson.mapper.readTree(read.body)
                 val body = masks.event(type, read.name, read.revision, payload, revealsDisplay)
                 met(masks.heldFields(read.name, body).under(BODIES))
                 events.addObject()

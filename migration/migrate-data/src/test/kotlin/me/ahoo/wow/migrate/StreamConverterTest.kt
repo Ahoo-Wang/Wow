@@ -140,8 +140,8 @@ class StreamConverterTest {
         val event = record.events.single()
         event.name.assert().isEqualTo("example.order.OrderCreated")
         event.revision.assert().isEqualTo(1)
-        WowJson.mapper.readTree(event.payload).get("orderId").stringValue().assert().isEqualTo("0VY3GwaK4OmV00E")
-        event.payload.assert().contains("\"price\":12.50")
+        WowJson.mapper.readTree(event.body).get("orderId").stringValue().assert().isEqualTo("0VY3GwaK4OmV00E")
+        event.body.assert().contains("\"price\":12.50")
     }
 
     @Test
@@ -199,7 +199,7 @@ class StreamConverterTest {
         val blank = transfer.copy(events = listOf(event("owner_transferred", """{"toOwnerId":""}""")))
         converter(map).convert(blank).scope.ownerId.assert().isEqualTo("customer-1")
         val notObject = transfer.copy(events = listOf(event("owner_transferred", "\"customer-3\"")))
-        converter(map).convert(notObject).events.single().payload.assert().isEqualTo("\"customer-3\"")
+        converter(map).convert(notObject).events.single().body.assert().isEqualTo("\"customer-3\"")
     }
 
     @Test
@@ -298,13 +298,13 @@ class StreamConverterTest {
                     "amount, and one would overwrite the other.",
             )
         }
-        renaming.convert(paying("""{"oldAmount":10,"paid":true}""")).events.single().payload.assert()
+        renaming.convert(paying("""{"oldAmount":10,"paid":true}""")).events.single().body.assert()
             .isEqualTo("""{"amount":10,"paid":true}""")
         // A field named as 9.x's tags is an ordinary field of an event that is not the tags event.
-        renaming.convert(paying("""{"oldAmount":10,"tags":{"a":"b"}}""")).events.single().payload.assert()
+        renaming.convert(paying("""{"oldAmount":10,"tags":{"a":"b"}}""")).events.single().body.assert()
             .isEqualTo("""{"amount":10,"tags":{"a":"b"}}""")
         converter(paid(mapOf("oldAmount" to "amount", "amount" to "oldAmount")))
-            .convert(paying("""{"oldAmount":10,"amount":25}""")).events.single().payload.assert()
+            .convert(paying("""{"oldAmount":10,"amount":25}""")).events.single().body.assert()
             .isEqualTo("""{"amount":10,"oldAmount":25}""")
     }
 }

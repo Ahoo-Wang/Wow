@@ -239,7 +239,7 @@ class ScheduleJobModelTest {
         val codec = EventCodec()
         val stored = codec.encode(model, JobDisabled())
         codec.decode(model, EventRecord(stored.name, stored.revision, "{}")).assert().isEqualTo(JobDisabled())
-        codec.encode(model, JobDisabled(held = true)).payload.assert().isEqualTo("""{"held":true}""")
+        codec.encode(model, JobDisabled(held = true)).body.assert().isEqualTo("""{"held":true}""")
     }
 
     @Test

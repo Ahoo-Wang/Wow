@@ -170,9 +170,9 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         log.append(withEvents)
         log.append(alone)
         val read = log.read(withEvents.ref).toList()
-        read.map { stream -> stream.events.map { it.name to ExactJson.of(it.payload) } }.assert().containsExactly(
-            withEvents.events.map { it.name to ExactJson.of(it.payload) },
-            alone.events.map { it.name to ExactJson.of(it.payload) },
+        read.map { stream -> stream.events.map { it.name to ExactJson.of(it.body) } }.assert().containsExactly(
+            withEvents.events.map { it.name to ExactJson.of(it.body) },
+            alone.events.map { it.name to ExactJson.of(it.body) },
         )
         val tailed = withTimeout(tailTimeout) { log.tail(0).take(2).toList() }
         tailed.map { it.stream.events.map { event -> event.name } }.assert()

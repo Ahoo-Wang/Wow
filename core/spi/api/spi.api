@@ -592,8 +592,8 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 public final class me/ahoo/wow/spi/log/EventRecord {
 	public static final field Companion Lme/ahoo/wow/spi/log/EventRecord$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
-	public final fun getPayload ()Ljava/lang/String;
 	public final fun getRevision ()I
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;ILjava/lang/String;)Lme/ahoo/wow/spi/log/EventRecord;
@@ -1504,8 +1504,8 @@ public final class me/ahoo/wow/spi/state/PublishedState$Companion {
 public final class me/ahoo/wow/spi/state/StateEventPayload {
 	public static final field Companion Lme/ahoo/wow/spi/state/StateEventPayload$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Ltools/jackson/databind/JsonNode;
 	public final fun getName ()Ljava/lang/String;
-	public final fun getPayload ()Ltools/jackson/databind/JsonNode;
 	public final fun getRevision ()I
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;ILtools/jackson/databind/JsonNode;)Lme/ahoo/wow/spi/state/StateEventPayload;

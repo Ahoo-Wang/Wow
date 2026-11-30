@@ -174,8 +174,8 @@ class NineXExportTest {
         events.zip(other.events).forEach { (read, written) ->
             read.name.assert().isEqualTo(written.name)
             NineXExample.sameJson(
-                WowJson.mapper.readTree(read.payload),
-                WowJson.mapper.readTree(written.payload)
+                WowJson.mapper.readTree(read.body),
+                WowJson.mapper.readTree(written.body)
             ).assert().isTrue()
         }
     }

@@ -83,7 +83,7 @@ internal object ElasticsearchEventDocuments {
             events.addObject()
                 .put(EventFields.NAME, event.name)
                 .put(EventFields.REVISION, event.revision)
-                .set(EventFields.BODY, event.payload)
+                .set(EventFields.BODY, event.body)
         }
     }
 

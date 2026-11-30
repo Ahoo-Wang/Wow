@@ -238,9 +238,9 @@ internal class SinkSubscription(
     private fun payloadOf(record: EventRecord, imported: Boolean): StateEventPayload {
         val current = model.eventType(record.name)
         val text = if (record.name == current.name && record.revision == current.revision) {
-            record.payload
+            record.body
         } else {
-            codec.encode(model, codec.decode(model, record)).payload
+            codec.encode(model, codec.decode(model, record)).body
         }
         val mask = masks?.event(current.name)
         if (!imported && mask == null) {

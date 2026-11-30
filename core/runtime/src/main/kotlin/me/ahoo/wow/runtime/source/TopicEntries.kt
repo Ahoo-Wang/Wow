@@ -260,7 +260,7 @@ internal class TopicEntries(
             requestId = record.requestId,
             commandType = record.commandType,
             commitTime = record.commitTime,
-            events = record.events.map { EventRecord(it.name, it.revision, it.payload.toString()) },
+            events = record.events.map { EventRecord(it.name, it.revision, it.body.toString()) },
             scope = record.scope,
             causation = record.causation,
             headers = record.headers,

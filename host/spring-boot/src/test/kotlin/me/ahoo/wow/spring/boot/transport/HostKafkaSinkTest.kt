@@ -101,7 +101,7 @@ class HostKafkaSinkTest {
         // The owner is DISPLAY in the account's state and CONFIDENTIAL in the event (KafkaBeans): both masked on the
         // topic, the DISPLAY one as the stream is not declared revealing.
         record.state!!.state["owner"].asString().assert().isEqualTo("***")
-        record.events.single().payload["owner"].asString().assert().isEqualTo("***")
+        record.events.single().body["owner"].asString().assert().isEqualTo("***")
         message.key.assert().isEqualTo(record.ref.toString())
         // The application's own subscription runs beside the sink.
         beans.handled.first().assert().isEqualTo(record.ref.toString())
