@@ -143,15 +143,18 @@ class TargetDdlShardingTest {
 
     @Test
     fun `ddl none creates nothing, and refuses a first write to a collection without its keys, by name`() {
-        // The schema is the operator's: nothing is created or checked as the run starts, and the first write to a
-        // collection that does not exist is refused, naming it, rather than made bare without its keys (#7545).
+        // The schema is the operator's: nothing is created or checked as the run starts (opening the log included),
+        // and the first write to a collection that does not exist is refused, naming it, rather than made bare without
+        // its keys (#7545). A refusal at a write is not one the run answers itself: `main` prints the exception and
+        // exits 1 (#7623). With the checkpoints in a file, that write is the first append.
         val empty = "wow_v10_ddl_none_${System.nanoTime()}"
-        run("import", "--config", config(empty, """{ "ddl": "none" }""")).assert().isEqualTo(MigrateData.FAILED)
-        failed().assert().startsWith("FAILED The collection wow_log__example__").contains("does not exist")
-            .contains("ddl none")
-        // With the checkpoints kept in the target, its first write is the checkpoint lease's, which the run does not
-        // answer itself: `main` prints the exception and exits 1.
         val err = ByteArrayOutputStream()
+        exitCodeOf(PrintStream(err, true)) { run("import", "--config", config(empty, """{ "ddl": "none" }""")) }
+            .assert().isEqualTo(MigrateData.FAILED)
+        err.toString().assert().contains("The collection wow_log__example__").contains("does not exist")
+            .contains("ddl none")
+        // With the checkpoints kept in the target, it is the checkpoint lease's.
+        err.reset()
         exitCodeOf(PrintStream(err, true)) {
             run("import", "--config", config(empty, """{ "ddl": "none" }""", inTarget = true))
         }.assert().isEqualTo(MigrateData.FAILED)
