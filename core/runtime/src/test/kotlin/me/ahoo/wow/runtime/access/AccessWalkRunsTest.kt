@@ -149,6 +149,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         )
         broken = true
         val scope = CoroutineScope(Dispatchers.Default)
+        walking.enter(scope)
         walking.start(scope)
         // Two runs failed, each logged once it ended: the second ran after the first.
         eventually { synchronized(warnings) { warnings.list.count { "they run again" in it.formattedMessage } } >= 2 }

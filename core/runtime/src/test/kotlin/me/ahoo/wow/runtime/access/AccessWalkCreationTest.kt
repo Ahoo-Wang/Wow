@@ -261,7 +261,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
     @Test
     fun `a node enters its walks' membership, serving its schema of each type`(): Unit = runBlocking {
         val leases = InMemoryLeaseStore()
-        walking(InMemoryEventLog(), leases).enter()
+        walking(InMemoryEventLog(), leases).enter(noHeartbeats)
         leases.members(members).single().let {
             it.node.assert().isEqualTo("n-1")
             it.groups.assert().containsExactly("document@${AccessSchema.hashOf(schema)}")

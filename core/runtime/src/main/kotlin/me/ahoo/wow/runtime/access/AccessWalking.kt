@@ -77,7 +77,8 @@ fun interface AccessSnapshots {
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
  *   heads when it was claimed. A node claims its own schema's when none is recorded, and in place of another schema's
  *   once no node of that one is left (each node is a member of `<group>#access`, serving `<aggregate>@<schema hash>`
- *   for its schema of each type): a rolling deployment that changes the schema starts the walk once the last node of
+ *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
+ *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of
  *   the old one stopped, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is
  *   not read again. A type whose log holds no store of its history yet ([AccessWalks.holds]) is not claimed, and its
  *   store is not created. The step that creates it records the walk completed for this node's schema, which the
@@ -237,20 +238,23 @@ class AccessWalking(
         }
     }
 
-    /** Stops the runs, releases the walk leases this node holds and leaves its schema memberships. */
+    /**
+     * Stops the runs and the membership's heartbeats, releases the walk leases this node holds and leaves its schema
+     * memberships. A stop cut short before it leaves heartbeats no more, so the membership expires.
+     */
     suspend fun stop() {
         loop?.cancel()
         loop = null
+        membership.endHeartbeats()
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
         membership.leave()
     }
 
     /**
-     * One run: memberships, claims, then the walks this node leads, for at most an interval; whether one of them is
-     * left for the next run.
+     * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for the
+     * next run.
      */
     suspend fun maintain(): Boolean {
-        membership.heartbeat()
         claims()
         skips?.refresh()
         val deadline = time.markNow() + options.interval
@@ -350,9 +354,14 @@ class AccessWalking(
 
     /**
      * Makes this node a member of the context's walks before it accepts commands, so a node of another schema reads
-     * it among them ([claim]) before it appends; its runs keep it one.
+     * it among them ([claim]) before it appends, and keeps it one from now until [stop], heartbeated in [scope] at once
+     * and then every third of [AccessStampOptions.memberTtl], whatever a run takes: the node's assembly calls it once
+     * the node is ready to join, at its start or at its activation from standby.
      */
-    suspend fun enter() = membership.heartbeat()
+    suspend fun enter(scope: CoroutineScope) {
+        membership.heartbeat()
+        membership.keep(scope, "access walk membership of $context")
+    }
 
     /**
      * Reads the walk of each type, claiming it for this node's schema as the class says. A walk of this node's schema

@@ -38,8 +38,9 @@ import kotlin.time.TimeSource
  * one long history is written in statements of a bounded size, each by the version key; the last stamped attributes of
  * at most [capacity] aggregates, which spare the follower a read of the previous stream; and the walks, [walkBatch]
  * aggregates a page at most, at most [walkRate] a second and at most [walkShare] of the time, run every [interval]
- * under a lease of [leaseTtl], each node a member of its access schema of each type for [memberTtl] after its last run.
- * The host configures them (`wow.access.*`).
+ * under a lease of [leaseTtl], each node a member of its access schema of each type for [memberTtl] after its last
+ * heartbeat, heartbeated every third of it from when it is ready to join until it stops. The host configures them
+ * (`wow.access.*`).
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */

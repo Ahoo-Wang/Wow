@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.access
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -65,6 +67,12 @@ abstract class AccessWalkingFixtures {
             observed += event
         }
     }
+
+    /**
+     * A scope that runs nothing launched in it: a node entered in it keeps no membership timer, so a test that drives
+     * the runs by hand has the one heartbeat of its enter.
+     */
+    protected val noHeartbeats: CoroutineScope = CoroutineScope(Job().apply { cancel() })
 
     protected fun access(department: String) = AccessValues.ofStream(mapOf("department" to department), Scope("alice"))
 

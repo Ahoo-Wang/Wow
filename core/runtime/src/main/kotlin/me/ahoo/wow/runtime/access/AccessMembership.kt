@@ -13,14 +13,24 @@
 
 package me.ahoo.wow.runtime.access
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
 
 /**
  * This node's membership in the access walks of its context: [node], reachable at [address], is a member of the lease
  * group `<group>#access` in [leases] for [ttl] after each heartbeat, serving `<aggregate>@<schema hash>` for its access
- * schema of each type ([schemas]). A node of another schema reads it before it claims a type's walk ([AccessWalking]).
+ * schema of each type ([schemas]). A node of another schema reads it before it claims a type's walk ([AccessWalking]),
+ * so it means that the node is alive: once kept ([keep]), it is heartbeated on a timer of its own, every third of [ttl],
+ * until the node leaves ([leave]), whatever its runs do meanwhile. A run is bounded by the interval, a single store
+ * call in it is not.
  */
 internal class AccessMembership(
     group: String,
@@ -33,6 +43,36 @@ internal class AccessMembership(
     /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
     private val members = "$group#access"
     private val served: Set<String> = schemas.mapTo(LinkedHashSet()) { (type, schema) -> servedOf(type, schema) }
+
+    @Volatile
+    private var kept: Job? = null
+
+    /**
+     * Heartbeats this node's membership every third of [ttl] in [scope], [name] the loop, until [leave]; called once a
+     * node, as it is ready to join. A heartbeat that fails is logged and the next one comes a third of [ttl] later, so
+     * one failure in a row costs no membership.
+     */
+    fun keep(scope: CoroutineScope, name: String) {
+        kept = scope.launchLoop(name) {
+            delay(ttl / HEARTBEATS_PER_TTL)
+            try {
+                heartbeat()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // A heartbeat that fails is logged; the next one tries again.
+                failure: Exception,
+            ) {
+                logger.warn(failure) { "A heartbeat of $node's access walk membership failed; it runs again." }
+            }
+        }
+    }
+
+    /** Ends the heartbeats [keep] runs, the one under way included: the membership then expires unless [leave] comes. */
+    suspend fun endHeartbeats() {
+        kept?.cancelAndJoin()
+        kept = null
+    }
 
     /** Keeps this node a member of the context's walks, serving its schema of each type. */
     suspend fun heartbeat() {
@@ -48,8 +88,12 @@ internal class AccessMembership(
     /** What the members of the context's walks serve, all of them, read once. */
     suspend fun served(): Set<String> = leases.members(members).flatMapTo(HashSet()) { it.groups }
 
-    /** Leaves the context's walks at once. */
+    /**
+     * Leaves the context's walks at once, once the heartbeats [keep] runs have ended: none comes after the leave and
+     * makes the node a member again.
+     */
     suspend fun leave() {
+        endHeartbeats()
         if (schemas.isNotEmpty()) {
             leases.leave(members, node)
         }
@@ -57,4 +101,12 @@ internal class AccessMembership(
 
     /** What a member serves for [type] under [schema]: `<aggregate>@<schema hash>`. */
     fun servedOf(type: AggregateType, schema: String): String = "${type.name}@${AccessSchema.hashOf(schema)}"
+
+    private companion object {
+        /** How many heartbeats the membership's TTL holds: one may fail, and the next keeps it. */
+        const val HEARTBEATS_PER_TTL = 3
+
+        /** The walks' own: an operator's filter names it. */
+        val logger = KotlinLogging.logger(AccessWalking::class.java.name)
+    }
 }
