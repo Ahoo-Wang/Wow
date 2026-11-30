@@ -71,10 +71,20 @@ class ElasticsearchEventSinkTest {
         it
     }
 
-    private fun answer(vararg items: BulkResponseItem) {
-        every { client.bulk(any<BulkRequest>()) } returns CompletableFuture.completedFuture(
+    private fun updated(id: String, status: Int, result: String?, error: String? = null) = BulkResponseItem.of {
+        it.operationType(OperationType.Update).index(sink.index).id(id).status(status)
+        result?.let(it::result)
+        error?.let { type -> it.error(ErrorCause.of { cause -> cause.type(type).reason("$type reason") }) }
+        it
+    }
+
+    private fun response(vararg items: BulkResponseItem): CompletableFuture<BulkResponse> =
+        CompletableFuture.completedFuture(
             BulkResponse.of { it.errors(items.any { item -> item.error() != null }).took(1).items(items.toList()) },
         )
+
+    private fun answer(vararg items: BulkResponseItem) {
+        every { client.bulk(any<BulkRequest>()) } returns response(*items)
     }
 
     @Test
@@ -141,6 +151,48 @@ class ElasticsearchEventSinkTest {
         answer(item("6:tenant:o1@1", 400, "document_parsing_exception"))
         assertThrownBy<IllegalStateException> { runBlocking { sink.write(listOf(record("o1", 1))) } }
             .hasMessageContaining("document_parsing_exception")
+    }
+
+    @Test
+    fun `a stamp is updates by the streams' ids, in bulk requests of at most a write's batch`(): Unit = runBlocking {
+        val small = ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null, maxBatch = 2)
+        val requests = mutableListOf<BulkRequest>()
+        every { client.bulk(capture(requests)) } returnsMany listOf(
+            response(updated("6:tenant:o1@1", 200, "updated"), updated("6:tenant:o1@2", 200, "noop")),
+            // A version the index does not hold yet is passed over.
+            response(updated("6:tenant:o1@3", 404, null, "document_missing_exception")),
+        )
+        small.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 1, until = 4)
+            .assert().isEqualTo(1)
+        requests.map { request -> request.operations().map { it.update<ObjectNode, ObjectNode>().id() } }.assert()
+            .containsExactly(listOf("6:tenant:o1@1", "6:tenant:o1@2"), listOf("6:tenant:o1@3"))
+        // A document another write changed between its read and its write is read and decided again.
+        requests.first().operations().first().update<ObjectNode, ObjectNode>().retryOnConflict().assert().isEqualTo(5)
+        requests.first().refresh().assert().isNull()
+        requests.first().requireAlias().assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `an empty stamp sends nothing`(): Unit = runBlocking {
+        sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 3, until = 3).assert().isEqualTo(0)
+        sink.stampAll(emptyList()).assert().isEqualTo(0)
+        verify(exactly = 0) { client.bulk(any<BulkRequest>()) }
+    }
+
+    @Test
+    fun `a document that kept changing under a stamp fails it as retryable`() {
+        answer(updated("6:tenant:o1@1", 409, null, "version_conflict_engine_exception"))
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("1 of 1 access stamps").hasMessageContaining("version_conflict_engine_exception")
+    }
+
+    @Test
+    fun `a stamp through a missing alias fails naming it, its documents not passed over as missing`() {
+        answer(updated("6:tenant:o1@1", 404, null, "index_not_found_exception"))
+        assertThrownBy<IllegalStateException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("[p_wow_events__shop__order] does not exist")
     }
 
     @Test

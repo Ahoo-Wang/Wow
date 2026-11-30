@@ -73,7 +73,10 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
     }.await().count()
 
     /** The attributes of the documents of [ref] of [versions] and the version they are of, read in real time by id. */
-    private suspend fun documents(versions: IntRange, ref: AggregateRef = this.ref): List<Pair<Map<String, Any?>?, Int?>> {
+    private suspend fun documents(
+        versions: IntRange,
+        ref: AggregateRef = this.ref,
+    ): List<Pair<Map<String, Any?>?, Int?>> {
         val ids = versions.map { ElasticsearchNames.streamId(ref, it) }
         val response = ElasticsearchFixture.client.mget({ it.index(index).ids(ids) }, ObjectNode::class.java).await()
         return response.docs().map { doc ->

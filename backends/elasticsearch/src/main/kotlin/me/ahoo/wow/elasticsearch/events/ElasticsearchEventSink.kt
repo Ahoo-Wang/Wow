@@ -14,11 +14,11 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
-import co.elastic.clients.elasticsearch._types.Conflicts
 import co.elastic.clients.elasticsearch._types.Refresh
-import co.elastic.clients.elasticsearch._types.query_dsl.Query
+import co.elastic.clients.elasticsearch._types.Script
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
+import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.json.JsonData
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -53,8 +53,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - **Batch**: one `_bulk` request per [write], every record a `create` of its document. The sink subscription hands
  *   [write] the records of every aggregate's commits waiting together, at most [maxBatch] ([Sink.maxBatch]), so a
- *   sustained load is written in a few large requests instead of one per commit, and one refresh and one stamp per
- *   aggregate whose attributes changed serve the whole write.
+ *   sustained load is written in a few large requests instead of one per commit, and one stamp per aggregate whose
+ *   attributes changed serves the whole write.
  * - **Idempotent by id**: a document's id is the commit's identity ([ElasticsearchNames.streamId]: tenant, aggregate
  *   id and version), and a record written before is answered `409` by its `create`, which counts as written: a
  *   record written again changes nothing, whether a retry, a replay or an old owner of the partition writes it.
@@ -71,8 +71,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   ([StateEventRecord.accessVersion]). After a write, each record whose attributes differ from those of the
  *   aggregate's stream before it (the record before it in the write, the last one this Sink wrote of the aggregate,
  *   [capacity] of them remembered, or else that stream's document) stamps them over the aggregate's earlier
- *   documents ([stamp]), the last such record of each aggregate only, after a refresh so the documents just written
- *   are among them. Records are written in log order, so the Sink follows the history it writes as the log does
+ *   documents ([stamp]), the last such record of each aggregate only. A stamp writes each document by id, read in real
+ *   time ([stampAll]), so the documents just written are among them without a refresh. Records are written in log order, so the Sink follows the history it writes as the log does
  *   ([me.ahoo.wow.spi.access.AccessStamps]): a record read before a stamp of the log and one read after it differ,
  *   and the later version wins.
  *
@@ -113,7 +113,13 @@ class ElasticsearchEventSink internal constructor(
     }
 
     override suspend fun write(records: List<StateEventRecord>) {
-        bulk(records, refresh, ::create)
+        if (records.isNotEmpty()) {
+            records.forEach { record ->
+                require(record.ref.type == type) { "The Sink of $type does not write ${record.ref}." }
+            }
+            // A record written before is answered 409 by its create: written.
+            bulk(records.map(::create), "streams") { it.status() == ElasticsearchFailures.CONFLICT }
+        }
         follow(records)
     }
 
@@ -129,9 +135,6 @@ class ElasticsearchEventSink internal constructor(
             before[record.ref] = access
         }
         synchronized(last) { records.forEach { last[it.ref] = it.version to it.access } }
-        if (changed.isEmpty()) return
-        // The documents just written are searched once refreshed.
-        whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }
         changed.values.forEach { record ->
             stamp(record.ref, checkNotNull(record.access), record.accessVersion ?: record.version, 1, record.version)
         }
@@ -163,146 +166,101 @@ class ElasticsearchEventSink internal constructor(
         return before
     }
 
-    /**
-     * One `update_by_query` of the documents of [ref] of the versions from [from] until [until], each guarded in the
-     * query and in its script: a document is written when it has no [ElasticsearchEventIndex.ACCESS_VERSION], one
-     * before [asOf], or [asOf] with other attributes (a new model's). A document another stamp changed meanwhile is a
-     * version conflict, passed over and searched again, so the later of two stamps wins whatever their order. The
-     * request waits for its completion within the store's `operation-timeout`; one that takes longer fails as transient,
-     * and its retry reads the range again and writes only what the script finds still to write.
-     */
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-        if (from >= until) return 0
-        require(ref.type == type) { "The Sink of $type does not stamp $ref." }
-        prepare()
-        val params = mapOf(
-            ACCESS_PARAM to JsonData.of(access),
-            PRESENT_PARAM to JsonData.of(ElasticsearchAccessPresence.of(access)),
-            DECLARED_PARAM to JsonData.of(ElasticsearchAccessPresence.declared(access)),
-            AS_OF_PARAM to JsonData.of(asOf),
-        )
-        var written = 0
-        repeat(MAX_STAMP_RUNS) {
-            val response = whenShardReady {
-                client.updateByQuery { request ->
-                    request.index(index)
-                        .conflicts(Conflicts.Proceed)
-                        .query(stamped(ref, asOf, from, until))
-                        .script { script -> script.source { it.scriptString(STAMP_SCRIPT) }.params(params) }
-                        .also { if (refresh != null) it.refresh(true) }
-                }.awaitElasticsearch()
-            }
-            written += response.updated()?.toInt() ?: 0
-            if ((response.versionConflicts() ?: 0L) == 0L) return written
-        }
-        throw StorageUnavailableException(
-            "The access attributes of $ref@$asOf met a concurrent stamp of [$index] $MAX_STAMP_RUNS times.",
-        )
-    }
+    /** Writes [access] as of [asOf] over the documents of [ref] from [from] until [until]: [stampAll] of the one stamp. */
+    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
+        stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
 
     /**
-     * One `update_by_query` of [stamps], a walk's page: the query an OR of each stamp's documents ([stamped]), the
-     * script each document's own stamp, found by its tenant and aggregate id, under the same guard as [stamp]'s. Stamps
-     * of one aggregate of different attributes or versions are written one at a time, as [stamp] writes them.
+     * Writes each of [stamps] over its documents, each by its id ([ElasticsearchNames.streamId]): `_bulk` requests of
+     * at most [maxBatch] `update`s, each guarded in its script, which writes a document that has no
+     * [ElasticsearchEventIndex.ACCESS_VERSION], one before the stamp's `asOf`, or `asOf` with other attributes (a new
+     * model's). Returns how many it wrote.
+     *
+     * - **Every write that returned**: an update reads its document in real time on its primary, searchable or not,
+     *   so a stamp writes every stream of its range whose write returned before it began, at `refresh: none` and
+     *   from any node (#7546), and asks for no refresh, which under write load would add a segment a stamp. A
+     *   version the index does not hold is passed over (`document_missing_exception`): its write has not returned,
+     *   and its record carries the attributes its log held when the Sink read it.
+     * - **Never older**: the Sink writes a document with `create` only, which never replaces one, and an update writes
+     *   over the document it read, by its sequence number: a document another write changed meanwhile is read and
+     *   decided again, [MAX_STAMP_RUNS] times at most, then the stamp fails as transient and its retry writes only
+     *   what the guard finds still to write. So of two stamps the later wins whatever their order, and two stamps of
+     *   one document in one request are applied in their order, each under the guard.
      */
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
-        if (ranges.isEmpty()) return 0
-        val byRef = ranges.groupBy { it.ref }
-        if (byRef.values.any { group -> group.distinctBy { it.access to it.asOf }.size > 1 }) {
-            return super.stampAll(ranges)
-        }
         ranges.forEach { require(it.ref.type == type) { "The Sink of $type does not stamp ${it.ref}." } }
-        prepare()
-        val table = byRef.entries.groupBy({ it.key.tenantId }) { (ref, group) ->
-            val access = group.first().access
-            ref.id to mapOf(
-                ACCESS_PARAM to access,
-                PRESENT_PARAM to ElasticsearchAccessPresence.of(access),
-                DECLARED_PARAM to ElasticsearchAccessPresence.declared(access),
-                AS_OF_PARAM to group.first().asOf,
-            )
-        }.mapValues { (_, ids) -> ids.toMap() }
-        val params = mapOf(STAMPS_PARAM to JsonData.of(table))
-        val query = Query.of { query ->
-            query.bool { bool ->
-                ranges.forEach { stamp -> bool.should(stamped(stamp.ref, stamp.asOf, stamp.from, stamp.until)) }
-                bool.minimumShouldMatch("1")
+        return ranges.asSequence()
+            .flatMap { stamp ->
+                val script = scriptOf(stamp)
+                (stamp.from until stamp.until).asSequence().map { version -> update(stamp.ref, version, script) }
             }
-        }
-        var written = 0
-        repeat(MAX_STAMP_RUNS) {
-            val response = whenShardReady {
-                client.updateByQuery { request ->
-                    request.index(index)
-                        .conflicts(Conflicts.Proceed)
-                        .query(query)
-                        .script { script -> script.source { it.scriptString(STAMP_ALL_SCRIPT) }.params(params) }
-                        .also { if (refresh != null) it.refresh(true) }
-                }.awaitElasticsearch()
-            }
-            written += response.updated()?.toInt() ?: 0
-            if ((response.versionConflicts() ?: 0L) == 0L) return written
-        }
-        throw StorageUnavailableException(
-            "The access attributes of ${byRef.size} aggregates met a concurrent stamp of [$index] $MAX_STAMP_RUNS times.",
+            .chunked(maxBatch)
+            .sumOf { updates -> bulk(updates, "access stamps", ::unheld).count { it.result() == UPDATED } }
+    }
+
+    /** The script of [stamp]: [STAMP_SCRIPT] with its attributes and the version they are of. */
+    private fun scriptOf(stamp: AccessStamp): Script = Script.of { script ->
+        script.source { it.scriptString(STAMP_SCRIPT) }.params(
+            mapOf(
+                ACCESS_PARAM to JsonData.of(stamp.access),
+                PRESENT_PARAM to JsonData.of(ElasticsearchAccessPresence.of(stamp.access)),
+                DECLARED_PARAM to JsonData.of(ElasticsearchAccessPresence.declared(stamp.access)),
+                AS_OF_PARAM to JsonData.of(stamp.asOf),
+            ),
         )
     }
 
-    /** The documents of [ref] from [from] until [until] that a stamp as of [asOf] may write. */
-    private fun stamped(ref: AggregateRef, asOf: Int, from: Int, until: Int): Query = Query.of { query ->
-        query.bool { bool ->
-            bool.filter { it.term { term -> term.field(EventStreamFields.AGGREGATE_ID).value(ref.id) } }
-                .filter { it.term { term -> term.field(EventStreamFields.TENANT_ID).value(ref.tenantId) } }
-                .filter {
-                    it.range { range ->
-                        range.untyped { versions ->
-                            versions.field(EventStreamFields.VERSION).gte(JsonData.of(from)).lt(JsonData.of(until))
-                        }
-                    }
-                }
-                .should { it.bool { none -> none.mustNot { not -> not.exists { e -> e.field(ACCESS_VERSION) } } } }
-                .should {
-                    it.range { range -> range.untyped { older -> older.field(ACCESS_VERSION).lte(JsonData.of(asOf)) } }
-                }
-                .minimumShouldMatch("1")
+    /** The update of the document of [ref] at [version] by [script]. */
+    private fun update(ref: AggregateRef, version: Int, script: Script): BulkOperation = BulkOperation.of { operation ->
+        operation.update<ObjectNode, ObjectNode> { update ->
+            update.id(ElasticsearchNames.streamId(ref, version))
+                .retryOnConflict(MAX_STAMP_RUNS)
+                .action { it.script(script) }
         }
     }
 
+    /** Whether [item] is an update of a document the index does not hold: a version not written yet, passed over. */
+    private fun unheld(item: BulkResponseItem): Boolean =
+        item.status() == ElasticsearchFailures.NOT_FOUND && item.error()?.type() == DOCUMENT_MISSING
+
+    /**
+     * Sends [operations], which write [what], in one `_bulk` request at the store's refresh; its items, each one done
+     * or [passed] over. Any other item fails the request: a missing alias as the class says, a transient answer or a
+     * conflict left after an update's retries as a [StorageUnavailableException], any other as an
+     * [IllegalStateException].
+     */
     private suspend fun bulk(
-        records: List<StateEventRecord>,
-        refresh: Refresh?,
-        operation: (StateEventRecord) -> BulkOperation,
-    ) {
-        if (records.isEmpty()) return
-        records.forEach { record ->
-            require(record.ref.type == type) { "The Sink of $type does not write ${record.ref}." }
-        }
+        operations: List<BulkOperation>,
+        what: String,
+        passed: (BulkResponseItem) -> Boolean,
+    ): List<BulkResponseItem> {
         prepare()
         val request = BulkRequest.of { bulk ->
             bulk.index(index).requireAlias(true)
             refresh?.let(bulk::refresh)
-            bulk.operations(records.map(operation))
+            bulk.operations(operations)
         }
         val response = whenShardReady { client.bulk(request).awaitElasticsearch() }
-        if (!response.errors()) return
+        if (!response.errors()) return response.items()
         val failed = response.items().mapNotNull { item ->
-            item.error()?.takeIf { item.status() != ElasticsearchFailures.CONFLICT }?.let { item to it }
+            item.error()?.takeUnless { passed(item) }?.let { item to it }
         }
-        if (failed.isEmpty()) return
+        if (failed.isEmpty()) return response.items()
         val missing = failed.any { (item, error) -> ElasticsearchFailures.isMissingAlias(item.status(), error.type()) }
         val reported = failed.take(MAX_REPORTED).joinToString("; ") { (item, error) ->
             "${item.id()}: ${item.status()} ${error.type()} ${error.reason()}"
         }
-        val message = "The Elasticsearch Sink of $type did not write ${failed.size} of ${records.size} streams to " +
+        val message = "The Elasticsearch Sink of $type did not write ${failed.size} of ${operations.size} $what to " +
             "[$index]: $reported."
         throw when {
             missing -> {
                 forget()
                 IllegalStateException(ElasticsearchIndices.missingAlias(index))
             }
-            failed.any { (item) -> ElasticsearchFailures.isTransient(item.status()) } ->
-                StorageUnavailableException(message)
+            failed.any { (item) ->
+                ElasticsearchFailures.isTransient(item.status()) || item.status() == ElasticsearchFailures.CONFLICT
+            } -> StorageUnavailableException(message)
             else -> IllegalStateException(message)
         }
     }
@@ -367,22 +325,13 @@ class ElasticsearchEventSink internal constructor(
         private const val DECLARED = ElasticsearchAccessPresence.DECLARED_FIELD
         private const val ACCESS_VERSION = ElasticsearchEventIndex.ACCESS_VERSION
 
-        private const val STAMPS_PARAM = "stamps"
+        /** The result of an update that wrote its document; one its script left as it was is a `noop`. */
+        private const val UPDATED = "updated"
 
-        /** [STAMP_SCRIPT] of the document's own stamp among [stampAll]'s, by its tenant, then its aggregate id. */
-        private const val STAMP_ALL_SCRIPT =
-            "def tenant = params.$STAMPS_PARAM[ctx._source.${EventStreamFields.TENANT_ID}]; " +
-                "def own = tenant == null ? null : tenant[ctx._source.${EventStreamFields.AGGREGATE_ID}]; " +
-                "if (own == null) { ctx.op = 'noop'; return; } " +
-                "def stamped = ctx._source.$ACCESS_VERSION; " +
-                "if (stamped == null || stamped < own.$AS_OF_PARAM || " +
-                "(stamped == own.$AS_OF_PARAM && ctx._source.${EventStreamFields.ACCESS} != own.$ACCESS_PARAM)) " +
-                "{ ctx._source.${EventStreamFields.ACCESS} = own.$ACCESS_PARAM; " +
-                "ctx._source.$PRESENT = own.$PRESENT_PARAM; " +
-                "ctx._source.$DECLARED = own.$DECLARED_PARAM; " +
-                "ctx._source.$ACCESS_VERSION = own.$AS_OF_PARAM; } else { ctx.op = 'noop'; }"
+        /** The error of an update of a document the index does not hold. */
+        private const val DOCUMENT_MISSING = "document_missing_exception"
 
-        /** The guard of a stamp, again on the document it writes: see [stamp]. */
+        /** The guard of a stamp on the document it writes: see [stampAll]. */
         private const val STAMP_SCRIPT =
             "def stamped = ctx._source.$ACCESS_VERSION; " +
                 "if (stamped == null || stamped < params.$AS_OF_PARAM || " +
