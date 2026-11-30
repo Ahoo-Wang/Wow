@@ -41,16 +41,17 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.client.InProcessCommandClient
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A service route's handler is given the caller the edge authenticated, and the tenant and scope its call acts in
- * beside it (#7526). A command it sends acts there as that caller, as the command route sends one under the same
- * `Wow-Scope`: admission records the same operator and refuses what it refuses there. Its reads act in that tenant
- * and scope as the caller, as they did. Through #7526 the handler was given the caller rewritten into the target, so
- * its commands recorded an operator of the target's tenant acting in its own scope, and passed the platform tenant's
- * backstop (#7346).
+ * beside it (#7526). A command it sends acts there as that caller: admission records the caller as the operator, in
+ * its own tenant, acting elsewhere, and asks the caller itself whether it may act there, as for the same command on
+ * the command route under the same `Wow-Scope`. Its reads act in that tenant and scope as the caller, as they did.
+ * Through #7526 the handler was given the caller rewritten into the target, so its commands recorded an operator of
+ * the target's tenant acting in its own scope, and passed the platform tenant's backstop (#7346).
  */
 class ServiceRouteCommandsTest {
     /** The callers a reading handler runs its queries as. */
@@ -59,9 +60,9 @@ class ServiceRouteCommandsTest {
         override fun of(caller: Caller): Queries = mockk<Queries>(relaxed = true).also { readers += caller }
     }
 
-    /** The node's own command client, over the gateway of [node], as the host gives its service routes one. */
-    private val commands = object : CommandClient {
-        private val client get() = InProcessCommandClient(node.gateway)
+    /** The node's own command client, over the gateway of the node [of] gives, as the host gives its service routes one. */
+    private class NodeCommands(private val of: () -> HttpNode) : CommandClient {
+        private val client get() = InProcessCommandClient(of().gateway)
         override fun of(caller: Caller): CommandClient = client.of(caller)
         override suspend fun send(request: CommandRequest<*>): CommandResult = client.send(request)
         override suspend fun wait(request: CommandRequest<*>): CommandResult = client.wait(request)
@@ -85,8 +86,16 @@ class ServiceRouteCommandsTest {
         )
     }
 
-    /** What a handler sees of its call: the caller's own tenant, and the tenant and owner the call acts in. */
-    private fun RouteCall.seen() = mapOf("caller" to caller.tenantId, "tenant" to tenantId, "owner" to scope.ownerId)
+    /** What a handler sees of its call: the caller's own tenant and owner, and the tenant and owner the call acts in. */
+    private fun RouteCall.seen() = mapOf(
+        "caller" to caller.tenantId,
+        "callerOwner" to caller.scope.ownerId,
+        "tenant" to tenantId,
+        "owner" to scope.ownerId,
+    )
+
+    /** A service identity of another tenant, which may not act across scopes. */
+    private val billing = Caller.ofService("billing", "ops")
 
     private val handlers = listOf(
         handler("relay") { call, request ->
@@ -94,6 +103,8 @@ class ServiceRouteCommandsTest {
             when (request.path("how", String::class)) {
                 // A client of the handler's own caller, as a relay builds one.
                 "as-caller" -> call.commands.of(call.caller).wait(AddItem("pear"), id)
+                // A client of another caller.
+                "as-service" -> call.commands.of(billing).wait(AddItem("date"), id)
                 // A request that names a tenant of its own, and no scope.
                 "elsewhere" -> call.commands.wait(AddItem("fig"), id) { targetTenant("third") }
                 else -> call.commands.wait(AddItem("apple"), id)
@@ -109,10 +120,18 @@ class ServiceRouteCommandsTest {
         override suspend fun handle(call: RouteCall, request: RouteRequest): Any? = handle(call, request)
     }
 
-    private val node: HttpNode = HttpNode(
-        manifest = manifest,
-        serviceRoutes = ServiceRoutes(handlers, commands = commands, queries = queryApi),
-    )
+    /** A node of [tenants] serving [handlers], whose commands go through its own client. */
+    private fun nodeOf(tenants: TenantPolicy = TenantPolicy.CALLERS): HttpNode {
+        lateinit var built: HttpNode
+        built = HttpNode(
+            manifest = manifest,
+            tenants = tenants,
+            serviceRoutes = ServiceRoutes(handlers, commands = NodeCommands { built }, queries = queryApi),
+        )
+        return built
+    }
+
+    private val node: HttpNode = nodeOf()
 
     /** `alice` of [TENANT], who may act across scopes, naming another tenant's owner `bob` in `Wow-Scope`. */
     private val elsewhere = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"other\", owner=\"bob\"")
@@ -139,6 +158,29 @@ class ServiceRouteCommandsTest {
     }
 
     @Test
+    fun `a command a handler sends without Wow-Scope acts as its caller in its own tenant and scope, as the command route's`() {
+        val routed = node.post("/$CONTEXT/relay/plain/c-1", null)
+        routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
+        routed.body!!["tenant"].asString().assert().isEqualTo(TENANT)
+        node.post("/$CONTEXT/cart/c-2/add-item", """{"sku":"apple"}""").status.assert().isEqualTo(200)
+        val (viaRoute, direct) = node.commands.toList()
+        viaRoute.where().assert().isEqualTo(listOf(TENANT, "alice"))
+        viaRoute.recorded().assert().isEqualTo(listOf("alice", TENANT, false))
+        viaRoute.recorded().assert().isEqualTo(direct.recorded())
+        viaRoute.where().assert().isEqualTo(direct.where())
+    }
+
+    @Test
+    fun `a client of another caller sends in that caller's own tenant and scope, not in the call's target`() {
+        val routed = node.post("/$CONTEXT/relay/as-service/c-1", null, headers = elsewhere)
+        routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
+        val sent = node.commands.single()
+        // The target was the call's caller's to name, not the service's: it acts where it would anywhere else.
+        sent.where().assert().isEqualTo(listOf("ops", null))
+        sent.recorded().assert().isEqualTo(listOf(billing.subject, "ops", false))
+    }
+
+    @Test
     fun `a client of the handler's caller, or a request naming a tenant alone, still acts in the call's scope`() {
         node.post("/$CONTEXT/relay/as-caller/c-1", null, headers = elsewhere).status.assert().isEqualTo(200)
         node.post("/$CONTEXT/relay/elsewhere/c-2", null, headers = elsewhere).status.assert().isEqualTo(200)
@@ -153,6 +195,22 @@ class ServiceRouteCommandsTest {
     @Test
     fun `a command a handler sends into the platform tenant for a caller of another is refused as the command route refuses it`() {
         val platform = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"(platform)\"")
+        val direct = node.post("/$CONTEXT/cart/c-1/add-item", """{"sku":"apple"}""", headers = platform)
+        direct.status.assert().isEqualTo(403)
+        direct.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val routed = node.post("/$CONTEXT/relay/plain/c-1", null, headers = platform)
+        routed.status.assert().describedAs(routed.body.toString()).isEqualTo(403)
+        routed.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        routed.body["detail"].asString().assert().isEqualTo(direct.body["detail"].asString())
+        node.commands.assert().isEmpty()
+    }
+
+    @Test
+    fun `a command a handler sends into a platform target the service reserves is refused for a caller of another tenant`() {
+        val reserved = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val node = nodeOf(TenantPolicy.CALLERS.withReserved(listOf(reserved)))
+        // alice of acme may not act across scopes, but names the target the service reserves.
+        val platform = mapOf(WowHeaders.SCOPE to "tenant=\"(platform)\", owner=\"(system)\"")
         val direct = node.post("/$CONTEXT/cart/c-1/add-item", """{"sku":"apple"}""", headers = platform)
         direct.status.assert().isEqualTo(403)
         direct.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
@@ -215,6 +273,19 @@ class ServiceRouteCommandsTest {
             sent += caller to request
             return mockk(relaxed = true)
         }
+    }
+
+    @Test
+    fun `a handler is given its caller in its own tenant and scope, and the call's tenant and scope beside it`() {
+        val elsewhereCall = node.get("/$CONTEXT/read", headers = elsewhere).body!!
+        elsewhereCall["caller"].asString().assert().isEqualTo(TENANT)
+        elsewhereCall["callerOwner"].asString().assert().isEqualTo("alice")
+        elsewhereCall["tenant"].asString().assert().isEqualTo("other")
+        elsewhereCall["owner"].asString().assert().isEqualTo("bob")
+        // Without Wow-Scope, the call acts in the caller's own.
+        val ownCall = node.get("/$CONTEXT/read").body!!
+        listOf("caller", "tenant").forEach { ownCall[it].asString().assert().describedAs(it).isEqualTo(TENANT) }
+        listOf("callerOwner", "owner").forEach { ownCall[it].asString().assert().describedAs(it).isEqualTo("alice") }
     }
 
     @Test
