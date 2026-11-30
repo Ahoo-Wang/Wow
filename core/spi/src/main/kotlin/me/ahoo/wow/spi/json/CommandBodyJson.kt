@@ -57,7 +57,8 @@ import tools.jackson.databind.util.Converter
  * out, and the test DSL compares commands as written here.
  *
  * - Every property the class reads is written, a write-only one (`@JsonProperty(access = WRITE_ONLY)`) included, which
- *   Wow's JSON leaves out of everything else it writes; a Kotlin `private val` so marked is written from its field.
+ *   Wow's JSON leaves out of everything else it writes; a Kotlin `private val` so marked is written from its field. A
+ *   schedule refuses a command that holds one that is not null ([writeOnlyPaths]), since the log would keep it.
  * - A property the class does not read is left out: a getter with no field, setter or constructor parameter behind it
  *   (a computed property, annotated or not, a lazy one, a computed `@AggregateId`, which the command's ref carries), a
  *   read-only one, one its `@JsonIgnoreProperties` lets be written and not read, an attribute a writer appends.

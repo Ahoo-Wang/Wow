@@ -215,7 +215,7 @@ class SetSchedule @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // Its command's type alone: the body holds the command's write-only values, which no text shows.
+    // Its command's type alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "SetSchedule(key=$key, rule=$rule, commandType=$commandType)"
 
     private fun valueFields(): List<Any?> = listOf(key, rule, commandType, command)
@@ -278,7 +278,7 @@ class ScheduleSet @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // Its command's type alone: the body holds the command's write-only values, which no text shows.
+    // Its command's type alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "ScheduleSet(key=$key, rule=$rule, target=$target, commandType=$commandType)"
 
     private fun valueFields(): List<Any?> = listOf(key, rule, target, commandType, command)

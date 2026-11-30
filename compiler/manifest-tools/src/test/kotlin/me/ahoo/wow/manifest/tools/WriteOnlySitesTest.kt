@@ -47,8 +47,8 @@ data class IgnoredPin(
 
 /**
  * A write-only property's schema says so (`writeOnly: true`) wherever its mark sits, a Kotlin parameter, field or
- * setter, a Java field or setter: a read answers no value the schema marks so (`ManifestSchemaReader`), and a schedule
- * stores one with its command.
+ * setter, a Java field or setter: no query names a property the schema marks so (`ManifestSchemaReader`). Jackson
+ * honours a mark the generator does not see, an interface's or a superclass's getter's, a superclass's field's.
  */
 class WriteOnlySitesTest {
     @ParameterizedTest(name = "{0}")

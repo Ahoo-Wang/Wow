@@ -43,7 +43,7 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // The event's name and revision alone: a body may hold what no text shows, a scheduled command's write-only values.
+    // The event's name and revision alone: the body is the domain's data, which a text in a log or a message does not show.
     override fun toString(): String = "EventRecord(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)

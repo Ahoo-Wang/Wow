@@ -100,8 +100,10 @@ class ScheduledWriteOnlyTest {
 
     @Test
     fun `a write-only value that is null is scheduled, stored as null`() = runTest {
-        (place(Place()) as CommandOutcome.Committed).stream.events
-            .single { it.name == Schedules.SCHEDULE_SET }.body.assert().contains(""""command":{"note":"door","pin":null}""")
+        val events = (place(Place()) as CommandOutcome.Committed).stream.events
+
+        events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
+            .contains(""""command":{"note":"door","pin":null}""")
     }
 
     @Test
