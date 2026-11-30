@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.resolve.jsonValue
@@ -77,7 +78,14 @@ internal class ManifestSchemaReader(
             schema.list("allOf").forEach { add(read(it.asSchema(field), field, resolving)) }
             listOf("anyOf", "oneOf").forEach { composition ->
                 schema.list(composition).takeIf { it.isNotEmpty() }?.let { branches ->
-                    add(union(branches.map { read(it.asSchema(field), field, resolving) }, field))
+                    val alternatives = branches.map { it.asSchema(field) }
+                    // The build refuses the same alternatives by the same rule (SensitiveSchemas).
+                    SensitiveSchemas.conflict(alternatives, defs)?.let { conflict ->
+                        throw QuerySchemaConflictException(
+                            "Masked query schema field [$field]: its alternatives $conflict."
+                        )
+                    }
+                    add(union(alternatives.map { read(it, field, resolving) }, field))
                 }
             }
         }
@@ -302,7 +310,13 @@ internal class ManifestSchemaReader(
             else -> withScalarSemantic(semantic, field)
         }
         keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
-        keywords.maskRule(strategies)?.let { result = result.withMaskRule(it, field) }
+        keywords.maskRule(strategies)?.let { rule ->
+            // The build refuses a sensitive value no read masks by the same rule (SensitiveSchemas).
+            SensitiveSchemas.unmaskable(schema, defs)?.let { reason ->
+                throw QuerySchemaConflictException("Masked query schema field [$field] $reason.")
+            }
+            result = result.withMaskRule(rule, field)
+        }
         if (keywords.text()) result = result.withText(field)
         return result
     }

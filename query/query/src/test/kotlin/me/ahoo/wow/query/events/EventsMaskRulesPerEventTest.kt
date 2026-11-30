@@ -203,7 +203,9 @@ class EventsMaskRulesPerEventTest {
             ),
         )
         assertThrownBy<QuerySchemaConflictException> { EventsQuerySchemas(conflicting).declare(type) }
-            .hasMessage("Conflicting query schema declaration: [events.body.maskRule].")
+            .hasMessageContainingAll(
+                "Masked query schema field [events.body]: its alternatives mask phone by two rules"
+            )
     }
 
     private companion object {
