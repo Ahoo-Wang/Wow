@@ -36,7 +36,8 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules);
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
- *   names a service route once, and no service route takes a reserved segment;
+ *   names a service route once, and no service route takes a reserved segment, nor begins, below its context, with
+ *   a variable in a context with aggregates or jobs, whose routes the edge answers first;
  * - a context publishes the state events of one of its own aggregates, each once, and a topic carries one aggregate's
  *   state events only, across all contexts;
  * - only a saga's subscription handles receipts, of rejections or of commits;
@@ -261,20 +262,6 @@ object ManifestMerger {
         val serviceRoutes = contexts.flatMap { (source, context) ->
             context.routes.map { it.route to "service route ${context.name}.${it.name} ($source)" }
         }
-        // Below its context, a service route's first segment is neither an aggregate's nor, in a context with jobs,
-        // the job aggregate's, so the routes of the context's aggregates and jobs stay theirs; no segment is one the
-        // framework keeps for itself.
-        val reservedServiceRoutes = contexts.flatMap { (source, context) ->
-            val jobs = listOfNotNull(CommandRoutes.JOBS.takeIf { context.commands.isNotEmpty() })
-            val taken = context.aggregates.map { it.name }.toSet() + jobs
-            context.routes.filter { route ->
-                val segments = route.route.path.removePrefix("/${context.name}/").split('/')
-                segments.first() in taken || segments.any(CommandRoutes::isReserved)
-            }.map {
-                "service route ${context.name}.${it.name} ($source) takes a segment an aggregate, the jobs or the " +
-                    "framework reserves: ${it.route.method} ${it.route.path}"
-            }
-        }
         val reserved = commands.filterNot { (command) -> command.system }.flatMap { (command, owner, source) ->
             command.routes.filter { CommandRoutes.isReserved(it.path.substringAfterLast('/')) }.map {
                 "route ${it.method} ${it.path} of $owner.${command.name} ($source) ends in a segment the framework " +
@@ -284,8 +271,36 @@ object ManifestMerger {
         val shared = (commandRoutes + queryRoutes + serviceRoutes).groupBy { (route) -> matched(route) }
             .filterValues { it.size > 1 }
             .map { (_, declared) -> shared(declared) }
-        return names + reserved + reservedServiceRoutes + shared
+        return names + reserved + reservedServiceRoutes(contexts) + shared
     }
+
+    /**
+     * The service routes that take a segment below their context that is not theirs. Its first segment is neither an
+     * aggregate's nor, in a context with jobs, the job aggregate's, nor a variable that may take one of their names,
+     * so the routes of the context's aggregates and jobs stay theirs; no segment is one the framework keeps for itself.
+     */
+    private fun reservedServiceRoutes(contexts: List<Pair<String, ContextManifest>>): List<String> =
+        contexts.flatMap { (source, context) ->
+            val jobs = listOfNotNull(CommandRoutes.JOBS.takeIf { context.commands.isNotEmpty() })
+            val taken = context.aggregates.map { it.name } + jobs
+            context.routes.mapNotNull { route ->
+                val segments = route.route.path.removePrefix("/${context.name}/").split('/')
+                val where = "service route ${context.name}.${route.name} ($source)"
+                val path = "${route.route.method} ${route.route.path}"
+                when {
+                    segments.first() in taken || segments.any(CommandRoutes::isReserved) ->
+                        "$where takes a segment an aggregate, the jobs or the framework reserves: $path"
+
+                    // The edge answers the aggregates' and the jobs' routes first, so a variable there is shadowed
+                    // for each of their names (#7523).
+                    VARIABLE.matches(segments.first()) && taken.isNotEmpty() ->
+                        "$where begins with a variable, which a request may fill with ${taken.joinToString(" or ")}, " +
+                            "whose routes are answered first: $path"
+
+                    else -> null
+                }
+            }
+        }
 
     /**
      * The routes by id: each command's route with `{id}`, and the longest the framework serves of each aggregate, the

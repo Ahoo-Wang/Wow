@@ -30,7 +30,7 @@ suspend fun listing(call: RouteCall, id: String): ProductListing? {
 
 The compiler refuses a route that breaks these rules: a function that is not `suspend`, a path variable that binds no parameter, a parameter that binds nothing, two bodies, or a type a route cannot carry.
 
-A route shares the paths below its context with the context's commands, queries and jobs, so some segments are taken. Its first segment is not the name of one of the context's aggregates, whose routes begin there, nor `schedule` in a context that runs schedule jobs, whose job commands are served at `POST /<context>/schedule/{id}/wow.schedule.<command>`. No segment of it is `query` or `state`, or begins with `wow.`, which the framework keeps for itself. Merging the service's Manifest refuses such a route, naming it and its path: in the build (`mergeWowManifest`) and when a node starts.
+A route shares the paths below its context with the context's commands, queries and jobs, so some segments are taken. Its first segment is not the name of one of the context's aggregates, whose routes begin there, nor `schedule` in a context that runs schedule jobs, whose job commands are served at `POST /<context>/schedule/{id}/wow.schedule.<command>`. Nor is it a variable in a context with aggregates or schedule jobs: a request may fill it with one of their names, and the edge answers their routes first, so `DELETE /<context>/{kind}/{id}` with `kind` set to an aggregate's name would delete that aggregate. No segment of it is `query` or `state`, or begins with `wow.`, which the framework keeps for itself. Merging the service's Manifest refuses such a route, naming it and its path: in the build (`mergeWowManifest`) and when a node starts.
 
 ### Give the host its instance
 
