@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
@@ -34,6 +35,8 @@ import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
+import me.ahoo.wow.kernel.route.RouteCallCommands
+import me.ahoo.wow.kernel.route.RouteCallQueries
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.ContextManifest
@@ -127,7 +130,10 @@ internal class ServiceRouteHandling(
         route: ServiceRouteManifest,
         handler: ServiceRouteHandler,
     ): ServerResponse {
-        val acting = admit(request, context, route)
+        val caller = authenticator.authenticate(request)
+        refuseCall(request)
+        val target = headers.target(request)
+        val acting = admit(request, context, route, caller, target)
         // As a command's: an Accept it cannot answer is 406, a body it takes is JSON or 415 (#6818), and a POST takes
         // its type with no body too, which a cross-site page cannot send without a preflight (#7331).
         Negotiation.checkAcceptable(request, alsoEventStream = false)
@@ -141,9 +147,9 @@ internal class ServiceRouteHandling(
         }
         val body = if (route.request != null) request.awaitBytesOrNull() else null
         val call = Call(
-            caller = acting,
-            tenantId = acting.tenantId,
-            scope = acting.scope,
+            caller = caller,
+            acting = acting,
+            target = target,
             requestId = headers.requestId(request) ?: UUID.randomUUID().toString(),
             client = routes.commands,
             queryApi = routes.queries,
@@ -157,14 +163,18 @@ internal class ServiceRouteHandling(
     }
 
     /**
-     * The caller of [request] as it acts on [route]: authenticated, in the scope it may name, allowed by the
-     * authorizers; a problem refusing it otherwise.
+     * [caller] as it acts on [route]: in the [target] scope it may name, allowed by the authorizers; a problem refusing
+     * it otherwise.
      */
-    private suspend fun admit(request: ServerRequest, context: ContextManifest, route: ServiceRouteManifest): Caller {
-        val caller = authenticator.authenticate(request)
-        refuseCall(request)
+    private suspend fun admit(
+        request: ServerRequest,
+        context: ContextManifest,
+        route: ServiceRouteManifest,
+        caller: Caller,
+        target: TargetScope?,
+    ): Caller {
         val acting = try {
-            targets.acting(caller, headers.target(request))
+            targets.acting(caller, target)
         } catch (refused: QueryTargetException) {
             throw problem(FrameworkCodes.AUTH_FORBIDDEN, refused.message)
         }
@@ -250,19 +260,38 @@ internal class ServiceRouteHandling(
 
     private fun problem(code: String, detail: String) = ProblemException(statuses.problemOf(code, detail))
 
+    /**
+     * A call as its handler sees it: the authenticated [caller], and beside it the tenant and scope the call acts in,
+     * [acting]'s. Its reads run as [acting], the caller in that tenant and scope. Its commands are sent as [caller] in
+     * the [target] its `Wow-Scope` named ([RouteCallCommands]): admission records the caller as their operator, in its
+     * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526).
+     */
     private class Call(
         override val caller: Caller,
-        override val tenantId: String,
-        override val scope: Scope,
+        private val acting: Caller,
+        private val target: TargetScope?,
         override val requestId: String,
         private val client: CommandClient?,
         private val queryApi: QueryApi?,
     ) : RouteCall {
+        override val tenantId: String get() = acting.tenantId
+
+        override val scope: Scope get() = acting.scope
+
         override val commands: CommandClient
-            get() = checkNotNull(client) { "This node gives its service routes no command client." }.of(caller)
+            get() = RouteCallCommands.of(
+                checkNotNull(client) { "This node gives its service routes no command client." },
+                caller,
+                target,
+            )
 
         override val queries: Queries
-            get() = checkNotNull(queryApi) { "This node gives its service routes no query API." }.of(caller)
+            get() = RouteCallQueries.of(
+                checkNotNull(queryApi) { "This node gives its service routes no query API." },
+                caller,
+                acting.tenantId,
+                acting.scope,
+            )
     }
 
     /** The request's parameters, read as their route's function asks. */

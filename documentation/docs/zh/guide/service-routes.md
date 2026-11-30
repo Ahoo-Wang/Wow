@@ -30,7 +30,7 @@ suspend fun listing(call: RouteCall, id: String): ProductListing? {
 
 违反这些规则的路由会被编译器拒绝：函数不是 `suspend`、路径变量没有绑定参数、某个参数什么也没绑定、有两个请求体，或用了路由不能承载的类型。
 
-路由与上下文的命令、查询和作业共用上下文之下的路径，所以有些段已被占用。它的首段不能是上下文中某个聚合的名字，那是该聚合的路由的起点；在运行调度作业的上下文中也不能是 `schedule`，作业命令由 `POST /<context>/schedule/{id}/wow.schedule.<command>` 提供。它的任何一段都不能是 `query` 或 `state`，也不能以 `wow.` 开头，这些由框架自己保留。合并服务的 Manifest 时会拒绝这样的路由，并点明路由及其路径：在构建中（`mergeWowManifest`），以及节点启动时。
+路由的路径位于它自己的上下文之下，即 `/<context>/<segment>…`，与上下文的命令、查询和作业共用这些路径，所以有些段已被占用。它的首段不能是上下文中某个聚合的名字，那是该聚合的路由的起点；在运行调度作业的上下文中也不能是 `schedule`，作业命令由 `POST /<context>/schedule/{id}/wow.schedule.<command>` 提供。在有聚合或调度作业的上下文中，首段须是字面值，不含 `{`、`*` 和 `?`：边缘层先挂载聚合和作业的路由，请求用它们的名字填入那里的模式时，这些路由可能先作答，所以 `kind` 取某个聚合名字时，`DELETE /<context>/{kind}/{id}` 会删除那个聚合。请给这样的路由一个属于它自己的首段，例如 `/<context>/by-kind/{kind}/{id}`。它的任何一段都不能是 `query` 或 `state`，也不能以 `wow.` 开头，这些由框架自己保留。合并服务的 Manifest 时会拒绝这样的路由，并点明路由及其路径：在构建中（`mergeWowManifest`），以及节点启动时。
 
 ### 把实例交给宿主 {#give-the-host-its-instance}
 
@@ -56,7 +56,7 @@ fun storefront(): Storefront = Storefront()
 | --- | --- |
 | 以路径变量命名（`{categoryId}`） | 那段路径：`String`、`Int`、`Long`、`Double`、`Boolean` 或枚举；不可为空 |
 | 标注 `@RouteQuery` | 同名（或 `@RouteQuery(name)` 所给名字）的查询参数，类型同上：参数可空时可选，否则必填 |
-| `RouteCall` | 这次调用：已接纳的调用方、它的租户与作用域、请求 id，以及处理函数以该调用方身份发送的命令和运行的查询 |
+| `RouteCall` | 这次调用：已认证的调用方、调用所在的租户与作用域、请求 id，以及处理函数在那里以该调用方身份发送的命令和运行的查询 |
 | 其余唯一的一个参数，用于 `POST`、`PUT` 或 `PATCH` | 请求体（[见下文](#bodies)） |
 
 店面的类目列表接收一个路径变量、一个可选查询参数和这次调用：
@@ -87,7 +87,9 @@ suspend fun categoryListings(call: RouteCall, categoryId: String, @RouteQuery li
 }
 ```
 
-- 处理函数看不到 HTTP 请求。`call.queries` 以调用方身份读取，所以路由只看得到调用方可见的（[查询快照](./queries)）；`call.commands` 以调用方身份发送（[调用其他服务](./calling-services)）。
+- 处理函数看不到 HTTP 请求。`call.queries` 以调用方身份读取，所以路由只看得到调用方可见的（[查询快照](./queries)）；`call.commands` 以调用方身份发送（[调用其他服务](./calling-services)）。两者都在这次调用的租户与作用域中行事。
+- 可以跨作用域行事的调用方，像在命令路由上一样，在 `Wow-Scope` 中指定另一个租户或作用域；服务保留的目标，任何调用方都可以指定。`call.caller` 仍是在它自己租户与作用域中的调用方，`call.tenantId` 与 `call.scope` 是这次调用所在之处。处理函数经 `call.commands` 在那里发送的命令，把调用方记录为它的操作人，带它自己的租户，且在别处行事（[谁是调用方](../concepts/identity#who-the-caller-is)）；它能否在那里行事、平台租户对其他租户调用方的拒绝以及授权器，都针对调用方本身来判定，对本服务接纳的命令而言。自己指定目标（`targetScope`）的请求，替换它指定的租户和作用域；它未指定的仍是这次调用的。目标只属于这个调用方：`call.commands.of(another)` 以那个调用方的身份，在它自己的租户与作用域中发送。
+- `call.caller` 说明谁在调用，而不是调用在哪里行事。拿到它的自有 `CommandClient` 或 `QueryApi`，即 `of(call.caller)`，在调用方自己的租户与作用域中行事，而不是在 `Wow-Scope` 的目标中：经 `call.commands` 发送，经 `call.queries` 读取。
 - 路径变量或查询参数读不成它的类型，或请求体读不成路由的请求，答以 `400 wow.route.malformed`，其 violation 指明那个参数（请求体为 `body`）。缺少必填查询参数也这样答复。
 
 ## 请求体 {#bodies}
@@ -225,12 +227,12 @@ await expect(refused).rejects.toMatchObject({
 
 ## 测试路由 {#test-a-route}
 
-测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, queries, commands, requestId)`。它在调用方的租户与作用域中行事；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
+测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, tenantId, scope, queries, commands, requestId)`。除非测试给出别处，它在调用方的租户与作用域中行事，并以调用方的身份发送命令；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询是尚未选定调用方的查询侧，这次调用像节点一样，以它的调用方身份、在它的租户与作用域中向其查询：可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/test/kotlin/me/ahoo/wow/example/eshop/catalog/domain/product/StorefrontTest.kt#call -->
 
 ```kotlin
-/** A shopper's call: its reads run on a query side in memory as the anonymous caller; it sends no command. */
+/** A shopper's call: the anonymous caller's reads, on a query side in memory; it sends no command. */
 private val call = routeCall(
     queries = memoryQueries {
         snapshot(model, "mug", created("8.50"), ProductPublished)
@@ -239,8 +241,8 @@ private val call = routeCall(
         snapshot(model, "plate", created("3.00", categoryId = "plates"), ProductPublished)
         snapshot(model, "draft", created("1.00"))
         snapshot(model, "old", created("2.00"), ProductPublished, ProductDelisted("Out of season"))
-    }.of(Caller.ANONYMOUS),
+    },
 )
 ```
 
-`StorefrontTest` 给它 `memoryQueries { snapshot(productModel(), "mug", ProductCreated(...), ProductPublished) }.of(Caller.ANONYMOUS)`，于是每件商品的状态就是它自己的事件构建出的状态，再断言每条路由的应答与拒绝。`CatalogEndToEndTest` 在启动的服务上经 HTTP 调用这些路由：`204`、商品列表项与 `400` problem。
+`StorefrontTest` 给它 `memoryQueries { snapshot(productModel(), "mug", ProductCreated(...), ProductPublished) }`，这次调用以它的调用方身份、在它的租户与作用域中向其查询，于是每件商品的状态就是它自己的事件构建出的状态，再断言每条路由的应答与拒绝。`CatalogEndToEndTest` 在启动的服务上经 HTTP 调用这些路由：`204`、商品列表项与 `400` problem。

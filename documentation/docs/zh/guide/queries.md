@@ -143,11 +143,11 @@ data class OrderState(
 
 | 注解 | 声明 |
 | --- | --- |
-| `@QueryTemporal` | 一个以某种单位保存纪元时间的整数，或一个按某种格式化模式写成的字符串 |
+| `@QueryTemporal` | 一个以某种单位保存纪元时间的整数，或一个按某种格式化模式写成的字符串。这样的字符串按它的文本做范围比较和排序，所以只有从年开始按固定宽度写出各字段的模式（`yyyy-MM-dd HH:mm:ss`）可以；其他模式（`dd/MM/yyyy`、`HH:mm`）只能做等值比较，`Duration`、`Period` 或 `OffsetTime` 字段也一样，因为这样的文本顺序不是值的顺序 |
 | `@QueryDecimal`、`@QueryMoney` | 定点小数；某种货币的金额 |
 | `@QueryDuration` | 以某种单位计量的一段时长 |
 | `@QueryReference` | 另一个聚合的 ID |
-| `@QueryAlias` | 查询可以用于这个字段的其他路径，例如它改名之前的名字；只用于输入，响应把字段放在它自己的路径下，所以改名本身仍然[破坏状态的读者](./manifest#the-compatibility-check) |
+| `@QueryAlias` | 查询可以用于这个字段的其他路径，例如它改名之前的名字；只用于输入，响应把字段放在它自己的路径下，所以改名本身仍然[破坏状态的读者](./manifest#the-compatibility-check)。别名是完整路径，所以它只指一个字段：如果声明它的类在一个状态或一个聚合的事件（一个事件的两个属性，或两个事件以不同名字持有它，无论别名的根是什么）中出现在两处，或者位于映射的值之下，或者别名就是某个字段的路径（另一个字段的、它自己的或系统字段的），或者它不是查询路径，构建会拒绝它，并指出这些位置 |
 | `@QueryText` | 供人按词检索的文字，例如名称或描述：`search` 可以指定它，不指定字段的 `search` 也会读它（[Elasticsearch 上](../operate/elasticsearch#full-text-search)） |
 | `@Sensitive` | 在每个结果中脱敏的字符串：`DISPLAY` 仍可以过滤和排序，`CONFIDENTIAL` 永远不可以 |
 

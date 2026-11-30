@@ -28,7 +28,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
@@ -44,6 +46,7 @@ import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -64,7 +67,9 @@ import kotlin.time.TimeSource
  * An acquisition, a renewal and a heartbeat take at most the TTL they are given, never more than [operationTimeout]
  * ([LeaseStore]'s time bound): each of their round trips carries what is left of it as the driver's client-side
  * timeout, which, when it passes, closes the connection and fails the call as transient; the server may still apply
- * the write.
+ * the write. Under `ddl: none` the first acquisition and the first heartbeat of a process first make sure of their
+ * collection's key ([MongoUniqueKeys]), within the same bound: the listing, and a wait on another call's, take what is
+ * left of it.
  *
  * A heartbeat also deletes the member records of its key long expired ([LeaseStore.heartbeat], [ExpiredMembers]):
  * one `deleteMany` on the member key's prefix, at most once per TTL.
@@ -87,17 +92,22 @@ class MongoLeaseStore(
     private val members: MongoCollection<Document> = database.getCollection(MEMBERS)
     private val expired = ExpiredMembers(clock)
 
+    /** The keys an acquisition and a heartbeat stand on, made sure of before their first write under `ddl: none`. */
+    private val leaseKeys = MongoUniqueKeys(listOf(LEASE_INDEX), ddl)
+    private val memberKeys = MongoUniqueKeys(listOf(MEMBER_INDEX), ddl)
+
     /** Creates the key indexes when missing. */
     fun createSchema() {
         MongoFormat.claim(database, LEASES, FORMAT, ddl)
         MongoFormat.claim(database, MEMBERS, FORMAT, ddl)
-        MongoFormat.index(leases, Indexes.ascending(GROUP, PARTITION), IndexOptions().unique(true).name(LEASE_KEY), ddl)
-        MongoFormat.index(members, Indexes.ascending(SERVICE, NODE), IndexOptions().unique(true).name(MEMBER_KEY), ddl)
+        MongoFormat.index(leases, LEASE_INDEX, ddl)
+        MongoFormat.index(members, MEMBER_INDEX, ddl)
     }
 
     override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
         dispatcher.mongo {
             val deadline = Deadline(ttl)
+            leaseKeys.beforeWrite(deadline.of(leases), deadline.left())
             val now = clock.millis()
             val takeable = Filters.and(
                 leaseFilter(group, partition),
@@ -176,6 +186,7 @@ class MongoLeaseStore(
         groups: Set<String>,
     ): Member = dispatcher.mongo {
         val deadline = Deadline(ttl)
+        memberKeys.beforeWrite(deadline.of(members), deadline.left())
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
         val sorted = groups.toSortedSet()
         conditionalUpsert { upsert ->
@@ -253,6 +264,9 @@ class MongoLeaseStore(
             return collection.withTimeout(left.coerceAtLeast(1), TimeUnit.MILLISECONDS)
         }
 
+        /** What is left of this deadline: at least a millisecond, which no round trip fits in, once it passed. */
+        fun left(): Duration = (bound - started.elapsedNow()).coerceAtLeast(1.milliseconds)
+
         /** [of], its operation also bounded by [cap]: a heartbeat's delete ([ExpiredMembers.deleteBound]). */
         fun <T : Any> of(collection: MongoCollection<T>, cap: Duration): MongoCollection<T> {
             val left = minOf(bound - started.elapsedNow(), cap).inWholeMilliseconds
@@ -308,6 +322,14 @@ class MongoLeaseStore(
         const val EXPIRES_AT = "expires_at"
         const val NODE = "node"
         const val ADDRESS = "address"
+
+        /** The leases' key: one lease a (group, partition), so acquisitions of a free one have one winner. */
+        val LEASE_INDEX =
+            MongoIndexDefinition(Indexes.ascending(GROUP, PARTITION), IndexOptions().unique(true).name(LEASE_KEY))
+
+        /** The members' key: one record a (service, node). */
+        val MEMBER_INDEX =
+            MongoIndexDefinition(Indexes.ascending(SERVICE, NODE), IndexOptions().unique(true).name(MEMBER_KEY))
 
         /** A string in a pipeline that is never read as a field path, whatever it starts with. */
         fun literal(value: String) = Document("\$literal", value)

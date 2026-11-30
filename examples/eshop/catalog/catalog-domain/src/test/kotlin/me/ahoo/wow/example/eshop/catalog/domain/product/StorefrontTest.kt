@@ -18,7 +18,6 @@ package me.ahoo.wow.example.eshop.catalog.domain.product
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated
 import me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted
@@ -42,7 +41,7 @@ class StorefrontTest {
         ProductCreated("Mug $price", BigDecimal(price), "A mug", brandId = "wow", categoryId = categoryId)
 
     // region call
-    /** A shopper's call: its reads run on a query side in memory as the anonymous caller; it sends no command. */
+    /** A shopper's call: the anonymous caller's reads, on a query side in memory; it sends no command. */
     private val call = routeCall(
         queries = memoryQueries {
             snapshot(model, "mug", created("8.50"), ProductPublished)
@@ -51,7 +50,7 @@ class StorefrontTest {
             snapshot(model, "plate", created("3.00", categoryId = "plates"), ProductPublished)
             snapshot(model, "draft", created("1.00"))
             snapshot(model, "old", created("2.00"), ProductPublished, ProductDelisted("Out of season"))
-        }.of(Caller.ANONYMOUS),
+        },
     )
     // endregion
 

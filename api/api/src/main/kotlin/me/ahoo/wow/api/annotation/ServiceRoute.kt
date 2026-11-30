@@ -23,8 +23,8 @@ package me.ahoo.wow.api.annotation
  * - a parameter named as a variable of [path] (`{id}`) binds that path segment: a `String`, an `Int`, a `Long`, a
  *   `Double`, a `Boolean` or an enum;
  * - a [RouteQuery] parameter binds the query parameter of its name: nullable when it is optional;
- * - a `me.ahoo.wow.api.route.RouteCall` parameter is the call: the admitted caller, its scope and the commands it
- *   may send;
+ * - a `me.ahoo.wow.api.route.RouteCall` parameter is the call: the authenticated caller, the tenant and scope the call
+ *   acts in (the `Wow-Scope` target the caller may name, else its own), and the commands and queries it runs there;
  * - the one other parameter, on a `POST`, `PUT` or `PATCH`, is the request body.
  *
  * The return type is the response, written as JSON; `Unit` answers `204 No Content`, and so does a nullable return
@@ -36,7 +36,10 @@ package me.ahoo.wow.api.annotation
  * `me.ahoo.wow.api.route.RouteRefusal` with one of its [errors].
  *
  * @param method the HTTP method.
- * @param path the path below the context, `system-views/{id}`: its variables in braces, no reserved segment.
+ * @param path the path below the context, `system-views/{id}`: its variables in braces, no reserved segment, and in a
+ *   context with aggregates or schedule jobs a literal first segment, none of `{`, `*` and `?`, since the routes of
+ *   the aggregates and the jobs, which the edge mounts first, may answer a request that fills a pattern there with one
+ *   of their names.
  * @param name the route's name in the Manifest, its identity for compatibility and its generated client's method;
  *   the function's name when empty.
  * @param errors the codes the route refuses with, each a full code (`context.code`) of an `@ErrorCode` of the

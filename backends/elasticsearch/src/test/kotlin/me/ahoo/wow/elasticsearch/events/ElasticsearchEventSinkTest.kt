@@ -34,6 +34,8 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -71,10 +73,20 @@ class ElasticsearchEventSinkTest {
         it
     }
 
-    private fun answer(vararg items: BulkResponseItem) {
-        every { client.bulk(any<BulkRequest>()) } returns CompletableFuture.completedFuture(
+    private fun updated(id: String, status: Int, result: String?, error: String? = null) = BulkResponseItem.of {
+        it.operationType(OperationType.Update).index(sink.index).id(id).status(status)
+        result?.let(it::result)
+        error?.let { type -> it.error(ErrorCause.of { cause -> cause.type(type).reason("$type reason") }) }
+        it
+    }
+
+    private fun response(vararg items: BulkResponseItem): CompletableFuture<BulkResponse> =
+        CompletableFuture.completedFuture(
             BulkResponse.of { it.errors(items.any { item -> item.error() != null }).took(1).items(items.toList()) },
         )
+
+    private fun answer(vararg items: BulkResponseItem) {
+        every { client.bulk(any<BulkRequest>()) } returns response(*items)
     }
 
     @Test
@@ -129,18 +141,101 @@ class ElasticsearchEventSinkTest {
     }
 
     @Test
-    fun `a record the cluster cannot take now fails the write as retryable`() {
+    fun `a record the cluster rejects fails the write as busy`() {
         answer(item("6:tenant:o1@1", 201), item("6:tenant:o1@2", 429, "es_rejected_execution_exception"))
-        assertThrownBy<StorageUnavailableException> {
+        assertThrownBy<StorageBusyException> {
             runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
-        }.hasMessageContaining("1 of 2").hasMessageContaining("es_rejected_execution_exception")
+        }.hasMessageContaining("1 of 2 streams").hasMessageContaining("es_rejected_execution_exception")
     }
 
     @Test
-    fun `a record the cluster refuses fails the write`() {
-        answer(item("6:tenant:o1@1", 400, "document_parsing_exception"))
+    fun `a record the cluster cannot take now fails the write as unavailable, before a rejected one`() {
+        answer(
+            item("6:tenant:o1@1", 429, "es_rejected_execution_exception"),
+            item("6:tenant:o1@2", 503, "unavailable_shards_exception"),
+        )
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
+        }.isNotInstanceOf(StorageBusyException::class.java)
+            .hasMessageContaining("answered 503 for 2 of 2 streams")
+            .hasMessageContaining("es_rejected_execution_exception")
+    }
+
+    @Test
+    fun `a record the cluster refuses fails the write as refused, before an answer of another kind`() {
+        answer(item("6:tenant:o1@1", 500, "exception"), item("6:tenant:o1@2", 400, "document_parsing_exception"))
+        assertThrownBy<StorageRefusedException> {
+            runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
+        }.hasMessageContaining("answered 400").hasMessageContaining("document_parsing_exception")
+    }
+
+    @Test
+    fun `a record the cluster fails otherwise fails the write`() {
+        answer(item("6:tenant:o1@1", 500, "exception"))
         assertThrownBy<IllegalStateException> { runBlocking { sink.write(listOf(record("o1", 1))) } }
-            .hasMessageContaining("document_parsing_exception")
+            .hasMessageContaining("answered 500")
+    }
+
+    @Test
+    fun `a stamp is updates by the streams' ids, in bulk requests of at most a write's batch`(): Unit = runBlocking {
+        val small = ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null, maxBatch = 2)
+        val requests = mutableListOf<BulkRequest>()
+        every { client.bulk(capture(requests)) } returnsMany listOf(
+            response(updated("6:tenant:o1@1", 200, "updated"), updated("6:tenant:o1@2", 200, "noop")),
+            // A version the index does not hold yet is passed over.
+            response(updated("6:tenant:o1@3", 404, null, "document_missing_exception")),
+        )
+        small.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 1, until = 4)
+            .assert().isEqualTo(1)
+        requests.map { request -> request.operations().map { it.update<ObjectNode, ObjectNode>().id() } }.assert()
+            .containsExactly(listOf("6:tenant:o1@1", "6:tenant:o1@2"), listOf("6:tenant:o1@3"))
+        // A document another write changed between its read and its write is read and decided again.
+        requests.first().operations().first().update<ObjectNode, ObjectNode>().retryOnConflict().assert().isEqualTo(5)
+        requests.first().refresh().assert().isNull()
+        requests.first().requireAlias().assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `an empty stamp sends nothing`(): Unit = runBlocking {
+        sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 3, until = 3).assert().isEqualTo(0)
+        sink.stampAll(emptyList()).assert().isEqualTo(0)
+        verify(exactly = 0) { client.bulk(any<BulkRequest>()) }
+    }
+
+    @Test
+    fun `a document that kept changing under a stamp fails it as retryable`() {
+        answer(updated("6:tenant:o1@1", 409, null, "version_conflict_engine_exception"))
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("1 of 1 access stamps").hasMessageContaining("version_conflict_engine_exception")
+    }
+
+    @Test
+    fun `a document that kept changing under a stamp fails it as unavailable, before a rejected one`() {
+        answer(
+            updated("6:tenant:o1@1", 429, null, "es_rejected_execution_exception"),
+            updated("6:tenant:o1@2", 409, null, "version_conflict_engine_exception"),
+        )
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 1, until = 3) }
+        }.isNotInstanceOf(StorageBusyException::class.java)
+            .hasMessageContaining("answered 409 for 2 of 2 access stamps")
+    }
+
+    @Test
+    fun `a stamp the cluster rejects fails as busy`() {
+        answer(updated("6:tenant:o1@1", 429, null, "es_rejected_execution_exception"))
+        assertThrownBy<StorageBusyException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("1 of 1 access stamps")
+    }
+
+    @Test
+    fun `a stamp through a missing alias fails naming it, its documents not passed over as missing`() {
+        answer(updated("6:tenant:o1@1", 404, null, "index_not_found_exception"))
+        assertThrownBy<IllegalStateException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("[p_wow_events__shop__order] does not exist")
     }
 
     @Test

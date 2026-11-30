@@ -66,6 +66,7 @@ internal fun Changes.compareAggregate(path: String, baseline: AggregateManifest,
         "event",
         { entry, old, new -> compareEvent(entry, old, new, exposure) },
         { it.aliases },
+        renamed = { entry, old, new -> renamedEvent(entry, old, new, exposure) },
         removed = { entry, old -> removedEvent(entry, old, current.retired) },
     )
     compareValues("$path.retired", baseline.retired, current.retired, "retired event")
@@ -353,6 +354,40 @@ private fun Changes.sensitiveAdded(
 }
 
 /**
+ * An event renamed with its former name kept as an alias (`@Alias`). The alias keeps the service's own log readable:
+ * a record stored under the former name is read as the event. It does nothing for the aggregate's readers outside the
+ * service ([Exposure]), which read the event by its name, so the rename breaks them, and is additive only without them:
+ * - the published stream carries each event under its current name, a record stored under the former one too, and a
+ *   subscriber on the earlier contract knows the event by the former name alone: it decodes the new one as an event
+ *   of no class of its contract, and its handler of the event passes the commit over;
+ * - the events query answers each event under its current name, its history included, which a client generated from
+ *   the earlier contract does not know.
+ */
+private fun Changes.renamedEvent(path: String, baseline: EventManifest, current: EventManifest, exposure: Exposure) {
+    val renamed = renamedText("event", baseline.name, current.name)
+    val lost = listOfNotNull(
+        STREAM_RENAMED.takeIf { exposure.topics.isNotEmpty() },
+        QUERY_RENAMED.takeIf { exposure.eventsQuery },
+    )
+    if (lost.isEmpty()) {
+        additive(path, renamed)
+        return
+    }
+    breaking(
+        path,
+        "$renamed: the alias keeps the service's own log readable, not its readers'. ${lost.joinToString(" ")} Each " +
+            "consumer takes the new contract first; to rename the class alone, keep the event's name with " +
+            "@Name(\"${baseline.name}\")",
+    )
+}
+
+private const val STREAM_RENAMED = "The published stream carries it under the new name, which a subscriber on the " +
+    "earlier contract does not know: it stops receiving the event."
+
+private const val QUERY_RENAMED = "The events query answers it, its history included, under the new name, which a " +
+    "client on the earlier contract does not know."
+
+/**
  * An event the current Manifest no longer has: retired when each name its records
  * may be stored under, its name and its aliases, is in [retired]; else its history no longer loads.
  */
@@ -380,9 +415,15 @@ private fun Changes.compareQuery(path: String, baseline: QueryManifest, current:
 /**
  * Who besides the service reads an aggregate's state and events, in the baseline or now: the
  * clients of its snapshot and events query models, and the subscribers of its published stream,
- * which carries its events and, unless it leaves it out, its state, on [topics].
+ * which carries its events and, unless it leaves it out, its state, on [topics]. [eventsQuery] is whether the
+ * events query's clients are among the readers of its [events].
  */
-internal class Exposure(val state: List<String>, val events: List<String>, val topics: List<String>) {
+internal class Exposure(
+    val state: List<String>,
+    val events: List<String>,
+    val topics: List<String>,
+    val eventsQuery: Boolean,
+) {
     companion object {
         fun of(aggregate: String, baseline: ContextManifest, current: ContextManifest): Exposure {
             val manifests = listOf(baseline, current)
@@ -392,16 +433,15 @@ internal class Exposure(val state: List<String>, val events: List<String>, val t
             val published = manifests.flatMap { context -> context.published.filter { it.aggregate == aggregate } }
             val stream = "the subscribers of its published stream".takeIf { published.isNotEmpty() }
             val stateStream = stream.takeIf { published.any { it.includeState } }
+            val eventsQuery = QueryRoutes.EVENTS in queries
             return Exposure(
                 state = listOfNotNull(
                     "the snapshot query's clients".takeIf { QueryRoutes.SNAPSHOT in queries },
                     stateStream,
                 ),
-                events = listOfNotNull(
-                    "the events query's clients".takeIf { QueryRoutes.EVENTS in queries },
-                    stream,
-                ),
+                events = listOfNotNull("the events query's clients".takeIf { eventsQuery }, stream),
                 topics = published.map { it.topic }.distinct(),
+                eventsQuery = eventsQuery,
             )
         }
     }

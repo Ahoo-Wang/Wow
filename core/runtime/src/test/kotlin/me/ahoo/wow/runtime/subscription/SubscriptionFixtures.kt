@@ -33,27 +33,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 val CART = AggregateType("shop", "cart")
 const val ADDED = "shop.cart.Added"
 
 fun cart(id: String): AggregateRef = CART.ref("t", id)
-
-/** Options short enough for tests. */
-fun testOptions(
-    maxInFlight: Int = 1_024,
-    maxAttempts: Int = 3,
-    checkpointInterval: Duration = 10.milliseconds,
-    stopTimeout: Duration = 2.seconds,
-): SubscriptionOptions = SubscriptionOptions(
-    maxInFlight = maxInFlight,
-    retry = RetryPolicy(maxAttempts = maxAttempts, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
-    checkpointInterval = checkpointInterval,
-    stopTimeout = stopTimeout,
-    readRetry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
-)
 
 /** Appends streams of one event each, numbering each aggregate's versions. */
 class Appender(private val log: EventLog) {

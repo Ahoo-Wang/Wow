@@ -1,0 +1,158 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spring.boot.config
+
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spring.boot.WowProperties
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
+import org.springframework.mock.env.MockEnvironment
+
+/**
+ * The variables Kubernetes gives a pod for each Service of its namespace (`enableServiceLinks`, on by default), as
+ * the kubelet writes them (`envvars.FromServices`), against the configuration key check (#7515): a Service named
+ * `wow-<group>` gives variables named for a Wow group, which nothing reads.
+ */
+class ServiceLinksTest {
+    private val keys = ConfigurationKeys.of(javaClass.classLoader)
+
+    private fun environment(variables: Map<String, String>) = MockEnvironment().apply {
+        propertySources.addFirst(
+            SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables),
+        )
+    }
+
+    /** The variables of a Service [name] of cluster IP [ip], whose first port is the first of [ports]. */
+    private fun service(name: String, ip: String, vararg ports: Port): Map<String, String> {
+        val prefix = name.uppercase().replace('-', '_')
+        val host = if (ip.contains(':')) "[$ip]" else ip
+        val first = ports.first()
+        return buildMap {
+            put("${prefix}_SERVICE_HOST", ip)
+            put("${prefix}_SERVICE_PORT", "${first.number}")
+            put("${prefix}_PORT", "${first.protocol.lowercase()}://$host:${first.number}")
+            ports.forEach { port ->
+                port.name?.let { put("${prefix}_SERVICE_PORT_${it.uppercase().replace('-', '_')}", "${port.number}") }
+                val link = "${prefix}_PORT_${port.number}_${port.protocol}"
+                put(link, "${port.protocol.lowercase()}://$host:${port.number}")
+                put("${link}_PROTO", port.protocol.lowercase())
+                put("${link}_PORT", "${port.number}")
+                put("${link}_ADDR", ip)
+            }
+        }
+    }
+
+    private class Port(val number: Int, val protocol: String = "TCP", val name: String? = null)
+
+    @Test
+    fun `a Service's variables of one port, of several, named, of UDP or on IPv6 are left alone, and logged once`() {
+        val variables = service("wow-kafka", "10.96.0.12", Port(9092, name = "broker"), Port(9093, name = "controller")) +
+            service("wow-cosec", "fd00:10:96::a", Port(8080)) +
+            service("wow-clickhouse-native", "10.96.0.13", Port(9000), Port(8123, "UDP", "http-dns"))
+        val environment = environment(variables)
+        val logger = LoggerFactory.getLogger(ConfigurationKeys::class.java) as Logger
+        val lines = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(lines)
+        try {
+            keys.check(environment)
+        } finally {
+            logger.detachAppender(lines)
+        }
+        keys.unknown(environment).assert().isEmpty()
+        val logged = lines.list.map { it.formattedMessage }.filter { it.contains("Kubernetes") }
+        logged.assert().hasSize(1)
+        logged.single().assert().contains(
+            "wow-kafka",
+            "wow-cosec",
+            "wow-clickhouse-native",
+            "WOW_KAFKA_PORT_9093_TCP_ADDR"
+        )
+    }
+
+    @Test
+    fun `a Service's group is told whatever order its variables come in`() {
+        val links = service("wow-kafka", "10.96.0.12", Port(9092), Port(9093))
+        // The environment lists the second port's variables first: the first port is still the one _SERVICE_PORT says.
+        val reordered = LinkedHashMap(links.filterKeys { it.contains("9093") }).apply { putAll(links) }
+        reordered.keys.first().assert().contains("9093")
+        ServiceLinks.of(reordered).variables.assert().isEqualTo(links.keys)
+        keys.unknown(environment(reordered)).assert().isEmpty()
+    }
+
+    @Test
+    fun `a Service named wow gives variables under the group service and under none, all left alone`() {
+        val environment = environment(service("wow", "10.96.0.5", Port(9090)))
+        Binder.get(environment).bind(WowProperties.PREFIX, WowProperties::class.java).orElse(null)?.service.assert()
+            .isNull()
+        keys.unknown(environment).assert().isEmpty()
+    }
+
+    @Test
+    fun `a variable of a link's shape whose value does not agree is configuration, and its group is no group`() {
+        val links = service("wow-kafka", "10.96.0.12", Port(9092))
+        // A bare port where the kubelet writes a URL, a link to another port, an address where it writes the cluster IP,
+        // a host name.
+        val disagreeing = listOf(
+            links + ("WOW_KAFKA_PORT" to "9092"),
+            links + ("WOW_KAFKA_PORT_9092_TCP" to "tcp://10.96.0.12:9093"),
+            links + ("WOW_KAFKA_PORT_9092_TCP_PORT" to "9093"),
+            // Every value agreeing, around a host that is no IP address though it holds a colon.
+            service("wow-kafka", "kafka:local", Port(9092)),
+            links + ("WOW_KAFKA_PORT_9092_TCP_ADDR" to "10.96.0.13"),
+            links.mapValues { (_, value) -> value.replace("10.96.0.12", "kafka.local") },
+        )
+        disagreeing.forEach { variables ->
+            ServiceLinks.of(variables).variables.assert().isEmpty()
+            keys.unknown(environment(variables)).assert().containsExactlyInAnyOrderElementsOf(variables.keys)
+        }
+        // A group without one of its link variables is no group either, nor a lone _SERVICE_HOST.
+        val incomplete = links - "WOW_KAFKA_PORT_9092_TCP_PROTO"
+        keys.unknown(environment(incomplete)).assert().containsExactlyInAnyOrderElementsOf(incomplete.keys)
+        val lone = mapOf("WOW_KAFKA_SERVICE_HOST" to "10.96.0.12")
+        ServiceLinks.of(lone).variables.assert().isEmpty()
+        keys.unknown(environment(lone)).assert().containsExactly("WOW_KAFKA_SERVICE_HOST")
+        // A variable of the shape beside a complete group is checked alone, a named port of no port's number too.
+        val beside = links + ("WOW_KAFKA_PORT_9093_TCP" to "tcp://10.96.0.12:9093")
+        keys.unknown(environment(beside)).assert().containsExactly("WOW_KAFKA_PORT_9093_TCP")
+        val named = links + ("WOW_KAFKA_SERVICE_PORT_ADMIN" to "9999")
+        keys.unknown(environment(named)).assert().containsExactly("WOW_KAFKA_SERVICE_PORT_ADMIN")
+    }
+
+    @Test
+    fun `a Service whose variable Spring reads as a key refuses the start, naming the Service's way out`() {
+        val variables = service("wow-internal", "10.96.0.5", Port(9090))
+        val environment = environment(variables)
+        // Spring reads WOW_INTERNAL_PORT as wow.internal.port, and cannot convert the URL.
+        assertThrows<BindException> {
+            Binder.get(environment).bind(WowProperties.PREFIX, WowProperties::class.java)
+        }.message.assert().contains("wow.internal.port")
+        keys.unknown(environment).assert().isEmpty()
+        keys.refused(environment).assert().containsExactly("WOW_INTERNAL_PORT")
+        val failure = assertThrows<WowConfigurationException> { keys.check(environment) }
+        val note = ConfigurationKeys.serviceLink("wow-internal")
+        failure.message.assert()
+            .contains("Wow configuration keys read wrongly: WOW_INTERNAL_PORT ($note).")
+            .doesNotContain("Unknown Wow configuration keys")
+        failure.message.assert().contains("enableServiceLinks: false")
+    }
+}

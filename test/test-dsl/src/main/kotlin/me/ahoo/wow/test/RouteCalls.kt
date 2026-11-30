@@ -19,47 +19,73 @@ import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.CommandCalls
+import me.ahoo.wow.kernel.route.RouteCallCommands
+import me.ahoo.wow.kernel.route.RouteCallQueries
 import me.ahoo.wow.spi.call.requestIdOf
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A call of a service route as a test gives it to the handler: [caller] acting in its own tenant and scope, under
+ * A call of a service route as a test gives it to the handler: [caller], acting in [tenantId] and [scope], under
  * [requestId], its reads on [queries] and its commands through [commands].
  *
- * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), the request id `request-1`, and neither queries nor
- * commands. A handler that reads or sends then fails the test, naming what to give `routeCall`; an
- * [answeringCommandClient] answers the commands, and `memoryQueries` of `wow-test-query` serves the reads.
+ * The call acts in its caller's own tenant and scope unless the test names others, as a node's call acts in the
+ * `Wow-Scope` target of a caller that may name one: [RouteCall.caller] stays the caller in its own tenant and scope.
+ * Its reads are [queries], the query side before a caller is chosen (what `memoryQueries` gives), asked as [caller] in
+ * [tenantId] and [scope]; its commands are [commands] sending as [caller], in [tenantId] and [scope] for what a request
+ * leaves out. Both by the rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
+ *
+ * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
+ * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
+ * give `routeCall`; an [answeringCommandClient] answers the commands, and `memoryQueries` of `wow-test-query` serves
+ * the reads.
  */
 fun routeCall(
     caller: Caller = Caller.ANONYMOUS,
-    queries: Queries? = null,
+    tenantId: String = caller.tenantId,
+    scope: Scope = caller.scope,
+    queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
-): RouteCall = TestRouteCall(caller, queries, commands, requestId)
+): RouteCall = TestRouteCall(caller, tenantId, scope, queries, commands, requestId)
 
 private class TestRouteCall(
     override val caller: Caller,
-    private val givenQueries: Queries?,
+    override val tenantId: String,
+    override val scope: Scope,
+    private val givenQueries: QueryApi?,
     private val givenCommands: CommandClient?,
     override val requestId: String,
 ) : RouteCall {
-    override val tenantId: String get() = caller.tenantId
-    override val scope: Scope get() = caller.scope
+    /** Where the call acts, as a `Wow-Scope` naming it would put it, when that is not where its caller is. */
+    private val target: TargetScope? = TargetScope.of(tenantId, scope)
+        .takeUnless { tenantId == caller.tenantId && scope == caller.scope }
+
     override val queries: Queries
-        get() = checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." }
+        get() = RouteCallQueries.of(
+            checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
+            caller,
+            tenantId,
+            scope,
+        )
     override val commands: CommandClient
-        get() = checkNotNull(givenCommands) {
-            "The route call has no commands: give routeCall(commands = answeringCommandClient { ... })."
-        }
+        get() = RouteCallCommands.of(
+            checkNotNull(givenCommands) {
+                "The route call has no commands: give routeCall(commands = answeringCommandClient { ... })."
+            },
+            caller,
+            target,
+        )
 }
 
 /**

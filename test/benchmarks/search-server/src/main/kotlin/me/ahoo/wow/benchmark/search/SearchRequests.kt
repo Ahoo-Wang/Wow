@@ -30,6 +30,12 @@ import java.util.concurrent.atomic.LongAdder
  * `_update_by_query`), otherwise `other`. So a measurement reads what the sink sent with nothing in the store that
  * counts for a benchmark. The counts are cumulative from the start and logged once a second and on stop
  * (`search-requests {json}` at WARN, the level the server logs at), as BenchSignals logs its own.
+ *
+ * A `_bulk` is one of the sink's writes or one of its access stamps: a stamp updates its documents by id in `_bulk`
+ * requests (#7546), which the path does not tell from a write, and the interceptor sees no body. The account's
+ * attributes are its owner and space, which no deposit changes, so the sink scenarios stamp nothing and their `_bulk`
+ * are writes. At the store's default refresh the sink sends no `_refresh` and no `_update_by_query`: a count of either
+ * is another part's (the reindex of a field mapped later is an `_update_by_query`).
  */
 class SearchRequests : HttpRequestInterceptor, AutoCloseable {
     private val counts = ConcurrentHashMap<String, LongAdder>()

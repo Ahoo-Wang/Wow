@@ -156,6 +156,9 @@ internal class SchemaIntrospector(
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
         val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
         check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
+        // An alias names one field of each payload, or the reader refuses the payload's schema.
+        val aliases = QueryAliasPlaces.problems(fragment.contexts, defs)
+        check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->

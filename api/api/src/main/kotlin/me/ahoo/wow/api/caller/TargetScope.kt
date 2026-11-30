@@ -20,8 +20,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * The tenant and scope a request asks to act in instead of its sender's own: [tenantId], when given, replaces the
  * sender's tenant; [scope], when given, replaces the sender's scope as a whole, so a part it leaves out is not checked
  * against the aggregate ([Scope.NONE]: replaced by none, nothing of it checked); a null [scope] keeps the sender's own
- * (for a command a saga derives, the commit's). A target that names only a tenant therefore acts in that tenant with
- * the sender's own scope, on every path: an in-process client, an HTTP client and a saga alike.
+ * (for a command a saga derives, the commit's; for a request a service route's handler sends through its call, the
+ * call's). A target that names only a tenant therefore acts in that tenant with that scope, on every path: an
+ * in-process client, an HTTP client and a saga alike.
  *
  * Only a caller with [me.ahoo.wow.api.caller.Caller.crossScope] may act in another tenant or scope. On the wire it is
  * the `Wow-Scope` header ([me.ahoo.wow.api.wire.ScopeHeader]), which always names a scope: an owner or a space it

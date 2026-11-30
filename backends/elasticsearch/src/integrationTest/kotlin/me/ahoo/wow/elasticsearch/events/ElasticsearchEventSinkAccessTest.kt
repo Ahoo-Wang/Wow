@@ -186,7 +186,7 @@ class ElasticsearchEventSinkAccessTest {
         }
 
     @Test
-    fun `a walk's page of stamps is one update by query, each document its own aggregate's stamp under its guard`(): Unit =
+    fun `a walk's page of stamps writes each document its own aggregate's stamp under its guard`(): Unit =
         runBlocking {
             val sink = sink()
             val other = type.ref("tenant", "a-2")

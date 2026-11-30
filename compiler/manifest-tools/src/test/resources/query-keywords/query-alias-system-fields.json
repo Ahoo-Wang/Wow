@@ -1,0 +1,4 @@
+{
+  "shop.plan state" : [ "access", "access.region", "aggregateId", "deleted", "firstEventTime", "firstOperator", "firstOperator.actedElsewhere", "firstOperator.id", "firstOperator.tenantId", "lastEventTime", "operator", "operator.actedElsewhere", "operator.id", "operator.tenantId", "ownerId", "schedules", "spaceId", "tenantId", "version" ],
+  "shop.plan events" : [ "access", "access.owner", "access.region", "access.space", "aggregateId", "commandId", "commandType", "commitTime", "events", "events.name", "events.revision", "operator", "operator.actedElsewhere", "operator.id", "operator.tenantId", "ownerId", "requestId", "spaceId", "tenantId", "version" ]
+}

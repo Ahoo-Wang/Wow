@@ -62,8 +62,16 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * [ChangeKind.BREAKING]. Entries are matched by name: a removed context, aggregate, command, event,
  * route, lifecycle command, job command, query model, subscription, published stream or error code is breaking, an
  * added one additive. A context's own commands ([ContextManifest.commands], those of its schedule jobs) are compared
- * as an aggregate's are. A command or an event renamed with its former name in its `aliases` keeps matching: the
- * rename is additive, though the routes the old name gave are reported removed.
+ * as an aggregate's are. A command or an event renamed with its former name in its `aliases` keeps matching, so the
+ * rest of it is compared:
+ *
+ * - A command's rename is additive: a sender on the earlier contract sends the former name, which the service reads
+ *   as the command, and the receipt it asked for names the command as it was sent. The routes the old name gave are
+ *   reported removed, since a route follows the name.
+ * - An event's rename breaks its readers outside the service, the published stream's subscribers and the events
+ *   query's clients, whom every aggregate has: both carry the event under its new name, which a reader on the earlier
+ *   contract does not know. The alias keeps only the service's own log readable. The rename is additive only for an
+ *   aggregate with neither.
  *
  * - An event removed and listed in the aggregate's `retired` events (`@AggregateRoot(retiredEvents)`) is
  *   retired, which is additive, when each of its stored names (its name and aliases) is retired; one removed without
@@ -186,7 +194,9 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
 
     /**
      * Matches [baseline] and [current] entries by [name] (and by the former names [aliases] gives a current entry),
-     * reporting the removed ones as breaking and the added ones as additive, and [compare]s each matched pair.
+     * reporting the removed ones as breaking and the added ones as additive, and [compare]s each matched pair. An entry
+     * matched by a former name is reported by [renamed], at the baseline's path with its old and its new form: additive
+     * unless the caller says whom the rename breaks.
      */
     fun <T> compareNamed(
         path: String,
@@ -196,6 +206,9 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
         noun: String,
         compare: (String, T, T) -> Unit,
         aliases: (T) -> List<String> = { emptyList() },
+        renamed: (String, T, T) -> Unit = { entryPath, old, new ->
+            additive(entryPath, renamedText(noun, name(old), name(new)))
+        },
         added: (String, T) -> Unit = { entryPath, _ -> additive(entryPath, "$noun added") },
         removed: (String, T) -> Unit = { entryPath, _ -> breaking(entryPath, "$noun removed") },
     ) {
@@ -204,18 +217,18 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
             val oldName = name(old)
             val byName = current.firstOrNull { name(it) == oldName }
             // An alias by the full name (`shop.cart.AddItem`) keeps the simple one, as AliasCheck and the kernel take it.
-            val renamed = byName ?: current.firstOrNull { entry -> aliases(entry).any { sameName(oldName, it) } }
+            val aliased = byName ?: current.firstOrNull { entry -> aliases(entry).any { sameName(oldName, it) } }
             val entryPath = "$path[$oldName]"
             when {
                 byName != null -> compare(entryPath, old, byName)
-                renamed != null -> {
-                    additive(entryPath, "$noun renamed to ${name(renamed)}, which keeps $oldName as an alias")
-                    compare("$path[${name(renamed)}]", old, renamed)
+                aliased != null -> {
+                    renamed(entryPath, old, aliased)
+                    compare("$path[${name(aliased)}]", old, aliased)
                 }
 
                 else -> removed(entryPath, old)
             }
-            matched += name(renamed ?: return@forEach)
+            matched += name(aliased ?: return@forEach)
         }
         current.filter { name(it) !in matched }.forEach { added("$path[${name(it)}]", it) }
     }
@@ -308,3 +321,7 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
  */
 internal fun sameName(left: String, right: String): Boolean =
     left == right || left.endsWith(".$right") || right.endsWith(".$left")
+
+/** What a rename that keeps the former name as an alias is reported as: `command renamed to PutItem, which keeps …`. */
+internal fun renamedText(noun: String, old: String, new: String): String =
+    "$noun renamed to $new, which keeps $old as an alias"

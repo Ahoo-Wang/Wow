@@ -180,6 +180,7 @@ class QueryBudgetTest {
             ListQuery(NotInFilter(aggregateId, listOf("aggregate-id")), limit = 1),
             ListQuery(NorFilter(listOf(EqualFilter(aggregateId, "aggregate-id"))), limit = 1),
             ListQuery(IsNullFilter(aggregateId), limit = 1),
+            ListQuery(EqualFilter(aggregateId, null), limit = 1),
             ListQuery(IsNotNullFilter(aggregateId), limit = 1),
             ListQuery(NotExistsFilter(aggregateId), limit = 1),
             ListQuery(IsEmptyFilter(QueryField("state.items")), limit = 1),
@@ -296,6 +297,26 @@ class QueryBudgetTest {
         unbounded.check(CountQuery(IdFilter("id"), limit = Int.MAX_VALUE))
         // Without a bound, an EXACT total is what every total is.
         unbounded.check(PagedQuery(IdFilter("id"), total = TotalMode.EXACT))
+    }
+
+    @Test
+    fun `an equality with null runs as is-null, so an entry that refuses is-null refuses it too`() {
+        val brand = QueryField("state.brandId")
+        listOf(IsNullFilter(brand) to "IS_NULL", EqualFilter(brand, null) to "EQ").forEach { (filter, operator) ->
+            assertThrows<QueryRequestException> { budget().check(ListQuery(filter, limit = 1)) }
+                .run {
+                    code.assert().isEqualTo(QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
+                    message.assert().isEqualTo(
+                        "HTTP query operator[$operator] is disabled because expensive operators are not allowed.",
+                    )
+                }
+        }
+        expectAllowed(QueryType.LIST, ListQuery(EqualFilter(brand, "brand-1"), limit = 1))
+        expectAllowed(
+            QueryType.LIST,
+            ListQuery(EqualFilter(brand, null), limit = 1),
+            budget(allowExpensiveOperators = true),
+        )
     }
 
     @Test

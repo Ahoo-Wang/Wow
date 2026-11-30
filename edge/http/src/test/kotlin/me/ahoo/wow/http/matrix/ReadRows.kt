@@ -1,0 +1,147 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.matrix
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.http.matrix.ReadAnswer.Allowed
+import me.ahoo.wow.http.matrix.ReadAnswer.Refused
+import me.ahoo.wow.runtime.matrix.MatrixKey
+
+/** What a read of the cart answers: where it reads, or its refusal. */
+sealed interface ReadAnswer {
+    /** Read in [tenant], restricted to the owner [owner] and the space [space] where they are not null. */
+    data class Allowed(val tenant: String?, val owner: String?, val space: String?) : ReadAnswer
+
+    /** Refused with [code] and [detail], as the entry answers them. */
+    data class Refused(val code: String, val detail: String) : ReadAnswer
+}
+
+/** A cell of the read matrix it does not judge: [reason] names what holds it; [holder] asserts that it still holds. */
+class ReadOutside(val reason: String, val holder: (ReadCase, ReadColumn) -> Unit)
+
+/**
+ * A read of the cart by [row]'s caller in [row]'s `Wow-Scope`, on a node of [row]'s tenant policy, with the answer the
+ * read side's rule gives it ([expected]), by hand. A row naming a target is out of contract where a read names none
+ * ([NAMES_NO_TARGET]); [also] holds the case's other cells the matrix does not judge.
+ */
+class ReadCase(
+    val row: EntryCase,
+    val expected: ReadAnswer,
+    private val also: Map<ReadColumn, ReadOutside> = emptyMap(),
+) : MatrixKey {
+    override val key: String get() = row.key
+
+    val outside: Map<ReadColumn, ReadOutside>
+        get() = row.scope?.let { ReadColumn.WITHOUT_TARGET.associateWith { NAMES_NO_TARGET } }.orEmpty() + also
+
+    override fun toString(): String = key
+}
+
+/**
+ * A read names no target through `QueryApi.of(caller)` or the Kotlin client, where a command request has
+ * `targetScope` and the read routes take `Wow-Scope`: such an entry reads as its caller, in the tenant its policy
+ * gives the caller and in the caller's own scope, whatever the row names.
+ */
+private val NAMES_NO_TARGET = ReadOutside(
+    "a read names no target through QueryApi.of(caller) or the Kotlin client: it reads as its caller, in its own scope",
+) { case, column ->
+    val sender = case.row.sender
+    readOf(case, column).assert().isEqualTo(
+        Allowed(case.row.fixedTenant ?: sender.tenantId, sender.scope.ownerId, sender.scope.spaceId),
+    )
+}
+
+/** The public port's refusal of a service identity a resolver gives, which its read entries still answer. */
+private val PUBLIC_PORT_TAKES_NO_SERVICE = ReadOutside(
+    "a service identity is taken on the internal port alone: the public port refuses one a resolver gives " +
+        "(Authenticator)",
+) { case, column ->
+    readOf(case, column).assert().isEqualTo(
+        Refused(
+            FrameworkCodes.AUTH_FORBIDDEN,
+            "The caller resolved for this request is a service identity (service:billing), which is taken on the " +
+                "internal port alone: a client of this port is an ordinary caller, with its roles " +
+                "(Caller.of(subject = ..., roles = ...)).",
+        ),
+    )
+}
+
+/**
+ * The rows of the read side: the write side's, less the application fact (a read records none), each with the answer
+ * the read side's rule gives it, by hand (`QueryTargets.of`: a caller names another scope only with `crossScope` or
+ * when the service reserves it, the scope it reads in is the target's, else its own; `TenantPolicy.tenantOf`; the
+ * authenticator's refusals).
+ */
+object ReadRows {
+    private val CANNOT_READ_THERE = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope.")
+
+    /** The caller's own scope and the `Wow-Scope` targets. */
+    private val TARGETS = listOf(
+        ReadCase(TargetRows.OWN, Allowed("acme", "alice", null)),
+        ReadCase(TargetRows.OTHER_TENANT_AND_OWNER, Allowed("other", "bob", null)),
+        ReadCase(TargetRows.OWNER_ONLY, Allowed("acme", "bob", null)),
+        ReadCase(TargetRows.SPACE_ONLY, Allowed("acme", null, "s1")),
+        ReadCase(TargetRows.OWN_TENANT_ONLY, Allowed("acme", null, null)),
+        ReadCase(TargetRows.ELSEWHERE_WITHOUT_REACH, CANNOT_READ_THERE),
+    )
+
+    /** A reserved target, which any caller names, read in as a cross-scope target is. */
+    private val RESERVED = listOf(
+        ReadCase(ReservedRows.NO_TENANT_WITHOUT_REACH, Allowed("acme", "(shared)", null)),
+        ReadCase(ReservedRows.NO_TENANT_WITH_REACH, Allowed("acme", "(shared)", null)),
+        ReadCase(ReservedRows.OWN_TENANT_WITHOUT_REACH, Allowed("acme", "(team)", null)),
+        ReadCase(ReservedRows.OWN_TENANT_WITH_REACH, Allowed("acme", "(team)", null)),
+    )
+
+    /**
+     * The platform tenant. The write side's backstop has no read-side twin: #7346's decided item 6 is the kernel's
+     * refusal of a write into `(platform)`; on reads the edge's platform-role rule applies (`Authenticator`), and a
+     * reserved target is one any caller names (#7511, item 1). So a caller of another tenant reads there when it may
+     * name the target.
+     */
+    private val PLATFORM = listOf(
+        ReadCase(PlatformRows.FROM_ANOTHER_TENANT, Allowed("(platform)", null, null)),
+        ReadCase(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, Allowed("(platform)", "(system)", null)),
+        ReadCase(PlatformRows.FROM_PLATFORM, Allowed("(platform)", null, null)),
+    )
+
+    /** A fixed tenant, and who the caller is. */
+    private val IDENTITY = listOf(
+        ReadCase(IdentityRows.FIXED_WITHOUT_TARGET, Allowed("warehouse", "alice", null)),
+        ReadCase(
+            IdentityRows.FIXED_OTHER_TENANT,
+            Refused(
+                FrameworkCodes.QUERY_MALFORMED,
+                "The tenant of shop.cart is fixed to warehouse; the request names other.",
+            ),
+        ),
+        ReadCase(IdentityRows.ANONYMOUS, Allowed("(0)", null, null)),
+        ReadCase(
+            IdentityRows.RESERVED_SUBJECT,
+            Refused(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                "The caller's subject service:billing starts with service:, which the framework reserves for its own " +
+                    "(a service identity, or a component of its own): a caller of a request may not take it.",
+            ),
+        ),
+        ReadCase(
+            IdentityRows.SERVICE_IDENTITY,
+            Allowed("acme", null, null),
+            also = ReadColumn.PUBLIC.associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
+        ),
+    )
+
+    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY
+}

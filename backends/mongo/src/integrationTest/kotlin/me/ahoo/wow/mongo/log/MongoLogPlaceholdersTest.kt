@@ -156,7 +156,7 @@ class MongoLogPlaceholdersTest {
             listOf(MongoNames.of("wow_log", context, ORDER))
         )
 
-        assertThrownBy<MongoBulkWriteException> { placeholders.seal(0, 2, block) }
+        assertThrownBy<MongoBulkWriteException> { placeholders.seal(0, block) }
 
         verify(exactly = 0) { sequencer.remove(any(), any()) }
     }

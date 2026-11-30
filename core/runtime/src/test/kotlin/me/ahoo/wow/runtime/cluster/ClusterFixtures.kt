@@ -72,7 +72,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 /*
  * A test that starts a PartitionOwnership on the test's scheduler (runTest, StandardTestDispatcher(testScheduler))
@@ -95,27 +94,6 @@ const val SAGA = "bank.saga"
 
 /** The result a deposit's decide function puts (decision D49): the node that decided it. */
 const val DECIDED_BY = "decidedBy"
-
-/** Cluster timings short enough for tests, keeping the ratios of the defaults. */
-fun fastOptions(
-    forwardTimeout: Duration = 1.seconds,
-    maxInFlightPerNode: Int = 1_024,
-    drainTimeout: Duration = 5.seconds,
-    leaseParallelism: Int = ClusterOptions().leaseParallelism,
-    reconcileTimeout: Duration = ClusterOptions().reconcileTimeout,
-): ClusterOptions = ClusterOptions(
-    leaseTtl = 1_500.milliseconds,
-    renewInterval = 300.milliseconds,
-    memberTtl = 1_500.milliseconds,
-    heartbeatInterval = 300.milliseconds,
-    reconcileInterval = 100.milliseconds,
-    routeRefreshInterval = 100.milliseconds,
-    forwardTimeout = forwardTimeout,
-    maxInFlightPerNode = maxInFlightPerNode,
-    drainTimeout = drainTimeout,
-    leaseParallelism = leaseParallelism,
-    reconcileTimeout = reconcileTimeout,
-)
 
 /**
  * A lease clock that never advances ([TestCluster]'s `leaseClock`): no lease or membership expires. With the wall

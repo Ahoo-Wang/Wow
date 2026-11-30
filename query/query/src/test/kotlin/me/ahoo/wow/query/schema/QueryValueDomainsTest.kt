@@ -159,9 +159,10 @@ class QueryValueDomainsTest {
             else -> error("Not a bound: $lowered")
         }
         filters.forEach { filter ->
-            val seconds = bounds(QueryResolver.normalizer.lower(filter, now, Temporal.Epoch(TimeUnit.SECONDS)))
+            val normalizer = QueryResolver.normalizer
+            val seconds = bounds(normalizer.lower(filter, now, Temporal.Epoch(TimeUnit.SECONDS), filter.field))
             seconds.forEach { (it as Long).assert().isLessThan(now.epochSecond * 2) }
-            val text = bounds(QueryResolver.normalizer.lower(filter, now, Temporal.Formatted("yyyy-MM-dd")))
+            val text = bounds(normalizer.lower(filter, now, Temporal.Formatted("yyyy-MM-dd"), filter.field))
             text.forEach { (it as String).assert().matches("\\d{4}-\\d{2}-\\d{2}") }
         }
     }

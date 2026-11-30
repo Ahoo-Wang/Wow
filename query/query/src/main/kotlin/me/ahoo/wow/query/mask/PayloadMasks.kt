@@ -279,7 +279,8 @@ class PayloadMasks(
     private fun declared(key: SchemaKey): QueryModelSchema? {
         val defs = manifests[key.source].defs
         if (!Manifest.isSchemaRef(key.schema) || Manifest.schemaKey(key.schema) !in defs) return null
-        val declaration = ManifestSchemaReader(defs, key.context, strategies)
+        // A mask names nothing: it reads no alias nor deprecation, which only a query model's paths need.
+        val declaration = ManifestSchemaReader(defs, key.context, strategies, queryFacts = false)
             .declaration(mapOf(REF to key.schema), PAYLOAD)
         val logical = QuerySchemaMerger().merge(
             QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),
