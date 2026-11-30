@@ -17,8 +17,8 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * The contract of [CommandBodyJson] (#7534) for a Java body: a bean's properties with a setter, a record's components,
- * and neither one's computed getter. A property a bean reads through a setter it has no getter for cannot be written.
+ * The contract of [CommandBodyJson] (#7534) for a Java body: a bean's properties with a setter, whatever its field is
+ * named, a property its constructor reads, a record's components, and neither one's computed getter. A property a bean reads through a setter it has no getter for cannot be written.
  */
 class CommandBodyJavaTest {
     @ParameterizedTest(name = "{0}")
@@ -40,6 +40,16 @@ class CommandBodyJavaTest {
                 "a Java record with a computed getter",
                 JavaRecordBody("s-1", null),
                 """{"sku":"s-1","note":null}""",
+            ),
+            BodyRow(
+                "a Java bean's property read through its setter into a field of another name",
+                JavaRenamedFieldBody().apply { quantity = 3 },
+                """{"quantity":3}""",
+            ),
+            BodyRow(
+                "a Java body's property read as its constructor's parameter alone",
+                JavaCreatorBody("s-1"),
+                """{"sku":"s-1"}""",
             ),
             BodyRow(
                 "a Java bean's property with a setter and no getter, given a value in code",

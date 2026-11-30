@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
@@ -64,7 +65,7 @@ class CommandBodyValuesTest {
 
     /** A sealed type whose type id is a property of each subtype, which each computes. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
-    @JsonSubTypes(JsonSubTypes.Type(Circle::class), JsonSubTypes.Type(Square::class))
+    @JsonSubTypes(JsonSubTypes.Type(Circle::class), JsonSubTypes.Type(Square::class), JsonSubTypes.Type(Frame::class))
     sealed interface Shape {
         val kind: String
     }
@@ -78,6 +79,29 @@ class CommandBodyValuesTest {
     data class Square(val side: Int) : Shape {
         override val kind: String get() = "square"
     }
+
+    /** A shape that reaches [Shape] twice: directly, and through [Framed]. */
+    interface Framed : Shape
+
+    @JsonTypeName("frame")
+    data class Frame(val width: Int) : Shape, Framed {
+        override val kind: String get() = "frame"
+    }
+
+    /** A sealed type whose type id is a computed property under the default name of its id, `@type`. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY)
+    @JsonSubTypes(JsonSubTypes.Type(Dot::class))
+    sealed interface Mark {
+        @get:JsonProperty("@type")
+        val type: String
+    }
+
+    @JsonTypeName("dot")
+    data class Dot(val size: Int) : Mark {
+        override val type: String get() = "dot"
+    }
+
+    data class Marked(val a: String, val mark: Mark)
 
     data class Draw(val a: String, val shape: Shape)
 
@@ -126,6 +150,16 @@ class CommandBodyValuesTest {
                 "a polymorphic value whose type id is a computed property it reads as its type",
                 Draw("a", Circle(2)),
                 """{"a":"a","shape":{"kind":"circle","radius":2}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose subtype reaches its sealed type twice",
+                Draw("a", Frame(3)),
+                """{"a":"a","shape":{"kind":"frame","width":3}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose computed type id has the id's default name",
+                Marked("a", Dot(1)),
+                """{"a":"a","mark":{"@type":"dot","size":1}}""",
             ),
         )
     }
