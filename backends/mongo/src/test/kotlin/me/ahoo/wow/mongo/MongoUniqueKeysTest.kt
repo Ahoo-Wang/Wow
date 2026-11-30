@@ -104,7 +104,7 @@ class MongoUniqueKeysTest {
     fun `concurrent first writes wait for one listing`() {
         // The first write's listing is held until the second write is parked: on the keys' lock, which it then takes
         // after the listing passed, so it lists nothing. A second write that did not wait would list, and be parked
-        // in the listing too.
+        // in the held listing instead (a timed wait), then list once it is released.
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val collection = collection {
@@ -117,7 +117,7 @@ class MongoUniqueKeysTest {
         entered.await(WAIT.inWholeSeconds, TimeUnit.SECONDS).assert().isTrue()
         val second = thread { keys.beforeWrite() }
         val started = TimeSource.Monotonic.markNow()
-        while (second.state != Thread.State.WAITING) {
+        while (second.state != Thread.State.WAITING && second.state != Thread.State.TIMED_WAITING) {
             check(started.elapsedNow() < WAIT) { "The second write is ${second.state}, never parked." }
             Thread.onSpinWait()
         }

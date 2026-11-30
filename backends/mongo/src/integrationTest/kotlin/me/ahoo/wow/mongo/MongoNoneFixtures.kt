@@ -80,8 +80,14 @@ object MongoNoneFixtures {
     fun ledger(client: MongoClient, database: String, ddl: Ddl): MongoFailureLedger =
         MongoFailureLedger(client, database, LEDGER, ddl = ddl).also { it.createSchema() }
 
-    fun parked(id: String = "a"): ParkedAggregate =
-        ParkedAggregate(SubscriptionId("none", "projection"), AggregateType("none", ORDER).ref("t", id), 0, 3, "boom", 7)
+    fun parked(id: String = "a"): ParkedAggregate = ParkedAggregate(
+        SubscriptionId("none", "projection"),
+        AggregateType("none", ORDER).ref("t", id),
+        0,
+        3,
+        "boom",
+        7,
+    )
 
     fun stream(ref: AggregateRef): EventStreamRecord = EventStreamRecord(
         ref,

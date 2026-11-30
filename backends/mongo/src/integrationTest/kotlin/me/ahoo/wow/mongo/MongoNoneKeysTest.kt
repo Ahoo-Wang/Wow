@@ -182,7 +182,7 @@ class MongoNoneKeysTest {
         write(0)
         listed(first).assert().containsExactly(collection)
         val later = CountedMongo.begin()
-        (1..3).forEach { write(it) }
+        for (n in 1..3) write(n)
         listed(later).assert().isEmpty()
     }
 
