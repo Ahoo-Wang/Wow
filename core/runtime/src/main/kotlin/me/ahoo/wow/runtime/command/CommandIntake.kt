@@ -97,7 +97,9 @@ import kotlin.time.Duration.Companion.seconds
  * port reads one ([ClusterCodec.command]), never committed without what it gave. A command whose body the node's
  * validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
- * gateway refuses an admitted one.
+ * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as
+ * [FrameworkCodes.COMMAND_MALFORMED]: one that does not create its aggregate ("`<command type>` needs an aggregate
+ * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
  *
  * A command the node refuses as busy is backpressure, not a failure: the intake
  * throws a [me.ahoo.wow.runtime.CommandBusyException], which its subscription retries after a backoff without

@@ -26,8 +26,9 @@ import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.JsonNode
 
 /**
- * The server side of a `CommandRequest`: what the gateway receives from any client, the HTTP edge, the Kafka intake or
- * the in-process client, before admission. What the route fixed ([context], [aggregate],
+ * The server side of a `CommandRequest`: what the gateway receives from any client, the HTTP edge or the in-process
+ * client, before admission. A command a context's command topic delivers is admitted by the intake instead
+ * ([ServiceCommandAdmission]). What the route fixed ([context], [aggregate],
  * [command] and, on an instance route, [aggregateId]), the undecoded [body], who sent it ([caller]), and the facts the
  * request's headers gave: a cross-scope [targetScope] (`Wow-Scope`), a [requestId] (`Wow-Request-Id`), an
  * [expectedVersion] (`If-Match`), the request facts in [headers], and the [wait] plan (`Wow-Wait`; the default plan

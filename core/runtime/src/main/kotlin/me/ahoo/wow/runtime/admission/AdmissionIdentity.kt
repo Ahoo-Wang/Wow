@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
@@ -97,16 +98,30 @@ internal object AdmissionIdentity {
         caller.copyWith(tenantId = ref.tenantId, scope = scope)
 
     /**
-     * Why [command], of [model], which names no aggregate, can be given none ([ownId]): its aggregate's id is its
-     * owner's and it has no owner; null when it names one, or is given one. A command that reaches the intake or a
-     * saga's executor so is rejected with it, a rejection of the sender's, as admission refuses its request.
+     * Why [command], of [model], which names no aggregate, can be given none: its aggregate's id is its owner's and it
+     * has no owner ([ownId]), or it does not create its aggregate ([creates]), [FrameworkCodes.COMMAND_MALFORMED] in
+     * the words the gateway refuses such a request with ([needsId]); null when it names one, or is given one. A command
+     * that reaches the intake, a saga's executor or a timer so is rejected with it, a rejection of the sender's, as
+     * admission refuses its request (#7494).
      */
-    fun unaddressed(model: AggregateModel<*>, command: Command<*>): OwnId.Refused? =
-        if (command.ref.isAssigned || model.idSource != AggregateIdSource.OWNER) {
-            null
-        } else {
-            ownId(null, command.scope, command.caller) as? OwnId.Refused
-        }
+    fun unaddressed(model: AggregateModel<*>, command: Command<*>): ErrorInfo? = when {
+        command.ref.isAssigned -> null
+        model.idSource == AggregateIdSource.OWNER ->
+            (ownId(null, command.scope, command.caller) as? OwnId.Refused)?.let { ErrorInfo(it.code, it.message) }
+
+        creates(model, command.body.javaClass) -> null
+        else -> ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, needsId(model.commandType(command.body.javaClass).name))
+    }
+
+    /**
+     * Whether a command of [commandClass] may create [model]'s aggregate, and so name none for admission to give it an
+     * id: a system command (a lifecycle one, a schedule's) acts on an aggregate that exists.
+     */
+    fun creates(model: AggregateModel<*>, commandClass: Class<*>): Boolean =
+        model.decider(commandClass)?.creation.let { it != null && it != Creation.NONE }
+
+    /** Why a request of [command], which names no aggregate and does not create one, is refused. */
+    fun needsId(command: String): String = "$command needs an aggregate id."
 
     /** The id [ownId] resolves, or why it refuses the request. */
     sealed interface OwnId {
@@ -161,8 +176,7 @@ internal object AdmissionIdentity {
             request.aggregateId?.isBlank() == true -> "An aggregate id, when given, is not blank."
             request.aggregateId == AggregateRef.UNASSIGNED ->
                 "An aggregate id is never ${AggregateRef.UNASSIGNED}: leave it out for admission to choose one."
-            request.aggregateId == null && creation == Creation.NONE && !transformed ->
-                "${request.command} needs an aggregate id."
+            request.aggregateId == null && creation == Creation.NONE && !transformed -> needsId(request.command)
 
             (request.expectedVersion ?: 0) < 0 -> "An expected version is never negative."
             else -> null
