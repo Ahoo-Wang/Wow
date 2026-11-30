@@ -342,6 +342,23 @@ class AggregateCompatibilityTest {
             .containsExactly("BREAKING $CART.state.items: field made optional: the state read's clients read it")
     }
 
+    @Test
+    fun `the state trace's clients should read every aggregate's events, so a new revision keeps none of their breaks`() {
+        fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
+
+        // No events query and no published stream: `GET …/{id}/state/trace` still answers each commit's events.
+        changes(UNEXPOSED.def("shop.ItemAdded", schema()).itemAdded { it.copyWith(revision = 2) })
+            .assert().containsExactlyInAnyOrder(
+                "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
+                "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
+                    "from revision 1, but the state trace's clients read the event at its current revision",
+            )
+        changes(UNEXPOSED.def("shop.ItemAdded", NARROWED_EVENT)).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients read " +
+                "the event, which a new revision does not change",
+        )
+    }
+
     private companion object {
         /**
          * The baseline of an aggregate whose events no one but the service reads, and whose state only the state read's
