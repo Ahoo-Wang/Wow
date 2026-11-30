@@ -189,6 +189,15 @@ class CallPermitsTest {
     }
 
     @Test
+    fun `a caller that names no service is not refused for an entry's spelling`() {
+        val permits = CallPermits(mapOf("basketservice" to listOf("Checkout")), mapOf("basketservice" to listOf("x.y")))
+        permits.allows(Caller.ANONYMOUS, "AddItem").assert().isTrue()
+        permits.readRefusal(Caller.ANONYMOUS, "shop.cart.snapshot").assert().isNull()
+        permits.refusal(Caller.ANONYMOUS, "shop", "cart", Lifecycle.DELETE_AGGREGATE).assert().isNotNull()
+            .contains("wow.callers.<service>.commands")
+    }
+
+    @Test
     fun `a blank entry is refused`() {
         assertThrownBy<IllegalArgumentException> { CallPermits(mapOf("basket-service" to listOf(" "))) }
     }
