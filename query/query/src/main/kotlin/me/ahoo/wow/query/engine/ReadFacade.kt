@@ -155,7 +155,7 @@ class ReadFacade(
         ref: AggregateRef,
         minVersion: Int,
         states: CommittedStates,
-        check: (Snapshot<JsonNode>) -> Unit = {},
+        check: (Snapshot<JsonNode>) -> Unit,
     ): Read.Visible<Snapshot<JsonNode>> {
         val seen = states.committed(ref)?.let { latestSeen(caller, it, minVersion, states, check) }
         if (seen != null && seen.view.version >= minVersion) {
