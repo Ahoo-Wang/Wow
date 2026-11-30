@@ -81,7 +81,7 @@ class EnvelopeCodecTest {
         read.id.assert().isEqualTo("shop.order/t1/o-1@2")
         val state = WowJson.mapper.writeValueAsString(read.state!!.state)
         ExactJson.of(state).assert().isEqualTo(ExactJson.of(ExactJson.NUMBERS))
-        WowJson.mapper.writeValueAsString(read.events.single().payload).assert().isEqualTo("""{"amount":2.50}""")
+        WowJson.mapper.writeValueAsString(read.events.single().body).assert().isEqualTo("""{"amount":2.50}""")
     }
 
     @Test

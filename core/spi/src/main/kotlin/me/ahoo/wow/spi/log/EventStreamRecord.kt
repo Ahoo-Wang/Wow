@@ -27,12 +27,12 @@ import me.ahoo.wow.spi.wait.WaitContext
 
 /**
  * One event as the log stores it: its type [name] (`context.aggregate.event`, not a class name), the [revision] of
- * its schema, and its serialized [payload].
+ * its schema, and its serialized [body].
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
-class EventRecord @InternalWowApi constructor(val name: String, val revision: Int, val payload: String) {
+class EventRecord @InternalWowApi constructor(val name: String, val revision: Int, val body: String) {
     init {
         require(name.isNotBlank()) { "An event record needs a name." }
         require(revision >= 1) { "An event revision starts at 1." }
@@ -43,14 +43,14 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "EventRecord(name=$name, revision=$revision, payload=$payload)"
+    override fun toString(): String = "EventRecord(name=$name, revision=$revision, body=$body)"
 
-    private fun valueFields(): List<Any?> = listOf(name, revision, payload)
+    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** An EventRecord of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(name: String, revision: Int, payload: String): EventRecord = EventRecord(name, revision, payload)
+        fun of(name: String, revision: Int, body: String): EventRecord = EventRecord(name, revision, body)
     }
 }
 

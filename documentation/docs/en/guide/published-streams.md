@@ -44,7 +44,7 @@ fun onOrderStockConfirmed(
 
 ## Events the subscriber has no class for
 
-A handler that takes a `StateTypedEvent<S, E>` is called only for the events that are an `E`. A handler that takes the whole `StateEvent<S>` gets each event as the api's class when the event's revision is the one the api's contract declares, and as a `PublishedEvent` otherwise: its `name` (`eshop-ordering.order.OrderShipped`), its `revision` and its JSON `payload`. So a subscriber built against an older api keeps working when the upstream adds a revision, and decides for itself what to do with the payload.
+A handler that takes a `StateTypedEvent<S, E>` is called only for the events that are an `E`. A handler that takes the whole `StateEvent<S>` gets each event as the api's class when the event's revision is the one the api's contract declares, and as a `PublishedEvent` otherwise: its `name` (`eshop-ordering.order.OrderShipped`), its `revision` and its JSON `body`. So a subscriber built against an older api keeps working when the upstream adds a revision, and decides for itself what to do with the body.
 
 The node does not start when a handler takes an event class the contract on its class path does not declare.
 

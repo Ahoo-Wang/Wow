@@ -52,8 +52,8 @@ class PeerEvents(
     private fun decode(event: StateEventPayload, codec: EventCodec): Any {
         val known = known[event.name]?.takeIf { it.revision == event.revision }
         val type = known?.let { classOf(it.binary) }
-            ?: return PublishedEvent(event.name, event.revision, event.payload.toString())
-        return codec.decodeTree(event.payload, type)
+            ?: return PublishedEvent(event.name, event.revision, event.body.toString())
+        return codec.decodeTree(event.body, type)
     }
 
     private fun classOf(binary: String): Class<*>? = classes.computeIfAbsent(binary) {

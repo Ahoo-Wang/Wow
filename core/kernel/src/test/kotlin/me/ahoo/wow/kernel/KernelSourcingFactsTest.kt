@@ -172,7 +172,7 @@ class KernelSourcingFactsTest {
             val cart = cartModel.type.ref("tenant", "cart-1")
             val outcome = kernel.execute(cartModel, Command("c-1", "r-1", cart, Restore(listOf("a"), "b")))
             ((outcome as CommandOutcome.Committed).state as Cart).items.assert().containsExactly("a", "b")
-            log.read(cart).toList().single().events.first().payload.assert().isEqualTo("""{"items":["a"]}""")
+            log.read(cart).toList().single().events.first().body.assert().isEqualTo("""{"items":["a"]}""")
             // A node that loads the aggregate from the log decides on the state the command left.
             (Kernel(log, codec).stateAt(cartModel, cart, 1)!!.state as Cart).items.assert().containsExactly("a", "b")
         }

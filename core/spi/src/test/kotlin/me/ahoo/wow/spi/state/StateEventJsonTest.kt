@@ -114,8 +114,8 @@ class StateEventJsonTest {
         val fromRaw = EnvelopeCodec.stateEventOf(raw.toByteArray())
         val fromTrees = EnvelopeCodec.stateEventOf(trees.toByteArray())
         fromRaw.assert().isEqualTo(fromTrees)
-        ExactJson.of(fromRaw.events.single().payload.toString())
-            .assert().isEqualTo(ExactJson.of(fromTrees.events.single().payload.toString()))
+        ExactJson.of(fromRaw.events.single().body.toString())
+            .assert().isEqualTo(ExactJson.of(fromTrees.events.single().body.toString()))
         ExactJson.of(fromRaw.state!!.state.toString()).assert().isEqualTo(ExactJson.of(text))
     }
 
@@ -123,15 +123,15 @@ class StateEventJsonTest {
     fun `made from text, the tree should be parsed on its first read and once, and made from a tree be that tree`() {
         val payload = StateEventPayload.ofText("shop.order.Placed", 1, ExactJson.NUMBERS)
         val state = PublishedState.ofText(1, "f", ExactJson.NUMBERS)
-        payload.payloadText.assert().isEqualTo(ExactJson.NUMBERS)
+        payload.bodyText.assert().isEqualTo(ExactJson.NUMBERS)
         state.stateText.assert().isEqualTo(ExactJson.NUMBERS)
-        payload.payload.assert().isSameAs(payload.payload)
+        payload.body.assert().isSameAs(payload.body)
         state.state.assert().isSameAs(state.state)
-        ExactJson.of(payload.payload.toString()).assert().isEqualTo(ExactJson.of(ExactJson.NUMBERS))
+        ExactJson.of(payload.body.toString()).assert().isEqualTo(ExactJson.of(ExactJson.NUMBERS))
         val tree = WowJson.mapper.readTree(ExactJson.NUMBERS)
         StateEventPayload.of("shop.order.Placed", 1, tree).also {
-            it.payload.assert().isSameAs(tree)
-            it.payloadText.assert().isNull()
+            it.body.assert().isSameAs(tree)
+            it.bodyText.assert().isNull()
         }
         PublishedState.of(1, "f", tree).also {
             it.state.assert().isSameAs(tree)
@@ -165,7 +165,7 @@ class StateEventJsonTest {
             """{"name":"shop.order.Placed","revision":2,"body":{"amount":2.50},"unknown":1}""",
             StateEventPayload::class.java,
         )
-        event.payloadText.assert().isNull()
+        event.bodyText.assert().isNull()
         event.revision.assert().isEqualTo(2)
         WowJson.mapper.writeValueAsString(event)
             .assert().isEqualTo("""{"name":"shop.order.Placed","revision":2,"body":{"amount":2.50}}""")

@@ -175,7 +175,7 @@ class KernelScheduleTest {
         committed.schedules.assert().isEqualTo(mapOf("pay-timeout" to ScheduleRule.After(1_800_000)))
         streams().single().assert().isEqualTo(committed.stream)
         // The stored event, byte for byte: the scheduled command is an object, not JSON in a string.
-        committed.stream.events.last().payload.assert().isEqualTo(
+        committed.stream.events.last().body.assert().isEqualTo(
             """{"key":"pay-timeout","rule":{"type":"after","millis":1800000},""" +
                 """"target":{"type":{"context":"test","name":"order"},"tenantId":"t","id":"o-1"},""" +
                 """"commandType":"test.order.CancelOrder","command":{"reason":"unpaid"}}""",

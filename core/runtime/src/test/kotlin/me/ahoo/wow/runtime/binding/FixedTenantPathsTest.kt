@@ -188,7 +188,7 @@ class FixedTenantPathsTest {
             )
             node.place("o-1", "apple")
             eventually { items(CART.ref(SHARED, BOB)).size == 2 }
-            log.read(CART.ref(SHARED, BOB)).toList().last().events.single().payload.assert()
+            log.read(CART.ref(SHARED, BOB)).toList().last().events.single().body.assert()
                 .contains("restored-o-1")
             items(CART.ref(TENANT, BOB)).assert().isEmpty()
 

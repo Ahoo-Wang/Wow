@@ -173,7 +173,7 @@ abstract class EventLogFixtures internal constructor() {
 
     /** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
     internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {
-        events.map { ExactJson.of(it.payload) }.assert().isEqualTo(expected.events.map { ExactJson.of(it.payload) })
+        events.map { ExactJson.of(it.body) }.assert().isEqualTo(expected.events.map { ExactJson.of(it.body) })
         copyWith(events = expected.events).assert().isEqualTo(expected)
     }
 

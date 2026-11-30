@@ -88,7 +88,7 @@ class PeerEventsTest {
         event.assert().isEqualTo(PublishedEvent.of("a.b.C", 1, "{}"))
         event.hashCode().assert().isEqualTo(PublishedEvent.of("a.b.C", 1, "{}").hashCode())
         event.assert().isNotEqualTo(PublishedEvent.of("a.b.C", 2, "{}"))
-        event.toString().assert().isEqualTo("PublishedEvent(name=a.b.C, revision=1, payload={})")
+        event.toString().assert().isEqualTo("PublishedEvent(name=a.b.C, revision=1, body={})")
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of(" ", 1, "{}") }
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of("a.b.C", 0, "{}") }
     }

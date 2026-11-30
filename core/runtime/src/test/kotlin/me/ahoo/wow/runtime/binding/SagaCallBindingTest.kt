@@ -361,7 +361,7 @@ class SagaCallBindingTest {
         // The aborted handling added nothing to the cart: only the compensation did.
         val log = backends.opened.getValue(SHOP).log
         eventually { log.read(CART.ref(TENANT, "erin")).toList().isNotEmpty() }
-        log.read(CART.ref(TENANT, "erin")).toList().flatMap { it.events }.map { it.payload }
+        log.read(CART.ref(TENANT, "erin")).toList().flatMap { it.events }.map { it.body }
             .assert().containsExactly("""{"items":["undelivered"]}""")
         backends.opened.getValue(
             SHOP

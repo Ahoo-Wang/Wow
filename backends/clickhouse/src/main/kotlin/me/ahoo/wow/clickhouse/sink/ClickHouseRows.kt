@@ -101,7 +101,7 @@ internal object ClickHouseRows {
     private fun textOf(node: JsonNode): String = WowJson.mapper.writeValueAsString(node)
 
     /** [event]'s body as the codec's text it was made from, or its tree written. */
-    private fun textOf(event: StateEventPayload): String = event.payloadText ?: textOf(event.payload)
+    private fun textOf(event: StateEventPayload): String = event.bodyText ?: textOf(event.body)
 
     /** [state]'s state as the codec's text it was made from, or its tree written. */
     private fun textOf(state: PublishedState): String = state.stateText ?: textOf(state.state)

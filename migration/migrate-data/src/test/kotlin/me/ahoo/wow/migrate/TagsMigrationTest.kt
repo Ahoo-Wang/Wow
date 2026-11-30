@@ -86,7 +86,7 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
         }
         val record = StreamConverter(plan).convert(stream)
         json(
-            record.events.single().payload
+            record.events.single().body
         ).assert().isEqualTo(json("""{"remark": "n", "region": "east", "teams": []}"""))
         StreamReverter(plan) { _, _ -> listOf("0.0.1") }.revert(record).events.single().body.assert()
             .isEqualTo(json("""{"note": "n", "tags": {"region": ["east"]}}"""))

@@ -152,7 +152,7 @@ class EventUpgradeTest {
         codec.current(retiring, unknown).assert().isSameAs(unknown)
         codec.current(retiring, EventRecord("test.person.Gone", 1, "{}")).assert().isNull()
         // A current revision under a former name is renamed.
-        codec.current(retiring, EventRecord("test.person.NameChanged", 3, current.payload))
+        codec.current(retiring, EventRecord("test.person.NameChanged", 3, current.body))
             .assert().isEqualTo(current)
     }
 }

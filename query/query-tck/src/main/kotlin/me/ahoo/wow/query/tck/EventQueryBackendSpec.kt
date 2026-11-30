@@ -419,8 +419,8 @@ abstract class EventQueryBackendSpec : EventAnalyticsCases() {
             reading = { record ->
                 when (record.name.removePrefix(prefix)) {
                     "LegacyNoted" -> null
-                    "LineAdded" -> EventRecord(prefix + "ItemAdded", 1, record.payload)
-                    "OrderPaid" -> EventRecord(record.name, 2, record.payload.replace("total", "amount"))
+                    "LineAdded" -> EventRecord(prefix + "ItemAdded", 1, record.body)
+                    "OrderPaid" -> EventRecord(record.name, 2, record.body.replace("total", "amount"))
                     else -> record
                 }
             },
