@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.lifecycle.OwnerTransferred
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -40,6 +41,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -54,33 +56,43 @@ class StatePointReadRoutesTest {
 
     /** [count] commits of alice's cart appended to the log as the kernel would, one item each, a second apart. */
     private fun HttpNode.history(count: Int) = runBlocking {
-        val codec = EventCodec()
-        (1..count).forEach { version ->
-            log.append(
-                EventStreamRecord(
-                    ref = ref,
-                    version = version,
-                    commandId = "cmd-$version",
-                    requestId = "req-$version",
-                    commandType = "shop.cart.AddItem",
-                    commitTime = 1000L * version,
-                    events = listOf(codec.encode(cartModel, ItemAdded("apple", 1))),
-                    scope = Scope("alice", null),
-                ),
-            )
-        }
+        (1..count).forEach { version -> log.append(added(version)) }
     }
 
+    /** The commit at [version] of alice's cart that adds one item, as the kernel would append it. */
+    private fun added(version: Int) = EventStreamRecord(
+        ref = ref,
+        version = version,
+        commandId = "cmd-$version",
+        requestId = "req-$version",
+        commandType = "shop.cart.AddItem",
+        commitTime = 1000L * version,
+        events = listOf(EventCodec().encode(cartModel, ItemAdded("apple", 1))),
+        scope = Scope("alice", null),
+    )
+
+    /** The commit at [version] of the cart that passes it to [owner], as the kernel would append it. */
+    private fun transferred(version: Int, owner: String) = EventStreamRecord(
+        ref = ref,
+        version = version,
+        commandId = "cmd-$version",
+        requestId = "req-$version",
+        commandType = "wow.lifecycle.TransferOwner",
+        commitTime = 1000L * version,
+        events = listOf(EventCodec().encode(cartModel, OwnerTransferred(owner))),
+        scope = Scope(owner, null),
+    )
+
     /**
-     * A snapshot of alice's cart at [version], as the snapshot subscription would write it, or rewritten in place
+     * A snapshot of [owner]'s cart at [version], as the snapshot subscription would write it, or rewritten in place
      * with [note] as a rebuild of its state revision would (decision D172).
      */
-    private fun HttpNode.snapshot(version: Int, note: String? = null) = runBlocking {
+    private fun HttpNode.snapshot(version: Int, note: String? = null, owner: String = "alice") = runBlocking {
         val state = Cart().apply {
             items = version
             this.note = note.orEmpty()
         }
-        val snapshot = EventCodec().snapshotOf(cartModel, ref, state, version, Scope("alice"), 1000L, 1000L * version)
+        val snapshot = EventCodec().snapshotOf(cartModel, ref, state, version, Scope(owner), 1000L, 1000L * version)
         if (note == null) snapshots.save(snapshot) else snapshots.rewrite(snapshot)
     }
 
@@ -120,6 +132,10 @@ class StatePointReadRoutesTest {
         val (refused, none) = node.reading { get("/shop/cart/c-1/state?version=5000", user = "bob") }
         refused.assertNotFound()
         none.assert().isZero()
+        // Nor for a minimum version whose catch-up would be too long: it is not found, never told the replay's length.
+        val (hidden, uncaught) = node.reading { get("/shop/cart/c-1/state?minVersion=$LONG", user = "bob") }
+        hidden.assertNotFound()
+        uncaught.assert().isZero()
     }
 
     @Test
@@ -160,6 +176,8 @@ class StatePointReadRoutesTest {
             "/shop/cart/c-1/state",
             "/shop/cart/c-1/state?version=1",
             "/shop/cart/c-1/state?at=1970-01-01T00:00:02Z",
+            // A version the cart has not reached, which a catch-up of its log would wait for.
+            "/shop/cart/c-1/state?minVersion=4",
             "/shop/cart/c-1/state/trace",
             "/shop/cart/c-1/state/trace?from=2",
         ).forEach { path ->
@@ -177,6 +195,39 @@ class StatePointReadRoutesTest {
         val (missing, read) = node.reading { get("/shop/cart/c-2/state?version=1") }
         missing.assertNotFound()
         read.assert().isZero()
+    }
+
+    @Test
+    fun `a minimum version is checked on the latest state before the catch-up, and on the state it answers`() {
+        // Once the caller has been checked on the latest state and before the log is caught up with, the cart passes
+        // to bob: the first replay of the catch-up appends his commit, then reads.
+        val move = AtomicReference<(suspend () -> Unit)?>()
+        val gate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
+                move.getAndSet(null)?.invoke()
+                return read()
+            }
+        }
+        val node = HttpNode(replayGate = gate, minVersionWait = 50.milliseconds)
+        node.history(3)
+        node.snapshot(3)
+        move.set { node.log.append(transferred(4, "bob")) }
+        // Alice may see the cart when she asks, so the log is caught up with; the state it reaches is bob's, which is
+        // not answered to her.
+        val (moved, caughtUp) = node.reading { get("/shop/cart/c-1/state?minVersion=4") }
+        move.get().assert().isNull()
+        moved.assertNotFound()
+        caughtUp.assert().isPositive()
+        // Bob is checked on the latest state too, the snapshot, still alice's: not found, and nothing of the log read,
+        // until the snapshot holds his commit.
+        val (early, unread) = node.reading { get("/shop/cart/c-1/state?minVersion=4", user = "bob") }
+        early.assertNotFound()
+        unread.assert().isZero()
+        node.snapshot(4, owner = "bob")
+        val held = node.get("/shop/cart/c-1/state?minVersion=4", user = "bob")
+        held.status.assert().isEqualTo(200)
+        held.body!!["ownerId"].asString().assert().isEqualTo("bob")
+        node.get("/shop/cart/c-1/state?minVersion=4").assertNotFound()
     }
 
     @Test
