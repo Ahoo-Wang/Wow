@@ -1,0 +1,14 @@
+{
+  "source": "http TypeScriptProblemMembersTest: Problem.members() of a problem with every member",
+  "members": [
+    "type",
+    "title",
+    "status",
+    "detail",
+    "code",
+    "retry",
+    "violations",
+    "result",
+    "version"
+  ]
+}

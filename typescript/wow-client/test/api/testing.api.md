@@ -196,6 +196,7 @@ interface Problem {
     readonly title: string;
     // (undocumented)
     readonly type: string;
+    readonly version?: number;
     // (undocumented)
     readonly violations?: readonly Violation[];
 }

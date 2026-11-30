@@ -310,8 +310,11 @@ function problemOf(data: unknown): WowProblemError {
  * The records of a resumable streamed list, read from
  * `response` and, each time the stream is to be resumed, from what `reopen`
  * answers for the position of the last record read (none before the first),
- * with how many records were read so far: `undefined` when no more are
- * wanted. Each record comes with its position. An `error` event that is not
+ * with how many records were read so far. Each record comes with its
+ * position. With a `limit`, the stream is complete at the record that
+ * reaches it, whatever follows: an end event, a cut-off, a lost connection
+ * or more records, as the Kotlin client's is (`Streamed.read`, #7500); a
+ * stream cut off before it is resumed as any other. An `error` event that is not
  * retryable, a failure `reopen` cannot get past, and an abort of `signal`
  * error the stream. The signal `reopen` is given aborts once `signal` does or
  * the stream's reader cancels it: a cancel during a wait to resume, or while
@@ -320,7 +323,8 @@ function problemOf(data: unknown): WowProblemError {
  *
  * @param response - The first response
  * @param reopen - Asks for the stream again after a position
- * @param options - How the stream resumes, and what cancels it
+ * @param options - How the stream resumes, what cancels it, and the most
+ *   records it reads (the query's `limit`)
  */
 export function resumableQueryRows<T>(
   answer: Answer,
@@ -328,14 +332,18 @@ export function resumableQueryRows<T>(
     lastEventId: string | undefined,
     received: number,
     signal: AbortSignal,
-  ) => Promise<Answer | undefined>,
-  options: StreamResumeOptions & { readonly signal?: AbortSignal } = {},
+  ) => Promise<Answer>,
+  options: StreamResumeOptions & {
+    readonly signal?: AbortSignal;
+    readonly limit?: number;
+  } = {},
 ): ReadableStream<Positioned<T>> {
   const {
     maxAttempts = DEFAULT_RETRY.maxAttempts,
     backoffMs = DEFAULT_RETRY.backoffMs,
     maxRetryAfterMs = DEFAULT_RETRY.maxRetryAfterMs,
     signal,
+    limit,
   } = options;
   // A record's exact numbers are its answer's (review R4-Q, Q-9).
   const isRow = (event: string | undefined) =>
@@ -370,7 +378,7 @@ export function resumableQueryRows<T>(
       : AbortSignal.any([signal, cancelling.signal]);
 
   /** Asks for the stream again, or throws `cause` once out of retries. */
-  async function resume(cause: unknown, delayMs?: number): Promise<boolean> {
+  async function resume(cause: unknown, delayMs?: number): Promise<void> {
     for (;;) {
       if (halted.aborted) throw halted.reason;
       if (++failures >= maxAttempts) throw cause;
@@ -385,11 +393,11 @@ export function resumableQueryRows<T>(
         const next = await reopen(lastEventId, received, halted);
         if (halted.aborted) {
           // Answered as it was cancelled: nothing reads this response.
-          await next?.response.body?.cancel(halted.reason);
+          await next.response.body?.cancel(halted.reason);
           throw halted.reason;
         }
-        if (next) reader = events(next);
-        return next !== undefined;
+        reader = events(next);
+        return;
       } catch (error) {
         if (
           halted.aborted ||
@@ -450,6 +458,10 @@ export function resumableQueryRows<T>(
             controller.enqueue(
               id ? { row: data as T, position: id } : { row: data as T },
             );
+            if (limit !== undefined && received >= limit) {
+              await release(reader);
+              controller.close();
+            }
             return;
           }
           if (event === END_EVENT) {
@@ -485,10 +497,7 @@ export function resumableQueryRows<T>(
       if (lastEventId === undefined && received > 0) throw stop;
       // This response ends here: release it before asking for another.
       await release(reader, stop);
-      if (!(await resume(stop, delayMs))) {
-        controller.close();
-        return;
-      }
+      await resume(stop, delayMs);
     }
   }
 }

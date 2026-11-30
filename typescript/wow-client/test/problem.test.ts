@@ -16,6 +16,7 @@
  * a status that is no problem.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   type Problem,
@@ -168,6 +169,58 @@ describe('problems', () => {
     expect(
       new WowProblemError({ type: 'x', title: 't', status: 500 }).problem
         .extensions,
+    ).toBeUndefined();
+  });
+
+  it("reads the aggregate's version a problem answered as its version, not an extension (#7500)", async () => {
+    // A state read below its minimum version answers the current one, as
+    // the pages say ("the problem's `version`"), and a rejection the version
+    // the next If-Match names (`Problem.version` of edge/http).
+    const problem: Problem = await readProblem(
+      new Response(
+        JSON.stringify({
+          type: 'urn:wow:error:wow.query.min-version-not-reached',
+          title: 'Conflict',
+          status: 409,
+          code: 'wow.query.min-version-not-reached',
+          retry: 'new-request',
+          version: 7,
+        }),
+        { status: 409 },
+      ),
+    );
+    const version: number | undefined = problem.version;
+    expect(version).toBe(7);
+    expect(problem.extensions).toBeUndefined();
+  });
+
+  it("declares every member a service's problem writes, as edge/http's Problem writes them (#7500)", () => {
+    // Written by edge/http's TypeScriptProblemMembersTest from Problem.members().
+    const { members } = JSON.parse(
+      readFileSync(
+        new URL('./fixtures/problem-members.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { members: string[] };
+    // Every member of Problem but the extensions it gathers: one the type
+    // lacks, or one it declares beyond them, fails to compile.
+    const declared = {
+      type: true,
+      title: true,
+      status: true,
+      detail: true,
+      code: true,
+      retry: true,
+      violations: true,
+      result: true,
+      version: true,
+    } satisfies Record<Exclude<keyof Problem, 'extensions'>, true>;
+    expect(Object.keys(declared).sort()).toEqual([...members].sort());
+    // And none of them is read as an extension.
+    const written = Object.fromEntries(members.map(member => [member, 1]));
+    expect(
+      new WowProblemError({ ...written, status: 409 } as unknown as Problem)
+        .problem.extensions,
     ).toBeUndefined();
   });
 
