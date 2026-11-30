@@ -78,6 +78,7 @@ class MemoryQueries @InternalWowApi constructor(
     private val storage = InMemoryQueryStorage()
     private val committed = ConcurrentHashMap<AggregateRef, Snapshot<JsonNode>>()
     private val stateTypes = ConcurrentHashMap(stateTypes)
+
     // A read masks the tree it is handed: each one gets its own copy, and the stored state stays whole.
     private val states = CommittedStates { ref -> committed[ref]?.let(::copyOf) }
 

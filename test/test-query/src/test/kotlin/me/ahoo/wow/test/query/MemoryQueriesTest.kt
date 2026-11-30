@@ -29,10 +29,10 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.test.query.InventoryModels.Cart
-import me.ahoo.wow.test.query.InventoryModels.Customer
 import me.ahoo.wow.test.query.InventoryModels.Companion.CART
 import me.ahoo.wow.test.query.InventoryModels.Companion.CUSTOMER
 import me.ahoo.wow.test.query.InventoryModels.Companion.STOCK
+import me.ahoo.wow.test.query.InventoryModels.Customer
 import me.ahoo.wow.test.query.InventoryModels.Stock
 import me.ahoo.wow.test.sagaSpec
 import me.ahoo.wow.test.stateEvent
