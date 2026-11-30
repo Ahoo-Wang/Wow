@@ -87,7 +87,11 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
         val sent = describe(call)
         val earlier = describe(first)
         // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
-        val hidden = if (sent == earlier) " (the two differ in a write-only value, which is not shown)" else ""
+        val hidden = if (sent == earlier && treeOf(first.command) != treeOf(call.command)) {
+            " (the two differ in a write-only value, which is not shown)"
+        } else {
+            ""
+        }
         return Misuse.State(
             "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
                 "attempt sent $earlier$hidden: a call decided again takes the same request id, and its target " +
@@ -156,7 +160,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             // Wow's JSON, as every message writes a value: a write-only one, which a client sends and no read answers,
             // stays out of it.
             val body = WowJson.mapper.valueToTree<JsonNode>(call.command)
-            return "${call.command.javaClass.simpleName} $body to $target"
+            val scope = call.targetScope?.let { " in the target scope $it" }.orEmpty()
+            return "${call.command.javaClass.simpleName} $body to $target$scope"
         }
     }
 }
