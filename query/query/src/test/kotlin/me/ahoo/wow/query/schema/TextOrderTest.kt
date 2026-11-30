@@ -55,7 +55,8 @@ class TextOrderTest {
             listOf("handlingTime", "timeout", "warranty", "opensAt", "breaks", "issuedOn").forEach { name ->
                 val granted = schema.field(QueryField("state.$name"))!!.capabilities
                 granted.assert().describedAs(name).doesNotContainAnyElementsOf(ordering)
-                granted.assert().describedAs(name).contains(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_TERMS)
+                granted.assert().describedAs(name)
+                    .contains(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_TERMS)
             }
             listOf("closesAt", "printedAt", "note").forEach { name ->
                 schema.field(QueryField("state.$name"))!!.capabilities.assert().describedAs(name)

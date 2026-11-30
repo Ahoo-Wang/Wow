@@ -397,10 +397,12 @@ private val PRESENCE_OPERATORS = setOf(
 
 /**
  * What the field's values mean, read like its types through array items and union alternatives: the one semantic
- * type every non-null value shares, or `null` when they declare none or different ones.
+ * type every non-null value shares, or `null` when they declare none or different ones. An [UnorderedText] is the
+ * reader's note to admission, which grants it no order, and no semantic type of the descriptor's.
  */
 private fun QueryValueSchema.sharedSemantic(): QuerySemanticType? =
     operationValues().filter { it.kind != QueryValueKind.NULL }.map { it.semanticType }.distinct().singleOrNull()
+        ?.takeUnless { it is UnorderedText }
 
 private fun QueryValueSchema.typesInOrder(): Set<QueryValueType> =
     operationValues().flatMapTo(sortedSetOf(compareBy { it.value })) { it.valueTypes }
