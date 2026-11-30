@@ -29,8 +29,8 @@ import { FrameworkErrorCodes, WowProblemError } from './problem.js';
 import type {
   CountQuery,
   CountResult,
-  FilterListQuery,
-  FilterSingleQuery,
+  ListQuery,
+  SingleQuery,
   PagedList,
   PagedQuery,
 } from './dsl/queryable.js';
@@ -105,12 +105,12 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /** The records that match, at most `limit` (the server's default when absent). */
   list<const INCLUDE extends FIELDS>(
-    query: Including<FilterListQuery<FIELDS>, INCLUDE>,
+    query: Including<ListQuery<FIELDS>, INCLUDE>,
     options?: RequestOptions,
   ): Promise<Projected<R, INCLUDE>[]>;
-  list(query: FilterListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
+  list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
   async list(
-    query: FilterListQuery<FIELDS>,
+    query: ListQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
     return (await this.post('list', query, this.listNumbers, options)).json();
@@ -128,15 +128,15 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * record read, resumed or not.
    */
   stream<const INCLUDE extends FIELDS>(
-    query: Including<FilterListQuery<FIELDS>, INCLUDE>,
+    query: Including<ListQuery<FIELDS>, INCLUDE>,
     options?: StreamOptions,
   ): Promise<ReadableStream<Projected<R, INCLUDE>>>;
   stream(
-    query: FilterListQuery<FIELDS>,
+    query: ListQuery<FIELDS>,
     options?: StreamOptions,
   ): Promise<ReadableStream<R>>;
   async stream(
-    query: FilterListQuery<FIELDS>,
+    query: ListQuery<FIELDS>,
     options?: StreamOptions,
   ): Promise<unknown> {
     return (await this.streamRows(query, options)).pipeThrough(
@@ -155,15 +155,15 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * restart. Kotlin's `RowQueries.stream` answers these rows (`Positioned`).
    */
   streamRows<const INCLUDE extends FIELDS>(
-    query: Including<FilterListQuery<FIELDS>, INCLUDE>,
+    query: Including<ListQuery<FIELDS>, INCLUDE>,
     options?: StreamOptions,
   ): Promise<ReadableStream<Positioned<Projected<R, INCLUDE>>>>;
   streamRows(
-    query: FilterListQuery<FIELDS>,
+    query: ListQuery<FIELDS>,
     options?: StreamOptions,
   ): Promise<ReadableStream<Positioned<R>>>;
   async streamRows(
-    query: FilterListQuery<FIELDS>,
+    query: ListQuery<FIELDS>,
     options: StreamOptions = {},
   ): Promise<ReadableStream<Positioned<R>>> {
     const resume =
@@ -236,15 +236,15 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * or a route that does not exist, still rejects.
    */
   single<const INCLUDE extends FIELDS>(
-    query: Including<FilterSingleQuery<FIELDS>, INCLUDE>,
+    query: Including<SingleQuery<FIELDS>, INCLUDE>,
     options?: RequestOptions,
   ): Promise<Projected<R, INCLUDE> | undefined>;
   single(
-    query: FilterSingleQuery<FIELDS>,
+    query: SingleQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<R | undefined>;
   async single(
-    query: FilterSingleQuery<FIELDS>,
+    query: SingleQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
     try {

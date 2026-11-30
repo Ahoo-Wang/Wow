@@ -1079,6 +1079,16 @@
       ]
     }
   },
+  "pagedQuery (total)": {
+    "filter": {
+      "op": "match-all"
+    },
+    "pagination": {
+      "index": 1,
+      "size": 10
+    },
+    "total": "exact"
+  },
   "cursorQuery": {
     "cursor": null,
     "filter": {
@@ -1141,19 +1151,5 @@
   "pagination (partial)": {
     "index": 3,
     "size": 10
-  },
-  "pagedList": {
-    "exact": true,
-    "list": [],
-    "total": 0
-  },
-  "pagedList (rows)": {
-    "exact": true,
-    "list": [
-      {
-        "id": "a"
-      }
-    ],
-    "total": 1
   }
 }

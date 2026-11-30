@@ -8,8 +8,8 @@ import {
   OUTPUT,
   TITLES_OUTPUT,
 } from '../scripts/framework-errors.mjs';
-import { DEFAULT_RETRY } from '../src/frameworkErrors.js';
-import { FRAMEWORK_RETRIES, FrameworkErrorCodes } from '../src/index.js';
+import { DEFAULT_RETRY, FRAMEWORK_RETRIES } from '../src/frameworkErrors.js';
+import { FrameworkErrorCodes } from '../src/index.js';
 
 /**
  * The client's codes, what a retry of each may do and its default retry

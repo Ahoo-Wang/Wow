@@ -17,8 +17,8 @@ import type {
   AggregationQuery,
   CountQuery,
   CursorQuery,
-  FilterListQuery,
-  FilterSingleQuery,
+  ListQuery,
+  SingleQuery,
   PagedQuery,
 } from '@ahoo-wang/wow-client/dsl';
 import { filter } from '@ahoo-wang/wow-client/dsl';
@@ -60,19 +60,19 @@ it('defaults every hook to its filter request type', () => {
     useListQuery<Item, Fields>(options).getQuery();
 
   expectTypeOf(useGetListQuery).returns.toEqualTypeOf<
-    FilterListQuery<Fields> | undefined
+    ListQuery<Fields> | undefined
   >();
   expectTypeOf<InitialQuery<UseListQueryOptions<Item, Fields>>>().toEqualTypeOf<
-    FilterListQuery<Fields>
+    ListQuery<Fields>
   >();
   expectTypeOf<SetQuery<UseListQueryReturn<Item, Fields>>>().toEqualTypeOf<
-    FilterListQuery<Fields>
+    ListQuery<Fields>
   >();
   expectTypeOf<
     InitialQuery<UseStreamQueryOptions<Item, Fields>>
-  >().toEqualTypeOf<FilterListQuery<Fields>>();
+  >().toEqualTypeOf<ListQuery<Fields>>();
   expectTypeOf<SetQuery<UseStreamQueryReturn<Item, Fields>>>().toEqualTypeOf<
-    FilterListQuery<Fields>
+    ListQuery<Fields>
   >();
   expectTypeOf<
     InitialQuery<UsePagedQueryOptions<Item, Fields>>
@@ -82,9 +82,9 @@ it('defaults every hook to its filter request type', () => {
   >();
   expectTypeOf<
     InitialQuery<UseSingleQueryOptions<Item, Fields>>
-  >().toEqualTypeOf<FilterSingleQuery<Fields>>();
+  >().toEqualTypeOf<SingleQuery<Fields>>();
   expectTypeOf<SetQuery<UseSingleQueryReturn<Item, Fields>>>().toEqualTypeOf<
-    FilterSingleQuery<Fields>
+    SingleQuery<Fields>
   >();
   expectTypeOf<InitialQuery<UseCountQueryOptions<Fields>>>().toEqualTypeOf<
     CountQuery<Fields>
@@ -107,18 +107,10 @@ it('defaults every hook to its filter request type', () => {
 });
 
 it('accepts filter request subtypes', () => {
-  type ListOptions = UseListQueryOptions<Item, Fields, FilterListQuery<Fields>>;
-  type StreamOptions = UseStreamQueryOptions<
-    Item,
-    Fields,
-    FilterListQuery<Fields>
-  >;
+  type ListOptions = UseListQueryOptions<Item, Fields, ListQuery<Fields>>;
+  type StreamOptions = UseStreamQueryOptions<Item, Fields, ListQuery<Fields>>;
   type PagedOptions = UsePagedQueryOptions<Item, Fields, PagedQuery<Fields>>;
-  type SingleOptions = UseSingleQueryOptions<
-    Item,
-    Fields,
-    FilterSingleQuery<Fields>
-  >;
+  type SingleOptions = UseSingleQueryOptions<Item, Fields, SingleQuery<Fields>>;
   type CountOptions = UseCountQueryOptions<Fields, CountQuery<Fields>>;
 
   expectTypeOf((options: ListOptions) =>

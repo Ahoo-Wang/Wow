@@ -57,7 +57,7 @@ describe('CommandClient', () => {
       wait: WaitPlan.COMMITTED,
       timeout: 2000,
       expectedVersion: 3,
-      targetTenant: 't',
+      targetScope: { tenantId: 't' },
       space: 's',
       headers: { 'X-User': 'alice' },
     });

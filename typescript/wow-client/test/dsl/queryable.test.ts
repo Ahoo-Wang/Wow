@@ -14,9 +14,9 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type {
   FieldSort,
-  FilterListQuery,
-  FilterPagedQuery,
-  FilterSingleQuery,
+  ListQuery,
+  PagedQuery,
+  SingleQuery,
   Projection,
 } from '../../src/dsl.js';
 import {
@@ -24,21 +24,18 @@ import {
   DEFAULT_PAGINATION,
   filter,
   listQuery,
-  pagedList,
   pagedQuery,
   singleQuery,
 } from '../../src/dsl.js';
 
 describe('queryable', () => {
   it('builds FilterExpression queries, with or without arguments', () => {
-    expectTypeOf(singleQuery()).toEqualTypeOf<FilterSingleQuery<string>>();
-    expectTypeOf(listQuery({ limit: 10 })).toEqualTypeOf<
-      FilterListQuery<string>
-    >();
-    expectTypeOf(pagedQuery()).toEqualTypeOf<FilterPagedQuery<string>>();
+    expectTypeOf(singleQuery()).toEqualTypeOf<SingleQuery<string>>();
+    expectTypeOf(listQuery({ limit: 10 })).toEqualTypeOf<ListQuery<string>>();
+    expectTypeOf(pagedQuery()).toEqualTypeOf<PagedQuery<string>>();
     expectTypeOf(
       listQuery({ filter: filter.eq('state.status', 'PAID') }),
-    ).toEqualTypeOf<FilterListQuery<'state.status'>>();
+    ).toEqualTypeOf<ListQuery<'state.status'>>();
   });
 
   it('refuses a condition, which only the legacy entry builds', () => {
@@ -101,45 +98,17 @@ describe('queryable', () => {
     });
   });
 
+  it('takes how a paged query counts its total, and sends none unless given', () => {
+    expect(pagedQuery({ total: 'exact' }).total).toBe('exact');
+    expect(pagedQuery({ total: 'none' }).total).toBe('none');
+    expect(JSON.parse(JSON.stringify(pagedQuery()))).not.toHaveProperty(
+      'total',
+    );
+  });
+
   it('never hands out the shared default pagination', () => {
     const query = pagedQuery();
     expect(query.pagination).not.toBe(DEFAULT_PAGINATION);
     expect(Object.isFrozen(DEFAULT_PAGINATION)).toBe(true);
-  });
-
-  describe('pagedList', () => {
-    it('defaults to an empty page', () => {
-      expect(pagedList()).toEqual({ total: 0, exact: true, list: [] });
-      expect(pagedList({})).toEqual({ total: 0, exact: true, list: [] });
-    });
-
-    it('gives every empty page its own list', () => {
-      expect(pagedList<number>().list).not.toBe(pagedList<number>().list);
-    });
-
-    it('counts the list when no total is given', () => {
-      const list = [{ id: 1, name: 'test' }];
-      expect(pagedList({ list })).toEqual({ total: 1, exact: true, list });
-      expect(pagedList({ total: 10, list })).toEqual({
-        total: 10,
-        exact: true,
-        list,
-      });
-      // A total of none, or a lower bound, as the server answers them.
-      expect(pagedList({ total: null, list })).toEqual({
-        total: null,
-        exact: true,
-        list,
-      });
-      expect(pagedList({ total: 5, exact: false })).toMatchObject({
-        total: 5,
-        exact: false,
-      });
-      expect(pagedList({ total: 10 })).toEqual({
-        total: 10,
-        exact: true,
-        list: [],
-      });
-    });
   });
 });

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { FilterSingleQuery } from '@ahoo-wang/wow-client/dsl';
+import type { SingleQuery } from '@ahoo-wang/wow-client/dsl';
 import { useQueryRunner } from '../internal/useQueryRunner.js';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
 
@@ -22,12 +22,12 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  *
  * @template R - The item the query returns
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterSingleQuery` by default
+ * @template Q - The query type: `SingleQuery` by default
  */
 export interface UseSingleQueryOptions<
   R,
   FIELDS extends string = string,
-  Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>,
+  Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>,
 > extends QueryHookOptions<Q, R | undefined> {}
 
 /**
@@ -37,12 +37,12 @@ export interface UseSingleQueryOptions<
  *
  * @template R - The item the query returns
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterSingleQuery` by default
+ * @template Q - The query type: `SingleQuery` by default
  */
 export interface UseSingleQueryReturn<
   R,
   FIELDS extends string = string,
-  Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>,
+  Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>,
 > extends QueryHookReturn<Q, R | undefined> {}
 
 /**
@@ -84,23 +84,23 @@ export interface UseSingleQueryReturn<
  * ```
  */
 export function useSingleQuery<R, FIELDS extends string = string>(
-  options: UseSingleQueryOptions<R, FIELDS, FilterSingleQuery<FIELDS>>,
-): UseSingleQueryReturn<R, FIELDS, FilterSingleQuery<FIELDS>>;
+  options: UseSingleQueryOptions<R, FIELDS, SingleQuery<FIELDS>>,
+): UseSingleQueryReturn<R, FIELDS, SingleQuery<FIELDS>>;
 /**
  * {@link useSingleQuery} typed by a query `Q` of your own, a subtype of
- * `FilterSingleQuery`, such as one whose literal projection narrows the result.
+ * `SingleQuery`, such as one whose literal projection narrows the result.
  */
 export function useSingleQuery<
   R,
   FIELDS extends string = string,
-  Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>,
+  Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>,
 >(
   options: UseSingleQueryOptions<R, FIELDS, Q>,
 ): UseSingleQueryReturn<R, FIELDS, Q>;
 export function useSingleQuery<
   R,
   FIELDS extends string,
-  Q extends FilterSingleQuery<FIELDS>,
+  Q extends SingleQuery<FIELDS>,
 >(
   options: UseSingleQueryOptions<R, FIELDS, Q>,
 ): UseSingleQueryReturn<R, FIELDS, Q> {

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import {
   cleanup,
   fireEvent,
@@ -50,11 +50,11 @@ const SHIPMENTS: RecordData[] = [
 
 function setup() {
   const store = new MemoryViewStore();
-  const queries: FilterPagedQuery[] = [];
+  const queries: PagedQuery[] = [];
   let rows = SHIPMENTS;
 
   const source: ViewSource = {
-    paged: vi.fn((query: FilterPagedQuery) => {
+    paged: vi.fn((query: PagedQuery) => {
       queries.push(query);
       return Promise.resolve({ total: rows.length, exact: true, list: rows });
     }),

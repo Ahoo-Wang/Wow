@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { CursorQuery, FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { CursorQuery, PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import {
   FIRST_PAGE,
   OTHER_LANE_ID,
@@ -225,7 +225,7 @@ async function executeRecord(
   const [result, rows] = await Promise.all([
     'cursor' in target
       ? source.cursor(query as CursorQuery, { signal: controller.signal })
-      : source.paged(query as FilterPagedQuery, { signal: controller.signal }),
+      : source.paged(query as PagedQuery, { signal: controller.signal }),
     // A failed summary query costs the summary row's scope, never the page
     // itself — and the downgrade is reported rather than absorbed, below.
     totals

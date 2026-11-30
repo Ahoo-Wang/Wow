@@ -21,7 +21,7 @@ import type { FieldSort } from './sort.js';
  * Over HTTP the server enforces a smaller, configurable page limit — 100 by
  * default — and answers a larger size with a 400.
  */
-export const MAX_CURSOR_SIZE = 2_147_483_646;
+const MAX_CURSOR_SIZE = 2_147_483_646;
 /** The most sort fields a cursor query may name. */
 export const MAX_CURSOR_SORT_FIELDS = 32;
 
@@ -68,9 +68,9 @@ export type CursorQueryOptions<FIELDS extends string = string> = Omit<
 /** One page of a cursor query. */
 export interface CursorPage<T> {
   /** The rows of this page. */
-  list: T[];
+  readonly list: readonly T[];
   /** The `cursor` of the next page, or `null` after the last page. */
-  nextCursor: string | null;
+  readonly nextCursor: string | null;
 }
 
 /**
@@ -79,7 +79,7 @@ export interface CursorPage<T> {
  * given; absent, the server pages by its default list size.
  *
  * @throws TypeError when `filter` is `null`, `size` is not an integer from 1 to
- *   {@link MAX_CURSOR_SIZE}, or `sort` names more than
+ *   2,147,483,646, or `sort` names more than
  *   {@link MAX_CURSOR_SORT_FIELDS} fields or a field twice.
  *
  * @example

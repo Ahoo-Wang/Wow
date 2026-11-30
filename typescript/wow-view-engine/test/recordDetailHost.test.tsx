@@ -20,7 +20,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -67,7 +67,7 @@ type Answer = RecordData | null | Error;
  */
 function detailSource(answer: (key: unknown) => Answer | Promise<Answer>) {
   return testSource({
-    paged: vi.fn(async (query: FilterPagedQuery) => {
+    paged: vi.fn(async (query: PagedQuery) => {
       if (query.pagination?.size !== 1)
         return { total: 2, exact: true, list: [...ROWS] };
       const answered = await answer(keyOf(query));
@@ -81,7 +81,7 @@ function detailSource(answer: (key: unknown) => Answer | Promise<Answer>) {
   });
 }
 
-function keyOf(query: FilterPagedQuery): unknown {
+function keyOf(query: PagedQuery): unknown {
   const found = JSON.stringify(query.filter).match(/"value":"([^"]+)"/);
   return found?.[1];
 }

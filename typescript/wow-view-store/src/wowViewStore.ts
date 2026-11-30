@@ -513,12 +513,7 @@ export class WowViewStore implements ViewStore {
   ): CommandOptions {
     const scope = scopeAt(place);
     return {
-      ...(scope?.tenantId === undefined
-        ? {}
-        : { targetTenant: scope.tenantId }),
-      ...(scope === undefined
-        ? {}
-        : { targetScope: { ownerId: scope.ownerId, spaceId: scope.spaceId } }),
+      ...(scope === undefined ? {} : { targetScope: scope }),
       requestId,
       ...(signal === undefined ? {} : { signal }),
       ...more,

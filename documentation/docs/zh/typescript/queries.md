@@ -83,7 +83,7 @@ console.log(page.total, page.list.map(record => record.state.status));
 | --- | --- |
 | `single` | 唯一匹配的那条记录；没有匹配时为 `undefined`（服务端的 404 `wow.query.not-found` 或 `wow.aggregate.not-found`）；其他 404 仍会 reject |
 | `list` | 至多 `limit` 条记录；没有时取服务的默认上限 |
-| `paged` | 一页，`{ total, exact, list }` |
+| `paged` | 一页，`{ total, exact, list }`；`pagedQuery` 的 `total` 决定总数怎么计：`'bounded'`（服务端的默认）、`'exact'` 或 `'none'` |
 | `cursor` | 一页，以及下一页的 `nextCursor`，最后一页之后为 `null` |
 | `count` | `{ count, exact }` |
 | `aggregate` | 聚合的行：分组和指标。与 `aggregation.*`、`filter.expression` 一样是实验性的（[实验性声明](./compatibility#experimental-declarations)） |

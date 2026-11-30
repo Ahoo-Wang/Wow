@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 129 names, from src/index.ts.
+# @ahoo-wang/wow-client — 122 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -34,11 +34,8 @@ type  EventManifest
 value EventQueryClient
 type  EventStream
 type  EventStreamField
-value FRAMEWORK_ERROR_PREFIX
-value FRAMEWORK_RETRIES
 type  FrameworkErrorCode
 value FrameworkErrorCodes
-type  FrameworkRetry
 type  FunctionInfo
 value FunctionKind
 type  FunctionManifest
@@ -55,7 +52,6 @@ type  Operator
 value OwnStateClient
 type  OwnerTransferred
 type  Ownership
-value PROBLEM_TYPE_PREFIX
 type  Positioned
 type  Problem
 type  PublishedManifest
@@ -92,8 +88,6 @@ type  StateReadResult
 type  StateTrace
 type  StateTraceOptions
 type  StreamAccess
-type  StreamEnd
-type  StreamEndReason
 type  StreamOptions
 type  StreamResumeOptions
 type  SubscriptionManifest
@@ -121,7 +115,6 @@ value isProblem
 value newRequestId
 value parseHop
 value parseJson
-value parseRetryAfter
 value parseWaitPlan
 value readProblem
 value requestIdOf

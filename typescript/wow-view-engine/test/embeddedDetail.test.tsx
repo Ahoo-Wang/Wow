@@ -27,7 +27,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -71,7 +71,7 @@ function whole(key: unknown): RecordData | null {
     : null;
 }
 
-function keyOf(query: FilterPagedQuery): unknown {
+function keyOf(query: PagedQuery): unknown {
   return JSON.stringify(query.filter).match(/"value":"([^"]+)"/)?.[1];
 }
 
@@ -90,7 +90,7 @@ function setUp() {
       ],
       () =>
         testSource({
-          paged: vi.fn(async (query: FilterPagedQuery) => {
+          paged: vi.fn(async (query: PagedQuery) => {
             if (query.pagination?.size !== 1)
               return { total: 2, exact: true, list: [...PAGE] };
             const found = whole(keyOf(query));

@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client/dsl — 166 names, from src/dsl.ts.
+# @ahoo-wang/wow-client/dsl — 161 names, from src/dsl.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 value AGGREGATION_LIMITS
@@ -56,8 +56,6 @@ type  DerivedWindow
 type  DescriptorResult
 type  DistinctCountAggregationMetric
 type  DurationSemantic
-type  DynamicDocument
-type  DynamicDocumentArray
 type  DynamicFieldDescriptor
 type  EdgeAggregationMetric
 type  EdgeAggregationOptions
@@ -79,12 +77,8 @@ type  FieldSort
 type  FieldSortDescriptor
 type  FilterCapable
 type  FilterExpression
-type  FilterListQuery
 type  FilterLiteral
 value FilterOperator
-type  FilterPagedQuery
-type  FilterQueryable
-type  FilterSingleQuery
 type  HavingDescriptor
 type  HavingDsl
 type  HavingExpression
@@ -93,8 +87,8 @@ type  HistogramAggregationGroup
 type  HistogramAggregationOptions
 type  KnownQueryErrorCode
 type  LimitsDescriptor
+type  ListQuery
 type  LogicalFilter
-value MAX_CURSOR_SIZE
 value MAX_CURSOR_SORT_FIELDS
 type  MatchFilter
 type  MetadataFilter
@@ -131,6 +125,7 @@ value QueryValueKind
 type  QueryValueType
 value QueryValueTypes
 type  QueryViolation
+type  Queryable
 type  RecordDescriptor
 type  ReferenceSemantic
 type  RelativeTimeFilterOptions
@@ -142,6 +137,7 @@ type  SearchFilterOptions
 value SearchMode
 type  SensitivityDescriptor
 value SensitivityLevel
+type  SingleQuery
 type  SortCapable
 value SortDirection
 value StringComparison
@@ -162,7 +158,6 @@ value cursorQuery
 value desc
 value filter
 value listQuery
-value pagedList
 value pagedQuery
 value pagination
 value projection

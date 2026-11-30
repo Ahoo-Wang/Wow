@@ -13,7 +13,7 @@
 
 import {
   FilterOperator,
-  type FilterPagedQuery,
+  type PagedQuery,
   AggregationFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
@@ -175,14 +175,12 @@ function harness(
 }
 
 /** Every paged query the source was asked for, newest last. */
-function pagedQueries(source: ViewSource): FilterPagedQuery[] {
-  return vi
-    .mocked(source.paged)
-    .mock.calls.map(call => call[0] as FilterPagedQuery);
+function pagedQueries(source: ViewSource): PagedQuery[] {
+  return vi.mocked(source.paged).mock.calls.map(call => call[0] as PagedQuery);
 }
 
 /** The newest paged query the source was asked for. */
-function lastQuery(source: ViewSource): FilterPagedQuery {
+function lastQuery(source: ViewSource): PagedQuery {
   const queries = pagedQueries(source);
   return queries[queries.length - 1];
 }

@@ -26,16 +26,12 @@
 import { describe, expect, it } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryModelClient } from '@ahoo-wang/wow-client';
-import {
-  filter,
-  listQuery,
-  type FilterListQuery,
-} from '@ahoo-wang/wow-client/dsl';
+import { filter, listQuery, type ListQuery } from '@ahoo-wang/wow-client/dsl';
 import { useListQuery, useStreamQuery } from '../src';
 import { fakeServer, json, sse, type FakeServer } from './support/fakeServer';
 
 interface Props {
-  query: FilterListQuery | undefined;
+  query: ListQuery | undefined;
   requestOptions?: { headers: Record<string, string> };
   autoExecute?: boolean;
 }
@@ -47,8 +43,8 @@ interface Hook {
   /** What a stream hook shows. */
   items?: unknown[];
   execute(): Promise<void>;
-  getQuery(): FilterListQuery | undefined;
-  setQuery(query: FilterListQuery): void;
+  getQuery(): ListQuery | undefined;
+  setQuery(query: ListQuery): void;
 }
 
 const paidQuery = listQuery({

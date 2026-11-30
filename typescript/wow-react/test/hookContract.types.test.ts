@@ -36,8 +36,8 @@ import type {
   CountResult,
   CursorPage,
   CursorQuery,
-  FilterListQuery,
-  FilterSingleQuery,
+  ListQuery,
+  SingleQuery,
   PagedQuery,
   PagedList,
 } from '@ahoo-wang/wow-client/dsl';
@@ -156,16 +156,16 @@ it('holds the members of the shared options and return', () => {
 
 it('specializes the shared types for each request hook', () => {
   expectTypeOf<UseSingleQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<FilterSingleQuery<Fields>, Item | undefined>
+    QueryHookOptions<SingleQuery<Fields>, Item | undefined>
   >();
   expectTypeOf<UseSingleQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<FilterSingleQuery<Fields>, Item | undefined>
+    QueryHookReturn<SingleQuery<Fields>, Item | undefined>
   >();
   expectTypeOf<UseListQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<FilterListQuery<Fields>, Item[]>
+    QueryHookOptions<ListQuery<Fields>, Item[]>
   >();
   expectTypeOf<UseListQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<FilterListQuery<Fields>, Item[]>
+    QueryHookReturn<ListQuery<Fields>, Item[]>
   >();
   expectTypeOf<UsePagedQueryOptions<Item, Fields>>().toEqualTypeOf<
     QueryHookOptions<PagedQuery<Fields>, PagedList<Item>>
@@ -193,16 +193,13 @@ it('streams records into items, position and done in place of result', () => {
 
   expectTypeOf<keyof Options>().toEqualTypeOf<OptionKeys>();
   expectTypeOf<Options['execute']>().toEqualTypeOf<
-    StreamExecutor<FilterListQuery<Fields>, Item>
+    StreamExecutor<ListQuery<Fields>, Item>
   >();
   expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
     Omit<StreamOptions, 'signal'> | undefined
   >();
   expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
-    Omit<
-      QueryHookOptions<FilterListQuery<Fields>, Item[], StreamOptions>,
-      'execute'
-    >
+    Omit<QueryHookOptions<ListQuery<Fields>, Item[], StreamOptions>, 'execute'>
   >();
 
   expectTypeOf<keyof Return>().toEqualTypeOf<StreamReturnKeys>();
@@ -210,7 +207,7 @@ it('streams records into items, position and done in place of result', () => {
   expectTypeOf<Return['position']>().toEqualTypeOf<string | undefined>();
   expectTypeOf<Return['done']>().toEqualTypeOf<boolean>();
   expectTypeOf<Omit<Return, 'items' | 'position' | 'done'>>().toEqualTypeOf<
-    Omit<QueryHookReturn<FilterListQuery<Fields>, Item[]>, 'result'>
+    Omit<QueryHookReturn<ListQuery<Fields>, Item[]>, 'result'>
   >();
 });
 

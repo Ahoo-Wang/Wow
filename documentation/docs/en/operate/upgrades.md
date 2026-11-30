@@ -398,6 +398,13 @@ The TypeScript clients wow-generator writes name an error code's constant as the
 - These are no longer exported: `DEFAULT_RETRY`, `checkManifest`, `queryPath`, the clients' `client` member, and `StateClient`'s protected readers.
 - Regenerate the generated clients with this version: their hop builders and command options use the new names.
 
+**wow-client: Kotlin's names for the query bodies and the command's target, and fewer exports.**
+- Rename `FilterListQuery`, `FilterSingleQuery` and `FilterQueryable` to `ListQuery`, `SingleQuery` and `Queryable`, and `FilterPagedQuery` to `PagedQuery`, which is now the one paged body (`pagination?`, `total?`); `pagedQuery()` takes `total`.
+- A command names the scope it acts in with one `targetScope: { tenantId?, ownerId?, spaceId? }`, as Kotlin's `CommandRequest.targetScope` does: move `targetTenant: 't'` into it (`targetScope: { tenantId: 't', … }`).
+- `CursorPage`'s `list` and `nextCursor` are `readonly`.
+- No longer exported: `pagedList` (write the `PagedList` literal), `StreamEnd`, `StreamEndReason`, `FRAMEWORK_RETRIES`, `FrameworkRetry`, `FRAMEWORK_ERROR_PREFIX`, `PROBLEM_TYPE_PREFIX`, `parseRetryAfter` (a problem's `retry` and `retryAfterMs` say the same), `DynamicDocument`, `DynamicDocumentArray` (`Record<string, unknown>`), `MAX_CURSOR_SIZE`. `@ahoo-wang/wow-view-store`'s `datasetCatalogOf` is marked experimental, as the dataset queries it reads.
+- The requests are unchanged.
+
 **wow-client: a command request names its aggregate's id `aggregateId`.**
 - Rename `id` to `aggregateId` in a `CommandRequest` (`commands.wait({ command, body, aggregateId })`) and in a generated creation method's options (`createBrand(body, { aggregateId })`). This matches Kotlin's `CommandRequest.aggregateId`.
 - Regenerate the generated clients.

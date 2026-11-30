@@ -83,7 +83,7 @@ The field names are typed from the generated `<Aggregate>StateField`, the system
 | --- | --- |
 | `single` | The one record that matches, or `undefined` when none does (the service's 404 `wow.query.not-found` or `wow.aggregate.not-found`); any other 404 rejects |
 | `list` | At most `limit` records; the service's default limit when absent |
-| `paged` | One page, `{ total, exact, list }` |
+| `paged` | One page, `{ total, exact, list }`; `pagedQuery`'s `total` says how the total is counted: `'bounded'` (the server's default), `'exact'` or `'none'` |
 | `cursor` | One page and the `nextCursor` of the next, or `null` after the last |
 | `count` | `{ count, exact }` |
 | `aggregate` | The rows of an aggregation: groups and metrics. Experimental, with `aggregation.*` and `filter.expression` ([Experimental declarations](./compatibility#experimental-declarations)) |

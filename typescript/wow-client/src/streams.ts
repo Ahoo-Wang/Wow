@@ -205,11 +205,11 @@ export function commandResults<R>(
  * for its hold time, its store had no query permit for its next chunk, or
  * the node is stopping.
  */
-export type StreamEndReason =
+type StreamEndReason =
   'complete' | 'hold-expired' | 'permit-reclaimed' | 'node-stopping';
 
 /** The data of the `end` event that ends a resumable streamed list. */
-export interface StreamEnd {
+interface StreamEnd {
   /** Why it ended. */
   readonly reason: StreamEndReason | (string & {});
   /** Whether asking again with `Last-Event-ID` goes on where it ended. */

@@ -19,7 +19,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -116,9 +116,7 @@ describe('the search box', () => {
     );
     const last = () =>
       (
-        paged.mock.calls[paged.mock.calls.length - 1] as unknown as [
-          FilterPagedQuery,
-        ]
+        paged.mock.calls[paged.mock.calls.length - 1] as unknown as [PagedQuery]
       )[0];
     return { paged, last };
   }

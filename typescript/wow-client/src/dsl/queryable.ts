@@ -17,23 +17,29 @@ import { type SortCapable } from './sort.js';
 import { DEFAULT_PAGINATION, type Pagination } from './pagination.js';
 import { type ProjectionCapable } from './projection.js';
 
-/** A query that filters, projects and sorts with Wow's `FilterExpression`. */
-export interface FilterQueryable<FIELDS extends string = string>
+/**
+ * A query that filters, projects and sorts with Wow's `FilterExpression`;
+ * Kotlin's `Queryable`.
+ */
+export interface Queryable<FIELDS extends string = string>
   extends
     FilterCapable<FIELDS>,
     ProjectionCapable<FIELDS>,
     SortCapable<FIELDS> {}
 
-/** The body of a `single` query: the first match of the filter, or nothing. */
+/**
+ * The body of a `single` query: the first match of the filter, or nothing;
+ * Kotlin's `SingleQuery`.
+ */
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface FilterSingleQuery<
+export interface SingleQuery<
   FIELDS extends string = string,
-> extends FilterQueryable<FIELDS> {}
+> extends Queryable<FIELDS> {}
 
-/** The body of a `list` or `stream` query. */
-export interface FilterListQuery<
+/** The body of a `list` or `stream` query; Kotlin's `ListQuery`. */
+export interface ListQuery<
   FIELDS extends string = string,
-> extends FilterQueryable<FIELDS> {
+> extends Queryable<FIELDS> {
   /**
    * The most rows to return, at least 1. Absent, the server applies its
    * default list size (100 unless it configures another). A limit below 1 is
@@ -44,20 +50,18 @@ export interface FilterListQuery<
   limit?: number;
 }
 
-/** The body of a `paged` query. */
-export interface FilterPagedQuery<
-  FIELDS extends string = string,
-> extends FilterQueryable<FIELDS> {
-  pagination?: Pagination;
-}
-
 /** How a paged query counts its total (`TotalMode`). */
 export type TotalMode = 'exact' | 'bounded' | 'none';
 
-/** A paged query of a query route: a page, and how its total is counted. */
+/**
+ * The body of a `paged` query: a page, and how its total is counted;
+ * Kotlin's `PagedQuery`.
+ */
 export interface PagedQuery<
   FIELDS extends string = string,
-> extends FilterPagedQuery<FIELDS> {
+> extends Queryable<FIELDS> {
+  /** Which page; the first page of ten when absent. */
+  pagination?: Pagination;
   /** `bounded` (the server's default) counts up to the budget's limit. */
   total?: TotalMode;
 }
@@ -87,9 +91,7 @@ export interface CountResult {
 }
 
 /** What `singleQuery`, `listQuery` and `pagedQuery` take in common. */
-type QueryOptions<FIELDS extends string = string> = Partial<
-  FilterQueryable<FIELDS>
->;
+type QueryOptions<FIELDS extends string = string> = Partial<Queryable<FIELDS>>;
 
 /**
  * Builds the body of a `single` query.
@@ -108,7 +110,7 @@ export function singleQuery<FIELDS extends string = string>({
   filter,
   projection,
   sort,
-}: QueryOptions<FIELDS> = {}): FilterSingleQuery<FIELDS> {
+}: QueryOptions<FIELDS> = {}): SingleQuery<FIELDS> {
   return { filter: queryFilter(filter), projection, sort };
 }
 
@@ -121,7 +123,7 @@ export function singleQuery<FIELDS extends string = string>({
  * @param options.limit - The most rows to return. Absent is sent as absent:
  *   Wow 9.1.5 and later apply the server's default list size, Wow 8.11 to
  *   9.1.3 reject the query, so pass it for those servers; see
- *   {@link FilterListQuery.limit}.
+ *   {@link ListQuery.limit}.
  * @throws TypeError when `filter` is `null`.
  *
  * @example
@@ -134,7 +136,7 @@ export function listQuery<FIELDS extends string = string>({
   projection,
   sort,
   limit,
-}: QueryOptions<FIELDS> & { limit?: number } = {}): FilterListQuery<FIELDS> {
+}: QueryOptions<FIELDS> & { limit?: number } = {}): ListQuery<FIELDS> {
   return { filter: queryFilter(filter), projection, sort, limit };
 }
 
@@ -146,11 +148,13 @@ export function listQuery<FIELDS extends string = string>({
  * @param options.sort - The order of the rows. Optional.
  * @param options.pagination - Which page. Defaults to a copy of
  *   {@link DEFAULT_PAGINATION}: the first page of ten.
+ * @param options.total - How the total is counted ({@link TotalMode}).
+ *   Absent is sent as absent: the server counts `bounded`.
  * @throws TypeError when `filter` is `null`.
  *
  * @example
  * ```typescript
- * pagedQuery({ filter: filter.matchAll(), pagination: { index: 2, size: 20 } });
+ * pagedQuery({ filter: filter.matchAll(), pagination: { index: 2, size: 20 }, total: 'exact' });
  * ```
  */
 export function pagedQuery<FIELDS extends string = string>({
@@ -158,24 +162,10 @@ export function pagedQuery<FIELDS extends string = string>({
   projection,
   sort,
   pagination = { ...DEFAULT_PAGINATION },
+  total,
 }: QueryOptions<FIELDS> & {
   pagination?: Pagination;
-} = {}): FilterPagedQuery<FIELDS> {
-  return { filter: queryFilter(filter), projection, sort, pagination };
-}
-
-/**
- * Builds a `PagedList`, for a placeholder page or a test double.
- *
- * @param options.total - How many rows match in total. Defaults to the length
- *   of `list`.
- * @param options.exact - Whether `total` is exact. Defaults to true.
- * @param options.list - The rows of this page. Defaults to a new empty array.
- */
-export function pagedList<T>({
-  total,
-  exact = true,
-  list = [],
-}: Partial<PagedList<T>> = {}): PagedList<T> {
-  return { total: total === undefined ? list.length : total, exact, list };
+  total?: TotalMode;
+} = {}): PagedQuery<FIELDS> {
+  return { filter: queryFilter(filter), projection, sort, pagination, total };
 }

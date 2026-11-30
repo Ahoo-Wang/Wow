@@ -12,7 +12,7 @@
  */
 
 import type { StreamOptions } from '@ahoo-wang/wow-client';
-import type { FilterListQuery } from '@ahoo-wang/wow-client/dsl';
+import type { ListQuery } from '@ahoo-wang/wow-client/dsl';
 import { useCallback, useRef, useState } from 'react';
 import { readStreamRows } from '../internal/readStreamRows.js';
 import { useQueryRunner } from '../internal/useQueryRunner.js';
@@ -31,12 +31,12 @@ import type {
  *
  * @template R - One record of the stream
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterListQuery` by default
+ * @template Q - The query type: `ListQuery` by default
  */
 export interface UseStreamQueryOptions<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 > extends Omit<QueryHookOptions<Q, R[], StreamOptions>, 'execute'> {
   /**
    * Opens the stream for a query: a query client's `streamRows`, which
@@ -66,7 +66,7 @@ export interface UseStreamQueryOptions<
 export interface UseStreamQueryReturn<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 > extends Omit<QueryHookReturn<Q, R[]>, 'result'> {
   /**
    * The records of the current query received so far, a new array at every
@@ -139,23 +139,23 @@ interface Rows<R> {
  * ```
  */
 export function useStreamQuery<R, FIELDS extends string = string>(
-  options: UseStreamQueryOptions<R, FIELDS, FilterListQuery<FIELDS>>,
-): UseStreamQueryReturn<R, FIELDS, FilterListQuery<FIELDS>>;
+  options: UseStreamQueryOptions<R, FIELDS, ListQuery<FIELDS>>,
+): UseStreamQueryReturn<R, FIELDS, ListQuery<FIELDS>>;
 /**
  * {@link useStreamQuery} typed by a query `Q` of your own, a subtype of
- * `FilterListQuery`, such as one whose literal projection narrows the result.
+ * `ListQuery`, such as one whose literal projection narrows the result.
  */
 export function useStreamQuery<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 >(
   options: UseStreamQueryOptions<R, FIELDS, Q>,
 ): UseStreamQueryReturn<R, FIELDS, Q>;
 export function useStreamQuery<
   R,
   FIELDS extends string,
-  Q extends FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS>,
 >(
   options: UseStreamQueryOptions<R, FIELDS, Q>,
 ): UseStreamQueryReturn<R, FIELDS, Q> {
