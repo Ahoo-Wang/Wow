@@ -144,19 +144,22 @@ class WaitCoordinator(
     private val local = LocalExecution(executor, directory, observer, clock) { origin }
 
     /** The sends of the commands a command topic takes, within their waits' deadlines. */
-    private val relayed = RelayedSends(clock, executions)
+    private val relayed = RelayedSends(clock, executions, registry, options.maxRegistered, observer)
 
     /** The commands that inherit a wait instead of starting one, run in [executions]. */
     private val inherited =
         InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
 
-    /** The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not. */
+    /**
+     * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; of the
+     * sends, those whose waits ended are also counted for the node, and bounded ([WaitRegistry.sendsLeft]).
+     */
     val executing: Int get() = executions.coroutineContext.job.children.count()
 
     /**
      * Waits until no command executes in this coordinator's scope: those whose waits ended before their outcome was
-     * known settle normally, their outcome logged, and a send its deadline left ends once its hand-off returns. The
-     * caller bounds it; it does not stop new executions.
+     * known settle normally, their outcome logged, and a send its wait left ends when the broker answers or the
+     * producer gives up, its failure logged. The caller bounds it; it does not stop new executions.
      */
     suspend fun join() {
         while (true) {
