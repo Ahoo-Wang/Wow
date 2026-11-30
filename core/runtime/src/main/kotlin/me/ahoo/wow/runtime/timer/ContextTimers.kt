@@ -31,7 +31,6 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
@@ -62,14 +61,14 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
     }
 
     /**
-     * The id of [target]'s aggregate [command] names in its body: as the context's model reads it, or from the property of
-     * its JSON a contract names, for another context's.
+     * The id of [target]'s aggregate [command] names in its body: as the context's model reads it, or, for another
+     * context's, from the property a contract names, stored or computed ([BodyAggregateIds.ofCommand]).
      */
     override fun aggregateIdOf(target: AggregateType, command: Any): String? {
         models[target]?.let { model -> return model.aggregateIdOf(command) }
         val type = nameOf(target, command.javaClass) ?: return null
         val property = contracts.idPropertyOf(type) ?: return null
-        return BodyAggregateIds.of(CommandBodyJson.tree(command), property)
+        return BodyAggregateIds.ofCommand(command, property)
     }
 }
 

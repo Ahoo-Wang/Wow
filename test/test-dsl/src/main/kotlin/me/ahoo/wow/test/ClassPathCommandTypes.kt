@@ -18,7 +18,6 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import me.ahoo.wow.spi.json.CommandBodyJson
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.ConcurrentHashMap
 
@@ -60,7 +59,7 @@ internal class ClassPathCommandTypes(
 
     override fun aggregateIdOf(target: AggregateType, command: Any): String? =
         idProperties["$DEFS_PREFIX${command.javaClass.name}"]?.let {
-            BodyAggregateIds.of(CommandBodyJson.tree(command), it)
+            BodyAggregateIds.ofCommand(command, it)
         }
 
     /**

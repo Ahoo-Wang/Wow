@@ -33,7 +33,6 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
@@ -122,7 +121,7 @@ internal class PeerAdmission(
             val decoded = bodies.decode(request.body, commandType.type)
                 .orElse { return facts.undecodable(it, peer.name) }
             val named = bodyId(peer.name, request.aggregateId, peer.creation) {
-                BodyAggregateIds.of(CommandBodyJson.tree(decoded.value), idProperty)
+                BodyAggregateIds.ofCommand(decoded.value, idProperty)
             }
             when (named) {
                 is BodyId.Refused -> return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, named.message)
