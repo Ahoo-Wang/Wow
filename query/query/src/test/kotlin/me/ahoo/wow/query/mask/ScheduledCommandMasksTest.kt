@@ -57,6 +57,9 @@ class ScheduledCommandMasksTest {
                             ),
                             CommandManifest("TextBuyer", schema = Manifest.schemaRef("TextBuyer")),
                             CommandManifest("UnlockBuyer", schema = Manifest.schemaRef("UnlockBuyer")),
+                            CommandManifest("OpenBuyer", schema = Manifest.schemaRef("OpenNote")),
+                            CommandManifest("PayBuyer", schema = Manifest.schemaRef("Payment")),
+                            CommandManifest("TreeBuyer", schema = Manifest.schemaRef("Node")),
                             CommandManifest("Ghost", schema = Manifest.schemaRef("Missing")),
                         ),
                     ),
@@ -76,6 +79,25 @@ class ScheduledCommandMasksTest {
                         "writeOnly" to true,
                         "x-wow-sensitive" to mapOf("level" to "confidential"),
                     ),
+                ),
+            ),
+            // An open object: a class with a @JsonAnyGetter, whose schema allows any other property.
+            "OpenNote" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("note" to STRING, "pin" to WRITE_ONLY),
+                "additionalProperties" to true,
+            ),
+            // A union: one subtype's pin is write-only, the other's an ordinary property.
+            "Payment" to mapOf("oneOf" to listOf(ref("CardPay"), ref("WalletPay"))),
+            "CardPay" to mapOf("type" to "object", "properties" to mapOf("number" to STRING, "pin" to WRITE_ONLY)),
+            "WalletPay" to mapOf("type" to "object", "properties" to mapOf("id" to STRING, "pin" to STRING)),
+            // A recursive type: a write-only value at every level, below its reference from the second down.
+            "Node" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "name" to STRING,
+                    "pin" to WRITE_ONLY,
+                    "children" to mapOf("type" to "array", "items" to ref("Node")),
                 ),
             ),
         ),
@@ -113,6 +135,16 @@ class ScheduledCommandMasksTest {
              "commandType":"$commandType","command":{"phone":"13812345678","note":"call"$added}}
             """.trimIndent(),
         )
+
+    /** A schedule's event of a command of [commandType] whose body is [command]. */
+    private fun scheduled(commandType: String, command: String): JsonNode =
+        WowJson.mapper.readTree("""{"key":"k","commandType":"$commandType","command":$command}""")
+
+    /** The command of [body] as a read answers it and as a writer publishes it, `DISPLAY` revealed or not. */
+    private fun answers(body: () -> JsonNode): List<JsonNode> = listOf(false, true).flatMap { revealsDisplay ->
+        val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay))
+        listOf(read(body(), revealsDisplay), published(body())["command"])
+    }
 
     private fun read(body: JsonNode, revealsDisplay: Boolean = false): JsonNode =
         masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, body, revealsDisplay)["command"]
@@ -170,6 +202,27 @@ class ScheduledCommandMasksTest {
     }
 
     @Test
+    fun `a scheduled command answers no write-only property of an open object, nor of any alternative of a union`() {
+        answers { scheduled("shop.order.OpenBuyer", """{"note":"call","pin":"1234","extra":"x"}""") }.forEach {
+            it.properties().map { property -> property.key }.assert().containsExactly("note", "extra")
+        }
+        // A name any alternative marks write-only is removed, whichever alternative the value is.
+        answers { scheduled("shop.order.PayBuyer", """{"number":"4111","pin":"1234"}""") }.forEach {
+            it.properties().map { property -> property.key }.assert().containsExactly("number")
+        }
+        answers { scheduled("shop.order.PayBuyer", """{"id":"w-1","pin":"1234"}""") }.forEach {
+            it.properties().map { property -> property.key }.assert().containsExactly("id")
+        }
+    }
+
+    @Test
+    fun `a scheduled command with a write-only value below a recursive reference is answered as nothing`() {
+        // No walk reaches below the reference: the command is answered as one without a schema is, never raw.
+        val tree = """{"name":"root","pin":"1","children":[{"name":"leaf","pin":"2","children":[]}]}"""
+        answers { scheduled("shop.order.TreeBuyer", tree) }.forEach { it.isNull.assert().isTrue() }
+    }
+
+    @Test
     fun `a command of another context is masked by its peer's contract`() {
         val command = read(scheduleSet("notice.letter.SendLetter", AggregateType("notice", "letter")))
         command["phone"].asString().assert().isNotEqualTo("13812345678")
@@ -214,9 +267,17 @@ class ScheduledCommandMasksTest {
     }
 
     @Test
-    fun `a schedule without a command, or of a command whose schema is not carried, is left as it is`() {
-        read(scheduleSet("shop.order.Ghost"))["phone"].asString().assert().isEqualTo("13812345678")
+    fun `a command whose schema is not carried is masked whole, and a schedule without a command left as it is`() {
+        // The node cannot tell what in the command is write-only or sensitive: answered as nothing, never raw.
+        answers { scheduleSet("shop.order.Ghost") }.forEach { it.isNull.assert().isTrue() }
         val noCommand = WowJson.mapper.readTree("""{"key":"k","commandType":"shop.order.RemindBuyer"}""")
         masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, noCommand).assert().isEqualTo(noCommand)
+    }
+
+    private companion object {
+        val STRING = mapOf("type" to "string")
+        val WRITE_ONLY = mapOf("type" to "string", "writeOnly" to true)
+
+        fun ref(key: String): Map<String, String> = mapOf("\$ref" to Manifest.schemaRef(key))
     }
 }

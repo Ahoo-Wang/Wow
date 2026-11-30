@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.spring.boot
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
@@ -24,6 +26,9 @@ import me.ahoo.wow.kernel.aggregate
 import kotlin.time.Duration.Companion.hours
 
 const val VAULT = "vault"
+
+/** The renter whose locker is labelled, an open command, rather than opened. */
+const val LABELLED = "olga"
 
 /** Rents a locker to [owner], who gives the PIN and the card the locker opens with: write-only, as a client sends them. */
 data class RentLocker(
@@ -38,6 +43,25 @@ data class OpenLocker(
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val card: String,
 )
+
+/**
+ * Labels a locker with its [pin], write-only, and the labels a client gives beside them, any name: an open class
+ * (`@JsonAnyGetter`, `@JsonAnySetter`), whose schema allows any other property.
+ */
+class LabelLocker(
+    val note: String,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+) {
+    private val labels = LinkedHashMap<String, Any?>()
+
+    @JsonAnyGetter
+    fun labels(): Map<String, Any?> = labels
+
+    @JsonAnySetter
+    fun label(name: String, value: Any?) {
+        labels[name] = value
+    }
+}
 
 data class LockerRented(val owner: String)
 
@@ -64,14 +88,20 @@ class VaultModels : ModelProvider {
             initial { Locker() }
             lifecycle()
             decide<RentLocker>(Creation.REQUIRED) { _, body ->
-                schedule(
-                    "open",
-                    ScheduleRule.after(1.hours),
-                    OpenLocker("rented by ${body.owner}", body.pin, body.card)
-                )
+                if (body.owner == LABELLED) {
+                    val label = LabelLocker("rented by ${body.owner}", body.pin).apply { label("color", "red") }
+                    schedule("label", ScheduleRule.after(1.hours), label)
+                } else {
+                    schedule(
+                        "open",
+                        ScheduleRule.after(1.hours),
+                        OpenLocker("rented by ${body.owner}", body.pin, body.card)
+                    )
+                }
                 Decision.events(LockerRented(body.owner))
             }
             decide<OpenLocker> { _, _ -> Decision.events(LockerOpened()) }
+            decide<LabelLocker> { _, _ -> Decision.events(LockerOpened()) }
             evolve<LockerRented> { owner = it.owner }
             evolve<LockerOpened> { }
         },
