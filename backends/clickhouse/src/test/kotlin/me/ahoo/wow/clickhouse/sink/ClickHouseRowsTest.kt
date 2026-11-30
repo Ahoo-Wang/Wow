@@ -46,7 +46,7 @@ class ClickHouseRowsTest {
         row.get("operator_id").asString().assert().isEqualTo("alice")
         row.get("operator_tenant_id").asString().assert().isEqualTo("tenant-0")
         row.get("operator_acted_elsewhere").asBoolean().assert().isTrue()
-        row.get("state_fingerprint").asString().assert().isEqualTo("fingerprint-1")
+        row.get("schema_fingerprint").asString().assert().isEqualTo("fingerprint-1")
     }
 
     @Test
@@ -103,7 +103,7 @@ class ClickHouseRowsTest {
     fun `a record without its state should leave the state columns empty`() {
         val row = ClickHouseRows.rowOf(SinkFixtures.recordOf(state = null))
         row.get("state").asString().assert().isEmpty()
-        row.get("state_fingerprint").asString().assert().isEmpty()
+        row.get("schema_fingerprint").asString().assert().isEmpty()
         row.get("state_numbers").isEmpty.assert().isTrue()
     }
 

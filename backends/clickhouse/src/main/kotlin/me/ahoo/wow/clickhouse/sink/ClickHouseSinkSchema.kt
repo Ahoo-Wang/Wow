@@ -105,7 +105,7 @@ data class ClickHouseObject(
  *   the events and the headers, which the history keeps ([STATE_COLUMNS]); and the columns ClickHouse computes from
  *   them when a row is inserted ([computed]): an access column per access attribute ([accessColumns]), then a
  *   flat column per top-level scalar of the state ([flatColumns]), each with its fingerprint in its comment.
- * - `<ctx>_<agg>_events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, sequence)`, one row
+ * - `<ctx>_<agg>_events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, event_index)`, one row
  *   per event: filled by `<ctx>_<agg>_events_mv`, which `ARRAY JOIN`s the
  *   base table's `events`; under the same TTL.
  * - `<ctx>_<agg>_state_flat`, a view of `_state FINAL`: the system columns and the flat columns `_state` computes
@@ -123,7 +123,7 @@ data class ClickHouseObject(
  * insert retried with the same token is dropped from the base table and, the inserts setting
  * `deduplicate_blocks_in_dependent_materialized_views`, from the views' tables too. Beyond that window (a replay
  * from an earlier checkpoint, an old owner beside the new one, a batch made up differently), the history tables'
- * `ReplacingMergeTree` engine, keyed by `ref@version` (and the event's sequence), merges a replayed row away:
+ * `ReplacingMergeTree` engine, keyed by `ref@version` (and the event's index in its commit), merges a replayed row away:
  * a read with `FINAL` counts every commit and event once.
  */
 @InternalWowApi
@@ -184,7 +184,7 @@ class ClickHouseSinkSchema(
                         eventsView,
                         events,
                         "SELECT ${EVENT_SELECT.joinToString(", ")}\nFROM ${qualified(stateEvents)}\n" +
-                            "ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence",
+                            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index",
                     ),
                 )
             }
@@ -325,7 +325,7 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("operator_acted_elsewhere", "Bool"),
             ClickHouseColumn("events", "Array(Tuple(name LowCardinality(String), revision UInt32, body String))"),
             ClickHouseColumn("state", "String"),
-            ClickHouseColumn("state_fingerprint", "String"),
+            ClickHouseColumn("schema_fingerprint", "String"),
             ClickHouseColumn("state_numbers", "Map(String, String)"),
         )
 
@@ -338,7 +338,7 @@ class ClickHouseSinkSchema(
         private val CODECS: Map<String, String> = buildMap {
             listOf(
                 "id", "tenant_id", "command_id", "request_id", "owner_id", "space_id", "access", "correlation_id",
-                "causation_id", "headers", "operator_id", "operator_tenant_id", "state_fingerprint", "state_numbers",
+                "causation_id", "headers", "operator_id", "operator_tenant_id", "schema_fingerprint", "state_numbers",
                 "state", "events", "body",
             ).forEach { put(it, "ZSTD(1)") }
             listOf("version", "commit_time").forEach { put(it, "Delta, ZSTD(1)") }
@@ -363,7 +363,7 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("tenant_id", "String"),
             ClickHouseColumn("aggregate_id", "String"),
             ClickHouseColumn("version", "UInt32"),
-            ClickHouseColumn("sequence", "UInt32"),
+            ClickHouseColumn("event_index", "UInt32"),
             ClickHouseColumn("event_name", "LowCardinality(String)"),
             ClickHouseColumn("event_revision", "UInt32"),
             ClickHouseColumn("body", "String"),
@@ -383,11 +383,11 @@ class ClickHouseSinkSchema(
                 .map { name -> STATE_COLUMNS.first { it.name == name } }
 
         private const val BASE_ORDER = "tenant_id, aggregate_id, version"
-        private const val EVENT_ORDER = "tenant_id, aggregate_id, version, sequence"
+        private const val EVENT_ORDER = "tenant_id, aggregate_id, version, event_index"
 
         private val EVENT_SELECT: List<String> = EVENT_COLUMNS.map {
             when (it.name) {
-                "sequence" -> "toUInt32(sequence) AS sequence"
+                "event_index" -> "toUInt32(event_index) AS event_index"
                 "event_name" -> "event.name AS event_name"
                 "event_revision" -> "event.revision AS event_revision"
                 "body" -> "event.body AS body"
