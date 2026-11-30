@@ -76,7 +76,8 @@ import kotlin.time.TimeSource
  *   eighth, and comes back an eighth a second while they do not. Its history reads run under the log store's query
  *   bulkhead ([ReplayGate.replay]); one the bulkhead refuses is a press too, and the aggregate is read again. A page
  *   holds as many aggregates as the last pace stamps in an interval, so the walk records its cursor about every
- *   interval, and it renews its lease within a page.
+ *   interval, and it renews its lease within a page and while its pace waits ([WalkLease]). A renewal that answers
+ *   nothing stops the run, which records nothing more: another node may walk the type now.
  * - **After the heads**: the walk reaches every stream up to its heads. A stream after them that carries no attributes
  *   (a node of an earlier version still running, an import) is the follower's: [AccessStamping] stamps its aggregate
  *   when it reads it ([covers]).
@@ -420,7 +421,8 @@ class AccessWalking(
 
     /**
      * Walks [type] from [start] under its walk lease, a page at a time, until [deadline] or its last page; whether the
-     * walk is left for the next run.
+     * walk is left for the next run. The lease is renewed within a page and while the pace waits ([WalkLease]): a
+     * renewal that answers nothing stops the run, which records nothing more, since another node may walk the type now.
      */
     private suspend fun walk(type: AggregateType, start: AccessWalk, deadline: TimeMark): Boolean {
         val lease = walkGroup(type)
@@ -429,21 +431,21 @@ class AccessWalking(
         val model = models.getValue(type)
         val pace = paces.computeIfAbsent(type) { WalkPace(options.walkShare, options.walkRate, time) }
         var walk = start
-        var renewed = time.markNow()
+        val held = WalkLease(leases, node, lease, options.leaseTtl, time)
         while (!deadline.hasPassedNow()) {
             val page = walks.aggregates(type, walk.cursor, pace.pageOf(options.walkBatch, options.interval))
             var stamped = 0
             snapshots.page(type) { rewrites ->
-                page.refs.forEach { ref ->
-                    if (stampPaced(model, ref, pace, rewrites)) {
+                for (ref in page.refs) {
+                    if (stampPaced(model, ref, pace, rewrites, held)) {
                         stamped++
                     }
                     // A slow pace may hold a page longer than a share of the lease: it is renewed within the page.
-                    if (renewed.elapsedNow() >= options.leaseTtl / LEASE_RENEWALS) {
-                        leases.renew(lease, listOf(0), node, options.leaseTtl)
-                        renewed = time.markNow()
-                    }
+                    if (!held.keep()) break
                 }
+            }
+            if (held.lost) {
+                return leaseLost(type)
             }
             val next = walk.copy(
                 cursor = page.next ?: walk.cursor,
@@ -464,16 +466,23 @@ class AccessWalking(
                 logger.info { "The access walk of $type is completed: ${walk.walked} aggregates stamped." }
                 return false
             }
-            leases.renew(lease, listOf(0), node, options.leaseTtl)
-            renewed = time.markNow()
+            if (!held.renew()) {
+                return leaseLost(type)
+            }
         }
         return true
     }
 
+    /** Stops the walk of [type] on this node, whose lease was lost: the node that holds it goes on from the record. */
+    private fun leaseLost(type: AggregateType): Boolean {
+        logger.info { "The access walk of $type stops here: its lease was lost, and the node that holds it walks on." }
+        return false
+    }
+
     /**
-     * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, then waits as [pace] says;
-     * a read the bulkhead refuses presses the pace, and is tried again a period later. True when it is stamped, false
-     * when it is skipped ([skips]).
+     * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, then waits as [pace] says,
+     * [held] renewed meanwhile; a read the bulkhead refuses presses the pace, and is tried again a period later. True
+     * when it is stamped, false when it is skipped ([skips]) or the lease was lost waiting to try again.
      */
     @Suppress("TooGenericExceptionCaught") // Only a refusal is the walk's to wait out; the rest is rethrown.
     private suspend fun stampPaced(
@@ -481,6 +490,7 @@ class AccessWalking(
         ref: AggregateRef,
         pace: WalkPace,
         rewrites: AccessSnapshots,
+        held: WalkLease,
     ): Boolean {
         while (true) {
             pace.sense { gate.pressed(ref.type) }
@@ -491,10 +501,10 @@ class AccessWalking(
                 if (!refused(failure)) throw failure
                 logger.debug(failure) { "The log store refused the access walk's read of $ref." }
                 pace.press()
-                delay(WalkPace.PERIOD)
+                if (!held.paused(WalkPace.PERIOD)) return false
                 continue
             }
-            delay(pace.pause(began.elapsedNow()))
+            held.paused(pace.pause(began.elapsedNow()))
             return stamped
         }
     }
@@ -552,9 +562,6 @@ class AccessWalking(
 
     @InternalWowApi
     companion object {
-        /** The renewals of a walk's lease within its time to live, at the least. */
-        private const val LEASE_RENEWALS = 3
-
         /** How deep a failure's causes are searched for a refusal. */
         private const val MAX_CAUSES = 8
         private val logger = KotlinLogging.logger {}
