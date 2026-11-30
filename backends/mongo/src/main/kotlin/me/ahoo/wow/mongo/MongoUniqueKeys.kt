@@ -46,8 +46,9 @@ internal class MongoUniqueKeys(
 ) {
     private val keys: List<MongoIndexDefinition> = indexes.filter { it.unique }
 
+    /** Whether the keys are made sure of: from the start under a mode that checks ([Ddl.checks]), which did so first. */
     @Volatile
-    private var checked: Boolean = ddl != Ddl.NONE
+    private var checked: Boolean = ddl.checks
 
     private val lock = ReentrantLock()
 
