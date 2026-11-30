@@ -103,6 +103,8 @@ class PeerClientsEntriesTest {
             .described.assert().containsExactly("eshopordering")
         peers(setOf("eshopordering"), local = setOf("eshop-ordering"), described = setOf("eshopordering"))
             .described.assert().containsExactly("eshopordering")
+        // A context of this service listed as a peer is refused as one, not as a context it misses.
+        refused(setOf("eshop-ordering"), local = setOf("eshop-ordering")).reason.assert().doesNotContain("eshop-ordering is")
         // The analytics catalog reads the Manifests of the contexts its datasets refer to so.
         peers(
             setOf("orders"),
