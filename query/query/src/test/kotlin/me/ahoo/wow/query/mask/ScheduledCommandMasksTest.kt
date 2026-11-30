@@ -56,6 +56,7 @@ class ScheduledCommandMasksTest {
                                 schema = Manifest.schemaRef("RemindBuyer"),
                             ),
                             CommandManifest("TextBuyer", schema = Manifest.schemaRef("TextBuyer")),
+                            CommandManifest("UnlockBuyer", schema = Manifest.schemaRef("UnlockBuyer")),
                             CommandManifest("Ghost", schema = Manifest.schemaRef("Missing")),
                         ),
                     ),
@@ -65,6 +66,18 @@ class ScheduledCommandMasksTest {
         defs = ManifestFixtures.ORDER_DEFS + mapOf(
             "RemindBuyer" to sensitive("confidential"),
             "TextBuyer" to sensitive("display"),
+            "UnlockBuyer" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "note" to mapOf("type" to "string"),
+                    "pin" to mapOf("type" to "string", "writeOnly" to true),
+                    "card" to mapOf(
+                        "type" to "string",
+                        "writeOnly" to true,
+                        "x-wow-sensitive" to mapOf("level" to "confidential"),
+                    ),
+                ),
+            ),
         ),
     )
 
@@ -136,6 +149,21 @@ class ScheduledCommandMasksTest {
                 command.has("card").assert().isFalse()
                 command["note"].asString().assert().isEqualTo("call")
                 command.properties().map { it.key }.assert().containsExactly("phone", "note")
+            }
+        }
+    }
+
+    @Test
+    fun `a scheduled command answers no write-only property, sensitive or not, on a read or where it is published`() {
+        // A client sent them, and the command stores them, its timer sending them when it is due: never in a response.
+        fun body() = WowJson.mapper.readTree(
+            """{"key":"unlock","commandType":"shop.order.UnlockBuyer",""" +
+                """"command":{"note":"call","pin":"1234","card":"4111111111111111"}}""",
+        )
+        listOf(false, true).forEach { revealsDisplay ->
+            val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay))
+            listOf(read(body(), revealsDisplay), published(body())["command"]).forEach { command ->
+                command.properties().map { it.key }.assert().containsExactly("note")
             }
         }
     }

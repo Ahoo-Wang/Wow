@@ -1,0 +1,128 @@
+{
+  "format" : 1,
+  "contexts" : [ {
+    "name" : "vault",
+    "description" : "The host's test context of a rental that schedules a command with write-only values: lockers",
+    "aggregates" : [ {
+      "name" : "locker",
+      "state" : {
+        "schema" : "#/$defs/me.ahoo.wow.spring.boot.Locker"
+      },
+      "snapshot" : {
+        "enabled" : true
+      },
+      "commands" : [ {
+        "name" : "RentLocker",
+        "aliases" : [ ],
+        "schema" : "#/$defs/me.ahoo.wow.spring.boot.RentLocker",
+        "creation" : "required",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/vault/locker/{id}/rent-locker"
+        } ]
+      }, {
+        "name" : "OpenLocker",
+        "aliases" : [ ],
+        "schema" : "#/$defs/me.ahoo.wow.spring.boot.OpenLocker",
+        "creation" : "none",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/vault/locker/{id}/open-locker"
+        } ]
+      } ],
+      "events" : [ {
+        "name" : "LockerRented",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/me.ahoo.wow.spring.boot.LockerRented"
+      }, {
+        "name" : "LockerOpened",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/me.ahoo.wow.spring.boot.LockerOpened"
+      } ],
+      "lifecycle" : [ ],
+      "queries" : [ {
+        "model" : "events",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/vault/locker/events/query"
+        } ]
+      } ]
+    } ],
+    "subscriptions" : [ ],
+    "published" : [ {
+      "aggregate" : "locker",
+      "topic" : "vault.locker.events",
+      "includeState" : false
+    } ],
+    "errors" : [ ]
+  } ],
+  "errors" : [ ],
+  "$defs" : {
+    "me.ahoo.wow.spring.boot.Locker" : {
+      "type" : "object",
+      "properties" : {
+        "owner" : {
+          "type" : "string"
+        }
+      }
+    },
+    "me.ahoo.wow.spring.boot.RentLocker" : {
+      "type" : "object",
+      "properties" : {
+        "owner" : {
+          "type" : "string"
+        },
+        "pin" : {
+          "type" : "string",
+          "writeOnly" : true
+        },
+        "card" : {
+          "type" : "string",
+          "writeOnly" : true,
+          "x-wow-sensitive" : {
+            "level" : "confidential"
+          }
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.RentLocker"
+    },
+    "me.ahoo.wow.spring.boot.OpenLocker" : {
+      "type" : "object",
+      "properties" : {
+        "note" : {
+          "type" : "string"
+        },
+        "pin" : {
+          "type" : "string",
+          "writeOnly" : true
+        },
+        "card" : {
+          "type" : "string",
+          "writeOnly" : true,
+          "x-wow-sensitive" : {
+            "level" : "confidential"
+          }
+        }
+      },
+      "required" : [ "note", "pin", "card" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.OpenLocker"
+    },
+    "me.ahoo.wow.spring.boot.LockerRented" : {
+      "type" : "object",
+      "properties" : {
+        "owner" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "owner" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.LockerRented"
+    },
+    "me.ahoo.wow.spring.boot.LockerOpened" : {
+      "type" : "object",
+      "properties" : { },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.LockerOpened"
+    }
+  }
+}
