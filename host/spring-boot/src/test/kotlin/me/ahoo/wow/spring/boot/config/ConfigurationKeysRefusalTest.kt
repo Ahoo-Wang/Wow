@@ -66,7 +66,8 @@ class ConfigurationKeysRefusalTest {
 
     @Test
     fun `an unreadable value's refusal names the property source it was set in`() {
-        val message = refusal(environment(mapOf("WOW_DDL" to "sometimes"), mapOf("wow.peers.ordering.timeout" to "soon")))
+        val message =
+            refusal(environment(mapOf("WOW_DDL" to "sometimes"), mapOf("wow.peers.ordering.timeout" to "soon")))
         message.assert().containsPattern("""WOW_DDL \([^)]*systemEnvironment""")
             .containsPattern("""wow\.peers\.ordering\.timeout \([^)]*application\.yaml""")
     }
@@ -105,10 +106,18 @@ class ConfigurationKeysRefusalTest {
         refusal(environment(mapOf("WOW_DDL" to "sometimes"), mapOf("wow.peers.ordering.timeout" to "soon"))).assert()
             .doesNotContain("spelling", ConfigurationKeys.MIGRATION, ConfigurationKeys.VARIABLES)
         // A variable that makes a second entry of a map: read wrongly, not unknown.
-        val second = environment(mapOf("WOW_STORES_MAINSTORE_TYPE" to "memory"), mapOf("wow.stores.main-store.type" to "postgres"))
+        val second = environment(
+            mapOf("WOW_STORES_MAINSTORE_TYPE" to "memory"),
+            mapOf("wow.stores.main-store.type" to "postgres"),
+        )
         refusal(second).assert()
             .contains("write the variable WOW_STORES_MAIN_STORE_TYPE")
-            .doesNotContain("spelling", ConfigurationKeys.MIGRATION, ConfigurationKeys.VARIABLES, ConfigurationKeys.ENTRIES)
+            .doesNotContain(
+                "spelling",
+                ConfigurationKeys.MIGRATION,
+                ConfigurationKeys.VARIABLES,
+                ConfigurationKeys.ENTRIES
+            )
         // An unknown variable under a map, beside them: its notes, and the spelling advice, are given.
         val unknown = environment(mapOf("WOW_PEERS_ESHOP_ORDERING_URL" to "http://o", "WOW_DDL" to "sometimes"))
         refusal(unknown).assert()

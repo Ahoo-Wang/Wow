@@ -123,13 +123,17 @@ class ConfigurationKeysEntriesTest {
     @Test
     fun `two entries are one when Spring's names of them are equal, and only then`() {
         // An underscore is no letter or digit to Spring: main_store and main-store are one name, two stores.
-        val underscore = environment(files = mapOf("wow.stores.main_store.type" to "memory", "wow.stores.main-store.type" to "memory"))
+        val underscore = environment(
+            files = mapOf("wow.stores.main_store.type" to "memory", "wow.stores.main-store.type" to "memory")
+        )
         bound(underscore).stores.keys.assert().containsExactlyInAnyOrder("main_store", "main-store")
         keys.refused(underscore).assert().containsExactly("wow.stores.main_store.type")
         assertThrows<WowConfigurationException> { keys.check(underscore) }.message.assert()
             .contains("write the entry as wow.stores.main-store")
         // A bracketed name keeps its dashes: [a-b] and [ab] are two names.
-        val brackets = environment(files = mapOf("wow.stores.[a-b].type" to "memory", "wow.stores.[ab].type" to "memory"))
+        val brackets = environment(
+            files = mapOf("wow.stores.[a-b].type" to "memory", "wow.stores.[ab].type" to "memory")
+        )
         keys.refused(brackets).assert().isEmpty()
     }
 

@@ -40,15 +40,16 @@ import org.springframework.util.ClassUtils
  * The `wow.*` keys of the environment that nothing reads: Spring binds what it knows and ignores the rest, so
  * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are the `wow.*` keys of the configuration
  * metadata on the class path ([METADATA], the host's and any module's; never Spring Boot's own), each with its type,
- * and the options the node's providers declare; whether a key or a variable is read is decided by binding (#7515): the check binds each of them as its type
- * over the environment, as the host does, and under each entry of `wow.stores` the options the store providers declare
- * ([BoundKeys]). A key of a property source is known when it gives a name the binder read, asked as the binder asks
- * for it (as written or relaxed: `laneCapacity` is `lane-capacity`), and an environment variable the same way, in
- * Spring's mapping of a variable to a name, both its forms (`WOW_KAFKA_COMMANDINTAKE_ENABLED` and the legacy
- * `WOW_COSEC_TENANT_LEVEL_ROLES`). So a key under one read as one value is unknown (`wow.kafka.bootstrap-servers[0]`),
- * and so is a variable for a map's entry whose name it cannot write: Spring takes a variable's first element after the
- * map as the entry, so `WOW_AGGREGATES_SHOP_CART_TENANT` names no entry `[shop.cart]`, and `WOW_PEERS_ESHOP_ORDERING_URL`
- * reaches `eshop-ordering` only when the configuration defines that peer ([ENTRIES]). A key under the prefix of another
+ * and the options the node's providers declare; whether a key or a variable is read is decided by binding (#7515):
+ * the check binds each of them as its type over the environment, as the host does, and under each entry of
+ * `wow.stores` the options the store providers declare ([BoundKeys]). A key of a property source is known when it
+ * gives a name the binder read, asked as the binder asks for it (as written or relaxed: `laneCapacity` is
+ * `lane-capacity`), and an environment variable the same way, in Spring's mapping of a variable to a name, both its
+ * forms (`WOW_KAFKA_COMMANDINTAKE_ENABLED` and the legacy `WOW_COSEC_TENANT_LEVEL_ROLES`). So a key under one read as
+ * one value is unknown (`wow.kafka.bootstrap-servers[0]`), and so is a variable for a map's entry whose name it cannot
+ * write: Spring takes a variable's first element after the map as the entry, so `WOW_AGGREGATES_SHOP_CART_TENANT` names
+ * no entry `[shop.cart]`, and `WOW_PEERS_ESHOP_ORDERING_URL` reaches `eshop-ordering` only when the configuration
+ * defines that peer ([ENTRIES]). A key under the prefix of another
  * `@ConfigurationProperties` bean of the application that no metadata describes (its `owned` prefixes) is known in any
  * form: this check cannot tell its keys. Only property sources that list their names are read.
  *
@@ -214,8 +215,9 @@ class ConfigurationKeys(
                     entry -> return@mapNotNull null
                     null -> "makes $root.$entry beside ${(same - entry).joinToString { "$root.$it" }}, one name to " +
                         "Spring: keep one of them"
-                    else -> "makes $root.$entry beside $root.$kept: write " +
-                        writing(bound.nameRead(source, key) ?: name, root, kept, key)
+                    else ->
+                        "makes $root.$entry beside $root.$kept: write " +
+                            writing(bound.nameRead(source, key) ?: name, root, kept, key)
                 }
                 Refusal(key, name, note, Kind.MISREAD)
             }

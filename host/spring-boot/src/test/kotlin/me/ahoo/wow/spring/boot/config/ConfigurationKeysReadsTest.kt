@@ -114,8 +114,8 @@ class ConfigurationKeysReadsTest {
             .contains("WOW_PEERS_ORDERING (", "a value where settings go: set the keys under wow.peers.ordering")
             .doesNotContain("Unknown Wow configuration keys")
         // A file's value beside a variable's setting, and a map's value beside its entries.
-        keys.refused(environment(mapOf("WOW_PEERS_ORDERING_TIMEOUT" to "5s"), mapOf("wow.peers.ordering" to "http://x")))
-            .assert().containsExactly("wow.peers.ordering")
+        val beside = environment(mapOf("WOW_PEERS_ORDERING_TIMEOUT" to "5s"), mapOf("wow.peers.ordering" to "http://x"))
+        keys.refused(beside).assert().containsExactly("wow.peers.ordering")
         val map = environment(files = mapOf("wow.kafka.properties" to "x", "wow.kafka.properties.linger.ms" to "5"))
         keys.refused(map).assert().containsExactly("wow.kafka.properties")
         // An empty value there is none: beside a map's entries it is passed over; for settings, Spring takes their
