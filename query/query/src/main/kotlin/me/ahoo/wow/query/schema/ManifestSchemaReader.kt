@@ -28,9 +28,6 @@ private const val REF = "\$ref"
 /** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
 private const val PREFIX_ITEMS = "prefixItems"
 
-/** A property no response holds: a client sends it, and Wow stores it only where its command runs with it. */
-private const val WRITE_ONLY = "writeOnly"
-
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
@@ -41,12 +38,8 @@ private const val WRITE_ONLY = "writeOnly"
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
  * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
  * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response: no query path names it, and the object
- * keeps its name as one it marks write-only ([QueryFieldDeclaration.writeOnly]), which a masked read
- * ([me.ahoo.wow.query.mask.DeclaredOnly]) removes wherever a value holds it, a schedule's command, which runs with it,
- * the object open or closed. A recursive reference whose type holds one hides it from every read
- * ([QueryFieldDeclaration.hidesWriteOnly]). A property whose name is not a query path segment is left out of the query
- * paths too, and held, unless it is sensitive, which fails rather than drop the protection.
+ * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
+ * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -120,8 +113,7 @@ internal class ManifestSchemaReader(
     /**
      * A recursive type's reference, [key] to [target] at [field], not expanded again: opaque, since no path reaches
      * below it. So one whose values hold a sensitive value fails rather than answer that value raw (#7400); the build
-     * refuses such a type. One whose values hold a write-only value hides it ([QueryFieldDeclaration.hidesWriteOnly]):
-     * no state or event holds one, and a schedule's command that does is answered as nothing.
+     * refuses such a type.
      */
     private fun recursion(key: String, target: Map<*, *>, field: String): QueryFieldDeclaration {
         if (target.hasSensitiveValues(setOf(key))) {
@@ -130,14 +122,7 @@ internal class ManifestSchemaReader(
                     "which no mask path reaches.",
             )
         }
-        return QueryFieldDeclaration(
-            kind = DeclarationValue.Set(QueryValueKind.UNKNOWN),
-            hidesWriteOnly = if (target.reaches(setOf(key)) { it[WRITE_ONLY] == true }) {
-                DeclarationValue.Set(true)
-            } else {
-                DeclarationValue.Unset
-            },
-        )
+        return QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
     }
 
     /** What `type` (or, without it, `properties` / `items`) says, or `null` when the schema states no structure. */
@@ -205,13 +190,11 @@ internal class ManifestSchemaReader(
         val properties = linkedMapOf<String, QueryFieldDeclaration>()
         // The names the schema declares that no query path names: a closed object holds them too.
         val unqueried = linkedSetOf<String>()
-        // The names it marks write-only, which no read answers, open object or closed.
-        val writeOnly = linkedSetOf<String>()
         (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
             name as String
             val property = child.asSchema("$field.$name")
-            if (property[WRITE_ONLY] == true) {
-                writeOnly += name
+            if (property["writeOnly"] == true) {
+                unqueried += name
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
@@ -235,7 +218,6 @@ internal class ManifestSchemaReader(
             properties = DeclarationValue.Set(properties),
             additionalProperties = additional?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             closed = if (schema.closes()) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
-            writeOnly = if (writeOnly.isEmpty()) DeclarationValue.Unset else DeclarationValue.Set(writeOnly),
         )
     }
 
@@ -351,22 +333,18 @@ internal class ManifestSchemaReader(
     }
 
     /** Whether this schema, or any it reaches, declares `x-wow-sensitive`. */
-    private fun Map<*, *>.hasSensitiveValues(resolving: Set<String>): Boolean =
-        reaches(resolving) { ManifestQueryKeywords.SENSITIVE in it }
-
-    /** Whether this schema, or any it reaches through its keywords and references, is one [found] finds. */
-    private fun Map<*, *>.reaches(resolving: Set<String>, found: (Map<*, *>) -> Boolean): Boolean {
-        if (found(this)) return true
+    private fun Map<*, *>.hasSensitiveValues(resolving: Set<String>): Boolean {
+        if (ManifestQueryKeywords.SENSITIVE in this) return true
         val referenced = ref()?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
         if (referenced != null && referenced !in resolving &&
-            (defs[referenced] as? Map<*, *>)?.reaches(resolving + referenced, found) == true
+            (defs[referenced] as? Map<*, *>)?.hasSensitiveValues(resolving + referenced) == true
         ) {
             return true
         }
         return values.any { value ->
             when (value) {
-                is Map<*, *> -> value.reaches(resolving, found)
-                is List<*> -> value.any { (it as? Map<*, *>)?.reaches(resolving, found) == true }
+                is Map<*, *> -> value.hasSensitiveValues(resolving)
+                is List<*> -> value.any { (it as? Map<*, *>)?.hasSensitiveValues(resolving) == true }
                 else -> false
             }
         }

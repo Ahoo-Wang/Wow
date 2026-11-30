@@ -178,8 +178,6 @@ private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
             )?.copy(required = DeclarationValue.Set(false))?.materialize(),
             alternatives = branches,
             declaredNames = closed.valueOr(null)?.takeIf { closes }?.let { names + it },
-            writeOnlyNames = writeOnly.valueOr(emptySet()),
-            hidesWriteOnly = hidesWriteOnly.valueOr(false),
         )
     } catch (error: IllegalArgumentException) {
         throw QuerySchemaConflictException("Invalid query schema value structure: ${error.message}", error)

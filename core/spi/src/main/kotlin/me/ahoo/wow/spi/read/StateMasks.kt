@@ -44,7 +44,7 @@ interface StateMasks {
      * masks nothing, so such a body is written as it is. An event the Manifest has no schema for is masked whole: the
      * node cannot tell what in it is sensitive. A schedule's event (`wow.schedule.ScheduleSet`) holds the command it
      * will send, the serialisation of whichever node scheduled it: its mask leaves of the command only what the
-     * node's schema of its command type declares, never a write-only property, which the command was stored with.
+     * node's schema of its command type declares.
      */
     fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)?
 }

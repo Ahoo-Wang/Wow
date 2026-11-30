@@ -122,20 +122,10 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     val text: DeclarationValue<Boolean> = DeclarationValue.Unset,
     /**
      * Set when this object's schema closes it ([ManifestSchemaReader]): it holds no property but its [properties] and
-     * these names, which the schema declares and no query path names (one that is no path segment), so a masked read
-     * answers no other. Unset for an open object, and where a declaration says nothing of it.
+     * these names, which the schema declares and no query path names (one that is no path segment, a `writeOnly` one),
+     * so a masked read answers no other. Unset for an open object, and where a declaration says nothing of it.
      */
     val closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
-    /**
-     * The names this object's schema marks `writeOnly` ([ManifestSchemaReader]): never in a response, so a masked read
-     * removes them wherever a value holds them, its object open or closed, as one alternative of a union or another.
-     */
-    val writeOnly: DeclarationValue<Set<String>> = DeclarationValue.Unset,
-    /**
-     * Set to true when this opaque value, a recursive type's reference, holds a `writeOnly` value below it, which no
-     * read can reach to remove: a payload that holds it is answered as one without a schema is.
-     */
-    val hidesWriteOnly: DeclarationValue<Boolean> = DeclarationValue.Unset,
 ) {
     /** This QueryFieldDeclaration with the given values replaced; for Wow's own query rewriting. */
     @InternalWowApi
@@ -159,8 +149,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated: DeclarationValue<QueryDeprecation?> = this.deprecated,
         text: DeclarationValue<Boolean> = this.text,
         closed: DeclarationValue<Set<String>> = this.closed,
-        writeOnly: DeclarationValue<Set<String>> = this.writeOnly,
-        hidesWriteOnly: DeclarationValue<Boolean> = this.hidesWriteOnly,
     ): QueryFieldDeclaration = QueryFieldDeclaration(
         title,
         description,
@@ -181,8 +169,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
-        writeOnly,
-        hidesWriteOnly,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -195,8 +181,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             "enumDescriptions=$enumDescriptions, valueTypes=$valueTypes, nullable=$nullable, required=$required, " +
             "kind=$kind, properties=$properties, items=$items, additionalProperties=$additionalProperties, " +
             "alternatives=$alternatives, semanticType=$semanticType, maskRule=$maskRule, variant=$variant, " +
-            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed, writeOnly=$writeOnly, " +
-            "hidesWriteOnly=$hidesWriteOnly)"
+            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed)"
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -218,8 +203,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
-        writeOnly,
-        hidesWriteOnly,
     )
 
     companion object {
@@ -246,8 +229,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             deprecated: DeclarationValue<QueryDeprecation?> = DeclarationValue.Unset,
             text: DeclarationValue<Boolean> = DeclarationValue.Unset,
             closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
-            writeOnly: DeclarationValue<Set<String>> = DeclarationValue.Unset,
-            hidesWriteOnly: DeclarationValue<Boolean> = DeclarationValue.Unset,
         ): QueryFieldDeclaration = QueryFieldDeclaration(
             title,
             description,
@@ -268,8 +249,6 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             deprecated,
             text,
             closed,
-            writeOnly,
-            hidesWriteOnly,
         )
     }
 }
@@ -345,12 +324,6 @@ internal fun QueryFieldDeclaration.merge(
     deprecated = deprecated.merge(higher.deprecated, field, "deprecated", rejectDifferent),
     text = text.merge(higher.text, field, "text", rejectDifferent),
     closed = closed.mergeClosed(higher.closed),
-    writeOnly = writeOnly.mergeClosed(higher.writeOnly),
-    hidesWriteOnly = if (hidesWriteOnly.valueOr(false) || higher.hidesWriteOnly.valueOr(false)) {
-        DeclarationValue.Set(true)
-    } else {
-        DeclarationValue.Unset
-    },
 )
 
 /**
@@ -368,10 +341,7 @@ private fun QueryFieldDeclaration.openedValueTypes(
     return if (opensOpaqueValue) DeclarationValue.Set(setOf(QueryValueType.OBJECT)) else valueTypes
 }
 
-/**
- * What closes an object, or what it marks write-only, merged: the names of each declaration that states them, one that
- * says nothing left out.
- */
+/** What closes an object, merged: the names of each declaration that closes it, one that says nothing left out. */
 private fun DeclarationValue<Set<String>>.mergeClosed(
     higher: DeclarationValue<Set<String>>,
 ): DeclarationValue<Set<String>> =

@@ -22,12 +22,10 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The walk of a masked read that answers only what its schema declares: it removes, in place, each property of a
  * closed object ([QueryValueSchema.declaredNames]) that its schema does not declare, such as one a newer node's state
- * holds and this node's schema does not know, which could be sensitive in that newer version, and each property its
- * schema marks write-only ([QueryValueSchema.writeOnlyNames]), which no response holds, from any object, open or
- * closed. An open object, a typed map's or a free one, keeps its other properties, its values walked where they can
- * hold a closed object or a write-only value; a value of unknown shape is left alone ([hidesWriteOnly] says when one
- * may hide a write-only value). A value of a union is walked by its alternatives together: an object keeps every name
- * one of them declares, every property when one of them is open, and loses every name one of them marks write-only.
+ * holds and this node's schema does not know, which could be sensitive in that newer version. An open object, a
+ * typed map's or a free one, keeps every property, its values walked where they can hold a closed object; a value of
+ * unknown shape is left alone. A value of a union is walked by its alternatives together: an object keeps every name
+ * one of them declares, and every property when one of them is open.
  *
  * Compiled once per schema ([of]): it descends only into what the schema says can hold a closed object, so a value
  * with nothing undeclared is answered as the same nodes, nothing copied for it.
@@ -68,13 +66,10 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
         val properties: Map<String, Shape>,
         val named: Set<String>,
         val values: Shape?,
-        /** The names no response holds, removed whether the object is open or closed. */
-        val writeOnly: Set<String>,
     ) {
-        val walks: Boolean = declared != null || properties.isNotEmpty() || values != null || writeOnly.isNotEmpty()
+        val walks: Boolean = declared != null || properties.isNotEmpty() || values != null
 
         fun prune(node: ObjectNode) {
-            if (writeOnly.isNotEmpty()) node.remove(writeOnly)
             declared?.let { names ->
                 if (node.propertyNames().any { it !in names }) node.retain(names)
             }
@@ -93,7 +88,6 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
             },
             named = named + other.named,
             values = merge(values, other.values, Shape::merge),
-            writeOnly = writeOnly + other.writeOnly,
         )
     }
 
@@ -101,18 +95,8 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
         /** The walk of values of [schema], or `null` when no value of it can hold a closed object. */
         fun of(schema: QueryValueSchema): DeclaredOnly? = shapeOf(schema)?.takeIf { it.walks }?.let(::DeclaredOnly)
 
-        /**
-         * Whether a value of [schema] may hold a write-only value no walk reaches: below a recursive type's reference
-         * ([QueryValueSchema.hidesWriteOnly]). A payload of it is answered as one without a schema is.
-         */
-        fun hidesWriteOnly(schema: QueryValueSchema): Boolean = schema.hidesWriteOnly ||
-            schema.properties.values.any(::hidesWriteOnly) ||
-            schema.items?.let(::hidesWriteOnly) == true ||
-            schema.additionalProperties?.let(::hidesWriteOnly) == true ||
-            schema.alternatives.any(::hidesWriteOnly)
-
         /** A value that may be an object of any property, unknown or free: one that leaves an object open. */
-        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null, emptySet()), null)
+        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null), null)
 
         private fun shapeOf(schema: QueryValueSchema): Shape? = when (schema.kind) {
             QueryValueKind.OBJECT -> Shape(
@@ -123,7 +107,6 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
                     }.toMap(),
                     named = schema.properties.keys,
                     values = schema.additionalProperties?.let(::shapeOf)?.takeIf { it.walks },
-                    writeOnly = schema.writeOnlyNames,
                 ),
                 items = null,
             )
