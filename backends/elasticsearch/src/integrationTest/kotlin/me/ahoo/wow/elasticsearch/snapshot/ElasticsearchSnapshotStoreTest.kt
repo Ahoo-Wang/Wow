@@ -56,7 +56,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
-    override fun createStore(context: String): SnapshotStore = ElasticsearchFixture.store().snapshots(context)
+    /**
+     * The store at its default refresh (`none`), as a service runs it: a write is searchable only after the index's next
+     * refresh, so the spec's `pending` cases hold what the store owes there (#7431).
+     */
+    override fun createStore(context: String): SnapshotStore =
+        (ElasticsearchStoreProvider().open(ElasticsearchFixture.config(options = emptyMap())) as ElasticsearchStore)
+            .snapshots(context)
 
     @Test
     fun `a store of another context refuses the ref`() {
@@ -282,7 +288,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val names = ElasticsearchFixture.names
         val client = ElasticsearchFixture.client._transport()
         val transport = GatedTransport(client, names.snapshotTables, beforeRecordWrite)
-        return ElasticsearchSnapshotStore(ElasticsearchAsyncClient(transport), names, context, refresh = Refresh.True)
+        return ElasticsearchSnapshotStore(ElasticsearchAsyncClient(transport), names, context)
     }
 
     @Test

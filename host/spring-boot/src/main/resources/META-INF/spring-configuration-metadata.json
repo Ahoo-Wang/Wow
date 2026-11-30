@@ -745,7 +745,7 @@
   }, {
     "name" : "wow.kafka.offset-gap",
     "type" : "me.ahoo.wow.kafka.OffsetGapPolicy",
-    "description" : "What a read of another context's topic does when its partition no longer holds the offset to read from (the retention deleted it, or the topic was created again): fail fails the read, so the subscription stays where it is; earliest reads on from the earliest offset retained, and the skipped range is lost to that subscription. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
+    "description" : "What a read of another context's topic does when its partition no longer holds the offset to read from because the retention deleted it: fail fails the read, so the subscription stays where it is; earliest reads on from the earliest offset retained, and the skipped range is lost to that subscription. A partition that ends before the offset (the topic was created again, or truncated) ends the read whatever this says. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "fail"
   }, {
@@ -1606,7 +1606,7 @@
   }, {
     "name" : "wow.wait.max-registered",
     "type" : "java.lang.Integer",
-    "description" : "The most waits the node holds at once, which bounds their memory: beyond it a command whose plan waits past ACCEPTED is not run and is answered `wow.command.busy` (429, with `Retry-After`), FAILED at ACCEPTED.",
+    "description" : "The most waits the node holds at once, which bounds their memory: beyond it a command whose plan waits past ACCEPTED is not run and is answered `wow.command.busy` (429, with `Retry-After`), FAILED at ACCEPTED. It also bounds, apart, the sends to command topics that outlived their waits while the broker did not answer: beyond it a command for a command topic is answered the same way, and no other.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.WaitProperties",
     "defaultValue" : 16384
   }, {

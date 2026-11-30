@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.wait
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.CommandResult
@@ -27,14 +28,35 @@ import java.util.concurrent.atomic.AtomicInteger
  * signals of its hops as they arrive, and is removed when its caller has its answer or gives up. A signal for a wait
  * this node does not hold (ended, timed out, or never here) is dropped. It holds at most the bound each registration
  * names: a registration beyond it is refused.
+ *
+ * It also counts the sends to a command topic that outlived their waits ([sendsLeft]), which the node bounds apart from
+ * its waits.
  */
 @InternalWowApi
 class WaitRegistry {
     private val waits = ConcurrentHashMap<String, Waiting>()
     private val registered = AtomicInteger()
+    private val left = AtomicInteger()
 
     /** The waits registered now. */
     val size: Int get() = registered.get()
+
+    /**
+     * The sends to a command topic whose waits ended (at their deadline, or with their caller) before the send
+     * returned, and that have not returned yet (#7496): each holds its command and, while the producer cannot hand it
+     * over, a thread. [RelayedSends] bounds them by the waits' own limit ([WaitOptions.maxRegistered]), apart from the
+     * waits: at it a command for a command topic is refused as busy, and no other.
+     */
+    val sendsLeft: Int get() = left.get()
+
+    /** Whether fewer than [max] sends outlived their waits ([sendsLeft]). */
+    internal fun sendsBelow(max: Int): Boolean = left.get() < max
+
+    /** Counts [send], a send to a command topic its wait left before it returned ([sendsLeft]), until it completes. */
+    internal fun left(send: Job) {
+        left.incrementAndGet()
+        send.invokeOnCompletion { left.decrementAndGet() }
+    }
 
     /**
      * Applies [signal] to its wait.

@@ -33,7 +33,8 @@ import kotlin.time.Duration.Companion.seconds
  *   command whose wait would be one more is not run: it is answered FAILED at ACCEPTED with
  *   [ResultCodes.BUSY] (`wow.command.busy`, 429 with `Retry-After`), as a command beyond the node's in-flight limit
  *   is, so a retry with the same request id is safe. A plan answered at ACCEPTED registers no wait
- *   and is never refused so.
+ *   and is never refused so. The same number bounds, apart from the waits, the sends to a command topic that outlived
+ *   their waits ([WaitRegistry.sendsLeft]): beyond it, a command for a command topic is refused so, whatever its plan.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.

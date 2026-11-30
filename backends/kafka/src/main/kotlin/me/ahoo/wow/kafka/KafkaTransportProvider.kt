@@ -202,14 +202,15 @@ class KafkaTransportProvider : TransportProvider {
             KafkaOptions.DEFAULT_POLL_TIMEOUT,
         )
 
-        /** What a read does with an offset its partition no longer holds. */
+        /** What a read does with an offset its partition's retention deleted. */
         @JvmField
         val OFFSET_GAP: ProviderOption.Defaulted<OffsetGapPolicy> = ProviderOption.enumeration(
             "offset-gap",
             "what a read of another context's topic does when its partition no longer holds the offset to read from " +
-                "(the retention deleted it, or the topic was created again): fail fails the read, so the " +
-                "subscription stays where it is; earliest reads on from the earliest offset retained, and the " +
-                "skipped range is lost to that subscription. Either way the gap is logged as an error and counted " +
+                "because the retention deleted it: fail fails the read, so the subscription stays where it is; " +
+                "earliest reads on from the earliest offset retained, and the skipped range is lost to that " +
+                "subscription. A partition that ends before the offset (the topic was created again, or truncated) " +
+                "ends the read whatever this says. Either way the gap is logged as an error and counted " +
                 "(wow.subscription.offset.gaps).",
             OffsetGapPolicy::class.java,
             OffsetGapPolicy.FAIL,

@@ -46,6 +46,9 @@ internal object ElasticsearchFailures {
     /** The status of a request the cluster rejected at its capacity (a full queue). */
     const val TOO_MANY_REQUESTS = 429
 
+    /** The status of a request the account is not granted: a privilege it lacks. */
+    const val FORBIDDEN = 403
+
     /** The status of a missing index or document. */
     const val NOT_FOUND = 404
 
