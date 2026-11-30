@@ -15,11 +15,15 @@ package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.spi.observation.traceContext
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -27,8 +31,15 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * The sends of a [WaitCoordinator]'s commands to a command topic, through a [CommandRelay] (the topic router's, or a
  * peer's), each within its wait's deadline ([sendThrough]).
+ *
+ * A send runs in the coordinator's [executions], apart from its waiter, and the deadline leaves it there (#7496): a
+ * send may block its thread past any deadline, which no cancellation cuts short, as Kafka's producer does for up to
+ * `max.block.ms` while it has no metadata for the topic or its buffer is full, and a peer's relay while it looks up the
+ * topic's partitions. Joined, it would answer the wait that late and hold its registration all that time, until the
+ * node's waits were all taken and it refused every command that waits. The send the deadline left is cancelled, and
+ * ends once what blocks it returns; the command may be written all the same, which the answer says.
  */
-internal class RelayedSends(private val clock: Clock) {
+internal class RelayedSends(private val clock: Clock, private val executions: CoroutineScope) {
     /**
      * Writes [command] to [relay]'s command topic with [wait] (the topic router, or a peer's topic);
      * null once the broker acknowledged it, else its result at ACCEPTED, FAILED: [ResultCodes.UNKNOWN] when the
@@ -44,8 +55,9 @@ internal class RelayedSends(private val clock: Clock) {
         deadline: Long,
     ): CommandResult? {
         val accepted = { reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis()) }
+        val sending = executions.async(currentCoroutineContext().traceContext) { relay.send(command, wait) }
         val sent = try {
-            withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { relay.send(command, wait) }
+            withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { sending.await() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -55,6 +67,9 @@ internal class RelayedSends(private val clock: Clock) {
                 "The command topic did not acknowledge the command; whether it was written is unknown. Retry it " +
                     "with the same request id.",
             )
+        } finally {
+            // Settled, or no longer waited for.
+            sending.cancel()
         }
         return if (sent == null) {
             accepted().failed(

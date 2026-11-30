@@ -101,12 +101,13 @@ import kotlin.coroutines.CoroutineContext
  * command is written to its context's command topic, with the wait context, and the wait reaches ACCEPTED once the
  * broker acknowledged it, durable from then on; the owner of its log partition executes it from the topic
  * ([me.ahoo.wow.runtime.command.CommandIntake]) and signals its COMMITTED result and the later hops here, as for a
- * saga's command. A broker that does not acknowledge it before the deadline ends the wait at ACCEPTED, FAILED. Only
- * the commands admitted here take it: [forward] routes a saga's, an intake's and a timer's command as before, since
- * the intake that reads the topic forwards what it reads.
+ * saga's command. A broker that does not acknowledge it before the deadline ends the wait at ACCEPTED, FAILED, even
+ * while the producer cannot hand it over at all ([RelayedSends]). Only the commands admitted here take it: [forward]
+ * routes a saga's, an intake's and a timer's command as before, since the intake that reads the topic forwards what it
+ * reads.
  *
- * The executions outlive their waits, so a node that stops [join]s them before it closes its executor, then [close]s
- * the coordinator.
+ * The executions, and the sends to a command topic, outlive their waits, so a node that stops [join]s them before it
+ * closes its executor, then [close]s the coordinator.
  */
 @InternalWowApi
 class WaitCoordinator(
@@ -143,18 +144,19 @@ class WaitCoordinator(
     private val local = LocalExecution(executor, directory, observer, clock) { origin }
 
     /** The sends of the commands a command topic takes, within their waits' deadlines. */
-    private val relayed = RelayedSends(clock)
+    private val relayed = RelayedSends(clock, executions)
 
     /** The commands that inherit a wait instead of starting one, run in [executions]. */
     private val inherited =
         InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
 
-    /** The commands executing in this coordinator's scope, their waits ended or not. */
+    /** The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not. */
     val executing: Int get() = executions.coroutineContext.job.children.count()
 
     /**
      * Waits until no command executes in this coordinator's scope: those whose waits ended before their outcome was
-     * known settle normally, their outcome logged. The caller bounds it; it does not stop new executions.
+     * known settle normally, their outcome logged, and a send its deadline left ends once its hand-off returns. The
+     * caller bounds it; it does not stop new executions.
      */
     suspend fun join() {
         while (true) {
