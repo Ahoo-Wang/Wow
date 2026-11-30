@@ -128,6 +128,7 @@ class DecidingCommandTest {
 
         failure.assert().isInstanceOf(Misuse.State::class.java)
         failure!!.message.assert().contains("sku-1").doesNotContain("1234").doesNotContain("5678")
+            .contains("the two differ in a write-only value, which is not shown")
     }
 
     @Test

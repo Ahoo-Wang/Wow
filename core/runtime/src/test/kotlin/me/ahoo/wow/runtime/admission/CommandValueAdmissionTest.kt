@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.admission
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -53,13 +54,15 @@ class CommandValueAdmissionTest {
     data class AddItem(val sku: String, val quantity: Int = 1, val price: BigDecimal = BigDecimal.ONE)
     data class Unknown(val x: Int = 0)
 
-    /** A command whose JSON form cannot be written: its property throws. */
     /** A command whose property, which its class reads into its field, fails to be written. */
     class Unwritable {
         @Suppress("unused")
         val broken: String = ""
             get() = error("No JSON here, $field.")
     }
+
+    /** A command with a write-only value, which travels with it wherever a node writes its body (#7574). */
+    data class Pin(val sku: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "")
 
     class Cart
 
@@ -80,6 +83,7 @@ class CommandValueAdmissionTest {
             Decision.events(body)
         }
         decide<Unwritable> { _, _ -> Decision.NoOp }
+        decide<Pin> { _, _ -> Decision.NoOp }
         evolve<OpenCart> { }
         evolve<AddItem> { }
     }
@@ -200,6 +204,9 @@ class CommandValueAdmissionTest {
     fun `a command object that writes a NUL character, or that is not written as JSON, is malformed`(): Unit =
         runBlocking {
             gateway().execute(request(AddItem("ap\u0000ple"))).error!!.code.assert()
+                .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            // A write-only value too, which a forward, the command topic and a schedule carry as written.
+            gateway().execute(request(Pin("apple", "12\u000034"))).error!!.code.assert()
                 .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             val unwritable = gateway().execute(request(Unwritable()))
             unwritable.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
