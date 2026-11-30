@@ -81,7 +81,7 @@ internal object StateEventJson {
             gen.writeStartObject(value)
             gen.writeStringProperty(NAME, value.name)
             gen.writeNumberProperty(REVISION, value.revision)
-            writeJson(gen, ctxt, BODY, value.payloadText) { value.payload }
+            writeJson(gen, ctxt, BODY, value.bodyText) { value.body }
             gen.writeEndObject()
         }
     }

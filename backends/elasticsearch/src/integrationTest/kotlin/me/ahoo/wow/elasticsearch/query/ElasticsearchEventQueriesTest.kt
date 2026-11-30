@@ -18,13 +18,18 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinks
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -33,6 +38,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -41,15 +47,22 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
 
-/** The events indices beyond the contract: the body mappings, the DDL modes, an index the Sink has not created yet. */
+/**
+ * The events indices beyond the contract: the body and access mappings, the DDL modes, an index the Sink has not created
+ * yet.
+ */
 class ElasticsearchEventQueriesTest {
     private val type = AggregateType(ElasticsearchFixture.newContext(), "order")
     private val index = ElasticsearchFixture.names.events(type.context, type.name)
 
-    /** Two events that declare `tags` and `detail` alike in kind, and `kind` with different types. */
+    /**
+     * Two events that declare `tags` and `detail` alike in kind, and `kind` with different types; an access attribute of
+     * each kind.
+     */
     private val manifest = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -61,6 +74,12 @@ class ElasticsearchEventQueriesTest {
                         events = listOf(
                             EventManifest("Tagged", schema = "#/\$defs/t.Tagged"),
                             EventManifest("Retagged", schema = "#/\$defs/t.Retagged"),
+                        ),
+                        access = listOf(
+                            AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
+                            AccessAttributeManifest("sharedWith", AccessAttributeManifest.Type.STRING, multiple = true),
+                            AccessAttributeManifest("pages", AccessAttributeManifest.Type.INTEGER),
+                            AccessAttributeManifest("published", AccessAttributeManifest.Type.BOOLEAN),
                         ),
                     ),
                 ),
@@ -112,10 +131,55 @@ class ElasticsearchEventQueriesTest {
     }
 
     @Test
-    fun `under validate no body field is mapped`(): Unit = runBlocking {
+    fun `the access attributes are mapped by their kinds, so a policy comparing one no stream holds is answered`():
+        Unit = runBlocking {
+        // #7475: an index no stream of which holds a value of them, which dynamic mapping leaves unmapped.
         createIndex()
-        schema(ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.VALIDATE))
-        fields().keys.none { it.startsWith("events.body.") }.assert().isTrue()
+        val queries = ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
+        val schema = schema(queries)
+        val fields = fields()
+        fields.getValue("access.department").kind.assert().isEqualTo(Property.Kind.Keyword)
+        fields.getValue("access.department").ignoreAbove.assert().isNull()
+        fields.getValue("access.sharedWith").kind.assert().isEqualTo(Property.Kind.Keyword)
+        fields.getValue("access.pages").kind.assert().isEqualTo(Property.Kind.Long)
+        fields.getValue("access.published").kind.assert().isEqualTo(Property.Kind.Boolean)
+        // The built-in owner and space, which the default rule compares, as strings.
+        fields.getValue("access.owner").kind.assert().isEqualTo(Property.Kind.Keyword)
+        fields.getValue("access.space").kind.assert().isEqualTo(Property.Kind.Keyword)
+        val sharedWith = AccessAttribute.multiple<Any, String>("sharedWith", String::class.java)
+        val policy = AccessPredicate.AnyOf(
+            listOf(
+                AccessPredicate.Comparison(AccessAttribute.SPACE, AccessOperator.EQUAL, listOf("s1")),
+                AccessPredicate.Comparison(sharedWith, AccessOperator.CONTAINS, listOf("bob")),
+            ),
+        )
+        val filter = AccessFilters.compile(policy) { QueryField("${EventStreamFields.ACCESS}.${it.name}") }
+        queries.binding(type).backend.list(QueryAdmission.Trusted.list(ListQuery(filter), schema)).toList()
+            .assert().isEmpty()
+    }
+
+    @Test
+    fun `under validate nothing is mapped, and a load warns once of the access attributes the index lacks`():
+        Unit = runBlocking {
+        createIndex()
+        val validating =
+            ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.VALIDATE)
+        val warnings = ElasticsearchFixture.warningsOf(index) {
+            schema(validating)
+            // Loaded again, as a schema is revalidated: the index is warned of once.
+            schema(validating)
+        }
+        fields().keys.none { it.startsWith("events.body.") || it.startsWith("access.") }.assert().isTrue()
+        warnings.size.assert().isEqualTo(1)
+        warnings.single().assert().contains(
+            "access.department",
+            "access.sharedWith",
+            "access.pages",
+            "access.published",
+            "access.owner",
+            "access.space",
+            "every events query",
+        )
     }
 
     @Test

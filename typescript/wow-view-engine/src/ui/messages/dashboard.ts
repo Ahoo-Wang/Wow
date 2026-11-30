@@ -367,9 +367,9 @@ export const dashboardMessages = {
   'label.content.submit-edit': 'Update',
 
   // Dashboard kernel.
-  'dashboard.binding.global-duplicate':
+  'dashboard.binding.dashboard-field-duplicate':
     '{field} is mapped twice on this panel.',
-  'dashboard.binding.global-unknown':
+  'dashboard.binding.dashboard-field-unknown':
     '{field} is not a filter field of this dashboard.',
   'dashboard.binding.kind-mismatch':
     'A {global} field cannot filter a {panel} field.',

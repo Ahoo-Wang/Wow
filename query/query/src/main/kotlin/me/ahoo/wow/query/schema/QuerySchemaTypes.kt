@@ -54,8 +54,9 @@ class QueryModel @InternalWowApi constructor(
          */
         val EVENTS = QueryModel("events")
 
+        /** The model named [value], a built-in or a custom one, spelled lower-kebab. */
         @JvmStatic
-        fun from(value: String): QueryModel = QueryModel(value)
+        fun of(value: String): QueryModel = QueryModel(value)
     }
 
     override fun equals(other: Any?): Boolean =

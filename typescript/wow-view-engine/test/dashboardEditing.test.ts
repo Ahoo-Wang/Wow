@@ -793,7 +793,7 @@ describe("a panel's override of how it looks", () => {
 describe('what stops a save', () => {
   it('is any error for a data view, and only an error of the board for a dashboard', () => {
     const panelError: Issue = {
-      code: 'dashboard.binding.global-unknown',
+      code: 'dashboard.binding.dashboard-field-unknown',
       path: ['panels', 0, 'bindings', 0],
       severity: 'error',
       params: {},

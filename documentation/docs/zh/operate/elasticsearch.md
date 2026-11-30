@@ -39,7 +39,7 @@ wow:
 | `wow.stores.<name>.query-client` | 第二个 `Rest5Client`，即查询专用的连接池 | 存储的 `client` |
 | `wow.stores.<name>.index-prefix` | 每个索引名的前缀：`shop_wow_snapshot__…`、`shop_wow_events__…` | 无 |
 | `wow.stores.<name>.refresh` | 快照写入何时变得可检索：`none`（在索引的刷新间隔内）、`wait-for`（写入返回时）或 `immediate` | `none` |
-| `wow.stores.<name>.ddl` | 是否创建索引，并为状态和事件的 body 字段建立映射 | `wow.ddl` |
+| `wow.stores.<name>.ddl` | 是否创建索引，并为状态和事件的 body 字段以及访问属性建立映射 | `wow.ddl` |
 | `wow.stores.<name>.reindex-requests-per-second` | 为后来映射的字段重新索引已有文档的速度（[见下文](#field-mapped-later)）；`0` 表示不限 | `1000` |
 | `wow.stores.<name>.operation-timeout` | 它的每个请求的调用方最多等待应答多久（[见下文](#a-server-that-stops-answering)） | `wow.elasticsearch.operation-timeout`，`30s` |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | 聚合快照所在的存储，命令从它加载状态，状态读取也读它；也可以是 Elasticsearch（[下文](#only-snapshot-store)） | `wow.snapshot.store`，否则为日志的存储 |
@@ -129,6 +129,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 状态和事件 body 的字段在查询第一次加载聚合的 schema 时建立映射（`ddl: auto` 下），所以 schema 后来新增的字段，是在已经有文档的索引上建立映射的。这些文档会在后台由一个 `_update_by_query` 任务重新索引，任务保持每个文档原样，好让新字段也能找到它们。任务结束之前，按新字段过滤、排序或分组的查询会漏掉映射之前写入的文档：结果是不完整的。
 
+访问属性也以同样的方式、按声明的类型建立映射：字符串为 `keyword`，整数为 `long`，布尔为 `boolean`，多值属性按其值映射；事件检索索引还把内置的 owner 和 space 作为字符串映射。快照索引的访问属性在节点启动时也会建立映射。否则 Elasticsearch 要等到某个文档持有某属性的值才映射它，在那之前比较它的策略（还没有任何东西共享给任何人时的 `sharedWith contains`）会被拒绝，而不是得到应答。访问属性的映射不会重新索引任何文档：索引没有映射的属性，不会有文档持有它的值。`ddl: validate` 下，快照索引缺少某个声明属性的映射时，节点拒绝启动并点名它，与缺少状态字段时一样。在 `auto` 和 `validate` 下，快照索引以不同于声明的类型映射某个声明属性时（文档持有其值之后才改了类型的属性），节点同样拒绝启动，与状态字段映射不符时一样：Elasticsearch 不能原地改变字段的类型，所以要重建索引，即删除它并提高其代数，从日志重新填充（[重建与重放](./replay)）。事件检索索引只在 `ddl: auto` 下建立映射，也没有启动检查覆盖它：在 `validate` 或 `none` 下要自己补上这些映射，否则比较一个还没有任何事件流持有其值的属性的策略会被拒绝。在没有东西为它们建立映射的地方，即 `validate` 或 `none` 下的事件检索索引和 `none` 下的快照索引，节点对每个索引告警一次，点名索引所缺的声明属性。10.0 预发布版创建的索引随升级重建（[升级](./upgrades#stores-and-formats)）；保留下来的索引与任何索引一样，在下次启动时补上所缺的映射。
+
 任务以每秒 `reindex-requests-per-second` 个文档的速度运行，默认 1,000，切片数与索引的分片数相同。按默认值，一百万个文档约需 17 分钟，一千万个约需 3 小时。集群负载高时调低它；需要尽快用上新字段时调高，或设为 `0` 不限速。
 
 存储在任务开始时记录它的 id：`Elasticsearch index [<index>] mapped [<fields>]: … task [<node>:<id>]`。它不记录任务何时结束，那只能轮询任务才知道。用 Elasticsearch 自己的接口跟踪任务，并在运行中调整速度：
@@ -146,7 +148,7 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 
 `query.events.store` 指向 Elasticsearch 存储的聚合，它的 `events` 查询从那个索引提供：事件条件是一个 nested 查询，`expand("events")` 聚合是一个 nested 聚合，不指明聚合的查询会检索索引，而不是扫描日志。索引显示的是 Sink 已写入的内容：一次提交在 Sink 写入并且索引刷新之后才可检索，刷新默认为一秒。
 
-每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink-g<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
+每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
 ## 作聚合唯一的快照存储 {#only-snapshot-store}
 
@@ -194,7 +196,7 @@ wow:
 2. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
 3. 滚动重启节点。
 
-Sink 随后作为新的订阅 `wow.elasticsearch-sink-g<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，它的第一次写入会重新建出这一对。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。
+Sink 随后作为新的订阅 `wow.elasticsearch-sink@<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，它的第一次写入会重新建出这一对。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。
 
 ## 从 9.x 而来 {#from-9-x}
 

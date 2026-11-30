@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/ui — 150 names, from src/ui/index.ts.
+# @ahoo-wang/wow-view-engine/ui — 142 names, from src/ui/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AlertTone
@@ -10,9 +10,7 @@ value AppliedBar
 type  AppliedBarProps
 value BUILTIN_PRESETS
 type  BuiltinPreset
-type  CellField
 type  CellSurface
-type  ChartImageSlot
 type  ChartMapGeoJson
 type  ChartMapSource
 type  ColorMode
@@ -51,7 +49,6 @@ type  ExportWindowOptions
 type  ExportedFile
 value FilterPanel
 type  FilterPanelProps
-type  FinalFocus
 type  FveToken
 type  HeaderSorting
 type  HeadingLevel
@@ -72,9 +69,6 @@ type  MessageKey
 type  MessageOverrides
 value MessagesProvider
 type  MessagesProviderProps
-type  NewAnalysis
-value NewAnalysisDialog
-type  NewAnalysisDialogProps
 type  NewPanelSpot
 type  OnPick
 type  PanelHeadingLevel
@@ -132,8 +126,6 @@ type  ViewSurfaceProps
 type  ViewWriteCallbacks
 type  WorkbenchFeatures
 type  WorkbenchLandmark
-value WorkbenchShell
-type  WorkbenchShellProps
 value bind
 value cellText
 value cellValue

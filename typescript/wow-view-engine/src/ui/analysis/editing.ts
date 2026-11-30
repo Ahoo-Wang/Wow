@@ -164,7 +164,7 @@ export function metricReference(
     metric.label === undefined
       ? {
           label: metricFallbackName(analysis, metric, messages, true),
-          fn: metricFunctionOf(metric),
+          function: metricFunctionOf(metric),
           ...(cell === undefined ? {} : { cell }),
           ...(condition ? { condition } : {}),
           ...(analysis.approximate

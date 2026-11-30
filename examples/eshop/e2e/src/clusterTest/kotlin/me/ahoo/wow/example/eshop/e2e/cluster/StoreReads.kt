@@ -163,17 +163,17 @@ class MongoReads(private val kube: Kube, private val user: String? = null) : Sto
 
     override fun checkpoints(context: String): Map<String, Long> = eval(
         context,
-        "return db.wow_checkpoint.find({}, { _id: 0, subscription_group: 1, subscription: 1, partition: 1, position: 1 }).toArray()",
+        "return db.wow_checkpoint.find({}, { _id: 0, lease_group: 1, subscription: 1, partition: 1, position: 1 }).toArray()",
     ).values().associate {
-        "${it["subscription_group"].asString()}|${it["subscription"].asString()}|${it["partition"].asInt()}" to
+        "${it["lease_group"].asString()}|${it["subscription"].asString()}|${it["partition"].asInt()}" to
             it["position"].asLong()
     }
 
     override fun leases(context: String): Map<String, Pair<String, Long>> = eval(
         context,
-        "return db.wow_lease.find({}, { _id: 0, subscription_group: 1, partition: 1, owner: 1, expires_at: 1 }).toArray()",
+        "return db.wow_lease.find({}, { _id: 0, lease_group: 1, partition: 1, owner: 1, expires_at: 1 }).toArray()",
     ).values().associate {
-        "${it["subscription_group"].asString()}|${it["partition"].asInt()}" to
+        "${it["lease_group"].asString()}|${it["partition"].asInt()}" to
             (it["owner"]?.asString().orEmpty() to millis(it["expires_at"]))
     }
 

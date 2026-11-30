@@ -37,7 +37,7 @@ outline: deep
 
 ## 你的代码：访问属性 {#your-code-access-attributes}
 
-新增或删除访问属性什么都不用做：上一版本的最后一个节点停下之后，节点会遍历历史。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
+新增或删除访问属性什么都不用做：上一版本的最后一个节点停下之后，节点会遍历历史。在 Elasticsearch 上用 `ddl: validate` 时，先在每个快照索引上映射新属性：有快照索引缺少它时节点拒绝启动。在 `auto` 下也一样，改了类型的属性若在快照索引中仍以先前的类型映射，节点拒绝启动，直到重建该索引（[Elasticsearch](./elasticsearch#field-mapped-later)）。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
 
 ## 你的代码：契约 {#your-code-the-contract}
 
@@ -159,13 +159,62 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
 
+**租约与检查点的组名为 `lease_group`。** 在 PostgreSQL 与 MongoDB 上，`wow_lease` 与 `wow_checkpoint` 把租约或检查点所属的组命名为 `lease_group`，以前叫 `subscription_group`；运维人员针对它们的语句（例如 [Kafka](./kafka) 一页中的语句）都改用 `lease_group`。较早的 10.0 beta 写下的存储不会被沿用，与预发布版本的其他存储一样。若仍要保留，先停止以它保存租约的每个服务的每个节点，再运行下面的语句，然后启动本版本。这里没有滚动升级：共用一个数据库的服务共用它的租约与检查点，而任一版本的节点都看不到另一版本写下的租约，因此在 MongoDB 上一个分区会有两个所有者。
+
+在 PostgreSQL 上（主键随列改名）：
+
+<!-- sample: backends/postgres/src/integrationTest/resources/upgrade/lease-group.sql -->
+
+```sql
+ALTER TABLE wow_lease RENAME COLUMN subscription_group TO lease_group;
+ALTER TABLE wow_checkpoint RENAME COLUMN subscription_group TO lease_group;
+```
+
+在 MongoDB 上，在存储所在数据库的 `mongosh` 中运行（若 `lease_key` 或 `checkpoint_key` 已被删除，去掉对应的 `dropIndex`）：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group.js -->
+
+```js
+db.wow_lease.dropIndex('lease_key');
+db.wow_lease.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+db.wow_checkpoint.dropIndex('checkpoint_key');
+db.wow_checkpoint.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+```
+
+然后以 `ddl: auto` 启动，它会创建这两个索引。在 `ddl: validate` 下，先创建它们：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group-indexes.js -->
+
+```js
+db.wow_lease.createIndex(
+  { lease_group: 1, partition: 1 },
+  { unique: true, name: 'lease_key' },
+);
+db.wow_checkpoint.createIndex(
+  { lease_group: 1, subscription: 1, partition: 1 },
+  { unique: true, name: 'checkpoint_key' },
+);
+```
+
+不运行这些语句时，`ddl: auto` 与 `ddl: validate` 会拒绝启动。PostgreSQL 指出表缺少的键（`wow_checkpoint has no unique key on (lease_group, subscription, partition)`），MongoDB 指出不一致的索引（`The index lease_key of wow_lease is not the one this version of Wow creates`）。MongoDB 的拒绝信息给出的办法（删除索引后以 `ddl: auto` 启动）对改名的字段不够：每个文档仍然没有 `lease_group`，新的唯一索引会遇到重复值，启动再次失败。请按上面的语句改名字段。在 `ddl: none` 下什么都不检查。在 PostgreSQL 上，每次租约与检查点调用都因缺少该列而失败，节点不持有任何分区，也不运行任何订阅。在 MongoDB 上，节点看不到较早的租约与检查点：它会取得较早节点可能仍持有的分区，于是一个分区有两个所有者，其中的条目被处理两次，并且每个订阅都从它的起始位置重新开始。
+
 **快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
 
 **`wow_catalog` 以小写名称记录其取值并保留不认识的敏感级别，ClickHouse Sink 会拒绝表里没有位置的插入。** `ownership` 为 `owner` 或 `tenant`，敏感值的 `level` 为 `display` 或 `confidential`，`access` 为 `policy` 或 `default`；自行读取 `wow_catalog` 的工具应读取这些名称。节点不认识的敏感级别（更新版本的）会按原样保存在 `wow_catalog` 中，并按 `CONFIDENTIAL` 脱敏，绝不更少。Sink 的每次插入在任何 `ddl` 模式下都会拒绝表里没有对应列或元组元素的字段，而以前 ClickHouse 会把它丢掉：在 `ddl: none` 下保留的预发布版表会让聚合被搁置，直到重建（删掉它并提高 Sink 的代数）。搁置条目的原因写明 ClickHouse 的错误码，节点搁置时的警告日志写明字段。
 
 **ClickHouse Sink 的表把事件数据命名为 `body`。** `_state_events.events` 是 `Array(Tuple(name, revision, body))`，`_events` 有 `body` 列，原来都叫 `payload`；数据集与查询读取 `body`，目录中的敏感路径是 `events.body.<path>` 与 `body.<path>`。10.0 预发布版写的表随升级重建，与它的其他存储一样：Sink 会拒绝它们并指出列；删掉它们并提高 Sink 的代数，由新一代从日志重新填充。表里可以有运维自己的列，Sink 不会改动它们。
 
+**ClickHouse Sink 的表把状态的指纹命名为 `schema_fingerprint`，把事件在所属提交中的位置命名为 `event_index`。** `_state_events` 与 `_state` 有 `schema_fingerprint` 列，`_events` 有 `event_index` 列，以前分别是 `state_fingerprint` 与 `sequence`；读取它们的数据集或查询改用新列名。10.0 预发布版写下的表随升级重建。在 `ddl: auto` 与 `ddl: validate` 下，Sink 在第一次写入之前拒绝这些表，并指出每一列；在 `ddl: none` 下，ClickHouse 拒绝它的插入。无论哪种情况，聚合都会停放，直到表被重建。先把每个节点滚动更新到本版本，并把 `wow.clickhouse.sink.generation` 加一。然后删除 Sink 的表与视图（[表](./clickhouse#the-tables)），新的一代会从日志重新填充它们；其间停放的条目由自动重试重试，或由运维人员在运维控制台中重试。**只有在前一版本的最后一个节点退出之后才能删除 Sink 的表：** 在 `ddl: auto` 下，前一版本的节点会在下一次检查表时（每分钟一次）按它自己的布局重新创建缺失的表，而本版本的 Sink 会拒绝那张表。Kotlin 中，`ClickHouseSinkProvider.SINK_GENERATION` 改为 `GENERATION`。
+
 Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代从日志重新填满：清空它（删除具体索引 `<name>--1`，或删掉 Sink 的表），把 `wow.stores.<name>.sink.generation`（Elasticsearch）或 `wow.clickhouse.sink.generation`（ClickHouse）加一，再滚动重启节点。这项配置默认 1，保持 Sink 原有的名字；只能调高。旧一代的检查点和停放条目留着，ops 服务把它们列为 `orphans`，启动时也会告警；跳过它的停放条目。
+
+**Sink 加高后的一代以 `@<n>` 命名。** 加高到第 n 代的 Sink，其订阅命名为 `<processor>@<n>.<aggregate>`（`wow.clickhouse-sink@2.order`、`wow.elasticsearch-sink@2.order`），与快照表的回填（`…#order@2`）一致，以前命名为 `<processor>-g<n>.<aggregate>`。第 1 代（默认）的 Sink 名称不变。在本版本之前加高过代数的 Sink 以新名称作为新的订阅运行。它从日志开头把它的流再次写入同样的表或索引，这些表或索引对每个提交只保留一份：Elasticsearch 中答以 409 的 `create` 视为已写入，ClickHouse 的 `ReplacingMergeTree` 会把重放的行合并掉。旧名称留下的检查点与停放条目既不会在启动时告警，也不会列为孤儿。删除这些检查点：在 PostgreSQL 上用 `DELETE FROM wow_checkpoint WHERE subscription ~ '^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\.'`，在 MongoDB 上用 `db.wow_checkpoint.deleteMany({ subscription: /^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\./ })`；并跳过它的停放条目。
 
 停放条目最近一次自动重试的开始时刻改名为 `lastRetryAt`，与 `nextRetryAt` 并列：SPI（`ParkedAggregate`、`ParkedAmendment.Restate`）、服务发给 ops 的记录、运维路由的 JSON 与 ops 控制台都随之改名。失败台账把它存为 `last_retry_at`，MongoDB 与 PostgreSQL都一样。预发布版本的存储不带过来；要在已有的 MongoDB 存储里保留这个值，启动本版本之前先改名：`db.wow_failure_ledger.updateMany({retry_at: {$exists: true}}, {$rename: {retry_at: "last_retry_at"}})`。
 
@@ -265,6 +314,15 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 **`ViewStoreContext.APP_ID_HEADER` 已删除。** 这个常量是 `CoSec-App-Id`，即 CoSec 7 的客户端用来声明自己应用的请求头。CoSec 8 不读取它，视图存储也从未从它取得应用：应用是调用方 CoSec 作用域的应用。删除对这个常量的引用，并且不要再发送这个请求头。
 
+**数据集要与它读取的 sink 表一致。** 基于 ClickHouse sink 所写的表或视图的数据集文件，若与该表矛盾，启动时会被拒绝，并指出应声明什么：
+
+- 声明 `"tenantless": true`，或指明 `tenant_id` 以外的租户列；
+- 在保存了状态标为 `@Sensitive` 的值的表上声明 `"lineage": "none"`；
+- 用 `aggregate_id` 以外的 id 列绑定该表的聚合；
+- 基于按访问策略读取的聚合（服务的策略中有它的策略，或其 Manifest 声明了访问属性）的表，却没有 `scope.access` 或绑定到别的聚合。
+
+请声明租户列，声明 `"lineage": "source"`（默认值），并以 `"id": "aggregate_id"` 绑定该表的聚合，由承载该聚合的节点提供。只有当数据集后端从 Manifest 读取 sink 的表时，节点才会检查：没有 Manifest，或使用应用自己的数据集绑定时，节点会记录一次日志，说明这样的数据集按声明提供而未经检查。基于其他表的数据集不受影响。
+
 ### HTTP 与 problem {#http-and-problems}
 
 服务路由的请求体是 JSON，按命令请求体的读法读取（[JSON 值](../reference/json-values)），路由在其处理函数运行之前检查请求的类型（[服务路由](../guide/service-routes#bodies)）。以 `application/json` 或 `application/<name>+json` 之外的类型发送的请求体，例如 `text/plain`，答以 `415`，不指明 `Content-Type` 的请求体同样如此。请求体中某个属性给了两次，或给了路由请求类型没有的属性，答以 `400 wow.route.malformed`，以前保留最后一个值或忽略该属性。`Accept` 不接受 JSON 的请求，例如只有 `text/html`，答以 `406`；通配符照旧以 JSON 答复。请检查各路由的客户端：最可能受影响的是把整个表单对象连同请求类型没有的字段一起提交的前端。让它只发送请求的属性，或者给请求类型加上它发送的属性。
@@ -355,6 +413,10 @@ after 钩子（`@AfterCommand`、`afterCommand`）调用 `reject(...)`，或其�
 应用用不到的几个声明离开了公开 API：`wow-client` 的 `ClientMode`、`HttpCommandClient` 与 `HttpQueryApi`（用 `WowClient` 的构建器）、测试 DSL 的 spec 构造函数（用 `aggregateSpec`、`sagaSpec`、`scheduleSpec`）、`JobState` 的 setter、TCK 套件的常量（`TAIL_TIMEOUT_MS` 改为 `tailTimeout`），以及改为 Wow 内部的 `CommandWire`、`CallerWire`、`ReplyTo`、`EnvelopeCodec`（命令主题以协议页为契约）与 `WowHttpContract`。`ServerCommandRequest` 用 `of` 构造，各项以命名参数给出：`ServerCommandRequest.of(command, ref, caller = caller, wait = plan)`。`WowContainers` 的镜像标签不再是常量。
 
 又有一些声明改为 Wow 内部。Kafka 传输的组成部分 `KafkaPartitionedSource`、`KafkaTopicAdmin`、`KafkaTopicProducer` 与 `KafkaOptions` 改为 `@InternalWowApi`，`TopicDurability` 改为 `wow-kafka` 模块内部：`KafkaTransportProvider`、它的选项与 `OffsetGapPolicy` 仍是公开的，传输在 `wow.kafka.*` 下配置（[Kafka](./kafka)）。`WaitSignal`、`CommandRoutes.JOBS` 与 `SystemCommands.JOBS`，以及宿主中仍然公开的 `@Bean` 方法（`wowJsonMapper`、`wowObserver`、`wowOtelQueryObserver`、`wowParkedMetrics`、`wowTracingTopicProducers`、`wowDataSource`、`wowMongoClient`、`wowMongoPoolGauge`、`wowTopicProducer`、`wowPartitionedSource`、`wowTopicAdmin`）也改为内部：这些 Bean 的名字不变，应用自己的 Bean 仍像以前一样取代它们。Gradle 插件的 `WowPlugin.CONTRACT_ATTRIBUTE` 与 `WowPlugin.version` 改为插件内部。`LedgerRequest`，即账本中搁置条目携带的运维请求，改为 SPI 级别（`@OptIn(WowSpi::class)`），与持有它的账本记录一样。
+
+几个名字与它们的同类对齐。`ScopeHeader.QueryTarget.target` 改名为 `targetScope`。`ScheduleTick.of` 与 `JobTicked.of` 的参数顺序改为 `slot, due, skipped`，与 `ScheduleContext.of` 相同：三者都是 `Long`，按位置传参的调用仍能编译，但最后两个值会对调；请用命名参数（`ScheduleTick.of(tenant, job, slot, due = due, skipped = skipped)`）。`TopicTransportOptions.PARTITION_REFRESH` 改名为 `PARTITION_REFRESH_INTERVAL`，与 `ServiceNodeOptions` 的命名一致；配置键 `topics.partition-refresh-interval` 不变。`wow-models` 的 `DEPARTMENT_CODE_DELIMITER` 改为 `TreeCoded.CODE_DELIMITER`。`NamedCommand.target` 是聚合类型的名字，改名为 `aggregateType`。`QueryModel.from` 改名为 `QueryModel.of`。`ReadAuthorizer` 读取 `ReadAction.operation` 与 `ReadAction.entry` 时不再需要 opt-in：它们的类型 `QueryType` 与 `QueryEntry` 改为应用 API，不再是 SPI 级别。扩展的 `@Bean` 方法也像宿主的一样改为 Wow 内部，Bean 的名字不变：`wow-cosid` 的 `wowCosIdAggregateIdGenerator`，`wow-cocache` 的 `wowStateViewCaches`、`wowCoCacheSinks` 与 `wowStateViewCacheRegistrar`，`wow-spring-cloud` 的 `wowSpringCloudPeerDiscovery`、`wowRegistrationMetadata` 与 `wowSpringCloudDiscoveryHint`；`wow-cocache` 的 `WowCoCacheProperties` 也改为内部，它的配置键 `wow.cocache.*` 不变。
+
+事件的数据在 Kotlin 中也叫 `body`，与日志、发布流和事件查询中一致：`PublishedEvent.payload` 改名为 `body`，SPI 的 `EventRecord.payload` 与 `StateEventPayload.payload` 也一样，它们 `of` 工厂的参数随之改名（`PublishedEvent.of(name, revision, body)`）。读取 `PublishedEvent` 的 JSON 的处理函数改读 `event.body`；后端改为读写 `record.body`。存储和传输的内容都不变：那里的字段本来就叫 `body`。
 
 `ParkedNotifier` 读 `ParkedNotice` 自己的属性：`ref`、`subscription`、`fromVersion`、`reason`、`failedAt`、`retries`、`maxRetries` 与 `nextRetryAt`。它背后的台账记录 `notice.entry`、`notice.spec` 以及 `ParkedNotice.of` 现在属于 SPI 级别（`@OptIn(WowSpi::class)`）：原来读 `notice.entry.reason` 的通知器改读 `notice.reason`。
 
@@ -493,6 +555,16 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
   - `destinationBoard` 改为 `destinationDashboard`，`toBoard` 改为 `toDashboard`，`SaveCommands.boards` 改为 `dashboards`。
 - `/ui`：`RecordViewProps` 改为 `RecordViewOptions`，`ExportWindowProps` 改为 `ExportWindowOptions`，`BUILT_IN_PRESETS`／`BuiltInPreset` 改为 `BUILTIN_PRESETS`／`BuiltinPreset`。
 
+**wow-view-engine：审查剩下的名字，以及四处没有宿主用的部件退出 `/ui`。**
+- 问题码：`dashboard.binding.global-duplicate` 与 `dashboard.binding.global-unknown` 改为 `dashboard.binding.dashboard-field-duplicate` 与 `dashboard.binding.dashboard-field-unknown`，与绑定的 `dashboardField` 同名；由存储失败拼成的每个码里，存储的 `NOT_FOUND` 都写作 `not-found`（`view.open.failed.not-found`、`view.write.not-found`）。匹配这些码、或在自己的词表里给它们写了措辞的宿主，跟着改名。
+- `RecordExportController.scopes` 改为 `extents`，一次导出的 `progress.scope` 与 `outcome.scope` 改为 `extent`。
+- `SummaryCell.fn` 与 `AnalysisColumnView.fn` 改为 `function`。
+- `AdmitFinding.definition` 改为 `definitionId`。
+- `EmbeddedDashboard` 的 `filterModes` 采用 `DashboardGrid` 的形状 `{ filters, grouping }`：按筛选名给出的模式移进 `filters`（`{ customer: 'locked' }` 改为 `{ filters: { customer: 'locked' } }`），`groupingMode` 改为 `filterModes.grouping`。
+- `MarkdownPanel` 与 `ContentPanel` 的 `headingLevel` 是 `PanelHeadingLevel`（2 到 6），`defaultRecordConfig` 与 `defaultAnalysisConfig` 接受 `Partial<RuntimeLimits>`，`MAX_VIEW_TITLE_LENGTH` 的类型是 `number`。
+- `/ui` 不再导出：`WorkbenchShell` 与 `WorkbenchShellProps`；`NewAnalysisDialog`、`NewAnalysisDialogProps`、`NewAnalysis` 与 `FinalFocus`；`ChartImageSlot` 连同 `AnalysisChartProps.image`；以及 `CellField`（即 `DisplayField`）。`DashboardExtensionsOptions.optionsFor` 直接写成它的签名 `optionsFor?(remote: string): FieldOption[] | undefined`。
+- 存储的视图与配置不变。
+
 **未写名字的字段以标题作表头。** 视图定义没有给字段写 `label` 时，视图引擎现在先用查询描述符里该字段的 `title`（服务在状态属性上声明的 `@Summary`，属性没有声明时取其类型上的）为它命名，再用说明，再用路径；`defineDataset` 也这样为每一列命名。原先靠说明作未命名字段表头的控制台，在服务声明了标题之后会显示标题。要保留自己的表头，请给字段写 `label`；准入仍会记下每个未命名的字段（`definition.field.unlabelled`）。
 
 ### Chart {#the-chart}
@@ -609,6 +681,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 数据集定义里忽略大小写的文本判断 `containsIgnoreCase`、`startsWithIgnoreCase` 和 `endsWithIgnoreCase` 现在按 Unicode 的简单大小写折叠比较两个文本，与查询里忽略大小写的过滤在每个存储上一样，并且第二个操作数必须是字面文本：以这种方式比较两个表达式的定义在起草或修订时被拒绝，并指出那个调用。把它改为与引号里的文本比较；这样比较的已发布数据集会在下一次重新编译时被标为需要修订，其间照常提供已发布的版本。与引号里的文本比较的已发布数据集，会在下一次重新编译时自行得到折叠后的匹配。
 
+**分析目录数据集的回滚按发布的方式编译。** `RollbackDataset` 用数据源当前的状态编译较早版本的定义。不再能编译的定义（其中包括分析目录不能再读取的数据源）会被拒绝（`analytics.catalog.definition-invalid`），以前则会重新提供该版本。发布它需要审批者的（因为 `require-publication-approval`，或者有一列由敏感值计算而来），会请审批者批准。编译结果与发布时不同的（例如某个值此后受到更严格的保护），会作为下一个版本发布，采用其数据源当前给出的保护。编译结果与发布时相同的版本，照旧重新提供。
+
 **数据集表达式中的非 ASCII 数字是定义的问题。** 分析目录中表达式含有其他文字的十进制数字（`٣`、`３`）的数据集，原先会以意外错误让命令失败；现在作为目录读不懂的表达式被拒绝，并指出这个数字。数字请用 ASCII 数字书写。
 
 **事件查询的事件体路径只读取声明它的事件。** 对事件体字段的条件、分组或指标只读取其模式声明了该字段、且修订号为节点所知的事件：节点 Manifest 不认识的事件、修订号更新的事件，以及已不再声明该字段的事件的旧修订，都按没有这个字段读取，正如脱敏读取展示它们的那样。按事件体字段分组时，不声明该字段的事件不再进入 `null` 分组或 `missingKey`：要统计它们，请在展开的过滤条件中指明事件，或按 `name` 分组。
@@ -618,6 +692,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 状态的查询字段对基类中带注解的私有字段遵循 Jackson（是 `state.who`，原先是 `state.owner`）：点名旧字段的查询会被拒绝。
 
 **没有租户列的数据集是 `tenantless`。** 数据集文件用 `"scope": { "tenantless": true }` 声明一张没有租户列的表，原先写作 `"platform": true`：这个词指的是平台租户 `(platform)`，而这样的数据集的行属于默认租户。仍写 `"platform"` 的文件会让节点无法启动，指出该文件，并给出 `Unknown dataset scope properties: [platform].`。请在每个数据集文件中改名这个键，包括类路径上 `META-INF/wow/dataset/` 下的文件和 `<wow.query.dataset.config-directory>/wow/dataset/` 中的文件。在 Kotlin 中，`QueryDatasetBuilder.platform()` 改为 `tenantless()`，`QueryDatasetScope.platform` 改为 `tenantless`，`QueryDatasetScope.of` 的参数也随之改名（[数据集](../guide/datasets)）。
+
+**分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。预发布版本的存储不会被沿用：请在空的存储上启动这个版本的分析目录（[分析目录控制台](./analytics-catalog-console)）。
 
 ### 测试工具 {#the-test-kit}
 

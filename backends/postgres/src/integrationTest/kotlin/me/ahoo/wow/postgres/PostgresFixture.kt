@@ -17,6 +17,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.tck.containers.WowContainers
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One PostgreSQL container for the test JVM, and a fresh context (so fresh tables) per log or snapshot store. */
@@ -55,6 +56,27 @@ object PostgresFixture {
         it.createSchema()
     }
 
+    /**
+     * A pool of a schema of its own, named [prefix] and a random suffix, whose tables and registries no other test
+     * shares: one its test may drop or change.
+     */
+    fun isolated(prefix: String): HikariDataSource {
+        val schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "").take(SCHEMA_SUFFIX)
+        dataSource.connection.use { connection ->
+            connection.createStatement().use { it.execute("CREATE SCHEMA $schema") }
+        }
+        val url = container.jdbcUrl
+        return HikariDataSource(
+            HikariConfig().apply {
+                jdbcUrl = url + (if ('?' in url) "&" else "?") + "currentSchema=$schema"
+                username = container.username
+                password = container.password
+                maximumPoolSize = 2
+                minimumIdle = 0
+            },
+        )
+    }
+
     /** Creates [table] without its format record: the table alone, as Wow does not create it. */
     fun createUnrecorded(table: String) {
         dataSource.connection.use { connection ->
@@ -75,4 +97,5 @@ object PostgresFixture {
     }
 
     private const val POOL_SIZE = 64
+    private const val SCHEMA_SUFFIX = 12
 }

@@ -163,7 +163,7 @@ class HeaderGrammarTest {
             .assert().isEqualTo(CrossTenant(setOf("t1", "t2")))
         ScopeHeader.parseQuery("""tenant="t1"""").assert()
             .isEqualTo(ScopeHeader.QueryTarget(TargetScope("t1", Scope.NONE), null))
-        ScopeHeader.parseQuery("tenant=*t1").target.tenantId.assert().isEqualTo("*t1")
+        ScopeHeader.parseQuery("tenant=*t1").targetScope.tenantId.assert().isEqualTo("*t1")
         CrossTenant(setOf("t1")).covers("t2").assert().isFalse()
         CrossTenant.ALL.covers("t2").assert().isTrue()
     }

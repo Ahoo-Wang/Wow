@@ -306,7 +306,7 @@ export function useAdds(
       (columns ?? []).map(column => [column.alias, column]),
     );
     return alias => {
-      const fn = alias === undefined ? undefined : byAlias.get(alias)?.fn;
+      const fn = alias === undefined ? undefined : byAlias.get(alias)?.function;
       return (
         fn === AggregationMetricTypes.COUNT || fn === AggregationFunctions.SUM
       );

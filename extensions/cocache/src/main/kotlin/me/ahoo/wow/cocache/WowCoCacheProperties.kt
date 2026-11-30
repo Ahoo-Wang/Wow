@@ -23,7 +23,7 @@ import java.time.Duration
  * A reader's settings of each cache (its local copies, its negative caching, the lifetime of what it fills) are
  * CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`.
  */
-class WowCoCacheProperties {
+internal class WowCoCacheProperties {
     /**
      * The aggregate types, `<context>.<aggregate>`, whose states this service writes into their caches after each
      * commit; each must be one of the service's own, with a state its contract publishes. None when not set: a

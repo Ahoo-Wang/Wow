@@ -73,7 +73,7 @@ describe('admit', () => {
     );
     expect(found).toEqual([
       expect.objectContaining({
-        definition: 'overview',
+        definitionId: 'overview',
         code: 'dashboard.panel.view-undeclared',
         severity: 'error',
       }),
@@ -85,16 +85,15 @@ describe('admit', () => {
       fields: ['id', 'warehouse', 'status'].map(path => describedField(path)),
     });
     const found = admit([ordersDefinition()], { orders: lacking });
-    expect(found.map(entry => [entry.definition, entry.code])).toContainEqual([
-      'orders',
-      'capability.field.unknown',
-    ]);
+    expect(found.map(entry => [entry.definitionId, entry.code])).toContainEqual(
+      ['orders', 'capability.field.unknown'],
+    );
   });
 
   it('says a source it was given no descriptor for goes unchecked', () => {
     expect(admit([ordersDefinition()], {})).toEqual([
       expect.objectContaining({
-        definition: 'orders',
+        definitionId: 'orders',
         code: 'definition.descriptor.missing',
         params: { source: 'orders' },
         severity: 'warning',
@@ -136,7 +135,7 @@ describe('admit', () => {
     expect(started(resources)).toEqual([unregistered]);
     expect(
       admit(resources, { ...descriptors, shipments: ordersDescriptor() }),
-    ).toEqual([{ ...unregistered, definition: 'shipments' }]);
+    ).toEqual([{ ...unregistered, definitionId: 'shipments' }]);
     // Another resource registering the key is a source for it, as the
     // engine reads the resources.
     expect(

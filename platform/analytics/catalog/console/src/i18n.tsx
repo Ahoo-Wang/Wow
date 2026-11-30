@@ -74,7 +74,7 @@ const SHELL = {
     type: "Type",
     scope: "Scope",
     scopeHint:
-      "The tenant column keeps each tenant's rows apart; a platform dimension, every tenant's, declares none. Revising a reviewed source takes it back to its draft.",
+      "The tenant column keeps each tenant's rows apart; a shared dimension declares none: any tenant's dataset joins it, and a dataset of it alone is the default tenant's. Revising a reviewed source takes it back to its draft.",
     references: "References",
     referencesHint:
       "Columns that hold an aggregate's id: a dataset's rows act on that aggregate through its owning service. One per line, as column=context.aggregate.",
@@ -120,9 +120,13 @@ const SHELL = {
     serving: "Serving",
     rollBackTo: "Roll back to v{version}",
     rollBackAsk:
-      "Queries will read v{version} again; its view is created again if it is gone.",
+      "Queries will read v{version} again if its definition compiles today as it was published, its view created again if it is gone; otherwise its definition is published as the next version, or awaits an approver.",
     rollBack: "Roll back",
     rolledBack: "Switched back to v{version}.",
+    rollbackPublished:
+      "v{version}'s definition no longer compiles as it was published: it is published as v{current}, with the protection its sources give today.",
+    rollbackRequested:
+      "Publishing v{version}'s definition takes an approver: it awaits one.",
     view: "View",
     sources: "Sources",
     fields: "Fields",
@@ -136,7 +140,7 @@ const SHELL = {
     status: "Status",
     approved: "Approved",
     missing: "Table gone",
-    platform: "Platform dimension",
+    tenantless: "Shared dimension",
     tenantColumn: "Tenant column",
     ownerColumn: "Owner column",
     spaceColumn: "Space column",
@@ -200,7 +204,7 @@ const SHELL = {
     type: "类型",
     scope: "作用域",
     scopeHint:
-      "租户列使各租户的行互不相见；平台维度为所有租户共享，不声明租户列。修改已审查的数据源会使其回到草稿。",
+      "租户列使各租户的行互不相见；共享维度不声明租户列：任何租户的数据集都可关联它，而只以它为主体的数据集属于默认租户。修改已审查的数据源会使其回到草稿。",
     references: "引用",
     referencesHint:
       "存放聚合 ID 的列：数据集的行经其所属服务对该聚合执行操作。每行一个，格式为 列=上下文.聚合。",
@@ -245,9 +249,13 @@ const SHELL = {
     version: "v{version}",
     serving: "服务中",
     rollBackTo: "回滚到 v{version}",
-    rollBackAsk: "查询将再次读取 v{version}；其视图如已不在会重新创建。",
+    rollBackAsk:
+      "若 v{version} 的定义今天编译出的结果与发布时相同，查询将再次读取 v{version}，其视图如已不在会重新创建；否则其定义将作为下一个版本发布，或等待审批者。",
     rollBack: "回滚",
     rolledBack: "已切回 v{version}。",
+    rollbackPublished:
+      "v{version} 的定义今天编译出的结果已与发布时不同：它已作为 v{current} 发布，采用其数据源当前给出的保护。",
+    rollbackRequested: "发布 v{version} 的定义需要审批者：它正在等待审批。",
     view: "视图",
     sources: "数据源",
     fields: "字段",
@@ -261,7 +269,7 @@ const SHELL = {
     status: "状态",
     approved: "已审批",
     missing: "表已不在",
-    platform: "平台维度",
+    tenantless: "共享维度",
     tenantColumn: "租户列",
     ownerColumn: "所有者列",
     spaceColumn: "空间列",

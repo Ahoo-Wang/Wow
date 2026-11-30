@@ -135,7 +135,7 @@ const DASHBOARD_WORDS: Partial<Record<MessageKey, MessageKey>> = {
   'view.open.not-found': 'label.dashboard.not-found',
   'view.open.wrong-kind': 'label.dashboard.wrong-kind',
   'view.open.other-definition': 'label.dashboard.other-definition',
-  'view.open.failed.not_found': 'label.dashboard.gone',
+  'view.open.failed.not-found': 'label.dashboard.gone',
   'view.open.failed.forbidden': 'label.dashboard.open-forbidden',
   'view.open.failed.unavailable': 'label.dashboard.open-unavailable',
   'view.open.failed.unavailable.server':
@@ -160,7 +160,7 @@ const DASHBOARD_WORDS: Partial<Record<MessageKey, MessageKey>> = {
   'view.write.conflict': 'label.dashboard.write-conflict',
   'view.write.forbidden': 'label.dashboard.write-forbidden',
   'view.write.in-flight': 'label.dashboard.write-in-flight',
-  'view.write.not_found': 'label.dashboard.gone',
+  'view.write.not-found': 'label.dashboard.gone',
   'view.write.unsupported': 'label.dashboard.write-unsupported',
   // The part of a config every kind stores, judged for the board as for
   // any view (a board has no conditions of its own, D27, so the two about

@@ -24,7 +24,7 @@ import java.util.UUID
 /**
  * An events index is filled again from the log by a new generation of its sink (#7097): once its concrete index
  * `<name>--1` is deleted, a host started with the store's `sink.generation` raised runs the sink as
- * `wow.elasticsearch-sink-g2.<aggregate>`, a new subscription, which writes every commit from the beginning of the log.
+ * `wow.elasticsearch-sink@2.<aggregate>`, a new subscription, which writes every commit from the beginning of the log.
  */
 class ElasticsearchSinkGenerationTest {
     private val prefix = "refill" + UUID.randomUUID().toString().take(SUFFIX)

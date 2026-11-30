@@ -487,7 +487,7 @@ class SnapshotMaintenance(
         val type = AggregateType(context, stream.ref.id)
         val model = models[type] ?: return
         val ids = stream.events.filter { it.name == SnapshotRebuilds.SNAPSHOT_REBUILD_REQUESTED }
-            .flatMap { json.readValue(it.payload, SnapshotRebuildRequested::class.java).ids }
+            .flatMap { json.readValue(it.body, SnapshotRebuildRequested::class.java).ids }
             .distinct()
         page(model) { page ->
             ids.forEach { id ->

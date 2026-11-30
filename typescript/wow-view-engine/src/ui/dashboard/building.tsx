@@ -13,7 +13,12 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOwnedPanel } from '../../dashboard/index.js';
-import type { Issue, ViewInstance, ViewScope } from '../../model/index.js';
+import type {
+  FieldOption,
+  Issue,
+  ViewInstance,
+  ViewScope,
+} from '../../model/index.js';
 import { mayCreate } from '../../runtime/permissions.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import type { DashboardController } from '../../react/index.js';
@@ -48,7 +53,7 @@ export interface DashboardExtensionsOptions {
    * at hand: the value editor filters it as the reader types, rather than
    * searching the source the engine's `optionSource` answers.
    */
-  optionsFor?: Parameters<typeof NewAnalysisDialog>[0]['optionsFor'];
+  optionsFor?(remote: string): FieldOption[] | undefined;
 }
 
 /** What is open: nothing, or one of the dialogs and what it is for. */

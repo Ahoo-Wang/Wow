@@ -24,7 +24,9 @@ import java.io.StringReader
  *   revision as `integer`, the event times as `long`, the operators as objects of `keyword` and `boolean`.
  * - The access attributes and the schedules are dynamic objects: each attribute's strings a `keyword` (none dropped as
  *   over-long, so an attribute's presence is exact), its integers a `long`, its booleans a `boolean`; each rule's
- *   `epochMillis` and `millis` a `long`, its other parts `keyword`.
+ *   `epochMillis` and `millis` a `long`, its other parts `keyword`. The query side maps the declared attributes so up
+ *   front, those no document holds a value of yet among them
+ *   ([me.ahoo.wow.elasticsearch.query.ElasticsearchPayload.Access]).
  * - The state is **not** mapped dynamically (`dynamic: false`): a state field is indexed only once the index maps it,
  *   and the query side maps the fields of the aggregate's state schema (`ElasticsearchStateMappings`). An untyped
  *   state (an array mixing numbers and objects, say) is kept in `_source` all the same, so a save never fails on the

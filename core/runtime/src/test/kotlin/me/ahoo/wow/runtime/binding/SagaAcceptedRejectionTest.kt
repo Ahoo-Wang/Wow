@@ -188,7 +188,7 @@ class SagaAcceptedRejectionTest {
         handled.map { it.error.code }.assert().containsExactly(FORBIDDEN, FrameworkCodes.COMMAND_INVALID)
         // The forbidden removal was compensated, the invalid one accepted and logged; neither order parked.
         val payloads = backends.opened.getValue(SHOP).log.read(cart).toList()
-            .flatMap { stream -> stream.events.map { it.payload.toString() } }
+            .flatMap { stream -> stream.events.map { it.body.toString() } }
         payloads.joinToString().assert().contains("restored")
         lines().single().assert().contains("accepted the rejection of shop.cart.RemoveItems ${removalId("o-4")}")
         listOf("o-3", "o-4").forEach {

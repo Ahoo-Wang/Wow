@@ -259,7 +259,7 @@ class ScheduledCommandsTest {
         val timer = checkNotNull(node.timer(order("o-1"), "remind"))
         timer.id.assert().isEqualTo("${order("o-1")}#remind@2")
         timer.outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
-        streams.last().events.single().payload.assert().isEqualTo("""{"reason":"reminder"}""")
+        streams.last().events.single().body.assert().isEqualTo("""{"reason":"reminder"}""")
     }
 
     @Test

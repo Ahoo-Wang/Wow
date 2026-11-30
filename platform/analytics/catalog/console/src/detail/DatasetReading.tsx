@@ -95,9 +95,12 @@ function DefinitionForm({
 }
 
 /**
- * The way back to `version`, asked first: queries read it again, its view
- * created again if it is gone. What came of it is said above the versions
- * (`RolledBack`), which outlives the list reordered by it.
+ * The way back to `version`, asked first. The catalog compiles its definition
+ * against the sources as they are now: queries read it again when it compiles
+ * as it was published, its view created again if it is gone; otherwise its
+ * definition is published as the next version, or awaits an approver. What
+ * came of it is said above the versions (`RolledBack`), which outlives the
+ * list reordered by it.
  */
 function RollBack({
   version,
@@ -151,8 +154,23 @@ function RollBack({
   );
 }
 
-/** What came of the last rollback: under way, refused, or the version now served. */
-function RolledBack({ saving, version }: { saving: Saving; version: number }) {
+/**
+ * What came of the last rollback, from the dataset as it reads now: under way,
+ * refused, the version served again, its definition published as the version
+ * now served, or awaiting an approver. `from` is the version served when it
+ * was sent.
+ */
+function RolledBack({
+  saving,
+  version,
+  from,
+  state,
+}: {
+  saving: Saving;
+  version: number;
+  from: number | undefined;
+  state: DatasetState;
+}) {
   const { t } = useI18n();
   if (saving.error)
     return (
@@ -160,9 +178,18 @@ function RolledBack({ saving, version }: { saving: Saving; version: number }) {
         {saving.error}
       </p>
     );
+  const said = saving.busy
+    ? t("sending")
+    : state.current === version
+      ? t("rolledBack", { version })
+      : state.current !== from
+        ? t("rollbackPublished", { version, current: state.current ?? 0 })
+        : state.requested
+          ? t("rollbackRequested", { version })
+          : t("sending");
   return (
     <p role="status" className="text-sm text-muted-foreground">
-      {saving.busy ? t("sending") : t("rolledBack", { version })}
+      {said}
     </p>
   );
 }
@@ -250,11 +277,13 @@ export function DatasetReading({
   const { commands } = useServices();
   const rolling = useSaving(refresh);
   // The rollback last asked for, of this dataset.
-  const [rolled, setRolled] = useState<{ id: string; version: number } | null>(
-    null,
-  );
+  const [rolled, setRolled] = useState<{
+    id: string;
+    version: number;
+    from: number | undefined;
+  } | null>(null);
   const rollBack = (version: number) => {
-    setRolled({ id, version });
+    setRolled({ id, version, from: state.current });
     rolling.save(() => commands.rollback(id, version));
   };
   // Where the catalog's roles decide, only an editor rolls back; a dataset
@@ -312,7 +341,12 @@ export function DatasetReading({
       {versions.length ? (
         <Section title={t("versions")}>
           {rolled?.id === id ? (
-            <RolledBack saving={rolling} version={rolled.version} />
+            <RolledBack
+              saving={rolling}
+              version={rolled.version}
+              from={rolled.from}
+              state={state}
+            />
           ) : null}
           {versions.map(({ artifact }) => {
             const serving = artifact.version === state.current;

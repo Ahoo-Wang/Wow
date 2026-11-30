@@ -53,7 +53,7 @@ function ScopeForm({
   const [tenant, setTenant] = useState(state.tenantColumn ?? "");
   const [owner, setOwner] = useState(state.ownerColumn ?? "");
   const [space, setSpace] = useState(state.spaceColumn ?? "");
-  const [platform, setPlatform] = useState(state.platform === true);
+  const [tenantless, setTenantless] = useState(state.tenantless === true);
   const [references, setReferences] = useState(
     referencesText(state.references ?? []),
   );
@@ -65,10 +65,10 @@ function ScopeForm({
     if (!("references" in parsed)) return;
     saving.save(() =>
       commands.reviseSource(id, {
-        tenantColumn: platform ? null : column(tenant),
-        ownerColumn: platform ? null : column(owner),
-        spaceColumn: platform ? null : column(space),
-        platform,
+        tenantColumn: tenantless ? null : column(tenant),
+        ownerColumn: tenantless ? null : column(owner),
+        spaceColumn: tenantless ? null : column(space),
+        tenantless,
         references: parsed.references,
       }),
     );
@@ -84,10 +84,10 @@ function ScopeForm({
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
-            checked={platform}
-            onChange={(event) => setPlatform(event.target.checked)}
+            checked={tenantless}
+            onChange={(event) => setTenantless(event.target.checked)}
           />
-          {t("platform")}
+          {t("tenantless")}
         </label>
         <div className="grid grid-cols-[minmax(8rem,auto)_1fr] items-center gap-2 text-sm">
           {(
@@ -100,8 +100,8 @@ function ScopeForm({
             <label key={key} className="contents">
               <span className="text-muted-foreground">{t(key)}</span>
               <Input
-                value={platform ? "" : value}
-                disabled={platform}
+                value={tenantless ? "" : value}
+                disabled={tenantless}
                 list="source-columns"
                 onChange={(event) => set(event.target.value)}
               />
@@ -281,7 +281,7 @@ export function SourceReading({
           ],
           [t("approved"), yesNo(state.approved)],
           [t("missing"), yesNo(state.missing)],
-          [t("platform"), yesNo(state.platform)],
+          [t("tenantless"), yesNo(state.tenantless)],
           [t("tenantColumn"), state.tenantColumn],
           [t("ownerColumn"), state.ownerColumn],
           [t("spaceColumn"), state.spaceColumn],

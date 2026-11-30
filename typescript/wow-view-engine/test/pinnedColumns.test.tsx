@@ -911,7 +911,7 @@ function controller(
         {
           field: columns[0].field,
           label: '',
-          fn: AggregationMetricType.COUNT,
+          function: AggregationMetricType.COUNT,
           value: 1,
         },
       ],

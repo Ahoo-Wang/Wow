@@ -14,7 +14,7 @@ description: 在分析目录中基于数仓的表定义数据集，审核它的�
 数仓所配置的数据库中的每张表和每个视图都是一个源，它的 ID 为 `<connection>:<database>:<table>`。源有两种：
 
 - **由 ClickHouse Sink 维护的表**在它的 `wow_catalog` 行中描述自己：它保存的聚合、它的租户、所有者和空间列，以及每个值的保护级别。分析目录只采纳来自该上下文受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）的这一行，并且只在表的标识和列仍与之相符时采纳。它只从 `writer` 列为 `MATERIALIZED currentUser()`、引擎为 `ReplacingMergeTree` 的 `wow_catalog` 读取这些行，与 Sink 建表时一样，这样一行才说明是哪个账户插入的；若某个库的 `wow_catalog` 是别的形态，同步该库的源会失败，并指出这张表。
-- **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为每个租户共享的平台维度，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
+- **分析人员的表**从它的列起草（`DraftSource`）并接受审核：声明它的租户、所有者和空间列，以及它对已知聚合的引用（`ReviseSource`），或者把它声明为共享维度（`tenantless`），即没有租户列、任何租户的数据集都可以关联的表，例如地区；记录每个字符串列的保护级别（`ReviewSourceSensitivity`）；最后由审批人把它标记为已审核（`MarkSourceReviewed`）。
 
 Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降低了它时，要由审批人接受这个改变（`ApproveSensitivityChange`），数据集才会看到它。
 
@@ -60,7 +60,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 
 以 `DraftDataset` 发往 `POST /analytics-catalog/dataset/draft-dataset`；数据集的 ID 为 `<context>.<name>`。
 
-- **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的平台维度。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
+- **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的共享维度：各租户共享的正是这种关联。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
 - **列**取一个源的值 `<alias>.<column>`，或 JSON 列中的值 `<alias>.<column>.<path>`，或一个 `expression`。表达式是一门小语言：引用、字面量、算术和比较、`and`、`or`、`not`、`in`、`between`、`is null`，以及对一组固定的 ClickHouse 函数的调用，即对同一行的值做的转换、日期、文本、条件和算术。任何读取其他行、其他表或服务器的东西都不能调用。`filters` 也是表达式，按查询过滤的方式解读。
 - **保护级别**跟随血缘：由敏感值计算出的列，与那个值受到同样的保护；列可以声明自己的保护级别（`sensitivity`），低于其血缘要求的声明需要审批人才能发布。
 - `identity` 指明标识一行的列，`eventTime` 指明相对时间过滤默认读取的列。
@@ -77,7 +77,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | --- | --- |
 | `PublishDataset` | 把定义发布为下一个版本 |
 | `ApproveDatasetPublication`、`RefuseDatasetPublication` | 决定需要审批人的发布 |
-| `RollbackDataset` | 重新提供一个较早的版本，如果它的视图已被删除，就重新创建 |
+| `RollbackDataset` | 较早版本的定义今天编译出的结果与发布时相同时，重新提供该版本，如果它的视图已被删除就重新创建；否则把这个定义作为下一个版本发布，或像发布一样请审批者批准。不再能编译的定义会被拒绝 |
 | `RetireDataset` | 停止查询；视图在保留期（默认 7 天）之后删除，在此之前再次发布会让数据集恢复 |
 
 当发布由敏感值计算或降低了保护级别时，需要审批人；设置 `wow.analytics.catalog.require-publication-approval` 后，每次发布都需要审批人；`require-source-approval` 让每个源都要等到 `ApproveSource` 之后，数据集才能读取它。两个开关默认都关闭。
@@ -90,7 +90,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 
 ## 查询数据集 {#query-a-dataset}
 
-数据集像快照模型一样查询，使用同样的[查询语言](../reference/query-language)和同样的能力描述符，可以通过 HTTP、Kotlin 中的 `QueryApi.of(caller).datasets(…)` 或 TypeScript 的 `DatasetClient`。每个调用方只读到自己租户、所有者和空间的行，以主体的列为准。引用聚合的列，即 Wow 表的 `aggregate_id` 或源声明的引用，把每一行链接到拥有该聚合的服务，所以视图可以对它执行操作。
+数据集像快照模型一样查询，使用同样的[查询语言](../reference/query-language)和同样的能力描述符，可以通过 HTTP、Kotlin 中的 `QueryApi.of(caller).datasets(…)` 或 TypeScript 的 `DatasetClient`。每个调用方只读到自己租户、所有者和空间的行，以主体的列为准。以共享维度为主体的数据集没有租户列：它以 tenantless 方式提供，由默认租户的调用方以及读取该租户的跨租户调用方读取，其他租户的调用方读不到（[数据集](../guide/datasets)）。引用聚合的列，即 Wow 表的 `aggregate_id` 或源声明的引用，把每一行链接到拥有该聚合的服务，所以视图可以对它执行操作。
 
 数据集查询在自己的舱壁下运行，每个节点 `wow.query.dataset.max-concurrent`（8），所以分析永远不会从正在写入数仓的 Sink 那里抢走数仓。超出的查询会短暂等待，然后以 429 `wow.query.busy` 回答。未知的数据集以 404 `wow.query.dataset-not-found` 回答。
 

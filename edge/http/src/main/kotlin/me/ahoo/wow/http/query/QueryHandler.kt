@@ -183,7 +183,7 @@ internal class QueryHandler(
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
         val caller = authenticator.authenticate(request)
         val named = named(request)
-        targets.admit(caller, named?.target, named?.crossTenant)
+        targets.admit(caller, named?.targetScope, named?.crossTenant)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
         val listed = queries.datasets.all.map { it.dataset }.sortedBy { it.name.toString() }.filter { dataset ->
             val queryCaller = queryCaller(dataset.name, caller, named)
@@ -246,7 +246,7 @@ internal class QueryHandler(
     private suspend fun caller(request: ServerRequest, type: AggregateType): QueryCaller {
         val caller = authenticator.authenticate(request)
         val named = named(request)
-        return targets.of(type, caller, named?.target, named?.crossTenant).revealedFor(request)
+        return targets.of(type, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
     }
 
     /** The position a resumed stream continues after: the request's `Last-Event-ID`. */
@@ -462,7 +462,7 @@ internal class QueryHandler(
 
     /** [caller]'s query caller of the dataset [type] in what it [named], or null when the dataset's tenant is fixed. */
     private fun queryCaller(type: AggregateType, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
-        targets.of(type, caller, named?.target, named?.crossTenant)
+        targets.of(type, caller, named?.targetScope, named?.crossTenant)
     } catch (refused: QueryTargetException) {
         if (refused.errorCode != QueryErrors.MALFORMED) throw refused
         null

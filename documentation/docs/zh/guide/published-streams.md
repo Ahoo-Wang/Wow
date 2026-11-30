@@ -44,7 +44,7 @@ fun onOrderStockConfirmed(
 
 ## 订阅方没有类的事件 {#events-the-subscriber-has-no-class-for}
 
-接收 `StateTypedEvent<S, E>` 的处理函数，只会为是 `E` 的事件被调用。接收整个 `StateEvent<S>` 的处理函数，在事件的修订号就是 api 契约声明的那个修订号时，拿到的是 api 的类；否则拿到的是一个 `PublishedEvent`：它的 `name`（`eshop-ordering.order.OrderShipped`）、`revision` 和 JSON `payload`。所以针对旧版 api 构建的订阅方，在上游增加一个修订号后仍能继续工作，并自行决定怎样处理载荷。
+接收 `StateTypedEvent<S, E>` 的处理函数，只会为是 `E` 的事件被调用。接收整个 `StateEvent<S>` 的处理函数，在事件的修订号就是 api 契约声明的那个修订号时，拿到的是 api 的类；否则拿到的是一个 `PublishedEvent`：它的 `name`（`eshop-ordering.order.OrderShipped`）、`revision` 和 JSON `body`。所以针对旧版 api 构建的订阅方，在上游增加一个修订号后仍能继续工作，并自行决定怎样处理事件体。
 
 处理函数接收的事件类，若类路径上的契约没有声明，节点不会启动。
 

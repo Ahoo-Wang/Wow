@@ -151,7 +151,7 @@ class HostClickHouseSinkTest {
             sources = listOf(HostTestApp::class.java, PublishingManifest::class.java),
         ).use { host ->
             host.node.context(BANK).views.readers.keys.assert()
-                .contains("wow.clickhouse-sink-g2.account")
+                .contains("wow.clickhouse-sink@2.account")
                 .doesNotContain("wow.clickhouse-sink.account")
         }
     }

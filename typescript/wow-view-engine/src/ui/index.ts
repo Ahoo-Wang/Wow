@@ -80,11 +80,6 @@ export {
   type DashboardExtensionsOptions,
   useDashboardExtensions,
 } from './dashboard/building.js';
-export {
-  type NewAnalysis,
-  NewAnalysisDialog,
-  type NewAnalysisDialogProps,
-} from './dashboard/NewAnalysisDialog.js';
 /**
  * How this package reads one value, so a host that renders a cell itself can
  * fall back to it instead of reimplementing it.
@@ -112,7 +107,7 @@ export {
  * The vendored shadcn primitives underneath are deliberately *not* public:
  * what is promised here is the reading of a value, not the markup around it.
  */
-export { cellValue, type CellField, type CellSurface } from './record/cells.js';
+export { cellValue, type CellSurface } from './record/cells.js';
 export {
   cellText,
   displayValue,
@@ -247,20 +242,14 @@ export {
   type ColorMode,
   useSurfaceDisplay,
 } from './kit/ViewSurface.js';
-export {
-  type WorkbenchLandmark,
-  WorkbenchShell,
-  type WorkbenchShellProps,
-} from './workbench/WorkbenchShell.js';
+export { type WorkbenchLandmark } from './workbench/WorkbenchShell.js';
 export {
   type RecordDetailOptions,
   type RecordViewOptions,
 } from './workbench/RecordParts.js';
 export type { ExportedFile } from './record/exportOffer.js';
 export { type ViewWriteCallbacks } from './workbench/WriteOutcome.js';
-export type { ChartImageSlot } from './charts/image.js';
 export type { EmptyWayOut } from './record/emptyWayOut.js';
-export type { FinalFocus } from './kit/focus.js';
 export type { HeaderSorting } from './analysis/headerSort.js';
 export type { OnPick } from './charts/family.js';
 export type { ReleasedPins } from './record/pinCap.js';

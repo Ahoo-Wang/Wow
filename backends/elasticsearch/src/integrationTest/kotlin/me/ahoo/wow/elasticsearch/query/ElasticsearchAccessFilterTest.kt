@@ -41,7 +41,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * The access filter contract on Elasticsearch's snapshot queries: a policy's filter pushed down to the `access`
- * object. The attributes' fields are mapped before the records are stored, as a node maps them at its start.
+ * object. The attributes' fields are mapped by their declared kinds before the records are stored, as a node maps them
+ * as it loads the schema ([ElasticsearchPayload.Access]), so an attribute no record holds a value of is mapped too.
  */
 class ElasticsearchAccessFilterTest : AccessFilterSpec() {
     private val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)

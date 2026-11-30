@@ -28,6 +28,12 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { conditionsText } from '../kit/summary.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 
+/**
+ * The slot a surface provides around the chart it offers as a picture
+ * (`useChartImageSlot`'s `slot`), for a surface above `analysis`.
+ */
+export { ChartImageTarget } from '../charts/image.js';
+
 /** The two pictures a chart is taken away as. */
 export type ImageFormat = 'png' | 'svg';
 

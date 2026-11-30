@@ -65,9 +65,9 @@ class PostgresKeysTest {
             .containsExactly(setOf("tenant_id", "namespace", "key"))
         columnsOf(PostgresFailureLedgerTables("wow_failure_ledger").ddls).assert().hasSize(1)
         columnsOf(listOf(PostgresCheckpointStore.DDL)).assert()
-            .containsExactly(setOf("subscription_group", "subscription", "partition"))
+            .containsExactly(setOf("lease_group", "subscription", "partition"))
         columnsOf(PostgresLeaseStore.DDL).assert()
-            .containsExactly(setOf("subscription_group", "partition"), setOf("service", "node"))
+            .containsExactly(setOf("lease_group", "partition"), setOf("service", "node"))
     }
 
     /**
@@ -114,8 +114,8 @@ class PostgresKeysTest {
                         "aggregate_id",
                     ),
                 ),
-                "checkpoints" to listOf(setOf("subscription_group", "subscription", "partition")),
-                "leases and members" to listOf(setOf("subscription_group", "partition"), setOf("service", "node")),
+                "checkpoints" to listOf(setOf("lease_group", "subscription", "partition")),
+                "leases and members" to listOf(setOf("lease_group", "partition"), setOf("service", "node")),
             ),
         )
     }

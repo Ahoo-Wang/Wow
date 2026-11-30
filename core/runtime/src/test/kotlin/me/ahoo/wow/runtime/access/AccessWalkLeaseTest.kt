@@ -1,0 +1,210 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.access
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseStore
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * A walk holds its lease while it walks (#7476): its pace's pause renews the lease every third of its TTL, so a pause
+ * longer than the lease lets no other node take it; and a renewal that answers nothing stops the run, which records
+ * nothing more over the progress of the node that holds the lease now, as the snapshot rebuild's run stops.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // The lease store's clock and the walk's time are the scheduler's.
+class AccessWalkLeaseTest : AccessWalkingFixtures() {
+    /** [log], recording what [node] stamps and the progress it records for the walk. */
+    private class Recorded(
+        val log: InMemoryEventLog,
+        private val node: String,
+        private val calls: MutableList<String>,
+        private val recorded: () -> Unit = {},
+    ) : EventLog by log,
+        AccessWalks by log {
+        override suspend fun stamp(
+            ref: AggregateRef,
+            access: Map<String, Any?>,
+            asOf: Int,
+            from: Int,
+            until: Int,
+        ): Int = log.stamp(ref, access, asOf, from, until).also { calls += "$node stamped ${ref.id}" }
+
+        override suspend fun stampAll(stamps: List<AccessStamp>): Int =
+            log.stampAll(stamps).also { stamps.forEach { calls += "$node stamped ${it.ref.id}" } }
+
+        override suspend fun advance(
+            type: AggregateType,
+            schema: String,
+            cursor: String?,
+            walked: Long,
+            completed: Boolean,
+        ): Boolean = log.advance(type, schema, cursor, walked, completed).also {
+            calls += "$node recorded $walked"
+            recorded()
+        }
+    }
+
+    /** [Recorded], whose history reads the log store refuses (`StorageBusyException`), as its bulkhead does. */
+    private class Refusing(log: InMemoryEventLog, node: String, calls: MutableList<String>) :
+        EventLog by Recorded(log, node, calls),
+        AccessWalks by Recorded(log, node, calls) {
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            flow { throw StorageBusyException("The log store's query bulkhead is full.") }
+    }
+
+    /** [leases], whose renewals answer nothing once [lost] is set. */
+    private class Losing(private val leases: LeaseStore) : LeaseStore by leases {
+        @Volatile
+        var lost = false
+
+        override suspend fun renew(
+            group: String,
+            partitions: Collection<Int>,
+            owner: String,
+            ttl: Duration,
+        ): List<Lease> = if (lost) emptyList() else leases.renew(group, partitions, owner, ttl)
+    }
+
+    /** Two aggregates a second: a pause of about 500 ms after each, longer than the 240 ms lease. */
+    private val slow =
+        AccessStampOptions(walkBatch = 1, walkRate = 2, interval = 200.milliseconds, leaseTtl = 240.milliseconds)
+
+    private fun TestScope.node(name: String, log: InMemoryEventLog, leases: LeaseStore, calls: MutableList<String>) =
+        Recorded(log, name, calls).let { walks ->
+            AccessWalking(
+                "office",
+                "service/office",
+                name,
+                listOf(model),
+                Kernel(walks),
+                { walks },
+                leases,
+                slow,
+                time = testScheduler.timeSource,
+            )
+        }
+
+    @Test
+    fun `a pause longer than the lease keeps it, so no other node walks the type meanwhile`() =
+        runTest(timeout = 1.minutes) {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+            val leases = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+            val calls = CopyOnWriteArrayList<String>()
+            val one = launch { node("n-1", log, leases, calls).maintain() }
+            // n-1 stamps d-1 and pauses past the lease's TTL; n-2 runs meanwhile.
+            delay(300.milliseconds)
+            val two = launch { node("n-2", log, leases, calls).maintain() }
+            one.join()
+            two.join()
+            calls.filter { it.startsWith("n-2") }.assert().isEmpty()
+            calls.assert().contains("n-1 stamped d-1", "n-1 recorded 1")
+        }
+
+    @Test
+    fun `a renewal that answers nothing stops the run without recording its page`() = runTest(timeout = 1.minutes) {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1", "d-2"), "sales")
+        val leases = Losing(InMemoryLeaseStore(clockOf { testScheduler.currentTime }))
+        val calls = CopyOnWriteArrayList<String>()
+        val walking = node("n-1", log, leases, calls)
+        val run = launch { walking.maintain() }
+        // As n-1 pauses after d-1, the lease store stops renewing its lease.
+        delay(10.milliseconds)
+        leases.lost = true
+        run.join()
+        calls.assert().containsExactly("n-1 stamped d-1")
+        log.walk(type)!!.walked.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a lease lost waiting to read again after a refusal stops the run without recording its page`() =
+        runTest(timeout = 1.minutes) {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1"), "sales")
+            val leases = Losing(InMemoryLeaseStore(clockOf { testScheduler.currentTime }))
+            val calls = CopyOnWriteArrayList<String>()
+            val walks = Refusing(log, "n-1", calls)
+            val walking = AccessWalking(
+                "office",
+                "service/office",
+                "n-1",
+                listOf(model),
+                Kernel(walks),
+                { walks },
+                leases,
+                slow,
+                time = testScheduler.timeSource,
+            )
+            // Every read of a history is refused; the lease store stops renewing as the walk waits to read again.
+            leases.lost = true
+            walking.maintain().assert().isFalse()
+            calls.assert().isEmpty()
+            log.walk(type)!!.walked.assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `a renewal after a page that answers nothing stops the run before its next page`() =
+        runTest(timeout = 1.minutes) {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+            val leases = Losing(InMemoryLeaseStore(clockOf { testScheduler.currentTime }))
+            val calls = CopyOnWriteArrayList<String>()
+            // A pace that never waits: the run's first page holds one aggregate, and the lease is lost once it is
+            // recorded.
+            val walks = Recorded(log, "n-1", calls) { leases.lost = true }
+            val walking = AccessWalking(
+                "office",
+                "service/office",
+                "n-1",
+                listOf(model),
+                Kernel(walks),
+                { walks },
+                leases,
+                AccessStampOptions(
+                    walkBatch = 1,
+                    walkRate = 1_000_000,
+                    interval = 200.milliseconds,
+                    leaseTtl = 240.milliseconds,
+                ),
+                time = testScheduler.timeSource,
+            )
+            walking.maintain().assert().isFalse()
+            calls.assert().containsExactly("n-1 stamped d-1", "n-1 recorded 1")
+            log.walk(type)!!.completed.assert().isFalse()
+        }
+}

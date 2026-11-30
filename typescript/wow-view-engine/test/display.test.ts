@@ -1190,7 +1190,7 @@ describe('columnTitle', () => {
       columnTitle(
         {
           label: `${metricReferenceText(AggregationFunction.SUM, 'Amount')} ÷ ${metricReferenceText(AggregationMetricType.COUNT, 'orders')}`,
-          fn: AggregationMetricType.DERIVED,
+          function: AggregationMetricType.DERIVED,
         },
         words,
       ),
@@ -1199,7 +1199,7 @@ describe('columnTitle', () => {
       columnTitle(
         {
           label: `${metricReferenceText(AggregationMetricType.PERCENTILE, 'Amount')} − 1`,
-          fn: AggregationMetricType.DERIVED,
+          function: AggregationMetricType.DERIVED,
         },
         words,
       ),
@@ -1208,7 +1208,7 @@ describe('columnTitle', () => {
     );
     expect(
       columnTitle(
-        { label: 'Amount − Cost', fn: AggregationFunction.SUM },
+        { label: 'Amount − Cost', function: AggregationFunction.SUM },
         words,
       ),
     ).toBe('Sum of Amount − Cost');
@@ -1262,19 +1262,29 @@ describe('columnTitle', () => {
 
   it('composes a metric’s header as one phrase, in either language', () => {
     expect(
-      columnTitle({ label: '金额', fn: AggregationFunction.SUM }, zh),
+      columnTitle({ label: '金额', function: AggregationFunction.SUM }, zh),
     ).toBe('金额的总和');
     expect(
       columnTitle(
-        { label: '创建时间', fn: AggregationFunction.MAX, cell: 'datetime' },
+        {
+          label: '创建时间',
+          function: AggregationFunction.MAX,
+          cell: 'datetime',
+        },
         zh,
       ),
     ).toBe('创建时间的最晚');
     expect(
-      columnTitle({ label: '金额', fn: AggregationMetricType.PERCENTILE }, zh),
+      columnTitle(
+        { label: '金额', function: AggregationMetricType.PERCENTILE },
+        zh,
+      ),
     ).toBe('≈ 金额的百分位');
     expect(
-      columnTitle({ label: 'Amount', fn: AggregationFunction.SUM }, words),
+      columnTitle(
+        { label: 'Amount', function: AggregationFunction.SUM },
+        words,
+      ),
     ).toBe('Sum of Amount');
   });
 

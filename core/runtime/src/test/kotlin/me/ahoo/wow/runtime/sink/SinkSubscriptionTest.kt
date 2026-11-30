@@ -185,7 +185,7 @@ class SinkSubscriptionTest {
         record.scope.assert().isEqualTo(Scope(ownerId = "alice"))
         record.events.single().name.assert().isEqualTo("shop.order.Priced")
         record.events.single().revision.assert().isEqualTo(2)
-        record.events.single().payload.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
+        record.events.single().body.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
         record.state!!.version.assert().isEqualTo(1)
         record.state!!.schemaFingerprint.assert().isEqualTo(codec.stateSchemaFingerprint(model))
         record.state!!.state.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
@@ -200,9 +200,9 @@ class SinkSubscriptionTest {
         val stream = commit(SetPrice(BigDecimal("2.50")))
         val entry = sink.subscription.decoder.decode(stream, log.positionOf(stream.ref, stream.version), null)
         val record = checkNotNull(sink.recordOf(entry))
-        record.events.single().payloadText.assert().isEqualTo(stream.events.single().payload)
+        record.events.single().bodyText.assert().isEqualTo(stream.events.single().body)
         record.state!!.stateText.assert().isEqualTo(entry.state().state)
-        record.events.single().payload.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
+        record.events.single().body.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
     }
 
     @Test
@@ -213,8 +213,8 @@ class SinkSubscriptionTest {
             val entry = sink.subscription.decoder.decode(stream, log.positionOf(stream.ref, stream.version), null)
                 .copy(imported = true)
             val record = checkNotNull(sink.recordOf(entry))
-            record.events.single().payloadText.assert().isNull()
-            record.events.single().payload.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
+            record.events.single().bodyText.assert().isNull()
+            record.events.single().body.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
             // The state is the view's, the codec's own text, whatever the commit's origin.
             record.state!!.stateText.assert().isNotNull()
             val broken = entry.copy(
@@ -234,11 +234,11 @@ class SinkSubscriptionTest {
             record.state!!.stateText.assert().isNull()
             record.state!!.state.assert().isEqualTo(tree("""{"amount":2.50,"currency":"***"}"""))
             record.state!!.schemaFingerprint.assert().isEqualTo(codec.stateSchemaFingerprint(model))
-            record.events.single().payloadText.assert().isNull()
-            record.events.single().payload.assert().isEqualTo(tree("""{"amount":2.50,"currency":"***"}"""))
+            record.events.single().bodyText.assert().isNull()
+            record.events.single().body.assert().isEqualTo(tree("""{"amount":2.50,"currency":"***"}"""))
             // An imported commit's payload, parsed anyway, is masked as well.
             val imported = checkNotNull(sink.recordOf(entry.copy(imported = true)))
-            imported.events.single().payload.assert().isEqualTo(tree("""{"amount":2.50,"currency":"***"}"""))
+            imported.events.single().body.assert().isEqualTo(tree("""{"amount":2.50,"currency":"***"}"""))
             // The state's mask is taken once, with the sink; an event's on its first record.
             masks.asked.assert().containsExactly(
                 "state shop.order revealsDisplay=true",
@@ -254,7 +254,7 @@ class SinkSubscriptionTest {
             val stream = commit(SetPrice(BigDecimal("2.50")))
             val entry = sink.subscription.decoder.decode(stream, log.positionOf(stream.ref, stream.version), null)
             val record = checkNotNull(sink.recordOf(entry))
-            record.events.single().payloadText.assert().isEqualTo(stream.events.single().payload)
+            record.events.single().bodyText.assert().isEqualTo(stream.events.single().body)
             record.state!!.stateText.assert().isEqualTo(entry.state().state)
         }
         masks.asked.assert().containsExactly(
@@ -282,7 +282,7 @@ class SinkSubscriptionTest {
         val record = written.single()
         record.events.single().name.assert().isEqualTo("shop.order.Priced")
         record.events.single().revision.assert().isEqualTo(2)
-        record.events.single().payload.assert().isEqualTo(tree("""{"amount":3.10,"currency":"EUR"}"""))
+        record.events.single().body.assert().isEqualTo(tree("""{"amount":3.10,"currency":"EUR"}"""))
         // No view was taken: the state is the log replayed.
         record.state!!.state.assert().isEqualTo(tree("""{"amount":3.10,"currency":"EUR"}"""))
         record.causation.assert().isEqualTo(Causation("root", "shop.cart/t/alice@2"))

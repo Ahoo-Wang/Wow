@@ -63,7 +63,7 @@ class ElasticsearchSinkProviderTest {
     @Test
     fun `the sink's subscriptions keep their name in the first generation and carry a store's raised one`() {
         ElasticsearchEventSinks.processorOf(1).assert().isEqualTo(ElasticsearchEventSinks.PROCESSOR)
-        ElasticsearchEventSinks.processorOf(2).assert().isEqualTo("wow.elasticsearch-sink-g2")
+        ElasticsearchEventSinks.processorOf(2).assert().isEqualTo("wow.elasticsearch-sink@2")
         assertThrows<IllegalArgumentException> { ElasticsearchEventSinks.processorOf(0) }
         // A sink of no store: the host gives an Elasticsearch sink its store, so another caller is refused.
         assertThrows<IllegalArgumentException> {
@@ -83,6 +83,6 @@ class ElasticsearchSinkProviderTest {
             streams = setOf(AggregateType("sales", "order")),
             store = raised,
         )
-        ElasticsearchSinkProvider().open(config).processor.assert().isEqualTo("wow.elasticsearch-sink-g2")
+        ElasticsearchSinkProvider().open(config).processor.assert().isEqualTo("wow.elasticsearch-sink@2")
     }
 }

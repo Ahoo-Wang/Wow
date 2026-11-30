@@ -50,7 +50,7 @@ export const SOURCE_ROWS = [
       status: "DRAFT",
       approved: false,
       missing: false,
-      platform: false,
+      tenantless: false,
       tenantColumn: "tenant_id",
       columns: [
         { name: "id", type: "String" },
@@ -81,7 +81,7 @@ export const SOURCE_ROWS = [
       status: "ADOPTED",
       approved: true,
       missing: false,
-      platform: false,
+      tenantless: false,
       tenantColumn: "tenant_id",
       columns: [],
       references: [],
@@ -302,11 +302,18 @@ export const APPROVER: CatalogCaller = {
   roles: ["analytics.catalog.approver"],
 };
 
-/** The console's engine over memory sources, with the orders dataset when one is `served`. */
-export function catalogEngine(served: readonly DatasetResource[] = []) {
+/**
+ * The console's engine over memory sources, with the orders dataset when one
+ * is `served`; its datasets are `datasets`, which a test may change between
+ * queries.
+ */
+export function catalogEngine(
+  served: readonly DatasetResource[] = [],
+  datasets: readonly (typeof DATASET_ROWS)[number][] = DATASET_ROWS,
+) {
   const engine = createCatalogEngine({
     sources: memorySource(SOURCE_ROWS),
-    datasets: memorySource(DATASET_ROWS),
+    datasets: memorySource(datasets),
     store: new MemoryViewStore(),
   });
   if (served.length)

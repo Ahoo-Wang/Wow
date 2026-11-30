@@ -49,7 +49,7 @@ import { summaryCurrency } from './summaryCurrency.js';
 export interface SummaryCell {
   field: string;
   label: string;
-  fn: SummaryFunction;
+  function: SummaryFunction;
   /** `null` when the source returned nothing for this cell. */
   value: number | string | null;
   numberFormat?: NumberFormat;
@@ -229,7 +229,7 @@ export function projectSummaries(
     return {
       field: summary.field,
       label: field?.label ?? summary.field,
-      fn: summary.function,
+      function: summary.function,
       // A total of unlike amounts is no amount (`CurrencyReading`).
       value: currency?.type === 'mixed' ? null : value,
       numberFormat: numberFormatOf(field),
@@ -304,7 +304,7 @@ export function pageSummaries(
       // to a date exactly as the projection did — two scopes reading one
       // column two ways is the drift these two functions sit together to
       // prevent.
-      const value = reduceRows(data, cell.field, cell.fn, cell.cell);
+      const value = reduceRows(data, cell.field, cell.function, cell.cell);
       const currency =
         cell.currencyPath === undefined
           ? undefined

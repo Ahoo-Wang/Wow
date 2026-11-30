@@ -398,12 +398,14 @@ export const DEFAULT_APPROXIMATE_METRICS: readonly AnalysisMetric['type'][] = [
  */
 export function isApproximate(column: {
   approximate?: boolean;
-  fn?: string;
+  function?: string;
 }): boolean {
   return (
     column.approximate ??
-    (column.fn !== undefined &&
-      (DEFAULT_APPROXIMATE_METRICS as readonly string[]).includes(column.fn))
+    (column.function !== undefined &&
+      (DEFAULT_APPROXIMATE_METRICS as readonly string[]).includes(
+        column.function,
+      ))
   );
 }
 

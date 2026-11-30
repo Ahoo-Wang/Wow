@@ -418,7 +418,7 @@ class SagaReceiptsTest {
             last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             // The removals of the first and the third item committed, after and despite the second's rejection.
             val removals = log.read(cart).toList().filter { it.commandType == "shop.cart.RemoveItems" }
-            removals.flatMap { stream -> stream.events.map { it.payload } }.joinToString().assert()
+            removals.flatMap { stream -> stream.events.map { it.body } }.joinToString().assert()
                 .contains("apple", "pear")
             removals.assert().hasSize(2)
             eventually { rejections.size == 1 }

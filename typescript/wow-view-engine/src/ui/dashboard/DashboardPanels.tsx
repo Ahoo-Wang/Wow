@@ -37,7 +37,7 @@ export interface ContentPanelProps {
    * sit under it (`MarkdownPanel.headingLevel`). `3`, a workbench panel's,
    * by default.
    */
-  headingLevel?: number;
+  headingLevel?: PanelHeadingLevel;
 }
 
 /**
@@ -118,7 +118,7 @@ export interface MarkdownPanelProps {
    * an `h1` sat above the page's own title in the outline, and a reader
    * moving by headings took it for a new page. `3` by default.
    */
-  headingLevel?: number;
+  headingLevel?: PanelHeadingLevel;
 }
 
 /**

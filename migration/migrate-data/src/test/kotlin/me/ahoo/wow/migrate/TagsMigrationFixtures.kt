@@ -119,7 +119,7 @@ internal abstract class TagsMigrationFixtures {
     protected fun json(text: String): JsonNode = WowJson.mapper.readTree(text)
 
     protected fun payloadOf(converter: StreamConverter, stream: NineXStream): JsonNode =
-        json(converter.convert(stream).events.single().payload)
+        json(converter.convert(stream).events.single().body)
 
     /** The 9.x store of the example's order with its tags, its snapshot at [version] holding [snapshotTags]. */
     protected fun store(

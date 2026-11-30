@@ -34,7 +34,7 @@ export type IssuePath = (string | number)[];
 
 这份清单包括 `issue('…')` 直接报出的 code，也包括经辅助函数报出的：`defineView` 的准入发现（`definition.field.undescribed`、`definition.field.unlabelled`、`definition.field.*-wider` 等）、仪表盘点击的警告、失败命令的基码（`view.open.failed` 等）。
 
-**失败命令的 code 可能带后缀。** 存储或写入失败时，引擎在命令的基码后面接上发生了什么：存储的结局 `.conflict`、`.not_found`、`.forbidden`、`.invalid`、`.unavailable`、`.unavailable.server`、`.unsupported`，或写入的状态 `.conflict`、`.unknown`——比如 `view.open.failed.not_found`。表里只列目录为之单独措辞的组合；其余的沿着点号回落到基码的句子。所以按失败分支时用前缀：`issue.code.startsWith('view.open.failed')`。
+**失败命令的 code 可能带后缀。** 存储或写入失败时，引擎在命令的基码后面接上发生了什么：存储的结局 `.conflict`、`.not-found`、`.forbidden`、`.invalid`、`.unavailable`、`.unavailable.server`、`.unsupported`，或写入的状态 `.conflict`、`.unknown`——比如 `view.open.failed.not-found`。表里只列目录为之单独措辞的组合；其余的沿着点号回落到基码的句子。所以按失败分支时用前缀：`issue.code.startsWith('view.open.failed')`。
 
 措辞里的 `{field}`、`{max}` 等是 `params` 的占位符；`-one` 等复数形式不是 code，由数量挑选。
 
@@ -263,8 +263,8 @@ export type IssuePath = (string | number)[];
 
 | 代码 | 默认措辞 |
 |---|---|
-| `dashboard.binding.global-duplicate` | {field} 在这个面板上映射了两次。 |
-| `dashboard.binding.global-unknown` | {field} 不是这个仪表盘的筛选字段。 |
+| `dashboard.binding.dashboard-field-duplicate` | {field} 在这个面板上映射了两次。 |
+| `dashboard.binding.dashboard-field-unknown` | {field} 不是这个仪表盘的筛选字段。 |
 | `dashboard.binding.kind-mismatch` | {global} 字段无法筛选 {panel} 字段。 |
 | `dashboard.binding.missing` | 这个面板没有带 {field} 筛选，所以不能和其他面板一起筛选。 |
 | `dashboard.binding.panel-unknown` | 「{filter}」接的字段，这个面板显示的视图里没有。 |
@@ -602,7 +602,7 @@ export type IssuePath = (string | number)[];
 | `view.list.reserved-id` | 存储的视图 {id} 用了保留 id，已跳过。 |
 | `view.open.failed` | 无法打开这个视图。 |
 | `view.open.failed.forbidden` | 你没有这个视图的权限，请联系管理员开通。 |
-| `view.open.failed.not_found` | 这个视图已不存在。 |
+| `view.open.failed.not-found` | 这个视图已不存在。 |
 | `view.open.failed.unavailable` | 无法加载这个视图：无法连接服务端。 |
 | `view.open.failed.unavailable.server` | 无法加载这个视图：服务端暂时无法处理（{reason}）。 |
 | `view.open.failed.unsupported` | 无法加载这个视图：服务端未提供视图存储。 |
@@ -633,8 +633,8 @@ export type IssuePath = (string | number)[];
 | `view.write.in-flight` | 这个视图正在保存，等它结束。 |
 | `view.write.invalid` | 服务端拒绝了这次写入：{reason} |
 | `view.write.not-a-conflict` | 那次写入是 {kind}，不是冲突。 |
+| `view.write.not-found` | 这个视图已不存在。 |
 | `view.write.not-pending` | 那次写入已经结清了。 |
-| `view.write.not_found` | 这个视图已不存在。 |
 | `view.write.storage` | 这个浏览器没能把这次修改存下来（存储已满或被禁用）。 |
 | `view.write.unavailable` | 无法连接服务端。 |
 | `view.write.unavailable.server` | 服务端暂时无法处理这次写入：{reason} |

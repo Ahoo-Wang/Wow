@@ -7,7 +7,7 @@ The data-source catalog is the warehouse's own metadata: every table or view of 
 its id `<connection>:<database>:<table>`; the connection has an engine type (`clickhouse`, the one 10.0 implements). A table the Wow ClickHouse Sink keeps is described by its `wow_catalog` row,
 adopted only from a trusted writer and only while the table's uuid and columns match; an analyst's table is drafted
 from `system.columns` and reviewed. A dataset is a wide table over the sources: its definition names the
-sources under aliases, the joins that bring them in (each keyed on the tenant, unless the joined source is a platform
+sources under aliases, the joins that bring them in (each keyed on the tenant, unless the joined source is a shared
 dimension an approver reviewed), the columns (a source's value, `<alias>.<column>[.<path>]`, or an expression of the
 functions the catalog allows), the filters and the subject, whose scope the rows take; each column's protection
 follows its lineage. Each version compiles to one ClickHouse view, `ds_<context>_<name>_<digest>_v<N>`, the digest of
@@ -41,15 +41,15 @@ until a revision is published or its sources come back.
 | Command | Who | Effect |
 | --- | --- | --- |
 | `DraftSource` | editor, admin | Drafts an analyst's table from its columns; refused for a table with a trusted `wow_catalog` row |
-| `ReviseSource` | editor, admin | Declares an analyst's tenant, owner and space columns and its references to known aggregates, or that it is a platform dimension |
+| `ReviseSource` | editor, admin | Declares an analyst's tenant, owner and space columns and its references to known aggregates, or that it is a shared dimension (`tenantless`) |
 | `ReviewSourceSensitivity` | editor, admin | Records each value's protection; a Wow source's values are only tightened |
-| `MarkSourceReviewed` | approver, admin | Draft → reviewed, once the tenant column (or the platform dimension) is declared and every string column reviewed |
+| `MarkSourceReviewed` | approver, admin | Draft → reviewed, once the tenant column (or a shared dimension) is declared and every string column reviewed |
 | `SyncSource` | the watcher (internal) | Reads the table and its `wow_catalog` rows again; adopts a trusted row |
 | `ApproveSensitivityChange` | approver | Accepts the lower protection a Wow source's row now gives the pending values |
 | `DraftDataset` | editor, admin | Drafts the dataset `<context>.<name>` from a definition checked against the catalog |
 | `ReviseDataset` | editor, admin | Replaces the dataset's definition, checked again |
 | `PublishDataset` | editor, admin | Compiles the definition as the next version and creates its view; queries then read it |
-| `RollbackDataset` | editor, admin | Switches queries back to an earlier version, its view created again if gone |
+| `RollbackDataset` | editor, admin | Switches queries back to an earlier version when its definition compiles today as it was published (its view created again if gone); otherwise publishes that definition as the next version, or requests it of an approver |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any computing from sensitive values or lowering a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source |

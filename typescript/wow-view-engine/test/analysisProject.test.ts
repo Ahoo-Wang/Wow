@@ -166,7 +166,7 @@ describe('display metadata', () => {
     expect(column('latest')).toMatchObject({
       kind: 'datetime',
       cell: 'datetime',
-      fn: AggregationFunction.MAX,
+      function: AggregationFunction.MAX,
     });
     expect(column('orders')?.kind).toBeUndefined();
   });
@@ -234,7 +234,7 @@ describe('projectAnalysis', () => {
         role: 'metric',
         // Which summary it is, so the header can say it; a count of records
         // is a whole number in nobody's currency.
-        fn: AggregationMetricType.COUNT,
+        function: AggregationMetricType.COUNT,
         width: undefined,
         numberFormat: { maximumFractionDigits: 0 },
         // What it is a quantity of, for a combo's axes (`metricMeasure`).
@@ -675,7 +675,7 @@ describe('a derived column', () => {
     expect(derived?.label).toBe(
       `${metricReferenceText(AggregationFunction.SUM, 'Amount')} ÷ ${metricReferenceText(AggregationMetricType.COUNT, base.metrics[0].alias)}`,
     );
-    expect(derived?.fn).toBe(AggregationMetricType.DERIVED);
+    expect(derived?.function).toBe(AggregationMetricType.DERIVED);
   });
 });
 
@@ -714,7 +714,9 @@ describe('a named column', () => {
       true,
       undefined,
     ]);
-    expect(view.schema?.[1]).toMatchObject({ fn: AggregationMetricType.COUNT });
+    expect(view.schema?.[1]).toMatchObject({
+      function: AggregationMetricType.COUNT,
+    });
   });
 });
 

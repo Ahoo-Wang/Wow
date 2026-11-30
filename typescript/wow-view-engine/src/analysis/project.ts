@@ -356,7 +356,7 @@ export function projectAnalysis(
           alias,
         role,
         ...(named === undefined ? {} : { named: true }),
-        ...(metric ? { fn: metricFunctionOf(metric) } : {}),
+        ...(metric ? { function: metricFunctionOf(metric) } : {}),
         // Said only where the source said what it estimates; otherwise a
         // reader falls back to `DEFAULT_APPROXIMATE_METRICS` by function.
         ...(metric && definition.analysis?.approximate

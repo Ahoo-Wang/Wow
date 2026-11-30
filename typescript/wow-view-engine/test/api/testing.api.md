@@ -127,7 +127,7 @@ export function admit(definitions: readonly Admissible[], descriptors: Readonly<
 
 // @public
 export type AdmitFinding = Issue & {
-    definition: string;
+    definitionId: string;
 };
 
 // @public (undocumented)

@@ -14,7 +14,7 @@ The catalog is the control plane only. A dataset query never calls it: each node
 Every table and view of the warehouse's configured databases is a source, its id `<connection>:<database>:<table>`. Two kinds:
 
 - **A table the ClickHouse sink keeps** describes itself in its `wow_catalog` row: the aggregate it holds, its tenant, owner and space columns, and the protection of each value. The catalog adopts that row only from a writer trusted for the context (`wow.analytics.catalog.trusted-writers.<account>`), and only while the table's identity and columns still match it. It reads the rows only from a `wow_catalog` whose `writer` column is `MATERIALIZED currentUser()` on a `ReplacingMergeTree`, as the sink creates it, so that a row says which account inserted it; syncing a source of a database whose `wow_catalog` has another shape fails, naming the table.
-- **An analyst's table** is drafted from its columns (`DraftSource`) and reviewed: its tenant, owner and space columns and its references to known aggregates are declared (`ReviseSource`), or it is declared a platform dimension every tenant shares, such as regions; every string column's protection is recorded (`ReviewSourceSensitivity`); and an approver marks it reviewed (`MarkSourceReviewed`).
+- **An analyst's table** is drafted from its columns (`DraftSource`) and reviewed: its tenant, owner and space columns and its references to known aggregates are declared (`ReviseSource`), or it is declared a shared dimension (`tenantless`), a table with no tenant column, such as regions, that any tenant's dataset may join; every string column's protection is recorded (`ReviewSourceSensitivity`); and an approver marks it reviewed (`MarkSourceReviewed`).
 
 A Wow table's protection can only be tightened in the catalog. When the sink's row lowers it, an approver accepts the change (`ApproveSensitivityChange`) before the datasets see it.
 
@@ -60,7 +60,7 @@ A definition names the sources under aliases, the joins that bring them in, the 
 
 posted as `DraftDataset` to `POST /analytics-catalog/dataset/draft-dataset`; the dataset's id is `<context>.<name>`.
 
-- **Joins** are keyed on the tenant, so no row joins another tenant's, unless the joined source is a platform dimension an approver reviewed. `kind` is `INNER` by default; a `LEFT` join's missing side is `null`.
+- **Joins** are keyed on the tenant, so no row joins another tenant's, unless the joined source is a shared dimension an approver reviewed: that join is what every tenant shares. `kind` is `INNER` by default; a `LEFT` join's missing side is `null`.
 - **Columns** take a source's value, `<alias>.<column>`, or a value inside a JSON column, `<alias>.<column>.<path>`, or an `expression`. An expression is a small language of its own: references, literals, arithmetic and comparisons, `and`, `or`, `not`, `in`, `between`, `is null`, and calls of a fixed set of ClickHouse functions, conversions, dates, text, conditions and arithmetic of one row's values. Nothing that reads other rows, other tables or the server can be called. `filters` are expressions too, read as a query's filters read.
 - **Protection** follows lineage: a column computed from a sensitive value is protected as that value is, and a column may declare a protection of its own (`sensitivity`); one that lowers its lineage's needs an approver to publish.
 - `identity` names the column that identifies a row, and `eventTime` the column a relative-time filter reads by default.
@@ -77,7 +77,7 @@ The catalog checks a definition against the catalog when it is drafted or revise
 | --- | --- |
 | `PublishDataset` | Publishes the definition as the next version |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | Decide a publication that needs an approver |
-| `RollbackDataset` | Serves an earlier version again, its view created again if it was dropped |
+| `RollbackDataset` | Serves an earlier version again when its definition compiles today as it was published, its view created again if it was dropped; otherwise publishes that definition as the next version, or asks an approver as a publication would. A definition that no longer compiles is refused |
 | `RetireDataset` | Stops the queries; the views are dropped after the retention, 7 days by default, and publishing again before then brings the dataset back |
 
 A publication needs an approver when it computes from sensitive values or lowers a protection, and every publication does with `wow.analytics.catalog.require-publication-approval`; `require-source-approval` makes every source wait for `ApproveSource` before a dataset reads it. Both switches are off by default.
@@ -90,7 +90,7 @@ A dataset that needs revision goes on serving its published version as long as t
 
 ## Query a dataset
 
-A dataset is queried as a snapshot model is, with the same [query language](../reference/query-language) and the same capability descriptor, from HTTP, `QueryApi.of(caller).datasets(…)` in Kotlin, or the TypeScript `DatasetClient`. Each caller reads only the rows of its own tenant, owner and space, as the subject's columns say. A column that refers to an aggregate, a Wow table's `aggregate_id` or a source's declared reference, links each row to the service that owns that aggregate, so a view can act on it.
+A dataset is queried as a snapshot model is, with the same [query language](../reference/query-language) and the same capability descriptor, from HTTP, `QueryApi.of(caller).datasets(…)` in Kotlin, or the TypeScript `DatasetClient`. Each caller reads only the rows of its own tenant, owner and space, as the subject's columns say. A dataset whose subject is a shared dimension has no tenant column: it is served tenantless, read by the default tenant's callers and by a cross-tenant caller that reads that tenant, and by no other tenant's ([Datasets](../guide/datasets)). A column that refers to an aggregate, a Wow table's `aggregate_id` or a source's declared reference, links each row to the service that owns that aggregate, so a view can act on it.
 
 Dataset queries run under their own bulkhead, `wow.query.dataset.max-concurrent` (8) per node, so analyses never take the warehouse from the sink writing to it. A query beyond it waits briefly, then is answered 429 `wow.query.busy`. An unknown dataset is answered 404 `wow.query.dataset-not-found`.
 

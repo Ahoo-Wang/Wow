@@ -65,7 +65,7 @@ internal class ManifestPeers(
         caller: Caller,
         call: CallWire?,
     ): CommandManifest {
-        requireUse(command.target == type.toString()) {
+        requireUse(command.aggregateType == type.toString()) {
             "The named command ${command.type} is not one of $type, the aggregate it is sent to."
         }
         val context = type.context

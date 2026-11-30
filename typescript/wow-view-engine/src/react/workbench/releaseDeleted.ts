@@ -52,7 +52,7 @@ export function useReleaseDeleted({
   }, [runtime, openId]);
   useEffect(() => {
     if (chosen === null || chosen !== wasOpen.current) return;
-    if (failed !== 'view.open.failed.not_found') return;
+    if (failed !== 'view.open.failed.not-found') return;
     wasOpen.current = null;
     setChosen(null);
   }, [chosen, failed, setChosen]);

@@ -283,7 +283,7 @@ export function summaryFunctionKey(
 export function columnTitle(
   column: {
     label: string;
-    fn?: MetricFunction;
+    function?: MetricFunction;
     /**
      * Whether the source estimates it (`AnalysisColumnView.approximate`);
      * left out, read off `estimated`.
@@ -313,14 +313,18 @@ export function columnTitle(
   const label = messages.say(
     wordReferences(column.label, (fn, referenced, condition) =>
       columnTitle(
-        { label: referenced, fn, ...(condition ? { condition } : {}) },
+        {
+          label: referenced,
+          function: fn,
+          ...(condition ? { condition } : {}),
+        },
         messages,
         estimated,
       ),
     ),
   );
   if (column.named) return label;
-  if (column.fn === undefined) {
+  if (column.function === undefined) {
     if (column.datePart !== undefined)
       return messages.label(`label.analysis.part.${column.datePart}`, {
         field: label,
@@ -333,16 +337,16 @@ export function columnTitle(
   }
   // A derived metric is arithmetic over other metrics: no field stands behind
   // it, so its stored name is all there is to show.
-  if (column.fn === AggregationMetricTypes.DERIVED) return label;
+  if (column.function === AggregationMetricTypes.DERIVED) return label;
   const title =
-    column.fn === AggregationMetricTypes.COUNT
+    column.function === AggregationMetricTypes.COUNT
       ? messages.label('label.analysis.row-count')
       : messages.label('label.summary.of', {
           field: label,
-          fn: messages.label(summaryFunctionKey(column.fn, column.cell)),
+          fn: messages.label(summaryFunctionKey(column.function, column.cell)),
         });
   return conditionedTitle(
-    (column.approximate ?? estimated.includes(column.fn))
+    (column.approximate ?? estimated.includes(column.function))
       ? `${APPROXIMATELY} ${title}`
       : title,
     column.condition,

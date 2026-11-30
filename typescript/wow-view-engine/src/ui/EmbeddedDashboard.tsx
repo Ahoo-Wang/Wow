@@ -47,7 +47,6 @@ import {
   readersOf,
   staticModes,
   type DashboardFilterModes,
-  type DashboardFilterMode,
 } from './dashboard/filterModes.js';
 import { EmbedFrame } from './embed/EmbedFrame.js';
 import {
@@ -90,22 +89,22 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
    */
   withExport?: boolean;
   /**
-   * How each of the board's filters is offered, by name
-   * (`DashboardFilterMode`): `adjustable` — on the bar, the reader's — unless
-   * named here; `locked` — on the bar as what it holds, fixed; `hidden` —
-   * not on the bar, still narrowing what it is wired to. A locked or hidden
-   * filter holds what `pageValues` gives it, or its default, whatever the
-   * reader does. In the static tier the reader changes none of them: an
-   * adjustable one reads as what it holds, as a locked one does. Not a
-   * security boundary: see the README's embedding section.
+   * How each of the board's filters is offered (`DashboardFilterModes`, as
+   * `DashboardGridProps.filterModes`): by name in `filters`, each
+   * `adjustable` — on the bar, the reader's — unless named there; `locked` —
+   * on the bar as what it holds, fixed; `hidden` — not on the bar, still
+   * narrowing what it is wired to; and the time grouping's in `grouping`,
+   * `adjustable` when left out. A locked or hidden filter holds what
+   * `pageValues` gives it, or its default, whatever the reader does. In the
+   * static tier the reader changes none of them: an adjustable one reads as
+   * what it holds, as a locked one does. Not a security boundary: see the
+   * README's embedding section.
    */
-  filterModes?: Readonly<Record<string, DashboardFilterMode>>;
-  /** The time grouping's mode, likewise; `adjustable` when left out. */
-  groupingMode?: DashboardFilterMode;
+  filterModes?: DashboardFilterModes;
   /**
    * What the page holds (D22): the value of each locked or hidden filter —
-   * its default where this names none — and, with `groupingMode` locked or
-   * hidden, the time grouping's unit. In force from the first query, and
+   * its default where this names none — and, with `filterModes.grouping`
+   * locked or hidden, the time grouping's unit. In force from the first query, and
    * followed as it changes: a customer page moving to the next customer. It
    * is the page's own, never the address's — a reader can edit an address.
    * An entry for an adjustable filter is ignored. What the board refuses of
@@ -160,6 +159,9 @@ const ROW_HEIGHT = 80;
 /** Nothing refused, as one object. */
 const NO_ISSUES: Issue[] = [];
 
+/** No filter or grouping the page holds: every one `adjustable`. */
+const NO_MODES: DashboardFilterModes = {};
+
 /** The one kind this entry draws; a record or analysis is `EmbeddedView`'s. */
 const DASHBOARD: readonly ViewKind[] = ['dashboard'];
 
@@ -196,11 +198,9 @@ export function EmbeddedDashboard(given: EmbeddedDashboardProps) {
     const {
       pageValues,
       defaultFilters,
-      filterModes: filters,
-      groupingMode: grouping,
+      filterModes: modes = {},
       defaultTab: tab,
     } = latest.current;
-    const modes = { filters, grouping };
     const held = heldOf(modes, pageValues);
     const reader = defaultFilters ? readersOf(modes, defaultFilters) : null;
     const named =
@@ -244,8 +244,7 @@ function EmbeddedBoard({
     expandable = false,
     onNavigate,
     onRenderFailure,
-    filterModes,
-    groupingMode,
+    filterModes: modes = NO_MODES,
     pageValues,
     onFiltersChange,
     onTabChange,
@@ -280,7 +279,6 @@ function EmbeddedBoard({
   // every time. What the board refuses of it is said, as a refused scope
   // is (D17-5): the page asked for one customer and must not quietly get
   // everyone's.
-  const modes = { filters: filterModes, grouping: groupingMode };
   const heldKey = JSON.stringify(heldOf(modes, pageValues));
   const heldNames = JSON.stringify([heldFilters(modes), holdsGrouping(modes)]);
   useEffect(() => {
@@ -340,10 +338,7 @@ function EmbeddedBoard({
   // runtime holds and what the address is told.
   const barModes = interactive
     ? modes
-    : staticModes(dashboard.filterFields, {
-        filters: filterModes,
-        grouping: groupingMode,
-      });
+    : staticModes(dashboard.filterFields, modes);
 
   // Filling the screen, the board is titled whatever the host asked (D70):
   // the host's own title is under it. Its panels go a level down with it,

@@ -37,7 +37,7 @@ The warehouse's flat view follows the same rule: a writer replaces it only with 
 
 ## Your code: access attributes
 
-A new or removed access attribute needs nothing: the nodes walk the history once the last node of the version before has stopped. An attribute derived another way, its name, type and multiplicity unchanged, raises `@AggregateRoot(accessRevision = n)`, which walks the history the same way; a rollback walks it again ([Rebuild and Replay](./replay#access-attributes)). Wow cannot see a changed derivation: without a new revision the history keeps the earlier values until each aggregate commits again.
+A new or removed access attribute needs nothing: the nodes walk the history once the last node of the version before has stopped. On Elasticsearch under `ddl: validate`, map a new attribute on each snapshot index first: a node refuses to start while one lacks it. Under `auto` too, a retyped attribute that a snapshot index maps with its earlier kind refuses the start until the index is recreated ([Elasticsearch](./elasticsearch#field-mapped-later)). An attribute derived another way, its name, type and multiplicity unchanged, raises `@AggregateRoot(accessRevision = n)`, which walks the history the same way; a rollback walks it again ([Rebuild and Replay](./replay#access-attributes)). Wow cannot see a changed derivation: without a new revision the history keeps the earlier values until each aggregate commits again.
 
 ## Your code: the contract
 
@@ -159,13 +159,62 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
 
+**A lease or a checkpoint names its group `lease_group`.** `wow_lease` and `wow_checkpoint` name the group a lease or a checkpoint belongs to `lease_group`, on PostgreSQL and on MongoDB, where they named it `subscription_group`; a statement of an operator's over them (those of [Kafka](./kafka), for one) names `lease_group`. A store an earlier 10.0 beta wrote is not carried over, as the other stores of a pre-release are not. To keep one anyway, stop every node of every service whose leases it holds, then run the statements below and start this version. There is no rolling upgrade here: services that share a database share its leases and checkpoints, and a node of either version does not see the leases the other writes, so on MongoDB a partition would have two owners.
+
+On PostgreSQL (a primary key follows its column):
+
+<!-- sample: backends/postgres/src/integrationTest/resources/upgrade/lease-group.sql -->
+
+```sql
+ALTER TABLE wow_lease RENAME COLUMN subscription_group TO lease_group;
+ALTER TABLE wow_checkpoint RENAME COLUMN subscription_group TO lease_group;
+```
+
+On MongoDB, in `mongosh` on the store's database (if `lease_key` or `checkpoint_key` was already dropped, leave out its `dropIndex`):
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group.js -->
+
+```js
+db.wow_lease.dropIndex('lease_key');
+db.wow_lease.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+db.wow_checkpoint.dropIndex('checkpoint_key');
+db.wow_checkpoint.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+```
+
+Then start with `ddl: auto`, which creates both indexes. Under `ddl: validate`, create them first:
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group-indexes.js -->
+
+```js
+db.wow_lease.createIndex(
+  { lease_group: 1, partition: 1 },
+  { unique: true, name: 'lease_key' },
+);
+db.wow_checkpoint.createIndex(
+  { lease_group: 1, subscription: 1, partition: 1 },
+  { unique: true, name: 'checkpoint_key' },
+);
+```
+
+Without these statements, `ddl: auto` and `ddl: validate` refuse the start. PostgreSQL names the key the table lacks (`wow_checkpoint has no unique key on (lease_group, subscription, partition)`), and MongoDB the index that differs (`The index lease_key of wow_lease is not the one this version of Wow creates`). The MongoDB refusal's remedy, dropping the index and starting with `ddl: auto`, is not enough for a renamed field: every document still lacks `lease_group`, so the new unique index meets duplicates and the start fails again. Rename the field as above. Under `ddl: none` nothing is checked. On PostgreSQL every lease and checkpoint call fails on the missing column, so the node holds no partition and runs no subscription. On MongoDB the node sees none of the earlier leases and checkpoints: it takes partitions an earlier node may hold, so a partition has two owners and its entries are handled twice, and each subscription starts again from its start position.
+
 **A snapshot table registry names who fills a table by its wire name.** `fill` is `subscription` or `backfill` in every snapshot store, where a pre-release wrote `SUBSCRIPTION`/`BACKFILL`; the stores a 10.0 pre-release wrote are recreated with the upgrade, as its other stores are. **Elasticsearch indices a 10.0 pre-release created are recreated with the upgrade.** The snapshot table registry is mapped `dynamic: false`, as the snapshot and events indices are, so a field a later version adds to a record is stored, not indexed, rather than refused; an existing registry keeps the mapping it was created with. A node writes a record over the one it read, so a claim, a mark, a renewal or a removal's mark keeps a field its version does not know, as PostgreSQL and MongoDB keep a column or a field their writes do not name. A snapshot document names its `stateRevision`, and an events document holding access attributes names the `accessVersion` they are of: a pre-release's document without them is refused rather than read with a default.
 
 **`wow_catalog` names its closed sets in lower case, keeps a sensitivity level it does not know, and the ClickHouse Sink refuses an insert a table has no place for.** `ownership` is `owner` or `tenant`, a sensitive `level` `display` or `confidential`, `access` `policy` or `default`; a tool that reads `wow_catalog` itself reads those names. A sensitivity level a node does not know, a later version's, is kept in `wow_catalog` as written and masked as `CONFIDENTIAL`, never less. Every insert of the Sink refuses a field the table has no column or tuple element for, under every `ddl` mode, where ClickHouse dropped it: a pre-release table kept under `ddl: none` parks the aggregate until it is recreated (drop it and raise the Sink's generation). The parked entry's reason names ClickHouse's error code, and the node's warning of the park names the field.
 
 **The ClickHouse Sink's tables name an event's data `body`.** `_state_events.events` is `Array(Tuple(name, revision, body))` and `_events` has `body`, where both said `payload`; a dataset or a query reads `body`, and the catalog's sensitive paths are `events.body.<path>` and `body.<path>`. The tables a 10.0 pre-release wrote are recreated with the upgrade, as its other stores are: the Sink refuses them, naming the column; drop them and raise the Sink's generation, which fills them from the log. A table may hold columns of its operator's own, which the Sink leaves as they are.
 
+**The ClickHouse Sink's tables name the state's fingerprint `schema_fingerprint` and an event's place in its commit `event_index`.** `_state_events` and `_state` have `schema_fingerprint`, and `_events` has `event_index`, where they had `state_fingerprint` and `sequence`; a dataset or a query that reads either names the new column. The tables a 10.0 pre-release wrote are recreated with the upgrade. Under `ddl: auto` and `ddl: validate` the Sink refuses them before its first write, naming each column. Under `ddl: none` ClickHouse refuses its inserts. Either way the aggregate parks until the tables are recreated. Roll every node to this version with `wow.clickhouse.sink.generation` raised by one. Then drop the Sink's tables and views ([The tables](./clickhouse#the-tables)), and the new generation fills them again from the log; the entries it parked meanwhile are retried by their automatic retries, or by an operator from the ops console. **Drop the Sink's tables only after the last node of the earlier version is gone:** an earlier node under `ddl: auto` creates a missing table again, in its own layout, at its next check of the tables (every minute), and this version's Sink refuses that table. In Kotlin, `ClickHouseSinkProvider.SINK_GENERATION` is `GENERATION`.
+
 An events index on Elasticsearch, or the ClickHouse warehouse, is filled again from the log by a new generation of its sink: empty it (delete the concrete index `<name>--1`, or drop the sink's tables), raise `wow.stores.<name>.sink.generation` (Elasticsearch) or `wow.clickhouse.sink.generation` (ClickHouse) by one, and roll the nodes. The setting is 1 by default, which keeps the sinks' names; only raise it. The old generation's checkpoints and parked entries stay, listed as `orphans` by the ops service and warned of at start; skip its parked entries.
+
+**A sink's raised generation is named `@<n>`.** The subscriptions of a sink raised to generation n are named `<processor>@<n>.<aggregate>` (`wow.clickhouse-sink@2.order`, `wow.elasticsearch-sink@2.order`), as a snapshot table's backfill is (`…#order@2`), where they were named `<processor>-g<n>.<aggregate>`. A sink at generation 1, the default, keeps its name. A sink whose generation was raised before this version runs under the new name as a new subscription. It writes its streams again from the beginning of the log into the same tables or index, which keep each commit once: an Elasticsearch `create` answered 409 counts as written, and ClickHouse's `ReplacingMergeTree` merges a replayed row away. What its earlier name left behind, its checkpoints and parked entries, is neither warned of at start nor listed as orphans. Delete those checkpoints, on PostgreSQL with `DELETE FROM wow_checkpoint WHERE subscription ~ '^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\.'` and on MongoDB with `db.wow_checkpoint.deleteMany({ subscription: /^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\./ })`, and skip its parked entries.
 
 A parked entry's last automatic retry is `lastRetryAt`, beside `nextRetryAt`: in the SPI (`ParkedAggregate`, `ParkedAmendment.Restate`), in the record a service publishes to ops, in the operator routes' JSON and in the ops console. The failure ledger stores it as `last_retry_at`, on MongoDB as on PostgreSQL. A pre-release store is not carried over; to keep the value in a MongoDB one, rename it before starting this version: `db.wow_failure_ledger.updateMany({retry_at: {$exists: true}}, {$rename: {retry_at: "last_retry_at"}})`.
 
@@ -265,6 +314,15 @@ The view store service refuses a user's share of a personal view (`ShareView`) w
 
 **`ViewStoreContext.APP_ID_HEADER` is removed.** The constant named `CoSec-App-Id`, the request header a CoSec 7 client declared its application in. CoSec 8 does not read it and the view store never took the application from it: the application is the one of the caller's CoSec scope. Delete any reference to the constant, and stop sending the header.
 
+**A dataset is held to the sink table it reads.** A dataset file over a table or view the ClickHouse sink writes is refused at start, naming what to declare, when it contradicts the table:
+
+- `"tenantless": true`, or a tenant column other than `tenant_id`;
+- `"lineage": "none"` over a table holding a value the state marks `@Sensitive`;
+- a binding of the table's aggregate by another id column than `aggregate_id`;
+- over the table of an aggregate read through an access policy (one with a policy among the service's, or whose Manifest declares access attributes), no `scope.access` or another aggregate's.
+
+Declare the tenant column, declare `"lineage": "source"` (the default), and bind the table's aggregate with `"id": "aggregate_id"`, served by a node that hosts it. The node checks only where its dataset backend reads the sink's tables from the Manifest: without a Manifest, or with dataset bindings of the application's own, it logs once that such datasets are served unchecked. A dataset over any other table is unchanged.
+
 ### HTTP and problems {#http-and-problems}
 
 A service route's body is JSON, read as a command's is ([JSON Values](../reference/json-values)), and a route checks its request's types before its handler runs ([Service Routes](../guide/service-routes#bodies)). A body sent as another type than `application/json` or `application/<name>+json`, such as `text/plain`, is answered `415`, and so is one that names no `Content-Type`. A body that gives a property twice, or a property the route's request type does not have, is `400 wow.route.malformed`, where the last value was kept or the property ignored. A request whose `Accept` takes no JSON, such as `text/html` alone, is `406`; a wildcard is answered JSON, as before. Check your routes' clients: the likely one is a front end that posts a whole form object, with fields the request type lacks. Have it send the request's properties alone, or give the request type the properties it sends.
@@ -355,6 +413,10 @@ Every public declaration of `wow-spi` and `wow-query` now says its level. Most a
 A few declarations no application needs left the public API: `wow-client`'s `ClientMode`, `HttpCommandClient` and `HttpQueryApi` (use `WowClient`'s builder), the test DSL's spec constructors (use `aggregateSpec`, `sagaSpec`, `scheduleSpec`), `JobState`'s setters, the TCK suites' constants (`TAIL_TIMEOUT_MS` is `tailTimeout`), and, now internal to Wow, `CommandWire`, `CallerWire`, `ReplyTo`, `EnvelopeCodec` (the protocol page is the contract of a command topic) and `WowHttpContract`. `ServerCommandRequest` is built with `of`, its facts named: `ServerCommandRequest.of(command, ref, caller = caller, wait = plan)`. `WowContainers`' image tags are no longer constants.
 
 More declarations are internal to Wow. The Kafka transport's parts, `KafkaPartitionedSource`, `KafkaTopicAdmin`, `KafkaTopicProducer` and `KafkaOptions`, are `@InternalWowApi`, and `TopicDurability` is internal to `wow-kafka`: `KafkaTransportProvider`, its options and `OffsetGapPolicy` stay public, and the transport is configured under `wow.kafka.*` ([Kafka](./kafka)). `WaitSignal`, `CommandRoutes.JOBS` and `SystemCommands.JOBS`, and the host's `@Bean` methods that were still public (`wowJsonMapper`, `wowObserver`, `wowOtelQueryObserver`, `wowParkedMetrics`, `wowTracingTopicProducers`, `wowDataSource`, `wowMongoClient`, `wowMongoPoolGauge`, `wowTopicProducer`, `wowPartitionedSource`, `wowTopicAdmin`) are internal too: the beans keep their names, so an application's own bean still takes a bean's place as before. The Gradle plugin's `WowPlugin.CONTRACT_ATTRIBUTE` and `WowPlugin.version` are internal to the plugin. `LedgerRequest`, the operator's request a parked entry carries in the ledger, is at the SPI's level (`@OptIn(WowSpi::class)`), as the ledger's records that hold it are.
+
+A few names follow their siblings. `ScopeHeader.QueryTarget.target` is `targetScope`. `ScheduleTick.of` and `JobTicked.of` take `slot, due, skipped`, the order of `ScheduleContext.of`: all three are `Long`, so a positional call compiles unchanged with its last two values swapped; name them (`ScheduleTick.of(tenant, job, slot, due = due, skipped = skipped)`). `TopicTransportOptions.PARTITION_REFRESH` is `PARTITION_REFRESH_INTERVAL`, as `ServiceNodeOptions` names it; the key `topics.partition-refresh-interval` is unchanged. `wow-models`' `DEPARTMENT_CODE_DELIMITER` is `TreeCoded.CODE_DELIMITER`. `NamedCommand.target`, the name of the aggregate type, is `aggregateType`. `QueryModel.from` is `QueryModel.of`. A `ReadAuthorizer` reads `ReadAction.operation` and `ReadAction.entry` without opting in: their types, `QueryType` and `QueryEntry`, are application API, no longer at the SPI's level. The extensions' `@Bean` methods are internal to Wow too, as the host's are, and keep their beans' names: `wow-cosid`'s `wowCosIdAggregateIdGenerator`, `wow-cocache`'s `wowStateViewCaches`, `wowCoCacheSinks` and `wowStateViewCacheRegistrar`, `wow-spring-cloud`'s `wowSpringCloudPeerDiscovery`, `wowRegistrationMetadata` and `wowSpringCloudDiscoveryHint`; so is `wow-cocache`'s `WowCoCacheProperties`, whose keys, `wow.cocache.*`, are unchanged.
+
+An event's data is `body` in Kotlin too, as in the log, the published stream and the events queries: `PublishedEvent.payload` is `body`, and so are the SPI's `EventRecord.payload` and `StateEventPayload.payload`, with the parameters of their `of` factories (`PublishedEvent.of(name, revision, body)`). A handler that reads a `PublishedEvent`'s JSON reads `event.body`; a backend reads and writes `record.body`. Nothing stored or sent changes: the field is `body` there already.
 
 A `ParkedNotifier` reads a `ParkedNotice`'s own properties: `ref`, `subscription`, `fromVersion`, `reason`, `failedAt`, `retries`, `maxRetries` and `nextRetryAt`. The ledger's records behind it, `notice.entry` and `notice.spec`, and `ParkedNotice.of` are now at the SPI's level (`@OptIn(WowSpi::class)`): a notifier that read `notice.entry.reason` reads `notice.reason`.
 
@@ -493,6 +555,16 @@ The TypeScript clients wow-generator writes name an error code's constant as the
   - `destinationBoard` is `destinationDashboard`, `toBoard` is `toDashboard`, and `SaveCommands.boards` is `dashboards`.
 - `/ui`: `RecordViewProps` is `RecordViewOptions`, `ExportWindowProps` is `ExportWindowOptions`, and `BUILT_IN_PRESETS`/`BuiltInPreset` are `BUILTIN_PRESETS`/`BuiltinPreset`.
 
+**wow-view-engine: the review's last names, and four parts no host used leave `/ui`.**
+- Issue codes: `dashboard.binding.global-duplicate` and `dashboard.binding.global-unknown` are `dashboard.binding.dashboard-field-duplicate` and `dashboard.binding.dashboard-field-unknown`, as the binding's `dashboardField` is named; a store's `NOT_FOUND` is said `not-found` in every code built from a store's failure (`view.open.failed.not-found`, `view.write.not-found`). A host that matches one of these codes, or words them in a catalogue of its own, renames it.
+- `RecordExportController.scopes` is `extents`, and a run's `progress.scope` and `outcome.scope` are `extent`.
+- `SummaryCell.fn` and `AnalysisColumnView.fn` are `function`.
+- `AdmitFinding.definition` is `definitionId`.
+- `EmbeddedDashboard`'s `filterModes` takes `DashboardGrid`'s shape, `{ filters, grouping }`: the modes by filter name move into `filters` (`{ customer: 'locked' }` is `{ filters: { customer: 'locked' } }`), and `groupingMode` is `filterModes.grouping`.
+- `MarkdownPanel`'s and `ContentPanel`'s `headingLevel` is a `PanelHeadingLevel` (2 to 6), `defaultRecordConfig` and `defaultAnalysisConfig` take `Partial<RuntimeLimits>`, and `MAX_VIEW_TITLE_LENGTH` is typed `number`.
+- No longer exported from `/ui`: `WorkbenchShell` and `WorkbenchShellProps`; `NewAnalysisDialog`, `NewAnalysisDialogProps`, `NewAnalysis` and `FinalFocus`; `ChartImageSlot`, with `AnalysisChartProps.image`; and `CellField`, which is `DisplayField`. `DashboardExtensionsOptions.optionsFor` is written as its signature, `optionsFor?(remote: string): FieldOption[] | undefined`.
+- Stored views and configs are unchanged.
+
 **An unlabelled field is headed by its title.** Where a view definition gives a field no `label`, the view engine now labels it by the field's `title` in the query descriptor (the `@Summary` the service declares on the state's property, else on its type), then by its description, then by its path; `defineDataset` labels a column the same way. A console that relied on the description as an unlabelled field's heading shows the title instead once the service declares one. Give the field a `label` to keep a heading of your own; admission still notes every unlabelled field (`definition.field.unlabelled`).
 
 ### The chart {#the-chart}
@@ -609,6 +681,8 @@ A query's numeric operand has at most 16,383 digits after the point and 131,072 
 
 A dataset definition's case-insensitive text test, `containsIgnoreCase`, `startsWithIgnoreCase` or `endsWithIgnoreCase`, now compares both texts after Unicode's simple case folding, as a query's case-insensitive filters do on every store, and takes a literal text as its second operand: a definition that compares two expressions that way is refused when it is drafted or revised, naming the call. Rewrite it to compare with a text in quotes; a published dataset that does so is marked as needing revision at its next recompilation and serves its published version meanwhile. A published dataset whose test compares with a text in quotes gets the folded match at its next recompilation, by itself.
 
+**A catalog dataset's rollback is compiled as a publication is.** `RollbackDataset` compiles the earlier version's definition against the sources as they are now. A definition that no longer compiles, a source the catalog may no longer read among the reasons, is refused (`analytics.catalog.definition-invalid`) where the version was served again. One whose publication takes an approver, under `require-publication-approval` or for a column computed from a sensitive value, is requested of one. One that compiles otherwise than it was published, a value protected more strictly since, is published as the next version with the protection its sources give today. A version that compiles as it was published is served again, as before.
+
 **A non-ASCII digit in a dataset expression is a problem of the definition.** An analytics catalog dataset whose expression held a decimal digit of another script (`٣`, `３`) failed its command with an unexpected error; it is now refused as an expression the catalog cannot read, naming the digit. Write numbers with ASCII digits.
 
 **A body path of an events query reads only the events that declare it.** A condition, a group or a metric on a field of an event's body reads only the events whose schema declares the field, at a revision the node knows: an event the node's Manifest does not know, one at a newer revision, and an older revision of an event that no longer declares the field are read as without it, as a masked read shows them. A group by a body field no longer puts the events that do not declare it into its `null` group or `missingKey`: name the events in the expansion's filter, or group by `name`, to count them.
@@ -618,6 +692,8 @@ A dataset definition's case-insensitive text test, `containsIgnoreCase`, `starts
 A state's query fields follow Jackson for a base class's private annotated fields (`state.who` where it was `state.owner`): a query that names the old field is refused.
 
 **A dataset without a tenant column is `tenantless`.** A dataset file declares a table with no tenant column with `"scope": { "tenantless": true }`, where it said `"platform": true`: the word named the platform tenant, `(platform)`, and the rows of such a dataset are the default tenant's. A file that still says `"platform"` stops the node's start, naming the file, with `Unknown dataset scope properties: [platform].` Rename the key in each dataset file, on the class path under `META-INF/wow/dataset/` and in `<wow.query.dataset.config-directory>/wow/dataset/`. In Kotlin, `QueryDatasetBuilder.platform()` is `tenantless()` and `QueryDatasetScope.platform` is `tenantless`, also as `QueryDatasetScope.of`'s parameter ([Datasets](../guide/datasets)).
+
+**The analytics catalog names a shared dimension `tenantless`.** A source with no tenant column is declared with `ReviseSource`'s `tenantless`, where it was `platform`, and `SourceRevised`, the source's state (`state.tenantless`) and a published dataset's scope (`scope.tenantless`) carry the same name; the console calls it a shared dimension. A command body that still says `platform` is refused (`unknown-property`), so a client of the catalog's commands moves with the service; the console is the service's own and moves with it. A pre-release's stores are not carried over: start the catalog of this version on empty stores ([Analytics Catalog Console](./analytics-catalog-console)).
 
 ### The test kit {#the-test-kit}
 

@@ -42,7 +42,7 @@ import java.time.format.DateTimeFormatter
  * | `headers` | as they are; in the history only |
  * | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | the operator; empty and false when none |
  * | `events` | each event's `(name, revision, body)`, the body as JSON text; in the history only |
- * | `state`, `state_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
+ * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
  * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads decimals from |
  *
  * The transport is not a fact and is not kept.
@@ -85,7 +85,7 @@ internal object ClickHouseRows {
         }
         val state = record.state
         put("state", state?.let(::textOf).orEmpty())
-        put("state_fingerprint", state?.schemaFingerprint.orEmpty())
+        put("schema_fingerprint", state?.schemaFingerprint.orEmpty())
         putObject("state_numbers").apply {
             state?.state?.properties()?.forEach { (name, value) ->
                 if (value.isNumber) put(name, value.decimalValue().toPlainString())
@@ -101,7 +101,7 @@ internal object ClickHouseRows {
     private fun textOf(node: JsonNode): String = WowJson.mapper.writeValueAsString(node)
 
     /** [event]'s body as the codec's text it was made from, or its tree written. */
-    private fun textOf(event: StateEventPayload): String = event.payloadText ?: textOf(event.payload)
+    private fun textOf(event: StateEventPayload): String = event.bodyText ?: textOf(event.body)
 
     /** [state]'s state as the codec's text it was made from, or its tree written. */
     private fun textOf(state: PublishedState): String = state.stateText ?: textOf(state.state)

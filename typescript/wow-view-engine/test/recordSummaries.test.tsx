@@ -221,7 +221,7 @@ describe('the summary rows', () => {
           {
             field: 'amount',
             label: 'Amount',
-            fn: AggregationFunction.SUM,
+            function: AggregationFunction.SUM,
             value: 900,
             numberFormat: { style: 'currency', currency: 'CNY' },
           },
@@ -268,7 +268,7 @@ describe('the summary rows', () => {
               {
                 field: 'amount',
                 label: 'Amount',
-                fn: AggregationMetricType.COUNT,
+                function: AggregationMetricType.COUNT,
                 value: 2,
               },
             ],
@@ -316,7 +316,7 @@ describe('the summary rows', () => {
                 {
                   field: 'createdAt',
                   label: 'Created',
-                  fn: AggregationFunction.MIN,
+                  function: AggregationFunction.MIN,
                   value: INSTANT,
                   cell: 'datetime',
                 },
@@ -366,13 +366,13 @@ describe('the summary rows', () => {
               {
                 field: 'warehouse',
                 label: 'Warehouse',
-                fn: AggregationFunction.SUM,
+                function: AggregationFunction.SUM,
                 value: 12,
               },
               {
                 field: 'warehouse',
                 label: 'Warehouse',
-                fn: AggregationMetricType.COUNT,
+                function: AggregationMetricType.COUNT,
                 value: 7,
               },
             ],
@@ -438,7 +438,7 @@ describe('the summary rows on a single page', () => {
           {
             field: 'amount',
             label: 'Amount',
-            fn: AggregationMetricType.COUNT,
+            function: AggregationMetricType.COUNT,
             value: 2,
           },
         ],
@@ -496,7 +496,7 @@ describe('the summary rows on a single page', () => {
               {
                 field: 'amount',
                 label: 'Amount',
-                fn: AggregationMetricType.COUNT,
+                function: AggregationMetricType.COUNT,
                 value: 2,
               },
             ],
@@ -575,7 +575,7 @@ describe('the summary band without a summarised column', () => {
       {
         field: 'customer',
         label: 'Customer',
-        fn: AggregationMetricType.COUNT,
+        function: AggregationMetricType.COUNT,
         value: 2,
       },
     ],
@@ -601,7 +601,7 @@ describe('the summary band without a summarised column', () => {
               {
                 field: 'amount',
                 label: 'Amount',
-                fn: AggregationMetricType.COUNT,
+                function: AggregationMetricType.COUNT,
                 value: 2,
               },
             ],

@@ -54,7 +54,7 @@ import kotlin.time.Duration
  *     advanceTime(1.days) {
  *         expectCommands(IssueInvoices("acme"))
  *     }
- *     ticks.last().assert().isEqualTo(ScheduleTick("acme", "monthly-invoice", slot = 1, due = ...))
+ *     ticks.last().assert().isEqualTo(ScheduleTick.of("acme", "monthly-invoice", slot = 1, due = ...))
  *     advanceTime(90.days) { ticks.last().skipped.assert().isEqualTo(2) }
  * }
  * ```
@@ -199,7 +199,7 @@ class ScheduleSpec internal constructor(
         val ticked = events.flatMap { event ->
             val state = event.state
             event.events.filterIsInstance<JobTicked>().map {
-                ScheduleTick(event.ref.tenantId, state.job!!, it.slot, it.skipped, it.due, state.partition)
+                ScheduleTick(event.ref.tenantId, state.job!!, it.slot, it.due, it.skipped, state.partition)
             }
         }
         handed += ticked
@@ -229,7 +229,7 @@ class ScheduleSpec internal constructor(
         val event = stateEvent(
             ref,
             state,
-            JobTicked("$ref#${ScheduleJobs.TICK_KEY}@1", tick.slot, tick.skipped, tick.due),
+            JobTicked("$ref#${ScheduleJobs.TICK_KEY}@1", tick.slot, tick.due, tick.skipped),
             commandType = ScheduleJobs.TICK_JOB,
             commitTime = tick.due,
         )
