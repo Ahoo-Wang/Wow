@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.query.spec.GroupSpec
 import me.ahoo.wow.query.spec.MetricSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -64,6 +65,29 @@ class QueryStorageFactsTest {
         schema.provisional.assert().isTrue()
         schema.profile.assert().isSameAs(SnapshotQueryModelProfile)
         facts.compile(QueryModel("custom"), bound.definition).profile.assert().isNull()
+    }
+
+    @Test
+    fun `an array of epochs is granted no temporal aggregation, though its items share an instant encoding`() {
+        val epoch = scalarFixture(QueryValueType.INTEGER, Temporal.Epoch(TimeUnit.MILLISECONDS))
+        val bound = boundSchemaFixture(
+            objectFixture(
+                "remindAt" to arrayFixture(epoch),
+                "dueAt" to objects(epoch, arrayFixture(epoch)),
+                "createdAt" to epoch,
+            ),
+        )
+        val schema = QueryStorageFacts(bound.bindings).compile(QueryModel.SNAPSHOT, bound.definition)
+
+        fun field(path: String) = schema.field(QueryField(path))!!
+        listOf("remindAt", "dueAt").forEach { path ->
+            field(path).capabilities.assert().describedAs(path)
+                .doesNotContain(QueryCapability.AGGREGATE_TEMPORAL, QueryCapability.AGGREGATE_NUMERIC)
+                .contains(QueryCapability.AGGREGATE_TERMS)
+            field(path).effective.groups.assert().describedAs(path).containsExactly(GroupSpec.TERMS)
+        }
+        field("createdAt").capabilities.assert().contains(QueryCapability.AGGREGATE_TEMPORAL)
+        field("createdAt").effective.groups.assert().contains(GroupSpec.DATE_HISTOGRAM, GroupSpec.DATE_PART)
     }
 
     @Test
