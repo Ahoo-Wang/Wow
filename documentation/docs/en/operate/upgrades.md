@@ -314,6 +314,15 @@ The view store service refuses a user's share of a personal view (`ShareView`) w
 
 **`ViewStoreContext.APP_ID_HEADER` is removed.** The constant named `CoSec-App-Id`, the request header a CoSec 7 client declared its application in. CoSec 8 does not read it and the view store never took the application from it: the application is the one of the caller's CoSec scope. Delete any reference to the constant, and stop sending the header.
 
+**A dataset is held to the sink table it reads.** A dataset file over a table or view the ClickHouse sink writes is refused at start, naming what to declare, when it contradicts the table:
+
+- `"tenantless": true`, or a tenant column other than `tenant_id`;
+- `"lineage": "none"` over a table holding a value the state marks `@Sensitive`;
+- a binding of the table's aggregate by another id column than `aggregate_id`;
+- over the table of an aggregate read through an access policy (one with a policy among the service's, or whose Manifest declares access attributes), no `scope.access` or another aggregate's.
+
+Declare the tenant column, declare `"lineage": "source"` (the default), and bind the table's aggregate with `"id": "aggregate_id"`, served by a node that hosts it. The node checks only where its dataset backend reads the sink's tables from the Manifest: without a Manifest, or with dataset bindings of the application's own, it logs once that such datasets are served unchecked. A dataset over any other table is unchanged.
+
 ### HTTP and problems {#http-and-problems}
 
 A service route's body is JSON, read as a command's is ([JSON Values](../reference/json-values)), and a route checks its request's types before its handler runs ([Service Routes](../guide/service-routes#bodies)). A body sent as another type than `application/json` or `application/<name>+json`, such as `text/plain`, is answered `415`, and so is one that names no `Content-Type`. A body that gives a property twice, or a property the route's request type does not have, is `400 wow.route.malformed`, where the last value was kept or the property ignored. A request whose `Accept` takes no JSON, such as `text/html` alone, is `406`; a wildcard is answered JSON, as before. Check your routes' clients: the likely one is a front end that posts a whole form object, with fields the request type lacks. Have it send the request's properties alone, or give the request type the properties it sends.

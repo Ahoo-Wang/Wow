@@ -507,11 +507,19 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetScope$Companion {
 public final class me/ahoo/wow/query/dataset/QueryDatasetSource {
 	public static final field Companion Lme/ahoo/wow/query/dataset/QueryDatasetSource$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	public final fun getColumns ()Ljava/util/Map;
+	public final fun getDeclaresAccess ()Z
 	public final fun getDescription ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTenant ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
 	public static final fun of (Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Z)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;ZLjava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -521,7 +529,11 @@ public abstract interface class me/ahoo/wow/query/dataset/QueryDatasetSource$Col
 public final class me/ahoo/wow/query/dataset/QueryDatasetSource$Companion {
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
 	public final fun of (Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetSource$Companion;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Z)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;ZLjava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetSource$Companion;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
 }
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetSource$Masked : me/ahoo/wow/query/dataset/QueryDatasetSource$Column {

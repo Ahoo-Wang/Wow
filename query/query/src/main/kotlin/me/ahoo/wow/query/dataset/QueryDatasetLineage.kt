@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.dataset
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -53,8 +54,9 @@ enum class QueryDatasetLineage {
 /**
  * What a dataset backend knows of the tables its datasets read: implemented by its
  * [QueryBindings][me.ahoo.wow.query.backend.QueryBindings], the engine asks it for the source of each dataset whose
- * [lineage][QueryDataset.lineage] is [QueryDatasetLineage.SOURCE], when the dataset is served and each time one joins.
- * Bindings that do not implement it know no source: each such dataset is served unavailable.
+ * [lineage][QueryDataset.lineage] is [QueryDatasetLineage.SOURCE] or [QueryDatasetLineage.NONE], when the dataset is
+ * served and each time one joins. Bindings that do not implement it know no source: each such dataset of
+ * [QueryDatasetLineage.SOURCE] is served unavailable.
  */
 @WowSpi
 fun interface QueryDatasetSources {
@@ -70,7 +72,10 @@ fun interface QueryDatasetSources {
 
 /**
  * The source of a dataset's table: what it is ([description], for a message), and each of its [columns] that holds a
- * value a state marks sensitive. A column it does not name holds none.
+ * value a state marks sensitive. A column it does not name holds none. When the backend knows more of the table, as of
+ * a table its Sink writes, it says whose rows it holds ([aggregate], each row's id in [id], and whether that aggregate
+ * declares access attributes, [declaresAccess]) and where each row's tenant is ([tenant]), which the engine holds the
+ * dataset's scope to.
  */
 @ExperimentalWowApi
 class QueryDatasetSource @InternalWowApi constructor(
@@ -78,7 +83,23 @@ class QueryDatasetSource @InternalWowApi constructor(
     val description: String,
     /** The protected columns, by name. */
     val columns: Map<String, Column> = emptyMap(),
+    /** The aggregate each of the table's rows is of; null when the table holds no one aggregate's rows, or unknown. */
+    val aggregate: AggregateType? = null,
+    /** The column holding each row's [aggregate] id; null exactly when [aggregate] is. */
+    val id: String? = null,
+    /**
+     * Whether [aggregate] declares access attributes, as the Manifest says: such an aggregate has an access policy
+     * wherever it is hosted, and is read only through it, which a node that does not host it cannot resolve.
+     */
+    val declaresAccess: Boolean = false,
+    /** The column holding each row's tenant; null when the table has none, or it is unknown. */
+    val tenant: String? = null,
 ) {
+    init {
+        require((aggregate == null) == (id == null)) { "A table of one aggregate's rows names their id column." }
+        require(aggregate != null || !declaresAccess) { "Only a table of one aggregate's rows declares its access." }
+    }
+
     /**
      * A column that holds a value a state marks sensitive.
      *
@@ -141,15 +162,23 @@ class QueryDatasetSource @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "QueryDatasetSource(description=$description, columns=$columns)"
+    override fun toString(): String =
+        "QueryDatasetSource(description=$description, columns=$columns, aggregate=$aggregate, id=$id, " +
+            "declaresAccess=$declaresAccess, tenant=$tenant)"
 
-    private fun valueFields(): List<Any?> = listOf(description, columns)
+    private fun valueFields(): List<Any?> = listOf(description, columns, aggregate, id, declaresAccess, tenant)
 
     companion object {
         /** A [QueryDatasetSource] of the given values. */
         @JvmStatic
         @JvmOverloads
-        fun of(description: String, columns: Map<String, Column> = emptyMap()): QueryDatasetSource =
-            QueryDatasetSource(description, columns)
+        fun of(
+            description: String,
+            columns: Map<String, Column> = emptyMap(),
+            aggregate: AggregateType? = null,
+            id: String? = null,
+            declaresAccess: Boolean = false,
+            tenant: String? = null,
+        ): QueryDatasetSource = QueryDatasetSource(description, columns, aggregate, id, declaresAccess, tenant)
     }
 }
