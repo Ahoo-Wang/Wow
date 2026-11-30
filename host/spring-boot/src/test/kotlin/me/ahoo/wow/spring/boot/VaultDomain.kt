@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.spring.boot
 
-import com.fasterxml.jackson.annotation.JsonAnyGetter
-import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
@@ -27,41 +25,17 @@ import kotlin.time.Duration.Companion.hours
 
 const val VAULT = "vault"
 
-/** The renter whose locker is labelled, an open command, rather than opened. */
-const val LABELLED = "olga"
-
-/** Rents a locker to [owner], who gives the PIN and the card the locker opens with: write-only, as a client sends them. */
+/** Rents a locker to [owner], who may give the PIN the locker opens with: write-only, as a client sends it. */
 data class RentLocker(
     val owner: String = "",
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "",
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val card: String = "",
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = null,
 )
 
-/** Opens a locker with its [pin] and its [card], each write-only, the card sensitive too (`x-wow-sensitive`). */
+/** Opens a locker with its [pin], write-only. */
 data class OpenLocker(
     val note: String,
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val card: String,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String?,
 )
-
-/**
- * Labels a locker with its [pin], write-only, and the labels a client gives beside them, any name: an open class
- * (`@JsonAnyGetter`, `@JsonAnySetter`), whose schema allows any other property.
- */
-class LabelLocker(
-    val note: String,
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
-) {
-    private val labels = LinkedHashMap<String, Any?>()
-
-    @JsonAnyGetter
-    fun labels(): Map<String, Any?> = labels
-
-    @JsonAnySetter
-    fun label(name: String, value: Any?) {
-        labels[name] = value
-    }
-}
 
 data class LockerRented(val owner: String)
 
@@ -72,11 +46,10 @@ class Locker {
 }
 
 /**
- * The binding index of a module whose rental schedules a command that carries write-only values, written as the
- * compiler generates it: renting a locker schedules its opening an hour later, with the PIN and the card the renter
- * gave. Its fragment, `META-INF/wow/manifest/host-test-vault.json`, which publishes the locker's stream, and its service
- * entry are under `host-test-vault/` of the test resources, on no host's class path but a test's own
- * ([me.ahoo.wow.spring.boot.query.HostWriteOnlyScheduleTest]).
+ * The binding index of a module whose rental schedules a command that may carry a write-only value, written as the
+ * compiler generates it: renting a locker schedules its opening an hour later, with the PIN the renter gave. Its
+ * fragment, `META-INF/wow/manifest/host-test-vault.json`, and its service entry are under `host-test-vault/` of the
+ * test resources, on no host's class path but a test's own ([me.ahoo.wow.spring.boot.query.HostWriteOnlyScheduleTest]).
  */
 class VaultModels : ModelProvider {
     override val context: String = VAULT
@@ -88,20 +61,10 @@ class VaultModels : ModelProvider {
             initial { Locker() }
             lifecycle()
             decide<RentLocker>(Creation.REQUIRED) { _, body ->
-                if (body.owner == LABELLED) {
-                    val label = LabelLocker("rented by ${body.owner}", body.pin).apply { label("color", "red") }
-                    schedule("label", ScheduleRule.after(1.hours), label)
-                } else {
-                    schedule(
-                        "open",
-                        ScheduleRule.after(1.hours),
-                        OpenLocker("rented by ${body.owner}", body.pin, body.card)
-                    )
-                }
+                schedule("open", ScheduleRule.after(1.hours), OpenLocker("rented by ${body.owner}", body.pin))
                 Decision.events(LockerRented(body.owner))
             }
             decide<OpenLocker> { _, _ -> Decision.events(LockerOpened()) }
-            decide<LabelLocker> { _, _ -> Decision.events(LockerOpened()) }
             evolve<LockerRented> { owner = it.owner }
             evolve<LockerOpened> { }
         },

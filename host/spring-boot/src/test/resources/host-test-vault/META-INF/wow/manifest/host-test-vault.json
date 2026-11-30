@@ -2,7 +2,7 @@
   "format" : 1,
   "contexts" : [ {
     "name" : "vault",
-    "description" : "The host's test context of a rental that schedules a command with write-only values: lockers",
+    "description" : "The host's test context of a rental that schedules a command with a write-only value: lockers",
     "aggregates" : [ {
       "name" : "locker",
       "state" : {
@@ -29,15 +29,6 @@
           "method" : "POST",
           "path" : "/vault/locker/{id}/open-locker"
         } ]
-      }, {
-        "name" : "LabelLocker",
-        "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.spring.boot.LabelLocker",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/vault/locker/{id}/label-locker"
-        } ]
       } ],
       "events" : [ {
         "name" : "LockerRented",
@@ -50,21 +41,9 @@
         "revision" : 1,
         "schema" : "#/$defs/me.ahoo.wow.spring.boot.LockerOpened"
       } ],
-      "lifecycle" : [ ],
-      "queries" : [ {
-        "model" : "events",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/vault/locker/events/query"
-        } ]
-      } ]
+      "lifecycle" : [ ]
     } ],
     "subscriptions" : [ ],
-    "published" : [ {
-      "aggregate" : "locker",
-      "topic" : "vault.locker.events",
-      "includeState" : false
-    } ],
     "errors" : [ ]
   } ],
   "errors" : [ ],
@@ -84,15 +63,8 @@
           "type" : "string"
         },
         "pin" : {
-          "type" : "string",
+          "type" : [ "string", "null" ],
           "writeOnly" : true
-        },
-        "card" : {
-          "type" : "string",
-          "writeOnly" : true,
-          "x-wow-sensitive" : {
-            "level" : "confidential"
-          }
         }
       },
       "x-wow-class" : "me.ahoo.wow.spring.boot.RentLocker"
@@ -104,34 +76,12 @@
           "type" : "string"
         },
         "pin" : {
-          "type" : "string",
+          "type" : [ "string", "null" ],
           "writeOnly" : true
-        },
-        "card" : {
-          "type" : "string",
-          "writeOnly" : true,
-          "x-wow-sensitive" : {
-            "level" : "confidential"
-          }
         }
       },
-      "required" : [ "note", "pin", "card" ],
+      "required" : [ "note" ],
       "x-wow-class" : "me.ahoo.wow.spring.boot.OpenLocker"
-    },
-    "me.ahoo.wow.spring.boot.LabelLocker" : {
-      "type" : "object",
-      "properties" : {
-        "note" : {
-          "type" : "string"
-        },
-        "pin" : {
-          "type" : "string",
-          "writeOnly" : true
-        }
-      },
-      "required" : [ "note", "pin" ],
-      "additionalProperties" : true,
-      "x-wow-class" : "me.ahoo.wow.spring.boot.LabelLocker"
     },
     "me.ahoo.wow.spring.boot.LockerRented" : {
       "type" : "object",
