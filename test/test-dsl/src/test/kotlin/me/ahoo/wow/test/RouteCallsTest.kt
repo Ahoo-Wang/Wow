@@ -37,6 +37,9 @@ class RouteCallsTest {
     private val mary = Caller.of(tenantId = "t1", scope = Scope(ownerId = "mary"), subject = "mary")
     private val billing = Caller.ofService("billing", "ops")
 
+    /** A caller of t1 who may act across scopes, as a node lets name another tenant and scope in `Wow-Scope`. */
+    private val ops = Caller.of(tenantId = "t1", scope = Scope(ownerId = "ops"), subject = "ops", crossScope = true)
+
     @Test
     fun `a route call acts in its caller's tenant and scope, and names what a handler that uses more lacks`() {
         val call = routeCall(caller = mary, requestId = "r-7")
@@ -110,8 +113,8 @@ class RouteCallsTest {
     fun `a route call may act in another tenant and scope than its caller's, and sends there as the caller`(): Unit =
         runBlocking {
             val commands = answeringCommandClient { it.committed() }
-            val call = routeCall(caller = mary, tenantId = "t2", scope = Scope(ownerId = "bob"), commands = commands)
-            call.caller.assert().isEqualTo(mary)
+            val call = routeCall(caller = ops, tenantId = "t2", scope = Scope(ownerId = "bob"), commands = commands)
+            call.caller.assert().isEqualTo(ops)
             call.tenantId.assert().isEqualTo("t2")
             call.scope.assert().isEqualTo(Scope(ownerId = "bob"))
             call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
@@ -121,13 +124,13 @@ class RouteCallsTest {
             // The call's tenant and scope are its caller's to act in, not another caller's.
             call.commands.of(billing).wait(CommandRequest.of(Reserve("pen"), "pen", type = stock))
             // A call that names its caller's own tenant and scope acts as one that names none.
-            routeCall(caller = mary, tenantId = "t1", scope = Scope(ownerId = "mary"), commands = commands).commands
+            routeCall(caller = ops, tenantId = "t1", scope = Scope(ownerId = "ops"), commands = commands).commands
                 .wait(CommandRequest.of(Reserve("pad"), "pad", type = stock))
             commands.calls.map { listOf(it.caller, it.request.targetScope) }.assert().containsExactly(
-                listOf(mary, TargetScope.of("t2", Scope(ownerId = "bob"))),
-                listOf(mary, TargetScope.of("t3", Scope(ownerId = "bob"))),
+                listOf(ops, TargetScope.of("t2", Scope(ownerId = "bob"))),
+                listOf(ops, TargetScope.of("t3", Scope(ownerId = "bob"))),
                 listOf(billing, null),
-                listOf(mary, null),
+                listOf(ops, null),
             )
             commands.calls.map { it.ref }.assert().containsExactly(
                 stock.ref("t2", "mug"),
