@@ -141,6 +141,9 @@ class RouteCallsTest {
             call.commands.wait(CommandRequest.of(Reserve("cup"), "cup", type = stock, targetScope = elsewhere))
             // The call's tenant and scope are its caller's to act in, not another caller's.
             call.commands.of(billing).wait(CommandRequest.of(Reserve("pen"), "pen", type = stock))
+            // A call in its caller's own tenant and another scope acts in that scope.
+            routeCall(caller = ops, scope = Scope(ownerId = "bob"), commands = commands).commands
+                .wait(CommandRequest.of(Reserve("ink"), "ink", type = stock))
             // A call that names its caller's own tenant and scope acts as one that names none.
             routeCall(caller = ops, tenantId = "t1", scope = Scope(ownerId = "ops"), commands = commands).commands
                 .wait(CommandRequest.of(Reserve("pad"), "pad", type = stock))
@@ -148,12 +151,14 @@ class RouteCallsTest {
                 listOf(ops, TargetScope.of("t2", Scope(ownerId = "bob"))),
                 listOf(ops, TargetScope.of("t3", Scope(ownerId = "bob"))),
                 listOf(billing, null),
+                listOf(ops, TargetScope.of("t1", Scope(ownerId = "bob"))),
                 listOf(ops, null),
             )
             commands.calls.map { it.ref }.assert().containsExactly(
                 stock.ref("t2", "mug"),
                 stock.ref("t3", "cup"),
                 stock.ref("ops", "pen"),
+                stock.ref("t1", "ink"),
                 stock.ref("t1", "pad"),
             )
         }
