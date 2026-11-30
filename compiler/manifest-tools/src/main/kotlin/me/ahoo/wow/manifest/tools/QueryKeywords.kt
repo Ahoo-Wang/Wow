@@ -381,8 +381,12 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         )
         val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
 
-        /** The containers Jackson writes as their elements, beside a map's values and an array's items. */
-        val CONTAINERS: List<Class<*>> = listOf(Iterable::class.java, Sequence::class.java, Optional::class.java)
+        /**
+         * The types Jackson writes as their elements when a value is declared as one, beside a collection, a map's
+         * values and an array's items. A class that merely implements `Iterable` or `Sequence` is not one: Jackson
+         * writes it as a bean, and the generator describes it as one ([TypeArguments.Containers.isIterated]).
+         */
+        val CONTAINERS: Set<Class<*>> = setOf(Iterable::class.java, Sequence::class.java, Optional::class.java)
 
         /** Resolves a value member's JVM type, which no generation context resolves where the value type is used. */
         val TYPES = TypeResolver()
@@ -404,13 +408,14 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
 
         /**
          * The class of [type]'s values, unwrapped as [valueClass] unwraps a Kotlin type; a nullable argument's own. A
-         * type that holds itself (`Path`, a `JsonNode`: each an `Iterable` of its own type) is its own values.
+         * collection that holds itself (`class Chain : ArrayList<Chain>()`) is its own values.
          */
         private fun valueClassOf(type: ResolvedType): Class<*> {
             var current = TypeArguments.nullableValue(type) ?: type
             val unwrapped = mutableSetOf<ResolvedType>()
             while (unwrapped.add(current)) {
-                val container = CONTAINERS.firstOrNull { current.isInstanceOf(it) }
+                val container = current.erasedType.takeIf { it in CONTAINERS }
+                    ?: Collection::class.java.takeIf { current.isInstanceOf(it) }
                 val contained = when {
                     current.isArray -> current.arrayElementType
                     current.isInstanceOf(Map::class.java) -> current.typeParametersFor(Map::class.java).lastOrNull()
@@ -421,6 +426,10 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             }
             return current.erasedType
         }
+
+        /** Whether a value declared as [type] is written as its elements: a collection, or one of [CONTAINERS]. */
+        private fun isContainer(type: Class<*>): Boolean =
+            type in CONTAINERS || Collection::class.java.isAssignableFrom(type)
 
         /**
          * Whether the property's values are a map's, at any depth of its collections; of a Java field, which Kotlin
@@ -443,7 +452,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                 val declared = (current.classifier as? KClass<*>)?.java ?: return null
                 val contained = when {
                     Map::class.java.isAssignableFrom(declared) -> current.arguments.lastOrNull()?.type
-                    CONTAINERS.any { it.isAssignableFrom(declared) } || declared.isArray ->
+                    isContainer(declared) || declared.isArray ->
                         current.arguments.singleOrNull()?.type ?: return declared.componentType
                     else -> return declared
                 }
