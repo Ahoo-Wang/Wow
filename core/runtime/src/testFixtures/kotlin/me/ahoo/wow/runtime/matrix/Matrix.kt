@@ -46,7 +46,8 @@ class MatrixCell(val name: String, val run: () -> Unit)
 /**
  * The cases a class of implementations must answer alike: [rows] by [columns], each cell's answer given by [answer]
  * and judged by [rule], which throws an [AssertionError] saying what passes when an answer does not. A cell [known]
- * lists is asserted to answer as listed instead.
+ * lists is asserted to answer as listed instead, compared by value (`==`): an answer type [A] is a data class or
+ * another type of value equality, so that a listed answer equals the one the cell gives.
  *
  * A suite turns [cells] into one test a cell (a JUnit `DynamicTest` each, named as the cell) and runs [checkKnown] as a
  * test of its own. The frame holds no knowledge of what a cell does: the rows, the columns, the answer type and the
