@@ -92,7 +92,8 @@ class ConfigurationKeys(
     /**
      * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
      * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, a Service's
-     * variables the binder reads, and those under an entry another source gives an empty value.
+     * variables the binder reads, those under an entry a source gives an empty value, and an empty value at the name
+     * of a group of settings.
      */
     fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
@@ -100,9 +101,10 @@ class ConfigurationKeys(
      * Refuses the startup when [environment] has a key or a variable [refused] lists, each kind under its own heading
      * with what to do: of an unknown key, the module that declares it when that module is not on the class path; of
      * an unknown variable under a map, how a variable writes a map's entry; of a key under an entry given an empty
-     * value, the entry and the source that empties it (#7656); a key of an earlier version is unknown as any other,
-     * the message pointing at the migration guide. It never prints a value. The variables of Kubernetes' Services it
-     * leaves alone are logged once.
+     * value, the entry and the source that empties it, and whether to remove that value or, where no variable writes
+     * the entry's name, keep the entry with a key of its own (#7656); a key of an earlier version is unknown as any
+     * other, the message pointing at the migration guide. It never prints a value. The variables of Kubernetes'
+     * Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
         val refusals = refusals(environment) { links ->
