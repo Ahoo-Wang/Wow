@@ -84,9 +84,9 @@ import java.time.format.DateTimeParseException
  * A read that replays the log (a state at a version or a time, a trace, the latest state before the first snapshot)
  * runs under the replay gate of [reads], the query bulkhead of the aggregate's log store (429 `wow.query.busy` when it
  * is full), and replays a bounded number of commits: a state further away is 400 `wow.query.invalid` with the
- * violation `REPLAY_TOO_LONG` on the parameter that asks for it. Before it replays anything, the
+ * violation `REPLAY_TOO_LONG` on the parameter that asks for it. Before it replays anything else, the
  * caller is checked on the aggregate's latest state, as a read of it would be: a caller who may not see it never
- * makes the log be read.
+ * makes the log be read beyond that state, which is the log replayed only before the aggregate's first snapshot.
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
  * the ones `Wow-Scope` names for a caller that may act across scopes (403 `wow.auth.forbidden` for another), unless
@@ -223,9 +223,16 @@ internal class StateHandler(
          * outside the caller's [scope] or when the query policies of its type hide it, each answered alike.
          */
         suspend fun visible(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> =
+            found(load) ?: throw StateNotFoundException(ref, Reason.MISSING)
+
+        /**
+         * The state [load] reads, as [caller] sees it, or null when there is none: [StateNotFoundException] when it is
+         * outside the caller's [scope] or when the query policies of its type hide it.
+         */
+        private suspend fun found(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode>? =
             when (val read = facade.read(caller, load, { it }) { checkScope(it.scope) }) {
                 is ReadFacade.Read.Visible -> read.view to read.state
-                ReadFacade.Read.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
+                ReadFacade.Read.Missing -> null
                 ReadFacade.Read.Hidden -> throw StateNotFoundException(ref, Reason.HIDDEN)
             }
 
@@ -239,10 +246,16 @@ internal class StateHandler(
         }
 
         /**
-         * The latest state at [minVersion] or later, as [caller] sees it; only a state it may see answers that it is
-         * below [minVersion]: a hidden one, and one with no commit, are not found.
+         * The latest state at [minVersion] or later, as [caller] sees it. The caller is checked on the latest state
+         * before the log is caught up with, as for the aggregate's history, and that state answers when it has reached
+         * [minVersion]; else the state the catch-up reaches is checked in turn, since it is the one answered. An
+         * aggregate with no commit yet has no state to check the caller on: its first commit is waited for as by any
+         * caller. Only a state it may see answers that it is below [minVersion], checked on the latest state once the
+         * wait ran out: a hidden one, and one with no commit, are not found.
          */
         suspend fun reached(minVersion: Int): Pair<Snapshot<JsonNode>, JsonNode> {
+            val latest = found { reads.latest(ref) }
+            if (latest != null && latest.first.version >= minVersion) return latest
             var notReached: MinVersionNotReachedException? = null
             val read = visible {
                 try {
