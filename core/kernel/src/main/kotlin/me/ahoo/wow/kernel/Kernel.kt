@@ -133,7 +133,7 @@ import kotlin.coroutines.CoroutineContext
 @InternalWowApi
 class Kernel(
     private val log: EventLog,
-    val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec = EventCodec(),
     private val clock: () -> Long = System::currentTimeMillis,
     reservations: ReservationStore? = null,
     private val states: StateCache = StateCache.None,

@@ -33,15 +33,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The declared access attributes a latest state read carries, which its policy is checked on (#7471): what the state
- * derives now under the model, as a command is decided, read from its snapshot; what the snapshot stored when it is of
- * another state revision or holds a value the model's state does not read back. Either way the state is answered as
- * stored. One case per kind of snapshot.
+ * derives now under the model, as a command is decided, from a snapshot the kernel reads back as it would to source a
+ * command; what the snapshot stored from any other, as its snapshot queries read it. Either way the state is answered
+ * as stored. One case per kind of snapshot.
  */
 class KernelStateReadsAccessTest {
-    /** Counts its instances: a state bound from a snapshot is one. */
+    /** Counts its instances: a state bound from a snapshot is one. A float and bytes, which write back exactly. */
     class Document(val id: String) {
         var department: String? = null
         var floor: Int = 0
+        var ratio: Float = 0f
+        var seal: ByteArray = ByteArray(0)
 
         init {
             built.incrementAndGet()
@@ -67,12 +69,15 @@ class KernelStateReadsAccessTest {
 
     private val department = AccessAttribute.single<Document, String>("department", String::class.java)
 
-    /** The version that derives the department in upper case, which the snapshots below were not written by. */
+    /**
+     * The version that derives the department in upper case, which the snapshots below were not written by; a
+     * department of `boom` it cannot derive.
+     */
     private val documents = aggregate<Document>("office", "document") {
         initial { Document(it.id) }
         decide<Move>(Creation.ALLOWED) { _, command -> Decision.events(Moved(command.department)) }
         evolve<Moved> { department = it.department }
-        access(department) { it.department?.uppercase() }
+        access(department) { state -> state.department?.also { check(it != "boom") { "boom" } }?.uppercase() }
     }
 
     /** The same aggregate at a raised state revision, which the stored snapshots are older than. */
@@ -99,16 +104,25 @@ class KernelStateReadsAccessTest {
         mapOf("office" to KernelStateReads.ContextReads(kernel, snapshots)),
     )
 
+    /** The state text this model writes for a document of [department], its float and its bytes set. */
+    private fun textOf(id: String, department: String = "legal"): String = codec.stateText(
+        Document(id).apply {
+            this.department = department
+            ratio = 0.1f
+            seal = byteArrayOf(1, 2, 3)
+        },
+    )
+
     /**
-     * A document moved to `legal`, with the snapshot an earlier derivation wrote, the department as written: its state
-     * [text] when given, else the state as this model writes it.
+     * The snapshot an earlier derivation wrote of document [id], its attributes the department as written, `legal`: of
+     * state [text], else the state as this model writes it. The document is committed first, unless [committed] is
+     * false.
      */
-    private suspend fun stored(
-        id: String,
-        text: String = """{"id":"$id","department":"legal","floor":0}"""
-    ): SnapshotRecord {
+    private suspend fun stored(id: String, text: String = textOf(id), committed: Boolean = true): SnapshotRecord {
         val ref = documents.type.ref("t", id)
-        kernel.execute(documents, Command("c-$id", "r-$id", ref, Move("legal"), scope = Scope("alice")))
+        if (committed) {
+            kernel.execute(documents, Command("c-$id", "r-$id", ref, Move("legal"), scope = Scope("alice")))
+        }
         return codec.snapshotOf(
             documents,
             ref,
@@ -117,7 +131,7 @@ class KernelStateReadsAccessTest {
             Scope("alice"),
             1L,
             1L,
-            access = mapOf("department" to "legal")
+            access = mapOf("department" to "legal"),
         )
     }
 
@@ -130,18 +144,17 @@ class KernelStateReadsAccessTest {
     }
 
     @Test
-    fun `a snapshot that fits the model is admitted on what its state derives now`(): Unit =
-        runBlocking {
-            val snapshot = stored("d-1")
-            built.set(0)
-            latest(snapshot).assert().isEqualTo(mapOf("department" to "LEGAL"))
-            // One state bound, from the tree the read parsed.
-            built.get().assert().isEqualTo(1)
-            reads.latest(snapshot.ref)!!.scope.assert().isEqualTo(Scope("alice"))
-            reads.latest(snapshot.ref, minVersion = 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
-            // A version is replayed and derived now, as before: the same answer.
-            reads.at(snapshot.ref, 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
-        }
+    fun `a snapshot that fits the model is admitted on what its state derives now`(): Unit = runBlocking {
+        val snapshot = stored("d-1")
+        built.set(0)
+        latest(snapshot).assert().isEqualTo(mapOf("department" to "LEGAL"))
+        // One state decoded, as the kernel decodes a snapshot it reads back.
+        built.get().assert().isEqualTo(1)
+        reads.latest(snapshot.ref)!!.scope.assert().isEqualTo(Scope("alice"))
+        reads.latest(snapshot.ref, minVersion = 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
+        // A version is replayed and derived now, as before: the same answer.
+        reads.at(snapshot.ref, 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
+    }
 
     @Test
     fun `a snapshot of a newer state revision, read by a node of an earlier release, keeps the attributes it stored`():
@@ -159,43 +172,35 @@ class KernelStateReadsAccessTest {
     }
 
     @Test
-    fun `a snapshot of the same revision and another schema, a property added to the state since, is read leniently`():
+    fun `a snapshot of another schema, a property added to the state since or a field removed, keeps what it stored`():
         Unit = runBlocking {
-        // Written before the floor was added: an optional property, which needs no new state revision.
-        val earlier = stored("d-4", """{"id":"d-4","department":"legal"}""").copyWith(schemaFingerprint = "earlier")
-        built.set(0)
-        latest(earlier).assert().isEqualTo(mapOf("department" to "LEGAL"))
-        built.get().assert().isEqualTo(1)
-    }
-
-    @Test
-    fun `a snapshot holding a field the state no longer has keeps the attributes it stored`(): Unit = runBlocking {
-        val removed = """{"id":"d-5","department":"legal","floor":0,"wing":"east"}"""
-        latest(stored("d-5", removed).copyWith(schemaFingerprint = "earlier"))
+        // Written before the floor was added, or by a release that no longer has it: neither is told from the other.
+        val added = """{"id":"d-4","department":"legal","ratio":0.1,"seal":"AQID"}"""
+        latest(stored("d-4", added).copyWith(schemaFingerprint = "earlier"))
             .assert().isEqualTo(mapOf("department" to "legal"))
-        // A null it held is no value lost.
-        val nothingLost = """{"id":"d-8","department":"legal","floor":0,"wing":null}"""
-        latest(stored("d-8", nothingLost).copyWith(schemaFingerprint = "earlier"))
-            .assert().isEqualTo(mapOf("department" to "LEGAL"))
-    }
-
-    @Test
-    fun `a node of an earlier release reading a newer snapshot of the same revision keeps the attributes it stored`():
-        Unit = runBlocking {
-        // A newer release added an optional badge, which this node's state class does not have.
-        val newer = """{"id":"d-6","department":"legal","floor":0,"badge":"gold"}"""
-        latest(stored("d-6", newer).copyWith(schemaFingerprint = "newer"))
+        val removed = """{"id":"d-5","department":"legal","floor":0,"ratio":0.1,"seal":"AQID","wing":"east"}"""
+        latest(stored("d-5", removed).copyWith(schemaFingerprint = "earlier"))
             .assert().isEqualTo(mapOf("department" to "legal"))
     }
 
     @Test
     fun `a snapshot whose state does not decode keeps the attributes it stored`(): Unit = runBlocking {
-        val undecodable = """{"id":"d-7","department":{"name":"legal"},"floor":0}"""
+        val undecodable = """{"id":"d-7","department":{"name":"legal"},"floor":0,"ratio":0.1,"seal":"AQID"}"""
         latest(stored("d-7", undecodable)).assert().isEqualTo(mapOf("department" to "legal"))
     }
 
     @Test
-    fun `a model that declares no access attribute binds no state, and keeps what its snapshot stored`(): Unit =
+    fun `a snapshot whose state the derivation throws on keeps the attributes it stored, and the read answers`(): Unit =
+        runBlocking {
+            latest(stored("d-8", textOf("d-8", department = "boom"), committed = false))
+                .assert().isEqualTo(mapOf("department" to "legal"))
+            // Another of the type, its failure logged already: answered alike.
+            latest(stored("d-9", textOf("d-9", department = "boom"), committed = false))
+                .assert().isEqualTo(mapOf("department" to "legal"))
+        }
+
+    @Test
+    fun `a model that declares no access attribute decodes no state, and keeps what its snapshot stored`(): Unit =
         runBlocking {
             val ref = notes.type.ref("t", "n-1")
             kernel.execute(notes, Command("c-n", "r-n", ref, Write("hello"), scope = Scope("alice")))
