@@ -1,0 +1,128 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.QueryAlias
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/** An address whose `town` was renamed `city`, the old query path kept: an absolute path, written on the class. */
+data class AliasedAddress(@field:QueryAlias("state.shipping.town") val city: String)
+
+/** The class at two places: the alias names `state.shipping.city` and `state.billing.city`. */
+data class TwoAddressesState(val shipping: AliasedAddress, val billing: AliasedAddress)
+
+/** The class at one place: the alias names one field. */
+data class OneAddressState(val shipping: AliasedAddress, val note: String)
+
+/** The class at one place through a list, whose items are at the list's path: the alias names one field. */
+data class AddressListState(val shipping: List<AliasedAddress>, val note: String)
+
+/** The class under a map's values, whose keys no alias can name. */
+data class AddressBookState(val addresses: Map<String, AliasedAddress>)
+
+/** A recursive type whose alias is read at its first level only, as the reader reads a recursion: one field. */
+data class AliasedBranch(@field:QueryAlias("state.title") val label: String, val children: List<AliasedBranch>)
+
+data class Shipped(val shipping: AliasedAddress)
+
+data class Reshipped(val shipping: AliasedAddress)
+
+data class Billed(val billing: AliasedAddress)
+
+data class Relocate(val from: AliasedAddress, val to: AliasedAddress)
+
+/**
+ * A `@QueryAlias` value is the full query path of one field, written on the property's schema in its class's
+ * definition. On a class held at two places of one payload, or under a map's values, it names several fields or a
+ * key no path names, which the reader refuses for the state's snapshots, an aggregate's events and each masked
+ * payload alike, so every query and every masked read of the payload failed (#7577). The generation refuses it
+ * instead, naming the payload and the places.
+ */
+class QueryAliasPlacesTest {
+    private fun complete(fragment: Manifest): Manifest = SchemaIntrospector(javaClass.classLoader).complete(fragment)
+
+    private fun refusal(fragment: Manifest): String =
+        assertThrows<IllegalStateException> { complete(fragment) }.message.orEmpty()
+
+    private fun aggregate(
+        state: Class<*>,
+        events: List<Class<*>> = emptyList(),
+        commands: List<Class<*>> = emptyList(),
+    ): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "plan",
+                        state = StateManifest(schemaRef(state.name)),
+                        events = events.map { EventManifest(it.simpleName, schema = schemaRef(it.name)) },
+                        commands = commands.map { CommandManifest(it.simpleName, schema = schemaRef(it.name)) },
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun `an alias on a class a state holds at two places fails the generation, naming both`() {
+        refusal(stateFragment(TwoAddressesState::class.java)).assert().contains(
+            "Query aliases no read can take",
+            "shop.plan state: the alias [state.shipping.town] names state.billing.city and state.shipping.city",
+            "Put the alias on a property its payload holds at one place",
+        )
+    }
+
+    @Test
+    fun `an alias under a map's values fails the generation`() {
+        refusal(stateFragment(AddressBookState::class.java)).assert().contains(
+            "shop.plan state: the alias [state.shipping.town] of state.addresses.{key}.city is under a map's values",
+        )
+    }
+
+    @Test
+    fun `an alias two events hold under different names fails the generation, naming both events`() {
+        refusal(aggregate(OneAddressState::class.java, events = listOf(Shipped::class.java, Billed::class.java)))
+            .assert().contains(
+                "shop.plan events: the alias [state.shipping.town] names body.shipping.city (event Shipped) and " +
+                    "body.billing.city (event Billed)",
+            )
+            .doesNotContain("shop.plan state")
+    }
+
+    @Test
+    fun `an alias a command holds at two places fails the generation`() {
+        refusal(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java))).assert()
+            .contains("shop.plan command Relocate: the alias [state.shipping.town] names body.from.city and body.to.city")
+    }
+
+    @Test
+    fun `an alias at one place, through a list, in events under one name or below a recursion, is generated`() {
+        complete(stateFragment(OneAddressState::class.java))
+        complete(stateFragment(AddressListState::class.java))
+        complete(stateFragment(AliasedBranch::class.java))
+        val events = complete(aggregate(OneAddressState::class.java, events = listOf(Shipped::class.java, Reshipped::class.java)))
+        events.defs.keys.assert().contains(OneAddressState::class.java.name, Shipped::class.java.name)
+    }
+}
