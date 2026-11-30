@@ -54,19 +54,31 @@ enum class EntryColumn(override val key: String) : MatrixKey {
      * aggregate specification admits one.
      */
     TEST_DSL_ROUTE_CALL("test-dsl-route-call"),
+
+    /** The Kotlin client in user mode: the caller's credential forwarded, the target as `Wow-Scope`. */
+    KOTLIN_CLIENT_USER("kotlin-client-user"),
+
+    /** The Kotlin client in service mode: on the internal port, the caller asserted as the call's root (`Wow-Call`). */
+    KOTLIN_CLIENT_SERVICE("kotlin-client-service"),
+
+    /** The test DSL's aggregate specification, the caller and the target given to `whenCommand`. */
+    TEST_DSL_AGGREGATE_SPEC("test-dsl-aggregate-spec"),
     ;
 
     override fun toString(): String = key
 }
 
-/** What [column] answers for [case], on a node of [tenants]. */
-fun answer(case: EntryCase, column: EntryColumn, tenants: TenantPolicy = TenantPolicy.CALLERS): EntryAnswer =
+/** What [column] answers for [case], on a node of the case's tenant policy. */
+fun answer(case: EntryCase, column: EntryColumn, tenants: TenantPolicy = case.tenants): EntryAnswer =
     when (column) {
         EntryColumn.COMMAND_ROUTE -> overHttp(case, tenants, "/$CONTEXT/cart/$CART/add-item", """{"sku":"apple"}""")
         EntryColumn.SERVICE_ROUTE -> overHttp(case, tenants, "/$CONTEXT/relay/plain/$CART", null)
         EntryColumn.SERVICE_ROUTE_OF_CALLER -> overHttp(case, tenants, "/$CONTEXT/relay/as-caller/$CART", null)
         EntryColumn.NODE_CLIENT -> nodeClient(case, tenants)
         EntryColumn.TEST_DSL_ROUTE_CALL -> routeCallOf(case, tenants)
+        EntryColumn.KOTLIN_CLIENT_USER -> kotlinClient(case, user = true)
+        EntryColumn.KOTLIN_CLIENT_SERVICE -> kotlinClient(case, user = false)
+        EntryColumn.TEST_DSL_AGGREGATE_SPEC -> aggregateSpecOf(case)
     }
 
 private fun overHttp(case: EntryCase, tenants: TenantPolicy, path: String, body: String?): EntryAnswer {

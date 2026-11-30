@@ -29,6 +29,7 @@ import me.ahoo.wow.http.HttpNode
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.cartManifest
+import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.route.RouteRequest
@@ -93,7 +94,32 @@ object MatrixCallers {
     /** The owner `admin` of [TENANT], who may act across scopes. */
     val admin: Caller = Caller.of(tenantId = TENANT, scope = Scope("admin"), subject = "admin", crossScope = true)
 
-    val all: Map<String, Caller> = mapOf("alice" to alice, "admin" to admin)
+    /** The operator `ops` of the platform tenant, who may act across scopes. */
+    val ops: Caller = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "ops", crossScope = true)
+
+    /** The owner `carol` of [TENANT], calling from the application `console`. */
+    val carol: Caller = Caller.of(
+        tenantId = TENANT,
+        scope = Scope("carol"),
+        subject = "carol",
+        attributes = mapOf(Caller.APP to listOf("console")),
+    )
+
+    /** A caller of [TENANT] whose subject takes the prefix the framework reserves for a service identity. */
+    val impostor: Caller = Caller.of(tenantId = TENANT, subject = "service:billing")
+
+    /** The service identity `billing` of [TENANT]. */
+    val billing: Caller = Caller.ofService("billing", TENANT)
+
+    val all: Map<String, Caller> = mapOf(
+        "alice" to alice,
+        "admin" to admin,
+        "ops" to ops,
+        "carol" to carol,
+        "anonymous" to Caller.ANONYMOUS,
+        "impostor" to impostor,
+        "billing" to billing,
+    )
 
     val resolver = CallerResolver { request -> request.headers().firstHeader(HEADER)?.let(all::getValue) }
 }
@@ -108,8 +134,16 @@ class EntryCase(
     val caller: String,
     val scope: String?,
     val expected: EntryAnswer,
+    /** The tenant the cart is fixed to, on the node and in the DSL; none when null. */
+    val fixedTenant: String? = null,
+    /** The cells of the case the matrix does not judge, by column, each saying what holds it. */
+    val outside: Map<EntryColumn, Outside> = emptyMap(),
 ) : MatrixKey {
     val sender: Caller get() = MatrixCallers.all.getValue(caller)
+
+    /** The tenant policy of the case's node: [RESERVED] and the cart's [fixedTenant], when it has one. */
+    val tenants: TenantPolicy
+        get() = TenantPolicy.fixed(fixedTenant?.let { mapOf(cartModel.type to it) }.orEmpty()).withReserved(RESERVED)
 
     /** The target a client puts on its request for the same `Wow-Scope`. */
     val target: TargetScope? get() = scope?.let(ScopeHeader::parse)
@@ -117,8 +151,24 @@ class EntryCase(
     override fun toString(): String = key
 }
 
+/**
+ * A cell the matrix does not judge: the entry cannot express its case, or a rule of that entry decides it otherwise.
+ * [reason] names what holds it; [holder], given the case and the column, asserts that it still holds.
+ */
+class Outside(val reason: String, val holder: ((EntryCase, EntryColumn) -> Unit)? = null)
+
 /** The cart of every case. */
 const val CART = "c-1"
+
+/**
+ * The targets every case's node reserves, which any caller names: the owner `(shared)` with no tenant (the
+ * caller's), the owner `(team)` of the tenant acme, and the owner `(system)` of the platform tenant.
+ */
+val RESERVED: List<TargetScope> = listOf(
+    TargetScope.of(scope = Scope("(shared)")),
+    TargetScope.of(TENANT, Scope("(team)")),
+    TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)")),
+)
 
 /**
  * A node of [tenants] serving the cart and the service route `relay`, whose handler sends the case's command through
