@@ -92,7 +92,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
         stats.getInteger("totalDocsExamined").assert().isEqualTo(64)
         stats.getInteger("nReturned").assert().isEqualTo(64)
         // What a count read before: the whole group's documents.
-        explained(Filters.eq("subscription_group", group)).get("executionStats", Document::class.java)
+        explained(Filters.eq("lease_group", group)).get("executionStats", Document::class.java)
             .getInteger("totalDocsExamined").assert().isEqualTo(1_280)
     }
 

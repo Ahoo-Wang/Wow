@@ -159,6 +159,51 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
 
+**A lease or a checkpoint names its group `lease_group`.** `wow_lease` and `wow_checkpoint` name the group a lease or a checkpoint belongs to `lease_group`, on PostgreSQL and on MongoDB, where they named it `subscription_group`; a statement of an operator's over them (those of [Kafka](./kafka), for one) names `lease_group`. A store an earlier 10.0 beta wrote is not carried over, as the other stores of a pre-release are not. To keep one anyway, stop every node of every service whose leases it holds, then run the statements below and start this version. There is no rolling upgrade here: services that share a database share its leases and checkpoints, and a node of either version does not see the leases the other writes, so on MongoDB a partition would have two owners.
+
+On PostgreSQL (a primary key follows its column):
+
+<!-- sample: backends/postgres/src/integrationTest/resources/upgrade/lease-group.sql -->
+
+```sql
+ALTER TABLE wow_lease RENAME COLUMN subscription_group TO lease_group;
+ALTER TABLE wow_checkpoint RENAME COLUMN subscription_group TO lease_group;
+```
+
+On MongoDB, in `mongosh` on the store's database (if `lease_key` or `checkpoint_key` was already dropped, leave out its `dropIndex`):
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group.js -->
+
+```js
+db.wow_lease.dropIndex('lease_key');
+db.wow_lease.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+db.wow_checkpoint.dropIndex('checkpoint_key');
+db.wow_checkpoint.updateMany(
+  { subscription_group: { $exists: true } },
+  { $rename: { subscription_group: 'lease_group' } },
+);
+```
+
+Then start with `ddl: auto`, which creates both indexes. Under `ddl: validate`, create them first:
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/lease-group-indexes.js -->
+
+```js
+db.wow_lease.createIndex(
+  { lease_group: 1, partition: 1 },
+  { unique: true, name: 'lease_key' },
+);
+db.wow_checkpoint.createIndex(
+  { lease_group: 1, subscription: 1, partition: 1 },
+  { unique: true, name: 'checkpoint_key' },
+);
+```
+
+Without these statements, `ddl: auto` and `ddl: validate` refuse the start. PostgreSQL names the key the table lacks (`wow_checkpoint has no unique key on (lease_group, subscription, partition)`), and MongoDB the index that differs (`The index lease_key of wow_lease is not the one this version of Wow creates`). The MongoDB refusal's remedy, dropping the index and starting with `ddl: auto`, is not enough for a renamed field: every document still lacks `lease_group`, so the new unique index meets duplicates and the start fails again. Rename the field as above. Under `ddl: none` nothing is checked. On PostgreSQL every lease and checkpoint call fails on the missing column, so the node holds no partition and runs no subscription. On MongoDB the node sees none of the earlier leases and checkpoints: it takes partitions an earlier node may hold, so a partition has two owners and its entries are handled twice, and each subscription starts again from its start position.
+
 **A snapshot table registry names who fills a table by its wire name.** `fill` is `subscription` or `backfill` in every snapshot store, where a pre-release wrote `SUBSCRIPTION`/`BACKFILL`; the stores a 10.0 pre-release wrote are recreated with the upgrade, as its other stores are. **Elasticsearch indices a 10.0 pre-release created are recreated with the upgrade.** The snapshot table registry is mapped `dynamic: false`, as the snapshot and events indices are, so a field a later version adds to a record is stored, not indexed, rather than refused; an existing registry keeps the mapping it was created with. A node writes a record over the one it read, so a claim, a mark, a renewal or a removal's mark keeps a field its version does not know, as PostgreSQL and MongoDB keep a column or a field their writes do not name. A snapshot document names its `stateRevision`, and an events document holding access attributes names the `accessVersion` they are of: a pre-release's document without them is refused rather than read with a default.
 
 **`wow_catalog` names its closed sets in lower case, keeps a sensitivity level it does not know, and the ClickHouse Sink refuses an insert a table has no place for.** `ownership` is `owner` or `tenant`, a sensitive `level` `display` or `confidential`, `access` `policy` or `default`; a tool that reads `wow_catalog` itself reads those names. A sensitivity level a node does not know, a later version's, is kept in `wow_catalog` as written and masked as `CONFIDENTIAL`, never less. Every insert of the Sink refuses a field the table has no column or tuple element for, under every `ddl` mode, where ClickHouse dropped it: a pre-release table kept under `ddl: none` parks the aggregate until it is recreated (drop it and raise the Sink's generation). The parked entry's reason names ClickHouse's error code, and the node's warning of the park names the field.

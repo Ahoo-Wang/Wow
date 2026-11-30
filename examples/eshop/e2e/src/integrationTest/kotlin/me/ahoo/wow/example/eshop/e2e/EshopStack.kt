@@ -156,7 +156,7 @@ class EshopStack(
             postgres.password
         ).use { connection ->
             connection.prepareStatement(
-                "SELECT owner FROM wow_lease WHERE subscription_group = ? AND partition = ? AND expires_at > ?",
+                "SELECT owner FROM wow_lease WHERE lease_group = ? AND partition = ? AND expires_at > ?",
             ).use { statement ->
                 statement.setString(1, "eshop-ordering-service/${ORDER.context}")
                 statement.setInt(2, partition)

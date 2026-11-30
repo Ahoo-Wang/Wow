@@ -35,12 +35,12 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** The checkpoints: `group|subscription|partition` to position. */
     fun checkpoints(): Map<String, Long> = query(
-        "SELECT subscription_group, subscription, partition, position FROM wow_checkpoint",
+        "SELECT lease_group, subscription, partition, position FROM wow_checkpoint",
     ) { "${it.getString(1)}|${it.getString(2)}|${it.getInt(3)}" to it.getLong(4) }.toMap()
 
     /** The leases (`wow_lease`): `group|partition` to its owner and when it expires (epoch milliseconds, 0 released). */
     fun leases(): Map<String, Pair<String, Long>> = query(
-        "SELECT subscription_group, partition, owner, expires_at FROM wow_lease",
+        "SELECT lease_group, partition, owner, expires_at FROM wow_lease",
     ) { "${it.getString(1)}|${it.getInt(2)}" to (it.getString(3) to it.getLong(4)) }.toMap()
 
     /** The aggregate types of the context whose access walk (the registry's `access_walk`) is not completed. */

@@ -326,7 +326,7 @@ class PostgresLeaseStore(
         }
 
     private fun leaseOf(row: ResultSet) = Lease(
-        group = row.getString("subscription_group"),
+        group = row.getString("lease_group"),
         partition = row.getInt("partition"),
         owner = row.getString("owner"),
         epoch = row.getLong("epoch"),
@@ -370,17 +370,17 @@ class PostgresLeaseStore(
 
         /** The layout version of both tables: their keys compare by code point (`COLLATE "C"`). */
         const val FORMAT = 1
-        const val LEASE_COLUMNS = "subscription_group, partition, owner, epoch, expires_at"
+        const val LEASE_COLUMNS = "lease_group, partition, owner, epoch, expires_at"
 
         val DDL = listOf(
             """
             CREATE TABLE IF NOT EXISTS $LEASES (
-                subscription_group text COLLATE "C" NOT NULL,
+                lease_group text COLLATE "C" NOT NULL,
                 partition integer NOT NULL,
                 owner text NOT NULL,
                 epoch bigint NOT NULL,
                 expires_at bigint NOT NULL,
-                PRIMARY KEY (subscription_group, partition)
+                PRIMARY KEY (lease_group, partition)
             )
             """.trimIndent(),
             """
@@ -403,7 +403,7 @@ class PostgresLeaseStore(
          */
         val ACQUIRE = """
             INSERT INTO $LEASES AS l ($LEASE_COLUMNS) VALUES (?, ?, ?, 1, ?)
-            ON CONFLICT (subscription_group, partition) DO UPDATE SET
+            ON CONFLICT (lease_group, partition) DO UPDATE SET
                 owner = excluded.owner,
                 epoch = CASE WHEN l.owner = excluded.owner AND l.expires_at > ? THEN l.epoch ELSE l.epoch + 1 END,
                 expires_at = excluded.expires_at
@@ -414,15 +414,15 @@ class PostgresLeaseStore(
         /** Renews the live leases of every partition in the array (parameter 4) the owner holds. */
         val RENEW = """
             UPDATE $LEASES SET expires_at = ?
-            WHERE subscription_group = ? AND owner = ? AND partition = ANY(?) AND expires_at > ?
+            WHERE lease_group = ? AND owner = ? AND partition = ANY(?) AND expires_at > ?
             RETURNING $LEASE_COLUMNS
         """.trimIndent()
 
         const val RELEASE = "UPDATE $LEASES SET expires_at = 0 " +
-            "WHERE subscription_group = ? AND partition = ? AND owner = ? AND expires_at > ?"
+            "WHERE lease_group = ? AND partition = ? AND owner = ? AND expires_at > ?"
 
         const val OWNERS = "SELECT $LEASE_COLUMNS FROM $LEASES " +
-            "WHERE subscription_group = ? AND expires_at > ? ORDER BY partition"
+            "WHERE lease_group = ? AND expires_at > ? ORDER BY partition"
 
         const val HEARTBEAT = "INSERT INTO $MEMBERS_TABLE (service, node, address, expires_at, groups, wow_version) " +
             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (service, node) " +

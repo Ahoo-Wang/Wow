@@ -146,7 +146,7 @@ class MongoCheckpointStore(
         /** The layout version of the collection. */
         const val FORMAT = 1
         const val CHECKPOINT_KEY = "checkpoint_key"
-        const val GROUP = "subscription_group"
+        const val GROUP = "lease_group"
         const val SUBSCRIPTION = "subscription"
         const val PARTITION = "partition"
         const val POSITION = "position"

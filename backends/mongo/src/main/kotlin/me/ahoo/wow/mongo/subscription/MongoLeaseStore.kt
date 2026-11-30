@@ -292,7 +292,7 @@ class MongoLeaseStore(
         const val MEMBERS = "wow_lease_member"
         const val LEASE_KEY = "lease_key"
         const val MEMBER_KEY = "member_key"
-        const val GROUP = "subscription_group"
+        const val GROUP = "lease_group"
 
         /** A member's service, the member collection's key with its node. */
         const val SERVICE = "service"

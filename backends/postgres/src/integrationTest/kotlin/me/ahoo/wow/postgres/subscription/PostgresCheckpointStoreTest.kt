@@ -250,7 +250,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         val ofOne = plan(PostgresCheckpointStore.LIST_OF, group, "s7")
         val scan = ofOne.findParents("Index Name").single()
         scan.get("Index Name").asString().assert().isEqualTo("wow_checkpoint_pkey")
-        scan.get("Index Cond").asString().assert().contains("subscription_group").contains("subscription =")
+        scan.get("Index Cond").asString().assert().contains("lease_group").contains("subscription =")
         scan.get("Actual Rows").asInt().assert().isEqualTo(64)
         ofOne.findValues("Rows Removed by Filter").plus(ofOne.findValues("Rows Removed by Index Recheck"))
             .map { it.asInt() }.assert().allMatch { it == 0 }

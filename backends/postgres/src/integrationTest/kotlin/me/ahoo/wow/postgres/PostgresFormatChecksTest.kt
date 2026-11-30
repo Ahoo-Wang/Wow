@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.postgres
 
-import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -24,10 +23,8 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
-import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -58,22 +55,7 @@ class PostgresFormatChecksTest {
         PostgresEventLog(dataSource, context, 2, options = PostgresEventLogOptions(ddl = Ddl.VALIDATE)).createSchema()
     }
 
-    /** A pool of a schema of its own, whose registries no other test shares: one this test may drop. */
-    private fun isolated(): HikariDataSource {
-        val schema = "formats_" + UUID.randomUUID().toString().replace("-", "").take(SCHEMA_SUFFIX)
-        execute("CREATE SCHEMA $schema")
-        val container = WowContainers.postgres
-        val url = container.jdbcUrl
-        return HikariDataSource(
-            HikariConfig().apply {
-                jdbcUrl = url + (if ('?' in url) "&" else "?") + "currentSchema=$schema"
-                username = container.username
-                password = container.password
-                maximumPoolSize = 2
-                minimumIdle = 0
-            },
-        )
-    }
+    private fun isolated(): HikariDataSource = PostgresFixture.isolated("formats")
 
     @Test
     fun `the snapshot tables' registry should have a format record, its absence refused under validate`() {
@@ -174,7 +156,6 @@ class PostgresFormatChecksTest {
     }
 
     private companion object {
-        const val SCHEMA_SUFFIX = 12
         const val VERSION = "10.0.0-test"
     }
 }
