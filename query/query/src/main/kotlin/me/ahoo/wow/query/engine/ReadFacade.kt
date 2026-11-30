@@ -47,6 +47,9 @@ import tools.jackson.databind.JsonNode
 /**
  * The committed states a node reads: the latest committed state of an aggregate, as the write side
  * keeps it (`:runtime`'s state reads, injected here so that `:query` does not depend on the runtime).
+ *
+ * Each answer's tree belongs to the read it is given to, which may mask it in place ([ReadFacade.admitted]): an
+ * implementation that keeps the instance it answers hands a copy.
  */
 @InternalWowApi
 fun interface CommittedStates {

@@ -19,11 +19,19 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateNotFoundException.Reason
@@ -157,6 +165,55 @@ class ReadFacadeReachedTest {
     }
 
     @Test
+    fun `a policy on a masked field decides on each state read alike, the port handing each read its own tree`():
+        Unit = runBlocking {
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(AggregateManifest("cart", state = StateManifest(Manifest.schemaRef("Cart")))),
+                ),
+            ),
+            defs = mapOf(
+                "Cart" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "phone" to mapOf(
+                            "type" to "string",
+                            "x-wow-sensitive" to mapOf("level" to "display"),
+                            "x-wow-mask" to mapOf("keepPrefix" to 2, "keepSuffix" to 0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        // The policy restricts on the raw phone, which the read then masks in the tree it is handed.
+        val phonePolicy = QueryPolicy { _, _ -> EqualFilter(QueryField("state.phone"), PHONE) }
+        val engine = QueryEngine.Builder(manifest)
+            .snapshots(InMemoryQueryStorage()) { true }
+            .policies(listOf(phonePolicy))
+            .build()
+        // Stored at version 2, each answer a copy: the wait ends at the state the latest read saw, checked again.
+        val stored = CommittedStates {
+            Snapshot.of<JsonNode>(
+                ref = ref,
+                version = 2,
+                scope = Scope.NONE,
+                deleted = false,
+                access = emptyMap(),
+                operator = null,
+                firstEventTime = 0,
+                lastEventTime = 0,
+                state = WowJson.mapper.createObjectNode().put("phone", PHONE),
+            )
+        }
+        val trusted = QueryCaller(Caller(tenantId = "acme"), QueryEntry.IN_PROCESS)
+        engine.reads.reached(trusted, ref, 2, stored) {}.state["phone"].asString().assert().isNotEqualTo(PHONE)
+        assertThrows<MinVersionNotReachedException> { engine.reads.reached(trusted, ref, 3, stored) {} }
+            .version.assert().isEqualTo(2)
+    }
+
+    @Test
     fun `by default the latest state answers as it is, and nothing is caught up`(): Unit = runBlocking {
         val latest = CommittedStates { state(3, owner = if (it.id == "bob") "bob" else "alice") }
         latest.caughtUp(ref).assert().isNull()
@@ -165,5 +222,9 @@ class ReadFacadeReachedTest {
             .version.assert().isEqualTo(3)
         val bobs = ref.type.ref("acme", "bob")
         assertThrows<StateNotFoundException> { facade.reached(caller, bobs, 4, latest, aliceOnly) }
+    }
+
+    private companion object {
+        const val PHONE = "13812345678"
     }
 }
