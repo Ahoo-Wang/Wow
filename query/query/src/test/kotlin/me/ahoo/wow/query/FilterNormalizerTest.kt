@@ -264,15 +264,8 @@ class FilterNormalizerTest {
             Triple(AfterNowFilter(field, "P110000D"), nanos, noon.plusNanos(1)),
             Triple(BeforeNowFilter(field, "-P150000D"), nanos, noon),
         )
-        // Each case's answer, a refusal as its code and violation, so that one failure shows them all.
-        val answers = cases.map { (filter, temporal, at) ->
-            runCatching { normalizer.normalize(filter, temporal, at) }.fold(
-                { lowered -> "lowered to $lowered" },
-                { error ->
-                    if (error is QuerySchemaValidationException) "${error.errorCode} ${error.violation}" else "$error"
-                },
-            )
-        }
+        // Each case's answer, so that one failure shows them all.
+        val answers = cases.map { (filter, temporal, at) -> answerOf(filter, temporal, at) }
         // Answered as every value a field cannot take: wow.query.invalid, with the field's value mismatch.
         answers.assert().isEqualTo(List(cases.size) { "${QueryErrors.INVALID} ${QueryViolation.ValueMismatch(field)}" })
         // Within the range, the same field takes the window.
@@ -280,6 +273,41 @@ class FilterNormalizerTest {
         normalizer.normalize(AfterNowFilter(field, "P50000D"), nanos).assert()
             .isEqualTo(GreaterThanFilter(field, within))
     }
+
+    @Test
+    fun `a moment a text field cannot write with a four-digit year is the caller's value mismatch`() {
+        val field = QueryField("dueOn")
+        val text = Temporal.Formatted("yyyy-MM-dd")
+        val proleptic = Temporal.Formatted("uuuu-MM-dd")
+        val cases = listOf(
+            // Past 9999 the pattern writes a signed year (+10240-05-12), which sorts before every four-digit one.
+            Triple(AfterNowFilter(field, "P3000000D"), text, noon),
+            Triple(BeforeNowFilter(field), text, Instant.parse("+10000-01-01T00:00:00Z")),
+            // Before year 1, yyyy writes the year of its era unsigned: 713 BC as 0713, 1 BC as 0001, year 1's text.
+            Triple(BeforeNowFilter(field, "-P1000000D"), text, noon),
+            Triple(AfterNowFilter(field), text, Instant.parse("0000-12-31T23:59:59Z")),
+            // Three million days back is 6189 BC, which yyyy writes 6189, after every year of ours.
+            Triple(RecentDaysFilter(field, 3_000_000), text, noon),
+            Triple(EarlierDaysFilter(field, 3_000_000), text, noon),
+            // uuuu writes those years signed (-0712) and 1 BC as 0000; year 0 is refused whatever the pattern.
+            Triple(BeforeNowFilter(field, "-P1000000D"), proleptic, noon),
+            Triple(AfterNowFilter(field), proleptic, Instant.parse("0000-12-31T23:59:59Z")),
+        )
+        val answers = cases.map { (filter, temporal, at) -> answerOf(filter, temporal, at) }
+        answers.assert().isEqualTo(List(cases.size) { "${QueryErrors.INVALID} ${QueryViolation.ValueMismatch(field)}" })
+        // The first and the last day of the years 1 to 9999 are written as they always were.
+        normalizer.normalize(BeforeNowFilter(field), text, Instant.parse("9999-12-31T23:59:59Z")).assert()
+            .isEqualTo(LessThanFilter(field, "9999-12-31"))
+        normalizer.normalize(AfterNowFilter(field), text, Instant.parse("0001-01-01T00:00:00Z")).assert()
+            .isEqualTo(GreaterThanFilter(field, "0001-01-01"))
+    }
+
+    /** [filter] lowered at [at] on a field keeping time as [temporal], or its refusal as code and violation. */
+    private fun answerOf(filter: FilterExpression, temporal: Temporal, at: Instant): String =
+        runCatching { normalizer.normalize(filter, temporal, at) }.fold(
+            { lowered -> "lowered to $lowered" },
+            { error -> if (error is QuerySchemaValidationException) "${error.errorCode} ${error.violation}" else "$error" },
+        )
 
     @Test
     fun `a now offset refused in an element scope names the field by its whole path`() {
