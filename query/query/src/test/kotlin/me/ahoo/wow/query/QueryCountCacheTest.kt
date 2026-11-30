@@ -294,7 +294,7 @@ class QueryCountCacheTest {
     fun `the least recently used count should be evicted past the bound`() {
         runTest {
             write("o1")
-            val cache = cache(QueryCountCacheOptions(maxEntries = 1))
+            val cache = cache(QueryCountCacheOptions(capacity = 1))
             val (gateway, _) = gateway(cache)
             val buyer = QueryField("state.buyer")
             gateway.count(CountQuery(EqualFilter(buyer, "Alice")), QueryCaller.IN_PROCESS)
@@ -339,8 +339,8 @@ class QueryCountCacheTest {
     @Test
     fun `the options should be bounded`() {
         QueryCountCacheOptions().assert()
-            .isEqualTo(QueryCountCacheOptions(QueryCountCacheOptions.DEFAULT_MAX_ENTRIES, 30.seconds))
-        assertThrows<IllegalArgumentException> { QueryCountCacheOptions(maxEntries = 0) }
+            .isEqualTo(QueryCountCacheOptions(QueryCountCacheOptions.DEFAULT_CAPACITY, 30.seconds))
+        assertThrows<IllegalArgumentException> { QueryCountCacheOptions(capacity = 0) }
         assertThrows<IllegalArgumentException> { QueryCountCacheOptions(ttl = kotlin.time.Duration.ZERO) }
     }
 

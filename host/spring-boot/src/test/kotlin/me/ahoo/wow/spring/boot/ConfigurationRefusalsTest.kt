@@ -113,7 +113,7 @@ class ConfigurationRefusalsTest {
             "wow.query.budgets.http.timeout" to "-1s",
             "wow.query.budgets.in-process.count-limit" to "-1",
             "wow.query.count-cache.ttl" to "-1s",
-            "wow.query.count-cache.max-entries" to "-1",
+            "wow.query.count-cache.capacity" to "-1",
             "wow.query.state.max-replay" to "0",
             "wow.query.state.min-version-wait" to "-1s",
             "wow.query.stream.chunk-size" to "0",

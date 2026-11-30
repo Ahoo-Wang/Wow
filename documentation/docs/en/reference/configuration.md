@@ -512,8 +512,8 @@ The cache of the snapshot counts.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `wow.query.count-cache.capacity` | `Integer` | `10000` | The most counts the cache holds. |
 | `wow.query.count-cache.enabled` | `Boolean` | `true` | Whether the snapshot counts are cached. |
-| `wow.query.count-cache.max-entries` | `Integer` | `10000` | The most counts the cache holds. |
 | `wow.query.count-cache.paged-totals` | `Boolean` | `false` | Whether the totals of paged queries come from the cache too; off, each total is counted with its page, so that it agrees with its rows. |
 | `wow.query.count-cache.ttl` | `Duration` | `PT30S` | How long a count is cached at most; another node's write can make a cached count lag the rows by up to it. |
 
@@ -605,8 +605,8 @@ The bounds of each context's shared states: `wow.shared-states.*`.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `wow.shared-states.capacity` | `Integer` | `4096` | The most shared states a context keeps. |
-| `wow.shared-states.max-age` | `Duration` | `PT1M` | How long a shared state is kept at most. |
 | `wow.shared-states.max-bytes` | `DataSize` | `64MB` | The most serialized state a context's views hold, counting two bytes a character (`64MB`). |
+| `wow.shared-states.ttl` | `Duration` | `PT1M` | How long a shared state is kept at most. |
 
 ## `wow.snapshot`
 

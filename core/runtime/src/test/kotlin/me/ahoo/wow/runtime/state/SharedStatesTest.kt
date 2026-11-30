@@ -44,10 +44,10 @@ class SharedStatesTest {
     private val alice = CART.ref(TENANT, "alice")
     private val bob = CART.ref(TENANT, "bob")
 
-    private fun views(capacity: Int = 16, maxAge: kotlin.time.Duration = 60.seconds) = SharedStates(
+    private fun views(capacity: Int = 16, ttl: kotlin.time.Duration = 60.seconds) = SharedStates(
         codec,
         mapOf(SNAPSHOT to setOf(CART), PROJECTION to setOf(CART, ORDER)),
-        SharedStateOptions(capacity, maxAge),
+        SharedStateOptions(capacity, ttl),
         time,
     )
 
@@ -315,7 +315,7 @@ class SharedStatesTest {
     @Test
     fun `the views should age out at the next put on their stripe, a read evicting nothing`() {
         // A capacity this small is one stripe: every put below is on the stripe of both aggregates.
-        val views = views(maxAge = 10.seconds)
+        val views = views(ttl = 10.seconds)
         views.put(alice, view(1))
         time += 6.seconds
         views.put(bob, view(1))
@@ -345,7 +345,7 @@ class SharedStatesTest {
     @Test
     fun `the options and a view should be valid`() {
         assertThrownBy<IllegalArgumentException> { SharedStateOptions(capacity = 0) }
-        assertThrownBy<IllegalArgumentException> { SharedStateOptions(maxAge = 0.seconds) }
+        assertThrownBy<IllegalArgumentException> { SharedStateOptions(ttl = 0.seconds) }
         assertThrownBy<IllegalArgumentException> { SharedStateOptions(maxBytes = 0) }
         assertThrownBy<IllegalArgumentException> { SerializedState(0, "{}") }
         view(3).toString().assert().isEqualTo("SerializedState(version=3)")

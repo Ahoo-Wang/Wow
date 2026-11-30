@@ -248,14 +248,14 @@ class QueryProperties {
         var pagedTotals: Boolean = false
 
         /** The most counts the cache holds. */
-        var maxEntries: Int = QueryCountCacheOptions.DEFAULT_MAX_ENTRIES
+        var capacity: Int = QueryCountCacheOptions.DEFAULT_CAPACITY
 
         /**
          * How long a count is cached at most; another node's write can make a cached count lag the rows by up to it.
          */
         var ttl: Duration = QueryCountCacheOptions.DEFAULT_TTL.toJavaDuration()
 
-        fun options(): QueryCountCacheOptions = QueryCountCacheOptions(maxEntries, ttl.toKotlinDuration(), pagedTotals)
+        fun options(): QueryCountCacheOptions = QueryCountCacheOptions(capacity, ttl.toKotlinDuration(), pagedTotals)
 
         /** The cache of the `events` counts. */
         @InternalWowApi

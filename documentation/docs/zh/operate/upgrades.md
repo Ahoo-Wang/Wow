@@ -213,6 +213,8 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 **配置键与取值改名。** `wow.timers.claim-timeout` 改为 `wow.timers.claim-ttl`，`wow.kafka.topics.partition-refresh` 改为 `wow.kafka.topics.partition-refresh-interval`，`wow.subscription.read-retry.error-after` 改为 `wow.subscription.read-retry.error-after-attempts`，`wow.wait.unknown-contexts: reject` 改为 `refuse`；旧名称会拒绝启动。`0` 关闭所有可以关闭的上限：`wow.timers.expires-after`、`wow.timers.max-fire-rate` 和各重试的 `timeout` 接受 `0`，`reindex-requests-per-second` 以 `0` 而不再以 `-1` 表示不限速。存储或传输的时长与主机的键读法相同（`5S`、`500ms`、`PT5S`）；`1m 30s` 与 `1.5s` 会被拒绝。
 
+**两个缓存的键改用同类的用词。** `wow.query.count-cache.max-entries` 改为 `wow.query.count-cache.capacity`，与其他缓存按数量命名其上限一致；`wow.shared-states.max-age` 改为 `wow.shared-states.ttl`；对应的环境变量是 `WOW_QUERY_COUNTCACHE_CAPACITY` 与 `WOW_SHAREDSTATES_TTL`。在本版本的节点上，旧名称作为未知键拒绝启动；在前一版本的节点上，新名称同样拒绝启动。所以键要与镜像在同一次滚动更新中修改：任一版本的节点带着另一版本的键重启都无法启动。Kotlin 中的选项按键命名：`QueryCountCacheOptions.maxEntries` 改为 `capacity`（`DEFAULT_CAPACITY`），`SharedStateOptions.maxAge` 改为 `ttl`（`DEFAULT_TTL`）。
+
 **会什么也不做的设置拒绝启动。** `wow.http.errors` 中框架不会回答的 `wow.` 下的错误码、`wow.http.request-facts` 中的 `app_id`、`user_agent` 或 `remote_ip`、不是上下文名称的 `wow.ops.publish.context`、高于其存储 `ceiling` 的自适应查询 `floor`，以及高于 `topics.replication-factor` 的 Kafka `topics.min-insync-replicas`，现在都会拒绝启动并指出键；此前它们都被忽略。类路径上没有任何 Manifest 声明的应用 `wow.http.errors` 错误码以一条警告启动。
 
 **每个被拒绝的设置都指出它的键。** 越界的 `wow.log.partitions` 与 `wow.memory.topic-retention`、存储自己的查询设置、`wow.subscriptions` 条目的重试与停放设置，以及 `wow.query.budgets.in-process.default-list-size`，现在拒绝启动时指出所设置的键；此前有的指向另一个键、错误的组，或者不指出任何键。

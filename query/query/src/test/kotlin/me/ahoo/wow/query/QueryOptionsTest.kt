@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 class QueryOptionsTest {
     @Test
     fun `an option equals another with the same fields, and prints them`() {
-        valueSemantics(QueryCountCacheOptions(), QueryCountCacheOptions(), QueryCountCacheOptions(maxEntries = 1))
+        valueSemantics(QueryCountCacheOptions(), QueryCountCacheOptions(), QueryCountCacheOptions(capacity = 1))
     }
 
     private fun valueSemantics(value: Any, same: Any, other: Any) {

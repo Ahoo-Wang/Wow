@@ -216,7 +216,7 @@ class SharedStateReaderTest {
         val aging = SharedStates(
             codec,
             mapOf(PROJECTION to setOf(CART)),
-            SharedStateOptions(capacity = STRIPE_CAPACITY, maxAge = 1.seconds),
+            SharedStateOptions(capacity = STRIPE_CAPACITY, ttl = 1.seconds),
             time
         )
         val elsewhere = Executor(kernel)

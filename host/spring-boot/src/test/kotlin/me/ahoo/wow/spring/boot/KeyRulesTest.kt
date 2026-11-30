@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.wait.UnknownContexts
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
+import me.ahoo.wow.spring.boot.query.QueryProperties
 import org.junit.jupiter.api.Test
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
@@ -28,6 +29,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The keys' names and values of D484 ①: one spelling of a refusal (`refuse`), one rule for no bound (`0` turns a bound
  * off, unset is the default), and three keys renamed to their siblings' pattern; the names they had are unknown keys.
+ * Two more took their siblings' words before 10.0.0-beta.23: a cache's bound by count is its `capacity`, how long an
+ * entry lives its `ttl`.
  */
 class KeyRulesTest {
     private fun wow(vararg properties: Pair<String, String>): WowProperties =
@@ -89,6 +92,26 @@ class KeyRulesTest {
             "wow.timers.claim-timeout",
             "wow.subscription.read-retry.error-after",
             "wow.kafka.topics.partition-refresh",
+        )
+    }
+
+    @Test
+    fun `a cache's bound should be its capacity and an entry's life its ttl, and their former names be unknown`() {
+        wow("wow.shared-states.ttl" to "5m").sharedStates.options().ttl.assert().isEqualTo(5.minutes)
+        Binder(MapConfigurationPropertySource(mapOf("wow.query.count-cache.capacity" to "5")))
+            .bind(QueryProperties.PREFIX, QueryProperties::class.java).get()
+            .countCache.options().capacity.assert().isEqualTo(5)
+        val environment = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource(
+                    "former",
+                    mapOf("wow.query.count-cache.max-entries" to "5", "wow.shared-states.max-age" to "5m"),
+                ),
+            )
+        }
+        ConfigurationKeys.of(javaClass.classLoader).unknown(environment).assert().containsExactlyInAnyOrder(
+            "wow.query.count-cache.max-entries",
+            "wow.shared-states.max-age",
         )
     }
 }

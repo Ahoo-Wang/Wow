@@ -114,7 +114,7 @@ class LocalSagaStateTest {
         // Views age out between the rounds, as an account's do between two transfers in the benchmark.
         options = fastNodeOptions().copyWith(
             appendQueue = queue,
-            sharedStates = SharedStateOptions(maxAge = MAX_AGE)
+            sharedStates = SharedStateOptions(ttl = TTL)
         ),
         subscriptions = SubscriptionBindings(mapOf(SHOP to listOf(onOrderPlaced, onCartChanged))),
         observer = SlowReturns,
@@ -166,7 +166,7 @@ class LocalSagaStateTest {
         handoffs.assert().isNotEmpty()
         val storeReads = handoffs.sumOf { it.storeReads }
         // Every view of the carts is older than the views' maximum age now.
-        delay(MAX_AGE * 2)
+        delay(TTL * 2)
         log.reset()
         snapshots.reset()
 
@@ -194,7 +194,7 @@ class LocalSagaStateTest {
     private companion object {
         const val PARTITIONS = 4
         const val CARTS = 8
-        val MAX_AGE = 300.milliseconds
+        val TTL = 300.milliseconds
         val CHAIN: WaitPlan = WaitPlan.of(Hop.committed(), Hop.handled("CartSaga.onOrderPlaced"), Hop.committed())
     }
 }

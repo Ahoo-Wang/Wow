@@ -1161,6 +1161,12 @@
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$InProcess",
     "defaultValue" : false
   }, {
+    "name" : "wow.query.count-cache.capacity",
+    "type" : "java.lang.Integer",
+    "description" : "The most counts the cache holds.",
+    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$CountCache",
+    "defaultValue" : 10000
+  }, {
     "name" : "wow.query.count-cache.enabled",
     "type" : "java.lang.Boolean",
     "description" : "Whether the snapshot counts are cached.",
@@ -1172,12 +1178,6 @@
     "description" : "Whether the events' counts are cached too; the log runs ahead of the snapshot checkpoint, so a cached events count may lag the streams for up to `ttl`.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$CountCache$Events",
     "defaultValue" : false
-  }, {
-    "name" : "wow.query.count-cache.max-entries",
-    "type" : "java.lang.Integer",
-    "description" : "The most counts the cache holds.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$CountCache",
-    "defaultValue" : 10000
   }, {
     "name" : "wow.query.count-cache.paged-totals",
     "type" : "java.lang.Boolean",
@@ -1311,17 +1311,17 @@
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : 4096
   }, {
-    "name" : "wow.shared-states.max-age",
-    "type" : "java.time.Duration",
-    "description" : "How long a shared state is kept at most.",
-    "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
-    "defaultValue" : "PT1M"
-  }, {
     "name" : "wow.shared-states.max-bytes",
     "type" : "org.springframework.util.unit.DataSize",
     "description" : "The most serialized state a context's views hold, counting two bytes a character (`64MB`).",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : "64MB"
+  }, {
+    "name" : "wow.shared-states.ttl",
+    "type" : "java.time.Duration",
+    "description" : "How long a shared state is kept at most.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
+    "defaultValue" : "PT1M"
   }, {
     "name" : "wow.snapshot.load-timeout",
     "type" : "java.time.Duration",
