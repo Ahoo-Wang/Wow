@@ -92,6 +92,14 @@ class ValueMemberSensitivesTest {
 
     data class PrivateCodes(val code: PrivateCode)
 
+    /** A value class with a computed property beside the one it wraps: written by the one it wraps. */
+    @JvmInline
+    value class Labelled(@get:Sensitive(SensitivityLevel.CONFIDENTIAL) val text: String) {
+        val abbreviation: String get() = text.take(1)
+    }
+
+    data class LabelledTexts(val label: Labelled)
+
     @JvmInline
     value class Phone(val value: String)
 
@@ -150,7 +158,16 @@ class ValueMemberSensitivesTest {
 
     data class WrappedCodes(val code: Wrapper<Code>)
 
-    data class WrappedTexts(val text: Wrapper<String>, val any: Wrapper<*>, val anything: Map<String, *>)
+    /** A value class whose type parameter types nothing it writes: a phantom type. */
+    @JvmInline
+    value class Tagged<T>(val raw: String)
+
+    data class WrappedTexts(
+        val text: Wrapper<String>,
+        val any: Wrapper<*>,
+        val anything: Map<String, *>,
+        val tagged: Tagged<Code>,
+    )
 
     data class JavaHeldCodes(val code: JavaHolders.Holder<Code>)
 
@@ -212,6 +229,11 @@ class ValueMemberSensitivesTest {
     }
 
     @Test
+    fun `a value class should be written by the property it wraps, not by a computed one beside it`() {
+        propertiesOf(LabelledTexts::class.java)["label"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
+    }
+
+    @Test
     fun `an override of a generic supertype's member should be sensitive by its own getter or by the overridden one`() {
         propertiesOf(ModelPhone::class.java)["phone"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
         propertiesOf(BasePhone::class.java)["phone"]!!["x-wow-sensitive"].assert().isEqualTo(level("display"))
@@ -235,7 +257,7 @@ class ValueMemberSensitivesTest {
             .contains("${WrappedCodes::class.java.name}.code holds", Wrapper::class.java.name, Code::class.java.name)
         refusal(JavaHeldCodes::class.java).assert()
             .contains("${JavaHeldCodes::class.java.name}.code holds", JavaHolders.Holder::class.java.name)
-        listOf("text", "any", "anything").forEach { name ->
+        listOf("text", "any", "anything", "tagged").forEach { name ->
             propertiesOf(WrappedTexts::class.java)[name]!!.containsKey("x-wow-sensitive").assert().describedAs(name)
                 .isFalse()
         }
