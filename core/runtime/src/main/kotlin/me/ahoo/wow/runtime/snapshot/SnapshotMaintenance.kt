@@ -64,10 +64,11 @@ import java.util.concurrent.ConcurrentHashMap
  *   the table rebuilt once a scan from its first snapshot finds none left, or parks every one it finds. A snapshot it
  *   cannot rewrite, whose history does not replay, whose read or rewrite fails in a way no retry changes, or whose log
  *   holds no stream of it, is parked under `wow.snapshot.rewrite` ([skips]) and left as it is stored, still pending, for
- *   an operator to retry ([retry]) or skip; any other failure stops the run, which resumes where it stopped. A
- *   snapshot marked stale behind a scan that parked every one is the next rebuild's: the node that marks it marks the
- *   table rebuilding again. A node of
- *   another revision marks the table rebuilding on each run, so the stale marks its refused saves leave are rewritten.
+ *   an operator to retry ([retry]) or skip; any other failure stops the run, which resumes where it stopped. Once it
+ *   marks the table rebuilt, it scans it from the first again: a snapshot pending then that no ledger parks, written
+ *   or marked stale before the mark, behind a scan that parked every one included, marks the table rebuilding again,
+ *   and the run goes on; between the two marks a query may answer that the type is not rebuilding. A node of another
+ *   revision marks the table rebuilding on each run, so the stale marks its refused saves leave are rewritten.
  * - **Backfill**: a target that has not caught up with the log since it was first claimed is filled from the beginning
  *   of the log by the subscription its table's record names ([SnapshotTable.fill]), decided once by the claim that
  *   first records it ([claim]), so every node reads the same: the subscription that writes the store when that one had

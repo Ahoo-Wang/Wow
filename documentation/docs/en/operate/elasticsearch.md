@@ -190,6 +190,8 @@ Each aggregate type picks its stores: its log on PostgreSQL or MongoDB, its snap
 
 Both copies come from the log. A snapshot index is rewritten by rebuilding the aggregates' snapshots ([Rebuild and Replay](./replay)). A deleted one is a table removed under its record, which no rebuild writes: raising its generation (`snapshot.generation`, or `query.snapshot.generation` for a query copy) makes it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). An events index is filled again by a new generation of its sink, which starts from the beginning of the log:
 
+An in-place rebuild of a raised state revision finds the snapshots it has to rewrite with a search, which sees a write only once a refresh made it searchable. So each of its scans from the first snapshot, among them the scan after it marks the table rebuilt, refreshes the snapshot index before it reads, whatever `refresh` says: it lists every write that returned before it, and the scan's later pages read at least what that refresh made searchable. With `refresh: none` that is one refresh of the index per scan from the first, while a table is being rebuilt: at the start of a run that has no cursor, at the end of the table, and after the mark. A store at `wait-for` or `immediate` has its writes searchable when they return, and refreshes nothing more.
+
 1. Empty the index: delete its concrete index, `<name>--1`, since Elasticsearch deletes no index through an alias.
 2. Raise the store's sink generation by one: `wow.stores.<name>.sink.generation`, 1 by default.
 3. Roll the nodes.

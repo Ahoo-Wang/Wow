@@ -354,6 +354,11 @@ class ElasticsearchSnapshotStore internal constructor(
         return ElasticsearchSnapshotDocuments.snapshot(ref.type, stored.source)
     }
 
+    /**
+     * A search, which sees a write once a refresh made it searchable: at `refresh: none` a scan from the first (no
+     * [after]) refreshes the index before it reads, so it lists every write that returned before it, and its pages after
+     * read what that refresh made searchable at least ([SnapshotRebuildStore.pending]).
+     */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
@@ -375,6 +380,9 @@ class ElasticsearchSnapshotStore internal constructor(
         }
         val hits = unlessRemoved(type.name, emptyList()) {
             try {
+                if (after == null && refresh == Refresh.False) {
+                    whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }
+                }
                 whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }.hits().hits()
             } catch (failure: ElasticsearchException) {
                 if (!ElasticsearchFailures.isIndexNotFound(failure)) throw failure

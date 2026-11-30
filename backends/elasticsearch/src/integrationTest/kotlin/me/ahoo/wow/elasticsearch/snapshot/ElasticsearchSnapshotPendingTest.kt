@@ -1,0 +1,83 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.snapshot
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.elasticsearch.ElasticsearchFixture
+import me.ahoo.wow.elasticsearch.ElasticsearchStore
+import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import org.junit.jupiter.api.Test
+
+/**
+ * At the store's default refresh (`none`) a write is searchable only after the index's next refresh, and `pending` is
+ * a search: a scan from the first refreshes the index before it reads, so it lists every rewrite and stale mark that
+ * returned before it (#7431). The in-place rebuild's last scans, from the first, rest on it.
+ */
+class ElasticsearchSnapshotPendingTest {
+    private fun store(context: String): SnapshotStore =
+        (ElasticsearchStoreProvider().open(ElasticsearchFixture.config(options = emptyMap())) as ElasticsearchStore)
+            .snapshots(context)
+
+    private fun snapshot(type: AggregateType, id: String, version: Int, revision: Int) = SnapshotRecord(
+        ref = type.ref("tenant", id),
+        version = version,
+        schemaFingerprint = "f",
+        state = """{"id":"$id"}""",
+        scope = Scope.NONE,
+        firstEventTime = 1,
+        lastEventTime = 1,
+        stateRevision = revision,
+    )
+
+    @Test
+    fun `a rewrite that returned is pending for another revision at the next scan from the first`(): Unit =
+        runBlocking {
+            val context = ElasticsearchFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            val store = store(context)
+            val rebuilds = store.rebuilds!!
+            rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+            val ids = (0 until 5).map { "a$it" }
+            ids.forEach { store.save(snapshot(type, it, 2, 3)) }
+            rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
+            // A node of revision 2 rewrites each at its revision; the claimant at 3 scans at once.
+            ids.forEach { id ->
+                rebuilds.rewrite(snapshot(type, id, 2, 2)).assert().isTrue()
+                rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
+            }
+        }
+
+    @Test
+    fun `a stale mark a refused save left is pending at the next scan from the first`(): Unit = runBlocking {
+        val context = ElasticsearchFixture.newContext()
+        val type = AggregateType(context, "aggregate")
+        val store = store(context)
+        val rebuilds = store.rebuilds!!
+        rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+        val ids = (0 until 5).map { "b$it" }
+        ids.forEach { store.save(snapshot(type, it, 2, 3)) }
+        rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
+        // An older node's save of a newer version at revision 2 is refused over revision 3, and marks it stale.
+        ids.forEach { id ->
+            store.save(snapshot(type, id, 5, 2)).assert().isFalse()
+            rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
+        }
+    }
+}

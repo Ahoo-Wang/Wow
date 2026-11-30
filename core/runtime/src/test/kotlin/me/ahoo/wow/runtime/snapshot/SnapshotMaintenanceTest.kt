@@ -343,8 +343,9 @@ class SnapshotMaintenanceTest {
         // Once a and b are rewritten, a refused save of a node of the old revision marks a stale again.
         store.beforeScan = { after -> if (after == b) store.memory.markStale(a) }
         maintenance.maintain()
-        // The pass reaches the end, starts over, finds a, rewrites it, and only an empty scan from the first ends it.
-        store.scans.assert().containsExactly(null, "a", "b", "c", null, "a", null)
+        // The pass reaches the end, starts over, finds a, rewrites it, and only an empty scan from the first ends it;
+        // once the table is marked rebuilt, one more scan from the first finds nothing written before the mark.
+        store.scans.assert().containsExactly(null, "a", "b", "c", null, "a", null, null)
         store.memory.pending(type, 2, limit = 10).assert().isEmpty()
         store.memory.table(type)!!.rebuilding.assert().isFalse()
         listOf(a, b, c).forEach { store.memory.load(it)!!.stateRevision.assert().isEqualTo(2) }

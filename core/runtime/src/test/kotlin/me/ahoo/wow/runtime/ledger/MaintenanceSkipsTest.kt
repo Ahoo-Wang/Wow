@@ -46,6 +46,7 @@ class MaintenanceSkipsTest {
         skips.retry(ref) { true }.assert().isTrue()
         skips.absent(ref).assert().isFalse()
         skips.skip(ref).assert().isTrue()
+        skips.parked(ref).assert().isFalse()
         skips.toString().assert().isEqualTo("MaintenanceSkips(office, access-walk)")
     }
 
@@ -83,6 +84,23 @@ class MaintenanceSkipsTest {
 
         ledger.isParked(parked, last).assert().isFalse()
     }
+
+    @Test
+    fun `an aggregate is parked as the run's listing says, and beyond the entries it lists as its entry says`(): Unit =
+        runBlocking {
+            val one = type.ref("tenant", "a")
+            val other = type.ref("tenant", "b")
+            ledger.park(ParkedAggregate(parked, one, 0, 1, "skipped", 1))
+            skips.parked(one).assert().isTrue()
+            skips.parked(other).assert().isFalse()
+
+            repeat(MANY) {
+                ledger.park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
+            }
+            skips.refresh()
+            skips.parked(type.ref("tenant", "p-%06d".format(MANY - 1))).assert().isTrue()
+            skips.parked(type.ref("tenant", "q")).assert().isFalse()
+        }
 
     private companion object {
         /** More than the entries a run lists, a page past them. */
