@@ -153,6 +153,20 @@ describe("an aggregation's exact numbers", () => {
         { filter: { value: KEY } },
       ],
     });
+    // Under two elements, at the innermost: a part's `serial`, not a line's.
+    expect(
+      await sent(
+        aggregation.query({
+          elements: [
+            aggregation.element('state.lines'),
+            aggregation.element('parts'),
+          ],
+          metrics: [
+            aggregation.count('n', { filter: filter.eq('serial', KEY) }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ metrics: [{ filter: { value: NUMBER } }] });
   });
 
   it("writes an element's filter operand on an exact field as the number it spells, the paths of the elements up to it its prefix", async () => {
