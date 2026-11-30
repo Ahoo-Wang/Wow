@@ -21,7 +21,7 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  *
  * @template R - One row of the page
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterPagedQuery` by default
+ * @template Q - The query type: `PagedQuery` by default
  */
 export interface UsePagedQueryOptions<
   R,
@@ -35,7 +35,7 @@ export interface UsePagedQueryOptions<
  *
  * @template R - One row of the page
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterPagedQuery` by default
+ * @template Q - The query type: `PagedQuery` by default
  */
 export interface UsePagedQueryReturn<
   R,

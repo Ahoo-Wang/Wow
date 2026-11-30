@@ -18,14 +18,13 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  parseRetryAfter,
   type Problem,
   readProblem,
   retryOf,
   toWowProblemError,
   WowProblemError,
 } from '../src/index.js';
-import { fromGateway } from '../src/problem.js';
+import { fromGateway, parseRetryAfter } from '../src/problem.js';
 
 describe('problems', () => {
   it('reads what a retry may do from the problem, else from the catalog', () => {

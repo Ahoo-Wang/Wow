@@ -110,8 +110,8 @@ ends with (the server's default plan when there is none), and `stream` one
 commands), `.within(ms)` its timeout;
 `timeout` is in milliseconds and overrides it; every plan states its timeout
 (`Wow-Wait-Timeout`), as Kotlin's client does. `parseWaitPlan` and
-`formatWaitPlan` read and write the `Wow-Wait` header. `targetTenant` and `targetScope`
-(`{ ownerId?, spaceId? }`) act in another tenant, owner or space. Every command carries a request id
+`formatWaitPlan` read and write the `Wow-Wait` header. `targetScope`
+(`{ tenantId?, ownerId?, spaceId? }`) acts in another tenant, owner or space. Every command carries a request id
 (`Wow-Request-Id`), given or generated: a retry with the same one is answered
 as the first commit's duplicate, and `requestIdOf(error)` hands back the one
 a failure was sent with. A system command, such as a lifecycle

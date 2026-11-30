@@ -21,7 +21,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detailSections } from '../src/record/index.js';
 import { DataWorkbench, ViewHost } from '../src/ui/index.js';
@@ -46,7 +46,7 @@ function wholeSource(
   whole: RecordData | null | Error = { ...ROWS[0], note: TRACE },
 ) {
   return testSource({
-    paged: vi.fn((query: FilterPagedQuery) => {
+    paged: vi.fn((query: PagedQuery) => {
       // A detail asks for one record by key, with no projection.
       if (query.pagination?.size === 1)
         return whole instanceof Error
@@ -176,7 +176,7 @@ describe('a record read whole', () => {
     // One record, by its key, with nothing else of the page's query.
     const asked = vi
       .mocked(source.paged)
-      .mock.calls.map(([query]) => query as FilterPagedQuery)
+      .mock.calls.map(([query]) => query as PagedQuery)
       .find(query => query.pagination?.size === 1)!;
     expect(asked.filter).toMatchObject({ field: 'id', value: 'o-1' });
     expect(asked.sort ?? []).toEqual([]);
@@ -353,7 +353,7 @@ describe('a detail kept across a switch of view', () => {
   const pageA = { id: 'o-1', amount: 10, status: 'ORDER', warehouse: 'A' };
   const wholeA = { ...pageA, note: 'Order detail from A' };
   const pageB = { id: 'o-1', amount: 20, status: 'RETURN', warehouse: 'B' };
-  const isDetail = (query: FilterPagedQuery) => query.pagination?.size === 1;
+  const isDetail = (query: PagedQuery) => query.pagination?.size === 1;
 
   function harness(failDetailOfA: () => boolean = () => false) {
     const a = testSource({

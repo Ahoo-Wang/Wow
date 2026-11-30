@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -70,8 +70,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `DescriptorResult` | type | A query model's capability descriptor and its version, the `ETag` of `GET …/query`; `notModified` when the version given is still current. | — |
 | `DistinctCountAggregationMetric` | interface | The number of distinct values of an expression; `aggregation.distinctCount`. | — |
 | `DurationSemantic` | interface | A number field that is a length of time counted in `timeUnit`, such as a timeout in seconds: format it as a duration. | — |
-| `DynamicDocument` | type | A JSON object whose shape the types do not know; Wow's `DynamicDocument`. | — |
-| `DynamicDocumentArray` | type | A list of `DynamicDocument` rows. | — |
 | `DynamicFieldDescriptor` | interface | The fields under a map's dynamic keys, written with `{key}` in place of the key: any key matches, except those in `excludedKeys`. | — |
 | `EdgeAggregationMetric` | interface | A field's value on the earliest (`FIRST`) or latest (`LAST`) record of each group, ordered by `orderBy`; `aggregation.first` and `aggregation.last`. | — |
 | `EdgeAggregationOptions` | interface | The options of `aggregation.first` and `aggregation.last`. | — |
@@ -93,12 +91,8 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `FieldSortDescriptor` | interface | Where a field may appear in a sort. | — |
 | `FilterCapable` | interface | Query that carries a filter expression. | — |
 | `FilterExpression` | type | Filter expression sent to the query API. | — |
-| `FilterListQuery` | interface | The body of a `list` or `stream` query. | — |
 | `FilterLiteral` | type | JSON scalar accepted as a filter value. | — |
 | `FilterOperator` | enum | Discriminator sent as the `op` property of every filter expression. | — |
-| `FilterPagedQuery` | interface | The body of a `paged` query. | — |
-| `FilterQueryable` | interface | A query that filters, projects and sorts with Wow's `FilterExpression`. | — |
-| `FilterSingleQuery` | interface | The body of a `single` query: the first match of the filter, or nothing. | — |
 | `HavingDescriptor` | interface | The metrics a `having` clause may test. | — |
 | `HavingDsl` | interface | The builders of a `having` expression, `aggregation.having.*`: conditions on the metric columns of the grouped rows, and their `and`/`or`. | — |
 | `HavingExpression` | type | Filters grouped results by metric aliases, before sorting/limit; never an `ANY`, `FIRST` or `LAST` metric. | — |
@@ -107,8 +101,8 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `HistogramAggregationOptions` | interface | The options of `aggregation.histogram`. | — |
 | `KnownQueryErrorCode` | type | One of the codes this package knows; see `QueryErrorCodes`. | — |
 | `LimitsDescriptor` | interface | The effective limits of the entry the descriptor was read from: the protocol's and the entry's budget, whichever is smaller. | — |
+| `ListQuery` | interface | The body of a `list` or `stream` query; Kotlin's `ListQuery`. | — |
 | `LogicalFilter` | type | `AND`, `OR` or `NOR` over a non-empty list of filter expressions. | — |
-| `MAX_CURSOR_SIZE` | const | The largest page size the cursor model admits (`CursorQuery` in Wow). | — |
 | `MAX_CURSOR_SORT_FIELDS` | const | The most sort fields a cursor query may name. | — |
 | `MatchFilter` | type | Constant filter: `MATCH_ALL` matches everything in the query scope, `MATCH_NONE` matches nothing. | — |
 | `MetadataFilter` | type | Any root-only system identifier filter. | — |
@@ -119,7 +113,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `NumericDecimal` | interface | A number field meant as a fixed-point decimal with `scale` fraction digits: format and total it at that precision. | — |
 | `NumericMoney` | type | A number field meant as an amount of money, in exactly one of a fixed ISO 4217 `currency` or the currency held by the sibling string field `currencyField` (a property of the same object or element). | — |
 | `PagedList` | interface | A page of a paged query: `total` is exact when `exact`, a lower bound otherwise, and null for total `none`. | — |
-| `PagedQuery` | interface | A paged query of a query route: a page, and how its total is counted. | — |
+| `PagedQuery` | interface | The body of a `paged` query: a page, and how its total is counted; Kotlin's `PagedQuery`. | — |
 | `Pagination` | interface | Interface for pagination information. | — |
 | `PagingMode` | enum | The ways a model can be read page by page, listed in `record.paging`. | — |
 | `PercentileAggregationMetric` | interface | A percentile of an expression; `aggregation.percentile`. | — |
@@ -145,6 +139,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `QueryValueType` | type | A field's value type: one of `QueryValueTypes`, or one a server added. | — |
 | `QueryValueTypes` | const | The value types Wow names in a field's `types`. | — |
 | `QueryViolation` | interface | Why the server rejected a query: one violation of its `wow.query.invalid` problem, which rule failed, where, and the server's words: a `Violation` whose `code` is a query's. | — |
+| `Queryable` | interface | A query that filters, projects and sorts with Wow's `FilterExpression`; Kotlin's `Queryable`. | — |
 | `RecordDescriptor` | interface | What holds for the model's records as a whole. | — |
 | `ReferenceSemantic` | type | A field whose value is the id of an aggregate, to look it up and link to it, as the model declares it (`@QueryReference`): the aggregate, `contextName` and `aggregateName`. | — |
 | `RelativeTimeFilterOptions` | interface | Options shared by relative time filters. | — |
@@ -156,6 +151,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `SearchMode` | enum | Matching mode of a full-text `SEARCH` filter. | — |
 | `SensitivityDescriptor` | interface | How a sensitive field is protected. | — |
 | `SensitivityLevel` | enum | How much Wow protects a sensitive field's raw value, sent as its `sensitivity.level`. | — |
+| `SingleQuery` | interface | The body of a `single` query: the first match of the filter, or nothing; Kotlin's `SingleQuery`. | — |
 | `SortCapable` | interface | Interface for objects that support sorting. | — |
 | `SortDirection` | enum | Enumeration of sort directions. | — |
 | `StringComparison` | enum | Case handling for `CONTAINS`, `STARTS_WITH` and `ENDS_WITH`. | — |
@@ -176,7 +172,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 166 — with its kind and the
 | `desc` | function | Creates a sort object with descending direction for the specified field. | — |
 | `filter` | const | Builders for `FilterExpression` values. | — |
 | `listQuery` | function | Builds the body of a `list` or `stream` query. | — |
-| `pagedList` | function | Builds a `PagedList`, for a placeholder page or a test double. | — |
 | `pagedQuery` | function | Builds the body of a `paged` query. | — |
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |
 | `projection` | function | Creates a Projection object with the provided parameters. | — |

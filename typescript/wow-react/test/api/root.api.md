@@ -9,13 +9,13 @@ import { CountQuery } from '@ahoo-wang/wow-client/dsl';
 import { CountResult } from '@ahoo-wang/wow-client/dsl';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
-import { FilterListQuery } from '@ahoo-wang/wow-client/dsl';
-import { FilterSingleQuery } from '@ahoo-wang/wow-client/dsl';
+import { ListQuery } from '@ahoo-wang/wow-client/dsl';
 import { PagedList } from '@ahoo-wang/wow-client/dsl';
 import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { Positioned } from '@ahoo-wang/wow-client';
 import { Problem } from '@ahoo-wang/wow-client';
 import { RequestOptions } from '@ahoo-wang/wow-client';
+import { SingleQuery } from '@ahoo-wang/wow-client/dsl';
 import { StreamOptions } from '@ahoo-wang/wow-client';
 
 // @public
@@ -103,17 +103,17 @@ export interface UseCursorQueryReturn<R, FIELDS extends string = string, Q exten
 }
 
 // @public
-export function useListQuery<R, FIELDS extends string = string>(options: UseListQueryOptions<R, FIELDS, FilterListQuery<FIELDS>>): UseListQueryReturn<R, FIELDS, FilterListQuery<FIELDS>>;
+export function useListQuery<R, FIELDS extends string = string>(options: UseListQueryOptions<R, FIELDS, ListQuery<FIELDS>>): UseListQueryReturn<R, FIELDS, ListQuery<FIELDS>>;
 
 // @public
-export function useListQuery<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>>(options: UseListQueryOptions<R, FIELDS, Q>): UseListQueryReturn<R, FIELDS, Q>;
+export function useListQuery<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>>(options: UseListQueryOptions<R, FIELDS, Q>): UseListQueryReturn<R, FIELDS, Q>;
 
 // @public
-export interface UseListQueryOptions<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>> extends QueryHookOptions<Q, R[]> {
+export interface UseListQueryOptions<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookOptions<Q, R[]> {
 }
 
 // @public
-export interface UseListQueryReturn<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>> extends QueryHookReturn<Q, R[]> {
+export interface UseListQueryReturn<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookReturn<Q, R[]> {
 }
 
 // @public
@@ -131,32 +131,32 @@ export interface UsePagedQueryReturn<R, FIELDS extends string = string, Q extend
 }
 
 // @public
-export function useSingleQuery<R, FIELDS extends string = string>(options: UseSingleQueryOptions<R, FIELDS, FilterSingleQuery<FIELDS>>): UseSingleQueryReturn<R, FIELDS, FilterSingleQuery<FIELDS>>;
+export function useSingleQuery<R, FIELDS extends string = string>(options: UseSingleQueryOptions<R, FIELDS, SingleQuery<FIELDS>>): UseSingleQueryReturn<R, FIELDS, SingleQuery<FIELDS>>;
 
 // @public
-export function useSingleQuery<R, FIELDS extends string = string, Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>>(options: UseSingleQueryOptions<R, FIELDS, Q>): UseSingleQueryReturn<R, FIELDS, Q>;
+export function useSingleQuery<R, FIELDS extends string = string, Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>>(options: UseSingleQueryOptions<R, FIELDS, Q>): UseSingleQueryReturn<R, FIELDS, Q>;
 
 // @public
-export interface UseSingleQueryOptions<R, FIELDS extends string = string, Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>> extends QueryHookOptions<Q, R | undefined> {
+export interface UseSingleQueryOptions<R, FIELDS extends string = string, Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>> extends QueryHookOptions<Q, R | undefined> {
 }
 
 // @public
-export interface UseSingleQueryReturn<R, FIELDS extends string = string, Q extends FilterSingleQuery<FIELDS> = FilterSingleQuery<FIELDS>> extends QueryHookReturn<Q, R | undefined> {
+export interface UseSingleQueryReturn<R, FIELDS extends string = string, Q extends SingleQuery<FIELDS> = SingleQuery<FIELDS>> extends QueryHookReturn<Q, R | undefined> {
 }
 
 // @public
-export function useStreamQuery<R, FIELDS extends string = string>(options: UseStreamQueryOptions<R, FIELDS, FilterListQuery<FIELDS>>): UseStreamQueryReturn<R, FIELDS, FilterListQuery<FIELDS>>;
+export function useStreamQuery<R, FIELDS extends string = string>(options: UseStreamQueryOptions<R, FIELDS, ListQuery<FIELDS>>): UseStreamQueryReturn<R, FIELDS, ListQuery<FIELDS>>;
 
 // @public
-export function useStreamQuery<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>>(options: UseStreamQueryOptions<R, FIELDS, Q>): UseStreamQueryReturn<R, FIELDS, Q>;
+export function useStreamQuery<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>>(options: UseStreamQueryOptions<R, FIELDS, Q>): UseStreamQueryReturn<R, FIELDS, Q>;
 
 // @public
-export interface UseStreamQueryOptions<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>> extends Omit<QueryHookOptions<Q, R[], StreamOptions>, 'execute'> {
+export interface UseStreamQueryOptions<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends Omit<QueryHookOptions<Q, R[], StreamOptions>, 'execute'> {
     execute: StreamExecutor<Q, R>;
 }
 
 // @public
-export interface UseStreamQueryReturn<R, FIELDS extends string = string, Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>> extends Omit<QueryHookReturn<Q, R[]>, 'result'> {
+export interface UseStreamQueryReturn<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends Omit<QueryHookReturn<Q, R[]>, 'result'> {
     done: boolean;
     items: R[];
     position: string | undefined;

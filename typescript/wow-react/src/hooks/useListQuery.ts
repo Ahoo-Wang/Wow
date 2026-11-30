@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { FilterListQuery } from '@ahoo-wang/wow-client/dsl';
+import type { ListQuery } from '@ahoo-wang/wow-client/dsl';
 import { useQueryRunner } from '../internal/useQueryRunner.js';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
 
@@ -21,12 +21,12 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  *
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterListQuery` by default
+ * @template Q - The query type: `ListQuery` by default
  */
 export interface UseListQueryOptions<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 > extends QueryHookOptions<Q, R[]> {}
 
 /**
@@ -34,12 +34,12 @@ export interface UseListQueryOptions<
  *
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
- * @template Q - The query type: `FilterListQuery` by default
+ * @template Q - The query type: `ListQuery` by default
  */
 export interface UseListQueryReturn<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 > extends QueryHookReturn<Q, R[]> {}
 
 /**
@@ -84,21 +84,21 @@ export interface UseListQueryReturn<
  * ```
  */
 export function useListQuery<R, FIELDS extends string = string>(
-  options: UseListQueryOptions<R, FIELDS, FilterListQuery<FIELDS>>,
-): UseListQueryReturn<R, FIELDS, FilterListQuery<FIELDS>>;
+  options: UseListQueryOptions<R, FIELDS, ListQuery<FIELDS>>,
+): UseListQueryReturn<R, FIELDS, ListQuery<FIELDS>>;
 /**
  * {@link useListQuery} typed by a query `Q` of your own, a subtype of
- * `FilterListQuery`, such as one whose literal projection narrows the result.
+ * `ListQuery`, such as one whose literal projection narrows the result.
  */
 export function useListQuery<
   R,
   FIELDS extends string = string,
-  Q extends FilterListQuery<FIELDS> = FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
 >(options: UseListQueryOptions<R, FIELDS, Q>): UseListQueryReturn<R, FIELDS, Q>;
 export function useListQuery<
   R,
   FIELDS extends string,
-  Q extends FilterListQuery<FIELDS>,
+  Q extends ListQuery<FIELDS>,
 >(
   options: UseListQueryOptions<R, FIELDS, Q>,
 ): UseListQueryReturn<R, FIELDS, Q> {

@@ -197,10 +197,7 @@ const OWN_HEADERS: ReadonlyMap<string, string> = new Map([
   [WowHeaders.REQUEST_ID.toLowerCase(), 'requestId'],
   [WowHeaders.WAIT.toLowerCase(), 'wait'],
   [WowHeaders.WAIT_TIMEOUT.toLowerCase(), 'timeout, or its plan within()'],
-  [
-    WowHeaders.SCOPE.toLowerCase(),
-    'scope, or a command targetTenant and targetScope',
-  ],
+  [WowHeaders.SCOPE.toLowerCase(), "scope, or a command's targetScope"],
   [WowHeaders.SPACE.toLowerCase(), 'space'],
   [WowHeaders.IF_MATCH.toLowerCase(), 'expectedVersion'],
   [

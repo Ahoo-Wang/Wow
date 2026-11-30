@@ -69,8 +69,9 @@ import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
  *   Manifest's `idProperty`) goes by that route too, whether `aggregateId` is
  *   given or not: a given one is the one its body names, or is written into a
  *   body that names none.
- * - `targetTenant`, `targetScope`: the tenant and scope a caller allowed to
- *   act across scopes acts in (`Wow-Scope`); the caller's own when absent.
+ * - `targetScope`: the tenant and scope a caller allowed to act across
+ *   scopes acts in (`Wow-Scope`), as Kotlin's `CommandRequest.targetScope`;
+ *   the caller's own where it names none.
  * - `wait` (`Wow-Wait`), a {@link WaitPlan}, and `timeout` in milliseconds
  *   (`Wow-Wait-Timeout`), which overrides the plan's: the plan the command
  *   waits with is `wait` within `timeout`, the server's default plan when
@@ -92,14 +93,15 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
    * then it is required.
    */
   readonly type?: AggregateType;
-  /** The tenant to act in, for a caller allowed to (`Wow-Scope`). */
-  readonly targetTenant?: string;
-  /** The owner and space to act in, for a caller allowed to (`Wow-Scope`). */
-  readonly targetScope?: Omit<TargetScope, 'tenantId'>;
+  /**
+   * The tenant, owner and space to act in, for a caller allowed to
+   * (`Wow-Scope`); each one the caller's own where it is absent.
+   */
+  readonly targetScope?: TargetScope;
   /**
    * Not a command's: a query's `Wow-Scope`. A command names the scope it acts
-   * in with `targetTenant` and `targetScope`, so a query's options spread into
-   * a command's fail to compile rather than drop their scope.
+   * in with `targetScope`, so a query's options spread into a command's fail
+   * to compile rather than drop their scope.
    */
   readonly scope?: never;
   /** How far to wait for the command (`Wow-Wait`). */
@@ -372,14 +374,6 @@ function commandHeaders(
   };
 }
 
-/** The `Wow-Scope` a request targets, when it targets one. */
-function targetOf(request: CommandRequest): TargetScope | undefined {
-  if (request.targetTenant === undefined && request.targetScope === undefined) {
-    return undefined;
-  }
-  return { tenantId: request.targetTenant, ...request.targetScope };
-}
-
 /**
  * Sends commands to the command routes of a Wow service as its Manifest lists
  * them (`POST /{context}/{aggregate}/{id}/{command}`, the route without
@@ -550,7 +544,7 @@ export class CommandClient {
       declared.routes,
       idProperty === undefined ? request.aggregateId : undefined,
     );
-    const scope = targetOf(request);
+    const scope = request.targetScope;
     const bodyNumbers = this.textNumbers[request.command];
     const body =
       route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };

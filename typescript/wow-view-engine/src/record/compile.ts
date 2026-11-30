@@ -18,7 +18,7 @@ import {
   type AggregationQuery,
   type CursorQuery,
   type FieldSort,
-  type FilterPagedQuery,
+  type PagedQuery,
   type Projection,
 } from '@ahoo-wang/wow-client/dsl';
 import { summaryAlias } from './summaryAlias.js';
@@ -217,7 +217,7 @@ export function compileRecord(
   definition: DataViewDefinition,
   config: RecordViewConfig,
   options: CompileRecordOptions,
-): FilterPagedQuery | CursorQuery {
+): PagedQuery | CursorQuery {
   const { kinds, context, page } = options;
   const capability = definition.record;
   if (!capability)

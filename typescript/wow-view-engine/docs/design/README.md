@@ -63,7 +63,7 @@ ViewDefinition + ViewConfig ──compile──▶ Wow 查询 ──execute─�
 src/
   model/        类型与常量
   filter/       Filter 树：校验、编译到 FilterExpression、FieldKind 注册表、编辑器描述
-  record/       Record：校验、编译到 FilterPagedQuery / CursorQuery、结果投影
+  record/       Record：校验、编译到 PagedQuery / CursorQuery、结果投影
   analysis/     Analysis：校验、编译到 AggregationQuery、结果投影为图表或表格数据
   dashboard/    Dashboard：校验、面板绑定解析、全局筛选合并
   runtime/      ViewRuntime、DashboardRuntime、RequestRunner、ViewEngine、命令、validateDefinition

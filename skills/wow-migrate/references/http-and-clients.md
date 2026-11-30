@@ -56,6 +56,19 @@ Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list ever
 | A hook's error type argument `E` (`useSingleQuery<R, F, MyError>`) | Gone: `error` is an `Error`, and `problem` the `WowProblemError` when the service answered with one |
 | A failed command resolving with an error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (`code`, `result`), anything else with a `WowProblemError` |
 
+### `@ahoo-wang/wow-client` names (V10 pre-release)
+
+An application written against a V10 pre-release of wow-client renames these; what goes on the wire does not change:
+
+| V10 pre-release | V10 |
+| --- | --- |
+| `FilterListQuery`, `FilterSingleQuery`, `FilterQueryable` | `ListQuery`, `SingleQuery`, `Queryable` (Kotlin's names) |
+| `FilterPagedQuery` beside `PagedQuery` | one `PagedQuery` (`pagination?`, `total?`); `pagedQuery({ …, total })` |
+| `CommandRequest.targetTenant` beside `targetScope: { ownerId?, spaceId? }` | one `targetScope: { tenantId?, ownerId?, spaceId? }` (Kotlin's `CommandRequest.targetScope`) |
+| `CursorPage` with mutable `list` and `nextCursor` | both `readonly`, `list` a `readonly T[]` |
+| `pagedList(…)` | a `PagedList` literal `{ total, exact, list }` |
+| `StreamEnd`, `StreamEndReason`, `FRAMEWORK_RETRIES`, `FrameworkRetry`, `FRAMEWORK_ERROR_PREFIX`, `PROBLEM_TYPE_PREFIX`, `parseRetryAfter`, `DynamicDocument`, `DynamicDocumentArray`, `MAX_CURSOR_SIZE` | gone from the entries: a problem's retry is `WowProblemError.retry` and `retryAfterMs`, a row of unknown shape a `Record<string, unknown>` |
+
 ### `@ahoo-wang/wow-view-engine` type names (V10 pre-release)
 
 An application written against a V10 pre-release of the view engine renames these types; the values a config stores do not change. A type that holds a wow-client enum's values is named `<enum>Name`:

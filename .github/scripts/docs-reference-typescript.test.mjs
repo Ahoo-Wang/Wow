@@ -135,6 +135,7 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-client/dsl FilterOperator.EXPRESSION',
     '@ahoo-wang/wow-client/dsl filter.expression',
     '@ahoo-wang/wow-react useAggregateQuery',
+    '@ahoo-wang/wow-view-store datasetCatalogOf',
   ])
     assert.ok(named.includes(expected), expected);
   // Stable declarations stay out.

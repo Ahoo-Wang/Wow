@@ -125,6 +125,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `useAggregateQuery` | function | `@ahoo-wang/wow-react` |
 | `UseAggregateQueryOptions` | interface | `@ahoo-wang/wow-react` |
 | `UseAggregateQueryReturn` | interface | `@ahoo-wang/wow-react` |
+| `datasetCatalogOf` | function | `@ahoo-wang/wow-view-store` |
 
 <!-- experimental:end -->
 

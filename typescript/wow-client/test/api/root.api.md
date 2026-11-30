@@ -355,8 +355,7 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
     readonly expectedVersion?: number;
     readonly requestId?: string;
     readonly scope?: never;
-    readonly targetScope?: Omit<TargetScope, 'tenantId'>;
-    readonly targetTenant?: string;
+    readonly targetScope?: TargetScope;
     readonly timeout?: number;
     readonly type?: AggregateType;
     readonly wait?: WaitPlan;
@@ -520,8 +519,8 @@ export type Creation = CommandManifest['creation'];
 
 // @public
 interface CursorPage<T> {
-    list: T[];
-    nextCursor: string | null;
+    readonly list: readonly T[];
+    readonly nextCursor: string | null;
 }
 
 // @public
@@ -942,11 +941,6 @@ interface FilterCapable<FIELDS extends string = string> {
 type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
 
 // @public
-interface FilterListQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-    limit?: number;
-}
-
-// @public
 type FilterLiteral = null | string | number | boolean;
 
 // @public
@@ -1057,20 +1051,6 @@ enum FilterOperator {
 }
 
 // @public
-interface FilterPagedQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-    // (undocumented)
-    pagination?: Pagination;
-}
-
-// @public
-interface FilterQueryable<FIELDS extends string = string> extends FilterCapable<FIELDS>, ProjectionCapable<FIELDS>, SortCapable<FIELDS> {
-}
-
-// @public
-interface FilterSingleQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-}
-
-// @public
 export function formatHop(value: Hop): string;
 
 // @public
@@ -1081,12 +1061,6 @@ export function formatWaitPlan(plan: WaitPlan): string;
 
 // @public
 export function formatWaitTimeout(timeout: number): string;
-
-// @public
-export const FRAMEWORK_ERROR_PREFIX = "wow.";
-
-// @public
-export const FRAMEWORK_RETRIES: ReadonlyMap<string, FrameworkRetry>;
 
 // @public
 export type FrameworkErrorCode = (typeof FrameworkErrorCodes)[keyof typeof FrameworkErrorCodes];
@@ -1139,12 +1113,6 @@ export const FrameworkErrorCodes: {
     readonly CALL_COMMAND_FORBIDDEN: "wow.call.command-forbidden";
     readonly PEER_UNAVAILABLE: "wow.peer.unavailable";
 };
-
-// @public
-export interface FrameworkRetry {
-    readonly retry: RetryAdvice;
-    readonly retryAfterMs: number;
-}
 
 // @public
 export interface FunctionInfo {
@@ -1295,6 +1263,11 @@ interface LimitsDescriptor {
 }
 
 // @public
+interface ListQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+    limit?: number;
+}
+
+// @public
 type LogicalFilter<FIELDS extends string = string> = {
     op: FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR;
     operands: FilterExpression<FIELDS>[];
@@ -1425,7 +1398,8 @@ interface PagedList<T> {
 }
 
 // @public
-interface PagedQuery<FIELDS extends string = string> extends FilterPagedQuery<FIELDS> {
+interface PagedQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+    pagination?: Pagination;
     total?: TotalMode;
 }
 
@@ -1449,9 +1423,6 @@ export function parseHop(value: string): Hop;
 
 // @public
 export function parseJson(text: string, marks?: TextNumbers): unknown;
-
-// @public
-export function parseRetryAfter(value: string | null | undefined, now?: number): number | undefined;
 
 // @public
 export function parseWaitPlan(value: string): WaitPlan;
@@ -1496,9 +1467,6 @@ export interface Problem {
 }
 
 // @public
-export const PROBLEM_TYPE_PREFIX = "urn:wow:error:";
-
-// @public
 type Projected<R, INCLUDE extends string> = string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
 
 // @public
@@ -1524,6 +1492,10 @@ export interface PublishedManifest {
     readonly revealsDisplay?: boolean;
     // (undocumented)
     readonly topic: string;
+}
+
+// @public
+interface Queryable<FIELDS extends string = string> extends FilterCapable<FIELDS>, ProjectionCapable<FIELDS>, SortCapable<FIELDS> {
 }
 
 // @public
@@ -1586,23 +1558,23 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     // (undocumented)
     cursor(query: CursorQuery<FIELDS>, options?: RequestOptions): Promise<CursorPage<R>>;
     describe(version?: string, options?: RequestOptions): Promise<DescriptorResult>;
-    list<const INCLUDE extends FIELDS>(query: Including<FilterListQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE>[]>;
+    list<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE>[]>;
     // (undocumented)
-    list(query: FilterListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
+    list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
     paged<const INCLUDE extends FIELDS>(query: Including<PagedQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<PagedList<Projected<R, INCLUDE>>>;
     // (undocumented)
     paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<PagedList<R>>;
     // (undocumented)
     readonly path: string;
-    single<const INCLUDE extends FIELDS>(query: Including<FilterSingleQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE> | undefined>;
+    single<const INCLUDE extends FIELDS>(query: Including<SingleQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE> | undefined>;
     // (undocumented)
-    single(query: FilterSingleQuery<FIELDS>, options?: RequestOptions): Promise<R | undefined>;
-    stream<const INCLUDE extends FIELDS>(query: Including<FilterListQuery<FIELDS>, INCLUDE>, options?: StreamOptions): Promise<ReadableStream<Projected<R, INCLUDE>>>;
+    single(query: SingleQuery<FIELDS>, options?: RequestOptions): Promise<R | undefined>;
+    stream<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: StreamOptions): Promise<ReadableStream<Projected<R, INCLUDE>>>;
     // (undocumented)
-    stream(query: FilterListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<R>>;
-    streamRows<const INCLUDE extends FIELDS>(query: Including<FilterListQuery<FIELDS>, INCLUDE>, options?: StreamOptions): Promise<ReadableStream<Positioned<Projected<R, INCLUDE>>>>;
+    stream(query: ListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<R>>;
+    streamRows<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: StreamOptions): Promise<ReadableStream<Positioned<Projected<R, INCLUDE>>>>;
     // (undocumented)
-    streamRows(query: FilterListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<Positioned<R>>>;
+    streamRows(query: ListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<Positioned<R>>>;
     // (undocumented)
     readonly textNumbers?: TextNumbers | undefined;
 }
@@ -1877,6 +1849,10 @@ export interface ServiceRouteManifest {
 }
 
 // @public
+interface SingleQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+}
+
+// @public
 export interface Snapshot<S = unknown, A = AccessValues> {
     readonly access: A;
     // (undocumented)
@@ -2039,15 +2015,6 @@ export type StreamAccess<A = AccessValues> = A & {
     readonly owner?: string | null;
     readonly space?: string | null;
 };
-
-// @public
-export interface StreamEnd {
-    readonly reason: StreamEndReason | (string & {});
-    readonly resumable: boolean;
-}
-
-// @public
-export type StreamEndReason = 'complete' | 'hold-expired' | 'permit-reclaimed' | 'node-stopping';
 
 // @public
 export interface StreamOptions extends RequestOptions {

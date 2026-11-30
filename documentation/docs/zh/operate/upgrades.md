@@ -404,6 +404,13 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 - 以下不再导出：`DEFAULT_RETRY`、`checkManifest`、`queryPath`、各客户端的 `client` 成员，以及 `StateClient` 的 protected 读取方法。
 - 用这个版本重新生成客户端：生成的跳构建器和命令选项使用新名字。
 
+**wow-client：查询体与命令目标采用 Kotlin 的名字，导出更少。**
+- 把 `FilterListQuery`、`FilterSingleQuery`、`FilterQueryable` 改名为 `ListQuery`、`SingleQuery`、`Queryable`，把 `FilterPagedQuery` 改名为 `PagedQuery`，它现在是唯一的分页查询体（`pagination?`、`total?`）；`pagedQuery()` 接受 `total`。
+- 命令用一个 `targetScope: { tenantId?, ownerId?, spaceId? }` 指明它所操作的范围，与 Kotlin 的 `CommandRequest.targetScope` 一致：把 `targetTenant: 't'` 移进去（`targetScope: { tenantId: 't', … }`）。
+- `CursorPage` 的 `list` 与 `nextCursor` 是 `readonly`。
+- 不再导出：`pagedList`（直接写 `PagedList` 字面量）、`StreamEnd`、`StreamEndReason`、`FRAMEWORK_RETRIES`、`FrameworkRetry`、`FRAMEWORK_ERROR_PREFIX`、`PROBLEM_TYPE_PREFIX`、`parseRetryAfter`（问题的 `retry` 与 `retryAfterMs` 表达同样的信息）、`DynamicDocument`、`DynamicDocumentArray`（`Record<string, unknown>`）、`MAX_CURSOR_SIZE`。`@ahoo-wang/wow-view-store` 的 `datasetCatalogOf` 标为实验性，与它所读的数据集查询一样。
+- 发出的请求不变。
+
 **wow-client：命令请求中聚合的 id 改名为 `aggregateId`。**
 - 在 `CommandRequest`（`commands.wait({ command, body, aggregateId })`）和生成的创建方法的选项（`createBrand(body, { aggregateId })`）中，把 `id` 改名为 `aggregateId`，与 Kotlin 的 `CommandRequest.aggregateId` 一致。
 - 重新生成生成的客户端。

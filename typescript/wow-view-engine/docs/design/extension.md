@@ -69,7 +69,7 @@ export interface FieldKind {
 | 内核输出                              | Wow 类型（`@ahoo-wang/wow-client`）                                                                                                       | 执行入口           |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | `compileFilter`                       | `FilterExpression`（`LogicalFilter`、`EqualityFilter`、`ComparisonFilter`、`StringFilter`、`CollectionFilter`、`BetweenFilter` 等的联合） | 嵌入下方三种查询   |
-| `compileRecord` 分页                  | `FilterPagedQuery { filter; projection; sort; pagination }`                                                                               | `source.paged`     |
+| `compileRecord` 分页                  | `PagedQuery { filter; projection; sort; pagination }`                                                                                     | `source.paged`     |
 | `compileRecord` 游标                  | `CursorQuery { filter; projection; sort; size; cursor }`                                                                                  | `source.cursor`    |
 | `compileAnalysis`、`compileSummaries` | `AggregationQuery { filter; elements; groupBy; metrics; sort; limit; having }`                                                            | `source.aggregate` |
 

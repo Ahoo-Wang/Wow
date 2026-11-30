@@ -44,7 +44,6 @@ import {
   desc,
   filter,
   listQuery,
-  pagedList,
   pagedQuery,
   pagination,
   projection,
@@ -384,6 +383,7 @@ const CASES: Record<string, () => unknown> = {
       projection: projection({ exclude: ['state.secret'] }),
       pagination: pagination({ index: 2, size: 50 }),
     }),
+  'pagedQuery (total)': () => pagedQuery({ total: 'exact' }),
   cursorQuery: () => cursorQuery({ filter: paid }),
   'cursorQuery (defaults)': () => cursorQuery(),
   'cursorQuery (options)': () =>
@@ -401,8 +401,6 @@ const CASES: Record<string, () => unknown> = {
     projection({ include: ['state.name'], exclude: ['state.secret'] }),
   pagination: () => pagination(),
   'pagination (partial)': () => pagination({ index: 3 }),
-  pagedList: () => pagedList(),
-  'pagedList (rows)': () => pagedList({ list: [{ id: 'a' }], total: 1 }),
 };
 
 /** Every builder name the `/dsl` entry offers, as `CASES` spells it. */

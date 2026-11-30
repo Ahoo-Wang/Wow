@@ -19,7 +19,6 @@ import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
 import { FilterExpression } from '@ahoo-wang/wow-client/dsl';
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
-import { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { HavingExpression } from '@ahoo-wang/wow-client/dsl';
 import { HavingExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { PagedList } from '@ahoo-wang/wow-client/dsl';
@@ -740,7 +739,7 @@ export interface CompileAnalysisOptions {
 export function compileFilter(fields: readonly FieldDefinition[], tree: FilterTree, kinds: FieldKindRegistry, context: FilterCompileContext): FilterExpression;
 
 // @public
-export function compileRecord(definition: DataViewDefinition, config: RecordViewConfig, options: CompileRecordOptions): FilterPagedQuery | CursorQuery;
+export function compileRecord(definition: DataViewDefinition, config: RecordViewConfig, options: CompileRecordOptions): PagedQuery | CursorQuery;
 
 // @public
 export interface CompileRecordOptions {

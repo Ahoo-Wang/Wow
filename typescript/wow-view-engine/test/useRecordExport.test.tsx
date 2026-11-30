@@ -13,7 +13,7 @@
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FilterPagedQuery, PagedList } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery, PagedList } from '@ahoo-wang/wow-client/dsl';
 import {
   DEFAULT_RUNTIME_LIMITS,
   MemoryViewStore,
@@ -92,28 +92,26 @@ function abortRejectingSource(): {
   let opened = false;
   const answer = { total: 2, exact: true, list: [...ROWS] };
   const source = testSource({
-    paged: vi.fn(
-      (_query: FilterPagedQuery, options?: { signal?: AbortSignal }) => {
-        if (!opened) {
-          opened = true;
-          return Promise.resolve(answer);
-        }
-        const signal = options!.signal!;
-        let rejected!: () => void;
-        aborted.push(new Promise<void>(resolve => (rejected = resolve)));
-        return new Promise<PagedList<RecordData>>((resolve, reject) => {
-          held.push(() => resolve(answer));
-          signal.addEventListener(
-            'abort',
-            () => {
-              reject(signal.reason);
-              rejected();
-            },
-            { once: true },
-          );
-        });
-      },
-    ),
+    paged: vi.fn((_query: PagedQuery, options?: { signal?: AbortSignal }) => {
+      if (!opened) {
+        opened = true;
+        return Promise.resolve(answer);
+      }
+      const signal = options!.signal!;
+      let rejected!: () => void;
+      aborted.push(new Promise<void>(resolve => (rejected = resolve)));
+      return new Promise<PagedList<RecordData>>((resolve, reject) => {
+        held.push(() => resolve(answer));
+        signal.addEventListener(
+          'abort',
+          () => {
+            reject(signal.reason);
+            rejected();
+          },
+          { once: true },
+        );
+      });
+    }),
   });
   return { source, held, aborted };
 }
@@ -270,7 +268,7 @@ describe('useRecordExport runs', () => {
   it('pages the source for everything, and reports as it goes', async () => {
     const rows = orders(5);
     const source = testSource({
-      paged: vi.fn((query: FilterPagedQuery) => {
+      paged: vi.fn((query: PagedQuery) => {
         const { index, size } = query.pagination ?? { index: 1, size: 20 };
         return Promise.resolve({
           total: rows.length,
@@ -341,7 +339,7 @@ describe('useRecordExport limits and failures', () => {
   it('exports the first rows and says the ceiling cut the file short', async () => {
     const rows = orders(40);
     const source = testSource({
-      paged: vi.fn((query: FilterPagedQuery) => {
+      paged: vi.fn((query: PagedQuery) => {
         const { index, size } = query.pagination ?? { index: 1, size: 20 };
         return Promise.resolve({
           total: rows.length,

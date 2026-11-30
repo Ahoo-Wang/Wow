@@ -15,7 +15,7 @@ import {
   FilterOperator,
   SortDirection,
   type FieldSort,
-  type FilterPagedQuery,
+  type PagedQuery,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -194,7 +194,7 @@ function compare(a: RecordData, b: RecordData, sort: FieldSort[]): number {
 function unstableSource(): ViewSource {
   let calls = 0;
   return testSource({
-    paged: vi.fn((query: FilterPagedQuery) => {
+    paged: vi.fn((query: PagedQuery) => {
       calls += 1;
       const turn = (calls * 3) % ROWS.length;
       const met = [...ROWS.slice(turn), ...ROWS.slice(0, turn)];

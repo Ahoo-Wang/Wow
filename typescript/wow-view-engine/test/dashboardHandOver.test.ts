@@ -18,7 +18,7 @@
  * reader set, with the way back beside them.
  */
 
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -116,10 +116,8 @@ function harness() {
 }
 
 /** Every paged query the source was asked for, newest last. */
-function pagedQueries(source: ViewSource): FilterPagedQuery[] {
-  return vi
-    .mocked(source.paged)
-    .mock.calls.map(call => call[0] as FilterPagedQuery);
+function pagedQueries(source: ViewSource): PagedQuery[] {
+  return vi.mocked(source.paged).mock.calls.map(call => call[0] as PagedQuery);
 }
 
 function codes(issues: readonly Issue[]): string[] {

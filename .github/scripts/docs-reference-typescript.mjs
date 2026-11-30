@@ -20,6 +20,7 @@ import { join } from 'node:path';
 export const TYPESCRIPT_PACKAGES = [
   { name: '@ahoo-wang/wow-client', dir: 'typescript/wow-client' },
   { name: '@ahoo-wang/wow-react', dir: 'typescript/wow-react' },
+  { name: '@ahoo-wang/wow-view-store', dir: 'typescript/wow-view-store' },
 ];
 
 /**

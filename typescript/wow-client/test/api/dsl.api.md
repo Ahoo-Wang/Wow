@@ -300,8 +300,8 @@ export interface CountResult {
 
 // @public
 export interface CursorPage<T> {
-    list: T[];
-    nextCursor: string | null;
+    readonly list: readonly T[];
+    readonly nextCursor: string | null;
 }
 
 // @public
@@ -513,12 +513,6 @@ export interface DurationSemantic {
 }
 
 // @public
-export type DynamicDocument = Record<string, unknown>;
-
-// @public
-export type DynamicDocumentArray = DynamicDocument[];
-
-// @public
 export interface DynamicFieldDescriptor {
     aggregate?: FieldAggregateDescriptor;
     excludedKeys?: string[];
@@ -708,11 +702,6 @@ export interface FilterCapable<FIELDS extends string = string> {
 export type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
 
 // @public
-export interface FilterListQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-    limit?: number;
-}
-
-// @public
 export type FilterLiteral = null | string | number | boolean;
 
 // @public
@@ -823,20 +812,6 @@ export enum FilterOperator {
 }
 
 // @public
-export interface FilterPagedQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-    // (undocumented)
-    pagination?: Pagination;
-}
-
-// @public
-export interface FilterQueryable<FIELDS extends string = string> extends FilterCapable<FIELDS>, ProjectionCapable<FIELDS>, SortCapable<FIELDS> {
-}
-
-// @public
-export interface FilterSingleQuery<FIELDS extends string = string> extends FilterQueryable<FIELDS> {
-}
-
-// @public
 const groupBuilders: {
     terms<FIELDS extends string>(input: FIELDS | AggregationExpression<FIELDS>, alias: string, input2?: TermsAggregationOptions): TermsAggregationGroup<FIELDS>;
     histogram<FIELDS extends string>(input: FIELDS | AggregationExpression<FIELDS>, alias: string, input2: HistogramAggregationOptions): HistogramAggregationGroup<FIELDS>;
@@ -936,9 +911,14 @@ export interface LimitsDescriptor {
 }
 
 // @public
+export interface ListQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+    limit?: number;
+}
+
+// @public
 export function listQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS> & {
     limit?: number;
-}): FilterListQuery<FIELDS>;
+}): ListQuery<FIELDS>;
 
 // @public
 export type LogicalFilter<FIELDS extends string = string> = {
@@ -958,9 +938,6 @@ const logicalFilters: {
 export type MatchFilter = {
     op: FilterOperator.MATCH_ALL | FilterOperator.MATCH_NONE;
 };
-
-// @public
-export const MAX_CURSOR_SIZE = 2147483646;
 
 // @public
 export const MAX_CURSOR_SORT_FIELDS = 32;
@@ -1068,17 +1045,16 @@ export interface PagedList<T> {
 }
 
 // @public
-export function pagedList<T>(input?: Partial<PagedList<T>>): PagedList<T>;
-
-// @public
-export interface PagedQuery<FIELDS extends string = string> extends FilterPagedQuery<FIELDS> {
+export interface PagedQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+    pagination?: Pagination;
     total?: TotalMode;
 }
 
 // @public
 export function pagedQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS> & {
     pagination?: Pagination;
-}): FilterPagedQuery<FIELDS>;
+    total?: TotalMode;
+}): PagedQuery<FIELDS>;
 
 // @public
 export interface Pagination {
@@ -1136,6 +1112,10 @@ export function projection<FIELDS extends string = string>(input?: Projection<FI
 export interface ProjectionCapable<FIELDS extends string = string> {
     // (undocumented)
     projection?: Projection<FIELDS>;
+}
+
+// @public
+export interface Queryable<FIELDS extends string = string> extends FilterCapable<FIELDS>, ProjectionCapable<FIELDS>, SortCapable<FIELDS> {
 }
 
 // @public
@@ -1270,7 +1250,7 @@ export const QueryModels: Readonly<{
 }>;
 
 // @public
-type QueryOptions<FIELDS extends string = string> = Partial<FilterQueryable<FIELDS>>;
+type QueryOptions<FIELDS extends string = string> = Partial<Queryable<FIELDS>>;
 
 // @public
 export type QuerySemanticType = TemporalDate | TemporalEpoch | TemporalFormatted | NumericDecimal | NumericMoney | DurationSemantic | ReferenceSemantic;
@@ -1406,7 +1386,11 @@ export enum SensitivityLevel {
 }
 
 // @public
-export function singleQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS>): FilterSingleQuery<FIELDS>;
+export interface SingleQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
+}
+
+// @public
+export function singleQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS>): SingleQuery<FIELDS>;
 
 // @public
 export interface SortCapable<FIELDS extends string = string> {

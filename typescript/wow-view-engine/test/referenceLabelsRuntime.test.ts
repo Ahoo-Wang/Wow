@@ -18,7 +18,7 @@
  * told to the host.
  */
 
-import type { FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import {
   AggregationGroupType,
   FilterOperator,
@@ -138,7 +138,7 @@ function engineWith(
   const people = options.people ?? remote().source;
   const rows = options.rows ?? ((page: number) => PAGES[page] ?? []);
   const source = testSource({
-    paged: vi.fn((query: FilterPagedQuery) => {
+    paged: vi.fn((query: PagedQuery) => {
       const { index = 1, size = 20 } = query.pagination ?? {};
       const list = rows(index, size);
       return Promise.resolve({ total: 5, exact: true, list });

@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   FilterOperator,
   type CursorQuery,
-  type FilterPagedQuery,
+  type PagedQuery,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   builtinFieldKindRegistry,
@@ -58,7 +58,7 @@ function orders(count: number, from = 1): RecordData[] {
  */
 function pagedSource(rows: RecordData[], total = rows.length): ViewSource {
   return testSource({
-    paged: vi.fn((query: FilterPagedQuery) => {
+    paged: vi.fn((query: PagedQuery) => {
       const { index, size } = query.pagination ?? { index: 1, size: 20 };
       const start = (index - 1) * size;
       return Promise.resolve({
@@ -178,7 +178,7 @@ describe('exporting every row the applied config matches', () => {
 
   it('is capped at the ceiling when the count is only a lower bound', async () => {
     const source = testSource({
-      paged: vi.fn((query: FilterPagedQuery) => {
+      paged: vi.fn((query: PagedQuery) => {
         const { index, size } = query.pagination ?? { index: 1, size: 20 };
         return Promise.resolve({
           total: 6,
@@ -317,7 +317,7 @@ describe('exporting every row the applied config matches', () => {
     const controller = new AbortController();
     const asked: number[] = [];
     const source = testSource({
-      paged: vi.fn((query: FilterPagedQuery) => {
+      paged: vi.fn((query: PagedQuery) => {
         asked.push(query.pagination?.index ?? 0);
         // Cancelled while the second page is in flight, which is the moment
         // a user presses the button.
@@ -417,7 +417,7 @@ describe('exporting every row the applied config matches', () => {
     // A source that answers a full page and then nothing: without the empty
     // page ending it, a size it disagrees with would keep it going forever.
     const source = testSource({
-      paged: vi.fn((query: FilterPagedQuery) =>
+      paged: vi.fn((query: PagedQuery) =>
         Promise.resolve({
           total: 3,
           exact: true,

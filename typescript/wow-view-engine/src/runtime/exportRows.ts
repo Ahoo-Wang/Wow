@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { CursorQuery, FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { CursorQuery, PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import {
   FIRST_PAGE,
   compileRecord,
@@ -231,7 +231,7 @@ export async function wantExportLabels(
 /** One page, and where the next one is — `null` at the end of the result. */
 async function fetchPage(
   context: KernelContext,
-  query: FilterPagedQuery | CursorQuery,
+  query: PagedQuery | CursorQuery,
   target: RecordPageTarget,
   size: number,
   signal: AbortSignal | undefined,

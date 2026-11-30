@@ -19,7 +19,7 @@
  * nobody had on screen.
  */
 
-import type { CursorQuery, FilterPagedQuery } from '@ahoo-wang/wow-client/dsl';
+import type { CursorQuery, PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -392,7 +392,7 @@ describe('the query a view runs', () => {
   }
 
   const asked = (paged: ReturnType<typeof vi.fn>): unknown =>
-    (paged.mock.lastCall?.[0] as FilterPagedQuery | CursorQuery).projection;
+    (paged.mock.lastCall?.[0] as PagedQuery | CursorQuery).projection;
 
   it('fetches a column switched back on, in the query that shows it', async () => {
     const source = testSource();

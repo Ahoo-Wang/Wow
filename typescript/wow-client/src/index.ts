@@ -67,15 +67,10 @@ export type * from './manifestTypes.js';
 export * from './wire.js';
 export {
   CommandRejectedError,
-  FRAMEWORK_ERROR_PREFIX,
-  FRAMEWORK_RETRIES,
-  type FrameworkRetry,
   type FrameworkErrorCode,
   FrameworkErrorCodes,
   isProblem,
-  parseRetryAfter,
   type Problem,
-  PROBLEM_TYPE_PREFIX,
   readProblem,
   requestIdOf,
   type RetryAdvice,
@@ -101,8 +96,6 @@ export {
 export {
   type CommandResultStream,
   type Positioned,
-  type StreamEnd,
-  type StreamEndReason,
   type StreamResumeOptions,
 } from './streams.js';
 export {

@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 129 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -48,11 +48,8 @@ Every name `@ahoo-wang/wow-client` exports — 129 — with its kind and the fir
 | `EventQueryClient` | class | Queries an aggregate type's event streams on the same engine as its snapshots: one record per commit, `count` counts commits, a condition on an event is an `elementMatch` on `events`, and per-event analytics expand `events` in an aggregation (`elements`). | — |
 | `EventStream` | interface | A record of the `events` query model: one commit of one aggregate and its events. | — |
 | `EventStreamField` | type | The fields of an event stream record a query names: its system fields, `access` and its built-in `owner` and `space` (a declared attribute is an `AccessField`), and `events`, the array an `elementMatch` filter and an aggregation's `elements` reach an event through, by the event's own `name`, `revision` and `body.*`. | — |
-| `FRAMEWORK_ERROR_PREFIX` | const | The prefix of every framework code, and of no domain code. | — |
-| `FRAMEWORK_RETRIES` | const | What a retry may do of each framework code a retry may get past, by code; a retry of every other code, a domain's among them, is `none`. | — |
 | `FrameworkErrorCode` | type | A `FrameworkErrorCodes` value. | — |
 | `FrameworkErrorCodes` | const | The framework's error codes, each answered with the status of the error catalog. | — |
-| `FrameworkRetry` | interface | What a retry of a framework code may do, as the error catalog declares it. | — |
 | `FunctionInfo` | interface | Who produced a result: a function of `kind` in `context`. | — |
 | `FunctionKind` | type, const | A `FunctionKind` value. | — |
 | `FunctionManifest` | interface | The handler function of a subscription. | — |
@@ -69,7 +66,6 @@ Every name `@ahoo-wang/wow-client` exports — 129 — with its kind and the fir
 | `OwnStateClient` | class | Reads the states of an aggregate type whose id is its owner's (`@AggregateRoot(idSource = OWNER)`, the Manifest's `idSource: "owner"`): by id as `StateClient` does, for a caller with no owner, and the caller's own by no id, `GET /{context}/{aggregate}/state` and `…/state/trace`, its id the owner the caller reads as. | — |
 | `OwnerTransferred` | interface | The body of `wow.lifecycle.OwnerTransferred`: the aggregate's new owner. | — |
 | `Ownership` | type | How an aggregate belongs to its callers. | — |
-| `PROBLEM_TYPE_PREFIX` | const | The prefix of a problem's `type` that carries a Wow code. | — |
 | `Positioned` | interface | One row of a streamed list, with its position. | — |
 | `Problem` | interface | An RFC 9457 problem as a Wow service writes it: `type` is `urn:wow:error:<code>`, or `about:blank` for an error that is only HTTP's (a missing route, 406, 415). | — |
 | `PublishedManifest` | interface | A stream a context publishes of an aggregate's events, and its topic. | — |
@@ -106,8 +102,6 @@ Every name `@ahoo-wang/wow-client` exports — 129 — with its kind and the fir
 | `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate and its commits in version order. | — |
 | `StateTraceOptions` | interface | Which commits a trace reads. | — |
 | `StreamAccess` | type | The `access` of an event stream: the aggregate's current owner and space beside its declared access attributes `A`. | — |
-| `StreamEnd` | interface | The data of the `end` event that ends a resumable streamed list. | — |
-| `StreamEndReason` | type | Why a resumable streamed list ended: `complete` once every record was sent; the others are the server's, and resumable: the stream ran for its hold time, its store had no query permit for its next chunk, or the node is stopping. | — |
 | `StreamOptions` | interface | How a list is streamed: the request's options, and how it resumes. | — |
 | `StreamResumeOptions` | interface | How a streamed list resumes. | — |
 | `SubscriptionManifest` | interface | A subscription of a bounded context: what it reads and what its handler derives. | — |
@@ -135,7 +129,6 @@ Every name `@ahoo-wang/wow-client` exports — 129 — with its kind and the fir
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
-| `parseRetryAfter` | function | The milliseconds of a `Retry-After` header: delay seconds (`1*DIGIT`) or an HTTP date (RFC 9110 §10.2.3); undefined for anything else, a fraction or a negative number among them, as the Kotlin client reads it, so the error catalog's wait applies rather than none. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the command can be retried with the same id and the service answers a commit that did happen as a duplicate. | — |
