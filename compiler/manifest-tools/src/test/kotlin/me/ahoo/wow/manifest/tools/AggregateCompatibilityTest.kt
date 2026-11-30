@@ -328,6 +328,29 @@ class AggregateCompatibilityTest {
             .containsExactly("ADDITIVE $CART.events[ItemAdded].schema.productId: field made optional")
     }
 
+    @Test
+    fun `the state read's clients should read every aggregate's state, so a new state revision keeps none of its breaks`() {
+        fun changes(baseline: Manifest, current: Manifest) =
+            ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }
+
+        // No query model and no published stream: `GET …/{id}/state` still answers the state, as its schema says.
+        val removed = UNEXPOSED.def("shop.CartState", schema())
+        changes(UNEXPOSED, removed.cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) })
+            .assert().containsExactlyInAnyOrder(
+                "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
+                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the " +
+                    "state read's clients read the state",
+            )
+        changes(UNEXPOSED, removed).assert().containsExactly(
+            "BREAKING $CART.state.items: field removed: the state read's clients read the state, which a new " +
+                "state revision does not change",
+        )
+        // What only a reader breaks on: a field it was promised is no longer always written.
+        val required = UNEXPOSED.def("shop.CartState", schema("items" to STRING, required = listOf("items")))
+        changes(required, UNEXPOSED.def("shop.CartState", schema("items" to STRING))).assert()
+            .containsExactly("BREAKING $CART.state.items: field made optional: the state read's clients read it")
+    }
+
     private companion object {
         /** The baseline of an aggregate no one but the service reads: no query model, no published stream. */
         private val UNEXPOSED: Manifest
