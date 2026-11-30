@@ -103,9 +103,9 @@ class ConfigurationKeys(
      * an unknown variable under a map, how a variable writes a map's entry; of a key under an entry given an empty
      * value, the entry and the source that empties it, and whether to remove that value or, where no variable writes
      * the entry's name, keep the entry with a key of its own (#7656); a key of an earlier version is unknown as any
-     * other, the message pointing at the migration guide. It never prints a value; the one value it reads besides
-     * binding, a key's that nothing reads, it reads only to see whether it is empty ([isEmptyGroup]). The variables
-     * of Kubernetes' Services it leaves alone are logged once.
+     * other, the message pointing at the migration guide. It never prints a value; the values it reads besides
+     * binding, of keys nothing reads, it reads only to see whether they are empty ([isEmptyGroup], [rootValues]). The
+     * variables of Kubernetes' Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
         val refusals = refusals(environment) { links ->
