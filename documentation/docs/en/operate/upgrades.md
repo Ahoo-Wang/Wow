@@ -629,6 +629,8 @@ A state's query fields follow Jackson for a base class's private annotated field
 
 **A dataset without a tenant column is `tenantless`.** A dataset file declares a table with no tenant column with `"scope": { "tenantless": true }`, where it said `"platform": true`: the word named the platform tenant, `(platform)`, and the rows of such a dataset are the default tenant's. A file that still says `"platform"` stops the node's start, naming the file, with `Unknown dataset scope properties: [platform].` Rename the key in each dataset file, on the class path under `META-INF/wow/dataset/` and in `<wow.query.dataset.config-directory>/wow/dataset/`. In Kotlin, `QueryDatasetBuilder.platform()` is `tenantless()` and `QueryDatasetScope.platform` is `tenantless`, also as `QueryDatasetScope.of`'s parameter ([Datasets](../guide/datasets)).
 
+**The analytics catalog names a shared dimension `tenantless`.** A source with no tenant column is declared with `ReviseSource`'s `tenantless`, where it was `platform`, and `SourceRevised`, the source's state (`state.tenantless`) and a published dataset's scope (`scope.tenantless`) carry the same name; the console calls it a shared dimension. A command body that still says `platform` is refused (`unknown-property`), so a client of the catalog's commands moves with the service; the console is the service's own and moves with it. A pre-release's stores are not carried over: start the catalog of this version on empty stores ([Analytics Catalog Console](./analytics-catalog-console)).
+
 ### The test kit {#the-test-kit}
 
 Specs written with the test DSL hold commands to what a node does with them. Rebuild the tests against this version: `aggregateSpec` and `aggregateSpecTests` take a `policy`.

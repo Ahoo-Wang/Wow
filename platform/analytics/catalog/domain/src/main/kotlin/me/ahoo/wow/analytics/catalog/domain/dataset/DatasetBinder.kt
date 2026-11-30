@@ -60,8 +60,8 @@ internal data class BoundDataset(
     val eventTime: String?,
     val approvals: List<String>,
 ) {
-    /** Whether every tenant shares the dataset's rows: its subject is a platform dimension. */
-    val platform: Boolean get() = subject.state.platform
+    /** Whether the dataset has no tenant column: its subject is a shared dimension, and it is the default tenant's. */
+    val tenantless: Boolean get() = subject.state.tenantless
 
     val sources: List<BoundSource> get() = listOf(subject) + joins.map { it.source }
 }
@@ -70,7 +70,7 @@ internal data class BoundDataset(
  * Checks a dataset's definition against the catalog's sources as they are now (-2),
  * a pure function of both: the sources are reviewed or adopted, on the table they describe and on one warehouse; each
  * source but the subject is joined once, after the sources its keys read, on the tenant unless it is an approved
- * platform dimension; the references name the sources' columns; the expressions parse and call only the allowed
+ * shared dimension; the references name the sources' columns; the expressions parse and call only the allowed
  * functions; and each column's protection follows its lineage.
  */
 internal object DatasetBinder {
@@ -311,8 +311,8 @@ internal object DatasetBinder {
 
     /**
      * Why the join of [source] by [keys] does not keep each tenant's rows apart, or null when it does: one key pairs
-     * the tenant columns of a source before it and of [source], unless [source] is a platform dimension; a dataset
-     * whose [subject] is one joins platform dimensions only.
+     * the tenant columns of a source before it and of [source], unless [source] is a shared dimension; a dataset
+     * whose [subject] is one joins shared dimensions only.
      */
     private fun tenantProblem(
         source: BoundSource,
@@ -320,18 +320,18 @@ internal object DatasetBinder {
         aliases: Map<String, BoundSource>,
         subject: BoundSource,
     ): String? {
-        if (source.state.platform) return null
-        if (subject.state.platform) {
-            return "brings a tenant's rows into a platform dimension's: its subject's rows are every tenant's."
+        if (source.state.tenantless) return null
+        if (subject.state.tenantless) {
+            return "brings a tenant's rows into a shared dimension's dataset, which has no tenant column to keep them apart."
         }
         val tenant = keys.any { (left, right) ->
             val before = aliases.getValue(left.alias).state
-            !before.platform && left.column == before.tenantColumn && right.column == source.state.tenantColumn
+            !before.tenantless && left.column == before.tenantColumn && right.column == source.state.tenantColumn
         }
         return if (tenant) {
             null
         } else {
-            "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved platform dimension."
+            "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
         }
     }
 }

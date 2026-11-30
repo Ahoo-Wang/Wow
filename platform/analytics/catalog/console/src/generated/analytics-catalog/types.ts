@@ -42,7 +42,7 @@ export interface DatasetArtifact {
   fields: { computed?: boolean; inputs?: string[]; name: string; reference?: { aggregate: string; context: string; } | null; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
   identity?: string | null;
   name: string;
-  scope: { owner?: string | null; platform?: boolean; space?: string | null; tenant?: string | null; };
+  scope: { owner?: string | null; space?: string | null; tenant?: string | null; tenantless?: boolean; };
   select?: string;
   sources: string[];
   title?: string | null;
@@ -314,10 +314,10 @@ export interface ReviseDataset {
  */
 export interface ReviseSource {
   ownerColumn?: string | null;
-  platform?: boolean;
   references?: SourceReference[];
   spaceColumn?: string | null;
   tenantColumn?: string | null;
+  tenantless?: boolean;
 }
 
 
@@ -391,11 +391,11 @@ export type SourceReviewed = Record<string, unknown>;
  */
 export interface SourceRevised {
   ownerColumn?: string | null;
-  platform?: boolean;
   references?: SourceReference[];
   reopened?: boolean;
   spaceColumn?: string | null;
   tenantColumn?: string | null;
+  tenantless?: boolean;
 }
 
 
@@ -424,7 +424,6 @@ export interface SourceState {
   missing: boolean;
   ownerColumn?: string | null;
   pending: string[];
-  platform: boolean;
   references: SourceReference[];
   refusals: string[];
   sensitivity: FieldSensitivity[];
@@ -434,6 +433,7 @@ export interface SourceState {
   tableEngine: string;
   tableUuid: string;
   tenantColumn?: string | null;
+  tenantless: boolean;
 }
 
 

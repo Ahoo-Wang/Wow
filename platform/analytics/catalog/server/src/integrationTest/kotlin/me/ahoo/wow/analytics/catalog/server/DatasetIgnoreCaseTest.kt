@@ -101,7 +101,7 @@ class DatasetIgnoreCaseTest {
         val NOTES: SourceState = SourceState().apply {
             val columns = listOf("tenant", "id", "note").map { SourceColumn(it, "String") }
             onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, "notes", "u", "MergeTree", columns))
-            onSourcing(SourceRevised("tenant", platform = false))
+            onSourcing(SourceRevised("tenant", tenantless = false))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)
         }

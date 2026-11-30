@@ -52,7 +52,7 @@ class DatasetBinderTest {
         dataset.subject.id.assert().isEqualTo(ORDERS_ID)
         dataset.sources.map { it.id }.assert().containsExactly(ORDERS_ID, MEMBERS_ID, REGIONS_ID)
         dataset.joins.map { it.kind }.assert().containsExactly(DatasetJoinKind.LEFT, DatasetJoinKind.INNER)
-        dataset.platform.assert().isFalse()
+        dataset.tenantless.assert().isFalse()
         dataset.identity.assert().isEqualTo("order_id")
         dataset.eventTime.assert().isEqualTo("month")
         dataset.filters.assert().hasSize(1)
@@ -104,16 +104,16 @@ class DatasetBinderTest {
     }
 
     @Test
-    fun `a platform dimension as the subject should join platform dimensions only`() {
+    fun `a shared dimension as the subject should join shared dimensions only`() {
         val regions = DatasetDefinition(
             sources = listOf(DatasetSource("r", REGIONS_ID), DatasetSource("o", ORDERS_ID)),
             subject = "r",
             joins = listOf(DatasetJoin("o", listOf(DatasetJoinKey("r.code", "o.region")))),
             columns = listOf(DatasetColumn("name", from = "r.name")),
         )
-        problems(regions).single().assert().contains("brings a tenant's rows into a platform dimension's")
+        problems(regions).single().assert().contains("brings a tenant's rows into a shared dimension's dataset")
         val alone = bound(regions.copy(sources = regions.sources.take(1), joins = emptyList()))
-        alone.platform.assert().isTrue()
+        alone.tenantless.assert().isTrue()
     }
 
     @Test
@@ -125,7 +125,7 @@ class DatasetBinderTest {
             ),
         )
         problems(noTenant).single().assert().contains("The join of m keys on no tenant")
-        // A platform dimension's column is no tenant to key on.
+        // A shared dimension's column is no tenant to key on.
         val throughRegion = DEFINITION.copy(
             joins = listOf(
                 DEFINITION.joins[1],
@@ -133,6 +133,14 @@ class DatasetBinderTest {
             ),
         )
         problems(throughRegion).single().assert().contains("keys on no tenant")
+        // The tenant column of one side paired with another column of the other keeps no tenant's rows apart.
+        val halfTenant = DEFINITION.copy(
+            joins = listOf(
+                DatasetJoin("m", listOf(DatasetJoinKey("o.tenant", "m.id"))),
+                DEFINITION.joins[1],
+            ),
+        )
+        problems(halfTenant).single().assert().contains("The join of m keys on no tenant")
     }
 
     @Test
@@ -191,7 +199,7 @@ class DatasetBinderTest {
         problems(DEFINITION, SOURCES + (MEMBERS_ID to null)).assert().contains("The catalog has no source $MEMBERS_ID.")
         problems(DEFINITION, SOURCES + (MEMBERS_ID to SourceState())).assert()
             .contains("The catalog has no source $MEMBERS_ID.")
-        val missing = DatasetFixtures.analyst("regions", listOf(SourceColumn("code", "String")), platform = true)
+        val missing = DatasetFixtures.analyst("regions", listOf(SourceColumn("code", "String")), tenantless = true)
             .apply { onSourcing(SourceTableMissing) }
         problems(
             DEFINITION,
@@ -204,7 +212,7 @@ class DatasetBinderTest {
         val elsewhere = DatasetFixtures.analyst(
             "regions",
             listOf(SourceColumn("code", "String"), SourceColumn("name", "String")),
-            platform = true,
+            tenantless = true,
             connection = "other",
         )
         problems(DEFINITION, SOURCES + (REGIONS_ID to elsewhere)).single().assert().contains("one warehouse only")

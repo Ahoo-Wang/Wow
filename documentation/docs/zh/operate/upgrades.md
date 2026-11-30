@@ -629,6 +629,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 **没有租户列的数据集是 `tenantless`。** 数据集文件用 `"scope": { "tenantless": true }` 声明一张没有租户列的表，原先写作 `"platform": true`：这个词指的是平台租户 `(platform)`，而这样的数据集的行属于默认租户。仍写 `"platform"` 的文件会让节点无法启动，指出该文件，并给出 `Unknown dataset scope properties: [platform].`。请在每个数据集文件中改名这个键，包括类路径上 `META-INF/wow/dataset/` 下的文件和 `<wow.query.dataset.config-directory>/wow/dataset/` 中的文件。在 Kotlin 中，`QueryDatasetBuilder.platform()` 改为 `tenantless()`，`QueryDatasetScope.platform` 改为 `tenantless`，`QueryDatasetScope.of` 的参数也随之改名（[数据集](../guide/datasets)）。
 
+**分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。预发布版本的存储不会被沿用：请在空的存储上启动这个版本的分析目录（[分析目录控制台](./analytics-catalog-console)）。
+
 ### 测试工具 {#the-test-kit}
 
 用测试 DSL 编写的规格会按节点的处理方式检查命令。请针对这个版本重新构建测试：`aggregateSpec` 和 `aggregateSpecTests` 新增了 `policy` 参数。

@@ -44,13 +44,13 @@ data class DatasetArtifact(
 
 /**
  * The columns of a dataset's view that hold its rows' scope: [tenant], [owner] and [space], from its subject; none
- * for a [platform] dataset, whose rows every tenant shares.
+ * for a [tenantless] dataset, whose subject is a shared dimension: it is served as the default tenant's.
  */
 data class DatasetScope(
     val tenant: String? = null,
     val owner: String? = null,
     val space: String? = null,
-    val platform: Boolean = false,
+    val tenantless: Boolean = false,
 )
 
 /**

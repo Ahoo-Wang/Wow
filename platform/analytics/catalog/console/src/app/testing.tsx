@@ -50,7 +50,7 @@ export const SOURCE_ROWS = [
       status: "DRAFT",
       approved: false,
       missing: false,
-      platform: false,
+      tenantless: false,
       tenantColumn: "tenant_id",
       columns: [
         { name: "id", type: "String" },
@@ -81,7 +81,7 @@ export const SOURCE_ROWS = [
       status: "ADOPTED",
       approved: true,
       missing: false,
-      platform: false,
+      tenantless: false,
       tenantColumn: "tenant_id",
       columns: [],
       references: [],

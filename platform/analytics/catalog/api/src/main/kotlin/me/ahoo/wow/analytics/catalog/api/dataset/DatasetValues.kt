@@ -22,7 +22,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  * - The [subject] is the principal source: its tenant, owner and space columns are the dataset's scope, as
  *   `tenant_id`, `owner_id` and `space_id`.
  * - Every join keys on the tenant: one of its keys pairs the tenant columns of the two sides, unless the joined
- *   source is a platform dimension, declared and approved as such.
+ *   source is a shared dimension (tenantless), declared and approved as such.
  * - A reference to a source's column is `<alias>.<column>`, or `<alias>.<column>.<path>` for a value inside a JSON
  *   column; a computed column and a filter are expressions over such references and the functions the catalog allows.
  * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row, and when it last changed.

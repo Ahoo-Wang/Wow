@@ -73,7 +73,7 @@ describe("the data owner's commands", () => {
     await commands().draftSource("shop", "orders", id);
     await commands().reviseSource(id, {
       tenantColumn: "tenant_id",
-      platform: false,
+      tenantless: false,
     });
     await commands().reviewSensitivity(id, [
       { path: "buyer", level: "display" },
