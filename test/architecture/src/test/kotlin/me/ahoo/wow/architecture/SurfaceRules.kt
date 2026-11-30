@@ -265,6 +265,8 @@ object SurfaceRules {
         "me.ahoo.wow.query.policy.ReadAuthorizer" to "a bean the application gives (guide/spring-boot.md)",
         "me.ahoo.wow.query.policy.ReadAction" to "what a ReadAuthorizer is asked",
         "me.ahoo.wow.query.policy.ReadAuthorization" to "what a ReadAuthorizer answers",
+        "me.ahoo.wow.query.filter.QueryType" to "the operation a ReadAction names",
+        "me.ahoo.wow.query.QueryEntry" to "the entry a ReadAction names",
         "me.ahoo.wow.query.schema.QueryModel" to "the model a ReadAction names",
         "me.ahoo.wow.query.schema.MaskStrategyResolver" to "a bean the application gives (guide/spring-boot.md)",
         "me.ahoo.wow.query.schema.QueryMask" to "what a MaskStrategyResolver resolves",

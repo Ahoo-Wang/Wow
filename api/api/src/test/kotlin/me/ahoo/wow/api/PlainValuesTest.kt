@@ -107,12 +107,12 @@ class PlainValuesTest {
         valueSemantics({ RescheduleJob.of() }, RescheduleJob.of(JobRule.of(misfire = Misfire.CATCH_UP)))
         valueSemantics({ JobEnabled.of("nightly", cron) }, JobEnabled.of("nightly", cron, JobRule.of(), 0))
         valueSemantics({ JobRescheduled.of(cron) }, JobRescheduled.of(cron, JobRule.of()))
-        valueSemantics({ JobTicked.of("t", 2, 1, 3) }, JobTicked.of("t", 3, 1, 3))
+        valueSemantics({ JobTicked.of("t", 2, 3, 1) }, JobTicked.of("t", 3, 3, 1))
         // A disable says whether it is held; one that does not is the host's (#7361).
         valueSemantics({ JobDisabled() }, JobDisabled(held = true))
         valueSemantics(
             { ScheduleTick.of("tenant", "nightly", 1, due = 9) },
-            ScheduleTick.of("tenant", "nightly", 2, 1, 3, 0)
+            ScheduleTick.of("tenant", "nightly", 2, 3, 1, 0)
         )
         // A tick says its slot (from 1) and its due time, and skips no slot unless it says so.
         ScheduleTick.of("tenant", "nightly", 1, due = 9).skipped.assert().isEqualTo(0L)

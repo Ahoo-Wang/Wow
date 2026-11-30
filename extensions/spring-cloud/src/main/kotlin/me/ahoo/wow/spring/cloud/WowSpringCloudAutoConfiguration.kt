@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.cloud
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.node.ServiceNode
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
@@ -40,15 +41,18 @@ import org.springframework.util.ClassUtils
 @ExperimentalWowApi
 class WowSpringCloudAutoConfiguration {
     @Bean
+    @InternalWowApi
     fun wowSpringCloudPeerDiscovery(clients: ObjectProvider<ReactiveDiscoveryClient>): SpringCloudPeerDiscovery =
         SpringCloudPeerDiscovery { clients.getIfAvailable() }
 
     @Bean
+    @InternalWowApi
     fun wowRegistrationMetadata(nodes: ObjectProvider<ServiceNode>): WowRegistrationMetadata =
         WowRegistrationMetadata({ nodes.getIfAvailable() })
 
     /** Tells, once the node's beans are built, how to find its peers in the registry when it does not. */
     @Bean
+    @InternalWowApi
     fun wowSpringCloudDiscoveryHint(
         discovery: SpringCloudPeerDiscovery,
         nodes: ObjectProvider<ServiceNode>,

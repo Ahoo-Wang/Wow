@@ -28,9 +28,9 @@ public final class me/ahoo/wow/client/ForwardedHeaders$Key : kotlin/coroutines/C
 public final class me/ahoo/wow/client/NamedCommand {
 	public fun <init> (Ljava/lang/String;Ltools/jackson/databind/JsonNode;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregateType ()Ljava/lang/String;
 	public final fun getBody ()Ltools/jackson/databind/JsonNode;
 	public final fun getName ()Ljava/lang/String;
-	public final fun getTarget ()Ljava/lang/String;
 	public final fun getType ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

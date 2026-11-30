@@ -16,6 +16,7 @@ package me.ahoo.wow.cocache
 import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
@@ -62,6 +63,7 @@ import java.time.Duration
 class WowCoCacheAutoConfiguration {
     @Bean
     @Lazy(false)
+    @InternalWowApi
     fun wowStateViewCaches(
         runtime: CacheRuntime,
         factories: ObjectProvider<CoCacheFactory>,
@@ -76,6 +78,7 @@ class WowCoCacheAutoConfiguration {
 
     @Bean
     @Conditional(Publishes::class)
+    @InternalWowApi
     fun wowCoCacheSinks(
         caches: StateViewCaches,
         manifest: Manifest,
@@ -120,6 +123,7 @@ class WowCoCacheAutoConfiguration {
         /** Registers the `StateViewCache<V>` beans before the others are created. */
         @Bean
         @JvmStatic
+        @InternalWowApi
         fun wowStateViewCacheRegistrar(): StateViewCacheRegistrar = StateViewCacheRegistrar()
 
         /**

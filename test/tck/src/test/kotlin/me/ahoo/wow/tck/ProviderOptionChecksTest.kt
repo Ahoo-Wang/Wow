@@ -49,7 +49,7 @@ class ProviderOptionChecksTest {
 
         override fun open(config: TransportConfig): TopicTransport {
             read.forEach { config.settings.option(it) }
-            config.settings.option(TopicTransportOptions.PARTITION_REFRESH)
+            config.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL)
             return object : TopicTransport {
                 override val producer: TopicProducer get() = error("not used")
                 override val source: PartitionedSource get() = error("not used")

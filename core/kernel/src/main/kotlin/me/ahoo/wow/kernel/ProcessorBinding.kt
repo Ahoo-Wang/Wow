@@ -352,8 +352,8 @@ class ProcessorBinding<S> private constructor(
                         tenantId = event.ref.tenantId,
                         job = job.name,
                         slot = ticked.slot,
-                        skipped = ticked.skipped,
                         due = ticked.due,
+                        skipped = ticked.skipped,
                         partition = event.state.partition,
                     )
                     handle(tick, subscription as SagaContext)

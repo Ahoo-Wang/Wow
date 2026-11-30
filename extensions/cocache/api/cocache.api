@@ -34,27 +34,8 @@ public final class me/ahoo/wow/cocache/WowCoCacheAutoConfiguration {
 	public static final field Companion Lme/ahoo/wow/cocache/WowCoCacheAutoConfiguration$Companion;
 	public static final field PROCESSOR Ljava/lang/String;
 	public fun <init> ()V
-	public final fun wowCoCacheSinks (Lme/ahoo/wow/cocache/StateViewCaches;Lme/ahoo/wow/manifest/Manifest;Lorg/springframework/core/env/Environment;Lorg/springframework/beans/factory/config/ConfigurableListableBeanFactory;)Lme/ahoo/wow/runtime/sink/PublishedSinks;
-	public static final fun wowStateViewCacheRegistrar ()Lme/ahoo/wow/cocache/StateViewCacheRegistrar;
-	public final fun wowStateViewCaches (Lme/ahoo/cocache/core/CacheRuntime;Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/config/ConfigurableListableBeanFactory;Lorg/springframework/beans/factory/ObjectProvider;)Lme/ahoo/wow/cocache/StateViewCaches;
 }
 
 public final class me/ahoo/wow/cocache/WowCoCacheAutoConfiguration$Companion {
-	public final fun wowStateViewCacheRegistrar ()Lme/ahoo/wow/cocache/StateViewCacheRegistrar;
-}
-
-public final class me/ahoo/wow/cocache/WowCoCacheProperties {
-	public static final field Companion Lme/ahoo/wow/cocache/WowCoCacheProperties$Companion;
-	public static final field PREFIX Ljava/lang/String;
-	public static final field PUBLISH Ljava/lang/String;
-	public static final field TTL Ljava/lang/String;
-	public fun <init> ()V
-	public final fun getPublish ()Ljava/util/List;
-	public final fun getTtl ()Ljava/time/Duration;
-	public final fun setPublish (Ljava/util/List;)V
-	public final fun setTtl (Ljava/time/Duration;)V
-}
-
-public final class me/ahoo/wow/cocache/WowCoCacheProperties$Companion {
 }
 

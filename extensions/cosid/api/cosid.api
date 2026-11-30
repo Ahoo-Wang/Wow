@@ -18,7 +18,6 @@ public final class me/ahoo/wow/cosid/WowCosIdAutoConfiguration {
 	public static final field AGGREGATE_ID_GENERATOR Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/cosid/WowCosIdAutoConfiguration$Companion;
 	public fun <init> ()V
-	public final fun wowCosIdAggregateIdGenerator (Lme/ahoo/cosid/runtime/CosIdRuntime;Lorg/springframework/core/env/Environment;)Lme/ahoo/wow/cosid/CosIdAggregateIdGenerator;
 }
 
 public final class me/ahoo/wow/cosid/WowCosIdAutoConfiguration$Companion {

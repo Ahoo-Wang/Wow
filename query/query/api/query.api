@@ -1177,17 +1177,17 @@ public final class me/ahoo/wow/query/schema/QueryMask$Strategy$Companion {
 public final class me/ahoo/wow/query/schema/QueryModel {
 	public static final field Companion Lme/ahoo/wow/query/schema/QueryModel$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public static final fun from (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryModel;
 	public final fun getValue ()Ljava/lang/String;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryModel;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/schema/QueryModel$Companion {
-	public final fun from (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryModel;
 	public final fun getDATASET ()Lme/ahoo/wow/query/schema/QueryModel;
 	public final fun getEVENTS ()Lme/ahoo/wow/query/schema/QueryModel;
 	public final fun getSNAPSHOT ()Lme/ahoo/wow/query/schema/QueryModel;
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryModel;
 }
 
 public abstract interface class me/ahoo/wow/query/schema/QueryPathSegment {

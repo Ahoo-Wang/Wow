@@ -272,7 +272,7 @@ internal class HttpCommandClient(
     private fun aggregateTypeOf(request: CommandRequest<*>): AggregateType {
         val command = request.command
         if (request.type == null && command is NamedCommand) {
-            return aggregateTypeOf(command.target)
+            return aggregateTypeOf(command.aggregateType)
         }
         return typeOf(request) { names.aggregatesOf(Manifest.schemaRef(it.name)).map(::aggregateTypeOf) }
     }

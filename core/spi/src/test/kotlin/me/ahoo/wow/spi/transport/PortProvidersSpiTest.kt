@@ -88,7 +88,7 @@ class PortProvidersSpiTest {
         val settings = mapOf("topics.prefix" to "staging.", "labels.team" to "a", "labels.cost" to "b")
         val transport = TransportConfig.of("acme", "acme", settings)
         transport.settings.option(TopicTransportOptions.TOPIC_PREFIX).assert().isEqualTo("staging.")
-        transport.settings.option(TopicTransportOptions.PARTITION_REFRESH).assert().isEqualTo(30.seconds)
+        transport.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL).assert().isEqualTo(30.seconds)
         transport.settings.options(labels).assert().isEqualTo(mapOf("team" to "a", "cost" to "b"))
         transport.settings.read.assert()
             .containsExactlyInAnyOrder("topics.prefix", "topics.partition-refresh-interval", "labels")
