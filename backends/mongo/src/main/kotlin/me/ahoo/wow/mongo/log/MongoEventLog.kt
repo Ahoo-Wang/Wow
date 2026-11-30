@@ -533,7 +533,7 @@ class MongoEventLog(
         /** A block's unused remainder. */
         const val GAP_CLOSED = "closed"
 
-        /** A sequence of a block a seal covered: final only once the block is off the counter's list (#7597). */
+        /** A sequence of a block a seal covered: final only as [MongoTailReads.read] says (#7597). */
         const val GAP_SEALED = "sealed"
 
         const val ID = "_id"

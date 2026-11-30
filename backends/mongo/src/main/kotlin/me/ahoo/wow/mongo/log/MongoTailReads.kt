@@ -72,17 +72,18 @@ internal class MongoTailReads(
      * window's end, or when the counter's open blocks name a collection this log does not know, or a sequence is
      * missing (a collection created since: the registry is read again).
      *
-     * **A seal's placeholder is final only against a counter that knew its block and no longer lists it** (#7597). A
-     * seal writes its placeholders, over the whole block, one collection after another ([MongoLogPlaceholders.seal]),
-     * so until the last is written the block's node may still insert its stream at a sealed sequence into a collection
-     * not sealed yet. What takes a block off the list waits until no write of its node can land in it unread: a seal,
-     * once every collection holds every sequence of the block (acknowledged by a majority, or held by one); a tail,
-     * once a read went through every sequence of it from before its first ([DoneBlocks]); its own node's next
-     * reservation, which takes out only its done blocks, each sequence it gave written. So a seal's placeholder inside a
-     * block the counter lists, or past the counter's own sequence (a counter this read got before the block was
-     * reserved, its later branches reading the placeholder), is not stepped over: the run stops there, as at a missing
-     * sequence, and the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]).
-     * The counter is this aggregation's first stage, and on a replica set each `$unionWith` branch is read after it at a
+     * **A seal's placeholder is final only against a counter that knew its block and no longer lists it** (#7597):
+     * not while the counter lists a block that holds it, nor while it lies past the counter's own sequence (a counter
+     * this read got before the block was reserved, its later branches reading the placeholder). This is the rule's one
+     * statement; the log's other parts point here. A seal writes its placeholders, over the whole block, one collection
+     * after another ([MongoLogPlaceholders.seal]), so until the last is written the block's node may still insert its
+     * stream at a sealed sequence into a collection not sealed yet. What takes a block off the list waits until no
+     * write of its node can land in it unread: a seal, once every collection holds every sequence of the block
+     * (acknowledged by a majority, or held by one); a tail, once a read went through every sequence of it from before
+     * its first ([DoneBlocks]); its own node's next reservation, which takes out only its done blocks, each sequence it
+     * gave written. A seal's placeholder not final is not stepped over: the run stops there, as at a missing sequence,
+     * and the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]). The
+     * counter is this aggregation's first stage, and on a replica set each `$unionWith` branch is read after it at a
      * majority snapshot no older than the counter's, so a block that counter knew and no longer lists has every
      * sequence held in every collection a branch reads (a sharded cluster after a shard's failover is #7619's). A
      * closing's placeholder and a fill's are final as they are: their node wrote them for sequences none of its appends
@@ -93,7 +94,7 @@ internal class MongoTailReads(
         val end = last + tailBatch
         val found = window(partition, last, end, known)
         val (run, next) = finalRun(found.entries, found.gaps, last, tailBatch)
-        val pastRun = pastRun(next, found.entries, found.gaps, found.unsealed)
+        val pastRun = pastRun(next, found.entries, found.gaps, found.notFinal)
         val missing = next.takeIf { pastRun || pastWindow(found.counter, next, end, partition, known) }
         val again = again(partition, next, end, found.blocks, known.map { it.name }.toSet(), missing)
         // A listed block wholly at or below the run this read went through is done, whoever's it is. A grace after a
@@ -103,13 +104,13 @@ internal class MongoTailReads(
         doneBlocks.due(partition, found.blocks, through = next - 1) { block ->
             block.from > last || readThrough(partition, block, known)
         }.forEach { sequencer.remove(partition, it) }
-        return TailBatch(run, through = next - 1, missing, again, sealing = missing != null && missing in found.unsealed)
+        return TailBatch(run, through = next - 1, missing, again, sealing = missing != null && missing in found.notFinal)
     }
 
     /**
      * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, in one
      * aggregation over the counters: the placeholders final by [read]'s rule are among its gaps, the seals' others
-     * apart ([Window.unsealed]).
+     * apart ([Window.notFinal]).
      */
     private fun window(partition: Int, last: Long, end: Long, known: List<AggregateCollection>): Window {
         val range = Filters.and(
@@ -140,9 +141,9 @@ internal class MongoTailReads(
             }
         }
         val blocks = sequencer.openBlocks(counter)
-        val unsealed = unsealed(sealed, blocks, counter?.getLong(SEQUENCE) ?: 0L)
-        (sealed - unsealed).forEach { gaps.merge(it, it, ::maxOf) }
-        return Window(counter, blocks, entries, gaps, unsealed)
+        val notFinal = notFinal(sealed, blocks, counter?.getLong(SEQUENCE) ?: 0L)
+        (sealed - notFinal).forEach { gaps.merge(it, it, ::maxOf) }
+        return Window(counter, blocks, entries, gaps, notFinal)
     }
 
     /**
@@ -180,23 +181,23 @@ internal class MongoTailReads(
     }
 
     /**
-     * Of [sealed], the sequences of the seals' placeholders read, those not final yet: inside a block of [blocks], or
-     * past [reserved], the counter's own sequence, where its list cannot know the block yet (a counter this read got
-     * before the block was reserved, its later batches reading the placeholder).
+     * Of [sealed], the sequences of the seals' placeholders read, those not final by [read]'s rule: held by a block of
+     * [blocks], or past [reserved], the counter's own sequence.
      */
-    private fun unsealed(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>, reserved: Long): Set<Long> =
+    private fun notFinal(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>, reserved: Long): Set<Long> =
         sealed.filterTo(HashSet()) { sequence -> sequence > reserved || blocks.holding(sequence) != null }
 
     /**
-     * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal not done
-     * at or after it ([unsealed]), which the tail waits at as a missing sequence, so that it seals the block again.
+     * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal's
+     * placeholder not final at or after it ([notFinal]), which the tail waits at as a missing sequence, so that it seals
+     * the block again.
      */
     private fun pastRun(
         next: Long,
         entries: Map<Long, LogEntry>,
         gaps: Map<Long, Long>,
-        unsealed: Set<Long>,
-    ): Boolean = entries.keys.any { it > next } || gaps.keys.any { it > next } || unsealed.any { it >= next }
+        notFinal: Set<Long>,
+    ): Boolean = entries.keys.any { it > next } || gaps.keys.any { it > next } || notFinal.any { it >= next }
 
     /**
      * Reads the registry again: whether it lists other collections than [names]. When an open block of [blocks] names
@@ -417,14 +418,14 @@ internal class MongoTailReads(
 /**
  * What one aggregation of a tail's window read ([MongoTailReads.read]): the partition's [counter] and the [blocks] it
  * lists, the [entries], the final placeholders' [gaps] (each one's first sequence to its last), and the seals'
- * placeholders not final yet ([unsealed]).
+ * placeholders not final yet ([notFinal]).
  */
 private class Window(
     val counter: Document?,
     val blocks: List<MongoSequencer.OpenBlock>,
     val entries: Map<Long, LogEntry>,
     val gaps: Map<Long, Long>,
-    val unsealed: Set<Long>,
+    val notFinal: Set<Long>,
 )
 
 /**

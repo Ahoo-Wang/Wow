@@ -38,8 +38,8 @@ import org.bson.Document
 /**
  * The placeholders of a context's log on MongoDB: a document at each sequence no stream took, so the tail never waits
  * on one. The appends write them for the sequences their streams did not take ([MongoLogAppender]); the tail for the
- * ones it resolves ([MongoSequencer.resolve]): a block's remainder closed, a sequence filled, a block sealed. A seal's
- * placeholder is final only once its block is off the counter's list ([MongoTailReads.read]); the others at once.
+ * ones it resolves ([MongoSequencer.resolve]): a block's remainder closed, a sequence filled, a block sealed. When a
+ * seal's placeholder is final, [MongoTailReads.read] says; the others are final at once.
  *
  * **What settles a sequence** (#6745): this node's own write of it, acknowledged by a majority
  * without a write concern error, or a majority read that finds a stream or a placeholder at its position after a

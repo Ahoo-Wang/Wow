@@ -47,7 +47,7 @@ import kotlin.concurrent.withLock
  * with placeholders (a node that stopped, or a zombie, may still write it, and the placeholders take its sequences
  * first). A node whose block another node sealed meets a taken position on its next insert and drops the block
  * ([abandon]). A done block holds no sequence a tail waits at, but a seal's placeholder another node's seal left
- * there, not final while the block is listed ([MongoTailReads.read]): the tail then seals the block before it asks the
+ * there, not final yet ([MongoTailReads.read]): the tail then seals the block before it asks the
  * lane ([MongoMissingSequences]), which takes it off the list. The collections a block names were registered when it
  * was reserved.
  *

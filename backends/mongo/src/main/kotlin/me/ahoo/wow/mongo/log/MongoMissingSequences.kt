@@ -129,9 +129,10 @@ internal class MongoMissingSequences(
     }
 
     /**
-     * Seals [block] from [sequence], unless it names a collection the registry does not list (#6768). The seal places
-     * a placeholder at each of its sequences in every collection it names; a tail that does not read one of them would
-     * find the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
+     * Seals [block], the whole of it ([MongoLogPlaceholders.seal]), unless it names a collection the registry does not
+     * list (#6768): [sequence], the one the tail waits at, is only what its error names. The seal places a placeholder
+     * at each of the block's sequences in every collection it names; a tail that does not read one of them would find
+     * the placeholder where that collection holds a stream, and step over the stream. So such a block is left: the
      * tail waits at [sequence], and warns of the collection ([MongoTailReads]), until a node records it, as a node of
      * this version does at its first use of the type, or an operator does.
      *
