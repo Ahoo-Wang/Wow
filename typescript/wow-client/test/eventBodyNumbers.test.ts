@@ -32,17 +32,23 @@ const KEY = '9007199254740993';
 const NUMBER = '<number>';
 
 /**
- * `OrderPaid`, whose `amount` and each line's `qty` are int64, and
- * `OrderRefunded`, whose `refundId` is int64 and whose `amount` is a double,
- * so unmarked; `note` is exact in no event.
+ * `OrderPaid`, whose `amount` and each line's `qty` are int64 and whose `fee`
+ * is an object of an int64 `cents`; `OrderRefunded`, whose `refundId` is
+ * int64 and whose `amount` is a double, so unmarked; `OrderAdjusted`, whose
+ * `fee` is int64. `note` is exact in no event.
  */
 const ORDER: AggregateType = {
   context: 'shop',
   name: 'order',
   textNumbers: {
     events: {
-      'shop.order.OrderPaid': { amount: true, lines: { '*': { qty: true } } },
+      'shop.order.OrderPaid': {
+        amount: true,
+        lines: { '*': { qty: true } },
+        fee: { cents: true },
+      },
       'shop.order.OrderRefunded': { refundId: true },
+      'shop.order.OrderAdjusted': { fee: true },
     },
   },
 };
@@ -138,5 +144,27 @@ describe('an event body path in an events query', () => {
       }),
     );
     expect(row).toEqual({ amount: KEY, refund: KEY, note: Number(KEY) });
+  });
+
+  it('reads a path one event marks as a number and another holds as an object of exact members as exact: any case marks it', async () => {
+    // OrderAdjusted marks body.fee; OrderPaid holds an object there.
+    const { requests } = stubFetch(
+      () =>
+        new Response(`[{"fee":${KEY},"n":1}]`, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    const [row] = await events().aggregate(
+      aggregation.query({
+        elements: [aggregation.element('events', filter.eq('body.fee', KEY))],
+        groupBy: [aggregation.terms('body.fee', 'fee')],
+        metrics: [aggregation.count('n')],
+      }),
+    );
+    expect(wire(requests[0]!.text!)).toMatchObject({
+      elements: [{ filter: { value: NUMBER } }],
+    });
+    expect(row).toEqual({ fee: KEY, n: 1 });
   });
 });
