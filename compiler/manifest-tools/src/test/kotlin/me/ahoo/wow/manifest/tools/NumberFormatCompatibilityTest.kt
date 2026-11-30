@@ -132,6 +132,28 @@ class NumberFormatCompatibilityTest {
             .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
     }
 
+    @Test
+    fun `a numeric format narrowed should break what is read, widened what is written`() {
+        val long = mapOf("type" to "integer", "format" to "int64")
+        val int = mapOf("type" to "integer", "format" to "int32")
+        fun compared(old: Any?, new: Any?, direction: SchemaDirection) =
+            SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
+                .map { it.toString() }
+        // A stored 2^31 no longer reads back as an Int; a reader generated as an Int cannot hold a Long.
+        compared(long, int, SchemaDirection.STORED).assert()
+            .containsExactly("BREAKING s: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long")
+        compared(long, int, SchemaDirection.OUTPUT).assert()
+            .containsExactly("ADDITIVE s: range changed from int64 (a Long) to int32 (an Int)")
+        compared(int, long, SchemaDirection.STORED).assert()
+            .containsExactly("ADDITIVE s: range changed from int32 (an Int) to int64 (a Long)")
+        compared(int, long, SchemaDirection.OUTPUT).assert()
+            .containsExactly("BREAKING s: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold every Long")
+        // A format of no number keeps the general rule: a format imposed breaks an input.
+        compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
+            .containsExactly("BREAKING s: format uuid imposed")
+    }
+
     /** Every change from [old] to [new] in [direction]. */
     private fun compare(old: Map<String, Any?>, new: Map<String, Any?>, direction: SchemaDirection) =
         SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
@@ -159,6 +181,7 @@ class NumberFormatCompatibilityTest {
         private val COLUMNS = listOf(SchemaDirection.INPUT, SchemaDirection.STORED, SchemaDirection.OUTPUT)
         private val NUMBER: Map<String, Any?> = mapOf("type" to "number")
         private val INTEGER: Map<String, Any?> = mapOf("type" to "integer")
+        private val STRING = mapOf("type" to "string")
 
         /** The schema of each number as the generator describes it ([SchemaIntrospector]), by its Kotlin class. */
         @Suppress("UNCHECKED_CAST")

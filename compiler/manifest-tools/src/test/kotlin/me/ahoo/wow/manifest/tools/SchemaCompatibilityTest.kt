@@ -431,28 +431,6 @@ class SchemaCompatibilityTest {
     }
 
     @Test
-    fun `a numeric format narrowed should break what is read, widened what is written`() {
-        val long = mapOf("type" to "integer", "format" to "int64")
-        val int = mapOf("type" to "integer", "format" to "int32")
-        fun compared(old: Any?, new: Any?, direction: SchemaDirection) =
-            SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
-                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-                .map { it.toString() }
-        // A stored 2^31 no longer reads back as an Int; a reader generated as an Int cannot hold a Long.
-        compared(long, int, SchemaDirection.STORED).assert()
-            .containsExactly("BREAKING s: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long")
-        compared(long, int, SchemaDirection.OUTPUT).assert()
-            .containsExactly("ADDITIVE s: range changed from int64 (a Long) to int32 (an Int)")
-        compared(int, long, SchemaDirection.STORED).assert()
-            .containsExactly("ADDITIVE s: range changed from int32 (an Int) to int64 (a Long)")
-        compared(int, long, SchemaDirection.OUTPUT).assert()
-            .containsExactly("BREAKING s: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold every Long")
-        // A format of no number keeps the general rule: a format imposed breaks an input.
-        compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
-            .containsExactly("BREAKING s: format uuid imposed")
-    }
-
-    @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
         val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
         fun alternatives(keyword: String, vararg types: String) =
