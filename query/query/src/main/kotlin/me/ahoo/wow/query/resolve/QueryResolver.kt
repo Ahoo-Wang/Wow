@@ -425,7 +425,7 @@ internal class QueryResolver(
         }
         val date = reference.effective.temporal == Temporal.Date && !at.metric
         val lowered =
-            normalizer.lower(expression.withPredicateField(reference.name), now, temporal, date, reference.logical)
+            normalizer.lower(expression.withPredicateField(reference.name), now, temporal, reference.logical, date)
         return registered(lowered, reference, at.scope)
     }
 

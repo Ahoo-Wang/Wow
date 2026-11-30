@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.*
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.filter.predicateField
 import me.ahoo.wow.query.resolve.FilterNormalizer
 import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -39,7 +40,10 @@ class FilterNormalizerTest {
     private val noon = Instant.parse("2026-08-22T12:00:00Z")
     private val millis = Temporal.Epoch(TimeUnit.MILLISECONDS)
 
-    /** [expression] lowered at [at] as admission's resolution pass lowers it, every field keeping time as [temporal]. */
+    /**
+     * [expression] lowered at [at] as admission's resolution pass lowers it, every field keeping time as [temporal] and
+     * named as each predicate names it.
+     */
     private fun FilterNormalizer.normalize(
         expression: FilterExpression,
         temporal: Temporal = millis,
@@ -49,7 +53,7 @@ class FilterNormalizerTest {
         is OrFilter -> simplifyOr(expression.operands.map { normalize(it, temporal, at) })
         is NorFilter -> simplifyNor(expression.operands.map { normalize(it, temporal, at) })
         is ElementMatchFilter -> ElementMatchFilter(expression.field, normalize(expression.predicate, temporal, at))
-        else -> lower(expression, at, temporal)
+        else -> expression.predicateField()?.let { lower(expression, at, temporal, it) } ?: expression
     }
 
     @Test
@@ -151,7 +155,8 @@ class FilterNormalizerTest {
 
     @Test
     fun `relative time is lowered only with the field's temporal`() {
-        assertThrows<IllegalStateException> { normalizer.lower(TodayFilter(QueryField("createdAt")), noon, null) }
+        val field = QueryField("createdAt")
+        assertThrows<IllegalStateException> { normalizer.lower(TodayFilter(field), noon, null, field) }
     }
 
     @Test
@@ -306,7 +311,9 @@ class FilterNormalizerTest {
     private fun answerOf(filter: FilterExpression, temporal: Temporal, at: Instant): String =
         runCatching { normalizer.normalize(filter, temporal, at) }.fold(
             { lowered -> "lowered to $lowered" },
-            { error -> if (error is QuerySchemaValidationException) "${error.errorCode} ${error.violation}" else "$error" },
+            { error ->
+                if (error is QuerySchemaValidationException) "${error.errorCode} ${error.violation}" else "$error"
+            },
         )
 
     @Test

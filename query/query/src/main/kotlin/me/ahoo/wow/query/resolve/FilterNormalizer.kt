@@ -75,14 +75,14 @@ class FilterNormalizer {
      * lowering never looks a field up again; a relative-time filter is admitted only on a field that keeps time. On a
      * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]). A
      * window bound the field cannot hold is refused as a value mismatch on [logical], the field as the caller names it
-     * (in an element scope, its whole path), or on the filter's own field when not given.
+     * (in an element scope, its whole path, where [expression] names it within the scope).
      */
     internal fun lower(
         expression: FilterExpression,
         now: Instant,
         temporal: Temporal?,
+        logical: QueryField<*>,
         date: Boolean = false,
-        logical: QueryField<*>? = null,
     ): FilterExpression = when (val lowering = expression.spec.lowering) {
         null -> expression
         is Lowering.Rewrite -> lowering.lower(expression)
@@ -94,9 +94,9 @@ class FilterNormalizer {
             try {
                 Window(relative, now, resolved).lower()
             } catch (_: DateTimeException) {
-                throw QueryViolation.ValueMismatch(logical ?: relative.field).rejection()
+                throw QueryViolation.ValueMismatch(logical).rejection()
             } catch (_: ArithmeticException) {
-                throw QueryViolation.ValueMismatch(logical ?: relative.field).rejection()
+                throw QueryViolation.ValueMismatch(logical).rejection()
             }
         }
     }.let { if (date) DateOperands.lower(it) else it }
