@@ -189,6 +189,43 @@ class CallPermitsTest {
     }
 
     @Test
+    fun `an entry that lists nothing is no misspelt allow-list`() {
+        // WOW_CALLERS_BASKETSERVICE_COMMANDS= restricts no one: basket-service is not shut out by it.
+        val empty = CallPermits(mapOf("basketservice" to emptyList()), mapOf("basketservice" to emptyList()))
+        warnings {
+            empty.allows(basket, "AddItem").assert().isTrue()
+            empty.readRefusal(basket, "shop.cart.snapshot").assert().isNull()
+        }.assert().isEmpty()
+        // An entry that lists reads alone does; the refusal names the entries that list something.
+        CallPermits(mapOf("basketservice" to emptyList()), mapOf("basketservice" to listOf("shop.cart.events")))
+            .allows(basket, "AddItem").assert().isFalse()
+        CallPermits(mapOf("basketservice" to emptyList(), "Basket_Service" to listOf("Checkout")))
+            .refusal(basket, "shop", "cart", "AddItem").assert().isNotNull()
+            .contains("Basket_Service").doesNotContain("basketservice")
+    }
+
+    @Test
+    fun `a service with commands of its own keeps its reads open beside an entry so spelt that lists reads`() {
+        val permits = CallPermits(
+            mapOf("basket-service" to listOf("AddItem")),
+            mapOf("basketservice" to listOf("shop.cart.events")),
+        )
+        permits.allows(basket, "AddItem").assert().isTrue()
+        permits.readRefusal(basket, "shop.cart.snapshot").assert().isNull()
+    }
+
+    @Test
+    fun `each group of entries so spelt is warned of once`() {
+        val permits = CallPermits(mapOf("basketservice" to listOf("Checkout"), "orderingservice" to listOf("Pay")))
+        warnings {
+            repeat(2) {
+                permits.allows(basket, "AddItem").assert().isFalse()
+                permits.allows(service("ordering-service"), "AddItem").assert().isFalse()
+            }
+        }.assert().hasSize(2)
+    }
+
+    @Test
     fun `a caller that names no service is not refused for an entry's spelling`() {
         val permits = CallPermits(mapOf("basketservice" to listOf("Checkout")), mapOf("basketservice" to listOf("x.y")))
         permits.allows(Caller.ANONYMOUS, "AddItem").assert().isTrue()

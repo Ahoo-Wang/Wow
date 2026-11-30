@@ -50,6 +50,9 @@ class CallerEntriesTest {
     private fun CallPermits.calls(service: String, command: String): Boolean =
         refusal(Caller(subject = "service:$service", service = true), "shop", "cart", command) == null
 
+    private fun CallPermits.reads(service: String, model: String): Boolean =
+        readRefusal(Caller(subject = "service:$service", service = true), model) == null
+
     @Test
     fun `a service with no entry of its own, beside a variable's entry under its name, is refused`() {
         val permits = permitsOf("wow:\n  http:\n    errors: {}\n")
@@ -71,6 +74,32 @@ class CallerEntriesTest {
             permits.calls("orderingservice", "AddItem").assert().describedAs(entry).isFalse()
             permits.calls("orderingservice", "Checkout").assert().describedAs(entry).isTrue()
         }
+    }
+
+    @Test
+    fun `an entry that lists nothing shuts no service out, written by a variable or in a file`() {
+        listOf(
+            permitsOf("wow:\n  http:\n    errors: {}\n", mapOf("WOW_CALLERS_ORDERINGSERVICE_COMMANDS" to "")),
+            permitsOf("wow:\n  callers:\n    orderingservice: {}\n", emptyMap()),
+        ).forEach { permits ->
+            permits.calls("ordering-service", "AddItem").assert().isTrue()
+            permits.reads("ordering-service", "shop.cart.snapshot").assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `an entry in brackets with a dot and a capital lists its own calls and reads, and is the others' spelling`() {
+        val permits = permitsOf(
+            "wow:\n  callers:\n    \"[Ordering.Service]\":\n      commands: [Checkout]\n      reads: [shop.cart.events]\n",
+            emptyMap(),
+        )
+        permits.calls("Ordering.Service", "Checkout").assert().isTrue()
+        permits.calls("Ordering.Service", "AddItem").assert().isFalse()
+        permits.reads("Ordering.Service", "shop.cart.events").assert().isTrue()
+        permits.reads("Ordering.Service", "shop.cart.snapshot").assert().isFalse()
+        permits.calls("ordering-service", "Checkout").assert().isFalse()
+        permits.readRefusal(Caller(subject = "service:ordering-service", service = true), "shop.cart.events")
+            .assert().isNotNull().contains("Ordering.Service", "wow.callers.ordering-service")
     }
 
     @Test

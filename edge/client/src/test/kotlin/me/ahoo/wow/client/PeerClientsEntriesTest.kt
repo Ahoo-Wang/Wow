@@ -84,6 +84,20 @@ class PeerClientsEntriesTest {
     }
 
     @Test
+    fun `an entry that is two contexts by the comparison names both, and a peer's and an own miss are told together`() {
+        val both = refused(setOf("eshopordering"), contracts = setOf("eshop-ordering", "eshop_ordering"))
+        both.reason.assert().contains("eshopordering is eshop-ordering or eshop_ordering")
+        both.fix.assert().contains("Write eshopordering as wow.peers.eshop-ordering or wow.peers.eshop_ordering")
+        val mixed = refused(
+            setOf("eshopordering", "shoppayment"),
+            local = setOf("shop", "shop-payment"),
+            contracts = setOf("eshop-ordering"),
+        )
+        mixed.fix.assert().contains("Write eshopordering as wow.peers.eshop-ordering", "Remove shoppayment")
+            .doesNotContain("wow.peers.shop-payment")
+    }
+
+    @Test
     fun `an entry that misses a context of this service is told to go, not to be written as that context`() {
         // The host leaves this service's own contexts out of the peers: such an entry would be dropped.
         val failure = refused(setOf("eshopordering"), local = setOf("eshop-ordering"))
