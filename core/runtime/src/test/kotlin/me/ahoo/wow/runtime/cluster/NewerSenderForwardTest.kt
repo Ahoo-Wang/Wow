@@ -27,6 +27,9 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.admission.CommandBodies
+import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.Decoded
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.timer.ContextTimerFirer
 import me.ahoo.wow.spi.json.WowJson
@@ -34,6 +37,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.seconds
 
 /** Release N+1's deposit: a note release N's [Deposit] does not have, unset unless a sender gives it. */
 data class NotedDeposit(val amount: Int = 1, val giftNote: String? = null)
@@ -49,6 +53,9 @@ data class PrioritisedDeposit(val amount: Int = 1, val priority: Int = 0)
 /** A deposit of one release with a write-only property (#7574). */
 data class PinnedDeposit(val amount: Int = 1, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none")
 
+/** A deposit of one release with a write-only property that has no default (#7574). */
+data class RequiredPinDeposit(val amount: Int, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
+
 /**
  * #7534 in a forward between the nodes of one service during a rollout: node-1 runs release N+1, whose `Deposit` has a
  * property node-2's release N does not have, and node-2 owns the aggregate. The command is built by node-1 as an object
@@ -59,20 +66,21 @@ data class PinnedDeposit(val amount: Int = 1, @param:JsonProperty(access = JsonP
  */
 class NewerSenderForwardTest : ClusterTestCase() {
     init {
-        cluster = TestCluster(leaseClock = FROZEN_LEASES)
+        // These forwards are to reach their owner: one that runs out of time is answered unknown, which they are not
+        // about. With the fixture's 1 s, the first forward of a cold JVM on a loaded machine got no reply by its
+        // deadline and grace once in twelve runs (the first command node-2 executed, its decide never logged by then).
+        cluster = TestCluster(options = fastOptions(forwardTimeout = 10.seconds), leaseClock = FROZEN_LEASES)
     }
 
-    private inline fun <reified C : Any> newer(
-        received: MutableList<Any> = CopyOnWriteArrayList(),
-        crossinline amount: (C) -> Int = { 1 },
-    ): AggregateModel<Account> = aggregate(CONTEXT, "account") {
-        initial { Account() }
-        decide<C>(Creation.ALLOWED, name = "$CONTEXT.account.Deposit") { _, body ->
-            received += body
-            Decision.events(Deposited(amount(body)))
+    private inline fun <reified C : Any> newer(received: MutableList<Any> = CopyOnWriteArrayList()): AggregateModel<Account> =
+        aggregate(CONTEXT, "account") {
+            initial { Account() }
+            decide<C>(Creation.ALLOWED, name = "$CONTEXT.account.Deposit") { _, body ->
+                received += body
+                Decision.events(Deposited(1))
+            }
+            evolve<Deposited> { balance += it.amount }
         }
-        evolve<Deposited> { balance += it.amount }
-    }
 
     /** An account node-2 owns, once both nodes run. */
     private suspend fun ownedByNodeTwo(): Pair<TestNode, TestNode> {
@@ -192,5 +200,25 @@ class NewerSenderForwardTest : ClusterTestCase() {
 
             settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             received.assert().containsExactly(PinnedDeposit(1, "1234"))
+        }
+
+    @Test
+    fun `a write-only property a client gave, with no default, reaches the owner of the same release`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val received = CopyOnWriteArrayList<Any>()
+            val model = newer<RequiredPinDeposit>(received)
+            val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+            val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            // The body as the admitting node's port read it from the client's request.
+            val read = CommandBodies(ClusterCodec.mapper)
+                .decode(CommandBody.Bytes("""{"amount":1,"pin":"1234"}""".toByteArray()), RequiredPinDeposit::class.java)
+            val command = commandOf(id, (read as Decoded).value)
+
+            val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            received.assert().containsExactly(RequiredPinDeposit(1, "1234"))
         }
 }

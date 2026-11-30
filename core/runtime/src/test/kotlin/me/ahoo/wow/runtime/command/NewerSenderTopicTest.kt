@@ -81,6 +81,12 @@ data class PinnedItems(
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
 )
 
+/** An `AddItems` of one release with a write-only property that has no default (#7574). */
+data class RequiredPinItems(
+    val items: List<String>,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+)
+
 /**
  * #7534 on the command topic during a rollout: another context's saga, or a timer of another context, sends `AddItems`
  * built as release N+1's object to the shop, whose intake runs release N. A property nobody gave is not on the wire as a
@@ -178,7 +184,8 @@ class NewerSenderTopicTest {
     }
 
     private suspend fun runTopic(intake: CommandIntake) {
-        val message = topics.messages(COMMANDS).single()
+        // The message this test sent last: the topic has one partition, in the order it was written.
+        val message = topics.messages(COMMANDS).last()
         val wire = CommandMessages.commandOf(EnvelopeCodec.decode(message.value))
         intake.execute(wire, WaitContext("w-1", origin, listOf(Hop.committed(SHOP)), Long.MAX_VALUE))
     }
@@ -252,6 +259,16 @@ class NewerSenderTopicTest {
             fireAndRun(PinnedItems(listOf("apple"), "1234"), intakeOf(cart<PinnedItems>()))
 
             received.assert().containsExactly(PinnedItems(listOf("apple"), "1234"))
+        }
+
+    @Test
+    fun `a write-only property with no default reaches the intake of the same release, sent or scheduled`(): Unit =
+        runBlocking {
+            val intake = intakeOf(cart<RequiredPinItems>())
+            sendAndRun(RequiredPinItems(listOf("apple"), "1234"), intake)
+            fireAndRun(RequiredPinItems(listOf("pear"), "5678"), intake)
+
+            received.assert().containsExactly(RequiredPinItems(listOf("apple"), "1234"), RequiredPinItems(listOf("pear"), "5678"))
         }
 
     private companion object {
