@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -76,16 +77,34 @@ class SourcedRenamedEventTest {
         eventType = Shipped::class.java,
     ) { event, _ -> seen += event }
 
-    private val manifest: Manifest = accountsManifest(BANK).let { manifest ->
+    /** The same handler as a saga's, which the sourced subscriptions run by another branch. */
+    private val dispatching = ProcessorBinding.saga<Any?>(
+        "Shipping",
+        "onShipped",
+        null,
+        startFrom = StartFrom.BEGINNING,
+        aggregates = listOf("sales.order"),
+        eventType = Shipped::class.java,
+    ) { event, _ ->
+        seen += event
+        emptyList()
+    }
+
+    private fun manifest(kind: SubscriptionKind): Manifest = accountsManifest(BANK).let { manifest ->
         manifest.copyWith(
             contexts = manifest.contexts.map {
                 it.copyWith(
                     subscriptions = listOf(
                         SubscriptionManifest(
                             name = "Shipping.onShipped",
-                            kind = SubscriptionKind.PROJECTION,
+                            kind = kind,
                             source = SubscriptionSource("sales", listOf("order"), nullableState = true),
-                            function = FunctionManifest(FunctionKind.PROJECT, BANK, "Shipping", "onShipped"),
+                            function = FunctionManifest(
+                                if (kind == SubscriptionKind.SAGA) FunctionKind.SAGA else FunctionKind.PROJECT,
+                                BANK,
+                                "Shipping",
+                                "onShipped",
+                            ),
                         ),
                     ),
                 )
@@ -93,17 +112,20 @@ class SourcedRenamedEventTest {
         )
     }
 
-    private fun node(): ServiceNode = ServiceNode(
+    private fun node(
+        handler: ProcessorBinding<*> = shipping,
+        kind: SubscriptionKind = SubscriptionKind.PROJECTION,
+    ): ServiceNode = ServiceNode(
         NODE_SERVICE,
         "node-1",
         "node-1.internal:9090",
         listOf(accountModel(BANK)),
-        manifest,
+        manifest(kind),
         InMemoryBackends(),
         channel,
         options = fastNodeOptions(),
-        subscriptions = SubscriptionBindings(mapOf(BANK to listOf(shipping))),
-        contracts = ContractDirectory(manifest, listOf(SALES)),
+        subscriptions = SubscriptionBindings(mapOf(BANK to listOf(handler))),
+        contracts = ContractDirectory(manifest(kind), listOf(SALES)),
         topics = SourceTopics(topics, PREFIX),
     ).also {
         nodes += it
@@ -115,22 +137,27 @@ class SourcedRenamedEventTest {
 
     @Test
     fun `a record under the former name should reach the handler of the renamed event, at the contract's revision`(): Unit =
-        runBlocking {
-            val node = node()
-            node.start()
-            node.topicSubscriptions.getValue(TOPIC).awaitStarted()
-            topics.publish(
-                record(1, "sales.order.Dispatched", 2),
-                // The former name of another revision than the contract's: no Shipped, so the handler passes it over.
-                record(2, "sales.order.Dispatched", 1),
-                record(3, "sales.order.Shipped", 2),
-                topic = TOPIC,
-            )
-            // One aggregate's records are handled in order: once the third is, the first two were taken or passed over.
-            eventually { seen.any { it.version == 3 } }
-            seen.map { it.version }.assert().containsExactly(1, 3)
-            seen.map { it.events.single() }.assert().containsExactly(Shipped(1), Shipped(3))
-        }
+        runBlocking { formerNamesReach(node()) }
+
+    @Test
+    fun `a record under the former name should reach a saga's handler of the renamed event too`(): Unit =
+        runBlocking { formerNamesReach(node(dispatching, SubscriptionKind.SAGA)) }
+
+    private suspend fun formerNamesReach(node: ServiceNode) {
+        node.start()
+        node.topicSubscriptions.getValue(TOPIC).awaitStarted()
+        topics.publish(
+            record(1, "sales.order.Dispatched", 2),
+            // The former name of another revision than the contract's: no Shipped, so the handler passes it over.
+            record(2, "sales.order.Dispatched", 1),
+            record(3, "sales.order.Shipped", 2),
+            topic = TOPIC,
+        )
+        // One aggregate's records are handled in order: once the third is, the first two were taken or passed over.
+        eventually { seen.any { it.version == 3 } }
+        seen.map { it.version }.assert().containsExactly(1, 3)
+        seen.map { it.events.single() }.assert().containsExactly(Shipped(1), Shipped(3))
+    }
 
     private companion object {
         const val BANK = "bank"

@@ -15,27 +15,27 @@ package me.ahoo.wow.runtime.contract
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
-import me.ahoo.wow.manifest.ContractException
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.state.StateEventPayload
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
 
 /**
  * DX-1c: another context's published events decoded into its api classes at the contract's revision, under their
- * current names and their former ones (#7567).
+ * current names and their former ones, each a name of its own aggregate's stream (#7567).
  */
 class PeerEventsTest {
     data class Paid(val amount: Int)
+
+    data class Charged(val cents: Int)
 
     private val json = JsonMapper.builder().build()
     private val codec = EventCodec()
@@ -59,9 +59,21 @@ class PeerEventsTest {
     private fun payload(name: String, revision: Int, body: String) =
         StateEventPayload.of(name, revision, json.readTree(body))
 
+    /** [context] with each event of its aggregates given the former names [aliases] lists for it. */
+    private fun ContextManifest.withAliases(vararg aliases: Pair<String, List<String>>): ContextManifest = copyWith(
+        aggregates = this.aggregates.map { aggregate ->
+            aggregate.copyWith(
+                events = aggregate.events.map { event ->
+                    aliases.toMap()[event.name]?.let { event.copyWith(aliases = it) } ?: event
+                },
+            )
+        },
+    )
+
     @Test
     fun `an event of the contract's revision should be its api class, any other a PublishedEvent`() {
         val decoded = events.decode(
+            PAYMENT,
             listOf(
                 payload("payment.payment.Paid", 2, """{"amount":3}"""),
                 payload("payment.payment.Paid", 1, """{"cents":300}"""),
@@ -78,103 +90,89 @@ class PeerEventsTest {
         decoded[2].assert().isEqualTo(PublishedEvent.of("payment.payment.Refunded", 1, "{}"))
         decoded[3].assert().isEqualTo(PublishedEvent.of("payment.payment.Unknown", 1, """{"a":1}"""))
         decoded[4].assert().isEqualTo("already decoded")
-        PeerEvents.NONE.decode(listOf(payload("payment.payment.Paid", 2, "{}")), codec).single().assert()
+        PeerEvents.NONE.decode(PAYMENT, listOf(payload("payment.payment.Paid", 2, "{}")), codec).single().assert()
             .isInstanceOf(PublishedEvent::class.java)
     }
 
     @Test
     fun `an event under a former name should be the renamed event's class, at the contract's revision alone`() {
-        // Paid was Settled in this aggregate, and Charged in another one it moved from (#7567).
+        // Paid was Settled; it also keeps Charged, a full name of the aggregate it was under before, and legacy.Paid,
+        // a value with one dot, which is taken as written, as a full name (`ManifestMerger`'s rule of a former name).
         val renamed = PeerEvents(
-            listOf(
-                payment.copyWith(
-                    aggregates = payment.aggregates.map { aggregate ->
-                        aggregate.copyWith(
-                            events = aggregate.events.map {
-                                if (it.name != "Paid") return@map it
-                                it.copyWith(aliases = listOf("Settled", "billing.charge.Charged"))
-                            },
-                        )
-                    },
-                ),
-            ),
+            listOf(payment.withAliases("Paid" to listOf("Settled", "billing.charge.Charged", "legacy.Paid"))),
         )
         val decoded = renamed.decode(
+            PAYMENT,
             listOf(
                 payload("payment.payment.Settled", 2, """{"amount":3}"""),
                 payload("billing.charge.Charged", 2, """{"amount":4}"""),
                 payload("payment.payment.Paid", 2, """{"amount":5}"""),
+                payload("legacy.Paid", 2, """{"amount":6}"""),
                 payload("payment.payment.Settled", 1, """{"cents":300}"""),
             ),
             codec,
         )
-        decoded[0].assert().isEqualTo(Paid(3))
-        decoded[1].assert().isEqualTo(Paid(4))
-        decoded[2].assert().isEqualTo(Paid(5))
+        decoded.take(4).assert().containsExactly(Paid(3), Paid(4), Paid(5), Paid(6))
         // A former name of another revision is no more the class than the current name of another revision is: the
         // consumer upgrades no peer's event. It stays as it was published, its name and revision.
-        decoded[3].assert().isEqualTo(PublishedEvent.of("payment.payment.Settled", 1, """{"cents":300}"""))
+        decoded[4].assert().isEqualTo(PublishedEvent.of("payment.payment.Settled", 1, """{"cents":300}"""))
+        // A full former name is not prefixed as a simple one is, nor a one-dot one taken as simple.
+        renamed.decode(
+            PAYMENT,
+            listOf(
+                payload("payment.payment.billing.charge.Charged", 2, "{}"),
+                payload("payment.payment.legacy.Paid", 2, "{}"),
+            ),
+            codec,
+        ).forEach { it.assert().isInstanceOf(PublishedEvent::class.java) }
     }
 
     @Test
-    fun `two events claiming one name should refuse the contracts that hold them`() {
-        fun contract(source: String, context: ContextManifest) =
-            ManifestFragment(source, Manifest(contexts = listOf(context)))
-        fun aggregate(name: String, vararg events: EventManifest) =
-            AggregateManifest(name, state = StateManifest(Manifest.schemaRef("sample.State")), events = events.toList())
-        fun event(name: String, aliases: List<String>) =
-            EventManifest(name = name, aliases = aliases, schema = Manifest.schemaRef("sample.$name"))
-        // Paid keeps Settled as a former name, which another event of its aggregate still has as its name.
-        val claimed = contract(
-            "payment-api.jar!/META-INF/wow/contract.json",
-            ContextManifest(
-                "payment",
-                aggregates = listOf(
-                    aggregate("payment", event("Paid", listOf("Settled")), event("Settled", emptyList())),
-                    // Two events of one aggregate keep one former name, the second by its full name.
-                    aggregate(
-                        "refund",
-                        event("Refunded", listOf("Returned")),
-                        event("Voided", listOf("payment.refund.Returned")),
+    fun `a former name whose class is not on the class path should stay as it was published`() {
+        val renamed = PeerEvents(listOf(payment.withAliases("Refunded" to listOf("Returned"))))
+        renamed.decode(PAYMENT, listOf(payload("payment.payment.Returned", 1, """{"a":1}""")), codec).single()
+            .assert().isEqualTo(PublishedEvent.of("payment.payment.Returned", 1, """{"a":1}"""))
+    }
+
+    @Test
+    fun `a former name should be one of its own aggregate's stream alone`() {
+        // Billing's Charged took over a name payment still declares, and both took over legacy.ledger.Entry.
+        val billing = ContextManifest(
+            "billing",
+            aggregates = listOf(
+                AggregateManifest(
+                    name = "charge",
+                    state = StateManifest(Manifest.schemaRef("sample.ChargeState")),
+                    events = listOf(
+                        EventManifest(
+                            name = "Charged",
+                            aliases = listOf("payment.payment.Paid", "legacy.ledger.Entry"),
+                            schema = Manifest.schemaRef(Charged::class.java.name),
+                        ),
                     ),
                 ),
             ),
         )
-        // A full former name claims an event another contract's context still declares.
-        val moved = contract(
-            "billing-api.jar!/META-INF/wow/contract.json",
-            ContextManifest(
-                "billing",
-                aggregates = listOf(aggregate("charge", event("Charged", listOf("payment.payment.Paid")))),
-            ),
-        )
-        assertThrows<ContractException> { ContractDirectory(Manifest(), listOf(claimed, moved)) }.problems.assert()
-            .containsExactlyInAnyOrder(
-                "event name payment.payment.Settled is claimed by payment.payment.Paid and payment.payment.Settled " +
-                    "(payment-api.jar!/META-INF/wow/contract.json and payment-api.jar!/META-INF/wow/contract.json): " +
-                    "a record published under it cannot be read as one event",
-                "event name payment.refund.Returned is claimed by payment.refund.Refunded and payment.refund.Voided " +
-                    "(payment-api.jar!/META-INF/wow/contract.json and payment-api.jar!/META-INF/wow/contract.json): " +
-                    "a record published under it cannot be read as one event",
-                "event name payment.payment.Paid is claimed by payment.payment.Paid and billing.charge.Charged " +
-                    "(payment-api.jar!/META-INF/wow/contract.json and billing-api.jar!/META-INF/wow/contract.json): " +
-                    "a record published under it cannot be read as one event",
-            )
-        // One event that lists a former name by its simple and its full name claims it once.
-        val once = contract(
-            "payment-api.jar!/META-INF/wow/contract.json",
-            ContextManifest(
-                "payment",
-                aggregates = listOf(aggregate("payment", event("Paid", listOf("Settled", "payment.payment.Settled")))),
-            ),
-        )
-        ContractDirectory(Manifest(), listOf(once)).peers.single().assert().isEqualTo(once)
+        val both = PeerEvents(listOf(payment.withAliases("Paid" to listOf("legacy.ledger.Entry")), billing))
+        fun on(type: AggregateType, name: String, body: String) =
+            both.decode(type, listOf(payload(name, if (type == PAYMENT) 2 else 1, body)), codec).single()
+
+        // Each stream reads a name as its own aggregate's event.
+        on(PAYMENT, "payment.payment.Paid", """{"amount":1}""").assert().isEqualTo(Paid(1))
+        on(CHARGE, "payment.payment.Paid", """{"cents":2}""").assert().isEqualTo(Charged(2))
+        on(PAYMENT, "legacy.ledger.Entry", """{"amount":3}""").assert().isEqualTo(Paid(3))
+        on(CHARGE, "legacy.ledger.Entry", """{"cents":4}""").assert().isEqualTo(Charged(4))
+        // A name billing no longer declares, on its own stream, is no event of billing's contract.
+        on(CHARGE, "billing.charge.Paid", "{}").assert().isInstanceOf(PublishedEvent::class.java)
+        // A stream of an aggregate no contract declares reads no name as an event.
+        both.decode(AggregateType("ledger", "entry"), listOf(payload("legacy.ledger.Entry", 1, "{}")), codec).single()
+            .assert().isInstanceOf(PublishedEvent::class.java)
     }
 
     @Test
     fun `a payload its class does not decode should fail the handling`() {
         assertThrownBy<Exception> {
-            events.decode(listOf(payload("payment.payment.Paid", 2, """{"amount":"many"}""")), codec)
+            events.decode(PAYMENT, listOf(payload("payment.payment.Paid", 2, """{"amount":"many"}""")), codec)
         }
     }
 
@@ -187,5 +185,10 @@ class PeerEventsTest {
         event.toString().assert().isEqualTo("PublishedEvent(name=a.b.C, revision=1, body={})")
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of(" ", 1, "{}") }
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of("a.b.C", 0, "{}") }
+    }
+
+    private companion object {
+        val PAYMENT = AggregateType("payment", "payment")
+        val CHARGE = AggregateType("billing", "charge")
     }
 }

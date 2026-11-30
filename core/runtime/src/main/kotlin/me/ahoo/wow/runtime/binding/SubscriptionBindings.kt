@@ -520,7 +520,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
          */
         private fun publishedEventsOf(entry: SubscribedEntry, context: ContextNode): List<Any> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
-            return context.peerEvents.decode(record.events, context.codec)
+            return context.peerEvents.decode(record.ref.type, record.events, context.codec)
         }
 
         /**
