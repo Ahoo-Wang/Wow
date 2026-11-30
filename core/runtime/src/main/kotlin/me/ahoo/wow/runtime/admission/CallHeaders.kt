@@ -20,8 +20,10 @@ import me.ahoo.wow.spi.wait.toWire
 import me.ahoo.wow.spi.wire.CallWires
 
 /**
- * A [CallContext] as the `Wow-Call` header: its [CallWire], as `:spi`'s [CallWires] encodes it. A fact
- * that does not propagate is dropped as it is parsed ([CallContext.facts]).
+ * The reading and writing of the `Wow-Call` header, the call a service makes on another's internal port: a
+ * [CallContext] as the header's value, its [CallWire] as `:spi`'s [CallWires] encodes it. Public for a caller that
+ * plays a peer, such as a test that sends a service the call another service's saga would. A fact that does not
+ * propagate is dropped as it is parsed ([CallContext.facts]).
  */
 object CallHeaders {
     /** [call] as the header's value. */

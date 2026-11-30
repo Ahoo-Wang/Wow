@@ -1497,20 +1497,6 @@ public final class me/ahoo/wow/api/result/WaitPlan$Companion {
 	public final fun of ([Lme/ahoo/wow/api/result/Hop;)Lme/ahoo/wow/api/result/WaitPlan;
 }
 
-public final class me/ahoo/wow/api/result/WaitSignal {
-	public static final field Companion Lme/ahoo/wow/api/result/WaitSignal$Companion;
-	public static final field FORMAT I
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFormat ()I
-	public final fun getResult ()Lme/ahoo/wow/api/result/CommandResult;
-	public final fun getWaitId ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/api/result/WaitSignal$Companion {
-}
-
 public abstract interface class me/ahoo/wow/api/route/RouteCall {
 	public abstract fun getCaller ()Lme/ahoo/wow/api/caller/Caller;
 	public abstract fun getCommands ()Lme/ahoo/wow/api/client/CommandClient;

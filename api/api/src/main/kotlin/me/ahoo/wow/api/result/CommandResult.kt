@@ -403,9 +403,10 @@ class TransformedFrom @InternalWowApi constructor(val command: String, val aggre
  * Signals are deduplicated by ([waitId], the result's hop and command, its source): the source is the result's
  * [CommandResult.function], the context and function that signalled it.
  *
- * Fields may be added; only Wow builds a signal.
+ * Internal to Wow: only Wow's own modules build, send and read a signal (the cluster channel's wire).
  */
-class WaitSignal @InternalWowApi constructor(
+@InternalWowApi
+class WaitSignal(
     val format: Int = FORMAT,
     val waitId: String,
     val result: CommandResult,
@@ -423,6 +424,7 @@ class WaitSignal @InternalWowApi constructor(
 
     private fun valueFields(): List<Any?> = listOf(format, waitId, result)
 
+    @InternalWowApi
     companion object {
         /** The format version of this structure. */
         const val FORMAT: Int = 1

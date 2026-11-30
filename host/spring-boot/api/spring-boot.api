@@ -5,7 +5,6 @@ public final class me/ahoo/wow/spring/boot/WowAutoConfiguration {
 	public static final field WOW_AGGREGATE_ID_GENERATOR Ljava/lang/String;
 	public static final field WOW_JSON_MAPPER Ljava/lang/String;
 	public fun <init> ()V
-	public final fun wowJsonMapper ()Ltools/jackson/databind/json/JsonMapper;
 }
 
 public final class me/ahoo/wow/spring/boot/WowAutoConfiguration$Companion {
@@ -46,14 +45,9 @@ public final class me/ahoo/wow/spring/boot/observability/NodeSamplerAutoConfigur
 public final class me/ahoo/wow/spring/boot/observability/ObservabilityAutoConfiguration {
 	public static final field Companion Lme/ahoo/wow/spring/boot/observability/ObservabilityAutoConfiguration$Companion;
 	public fun <init> ()V
-	public final fun wowObserver (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ListableBeanFactory;)Lme/ahoo/wow/spi/observation/Observer;
-	public final fun wowOtelQueryObserver (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lme/ahoo/wow/query/observe/QueryObserver;
-	public final fun wowParkedMetrics (Lorg/springframework/beans/factory/ObjectProvider;)Lme/ahoo/wow/runtime/subscription/ParkedNotifier;
-	public static final fun wowTracingTopicProducers (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/beans/factory/config/BeanPostProcessor;
 }
 
 public final class me/ahoo/wow/spring/boot/observability/ObservabilityAutoConfiguration$Companion {
-	public final fun wowTracingTopicProducers (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/beans/factory/config/BeanPostProcessor;
 }
 
 public final class me/ahoo/wow/spring/boot/openapi/SpringdocAutoConfiguration {
@@ -130,7 +124,6 @@ public final class me/ahoo/wow/spring/boot/store/DataSourceAutoConfiguration {
 	public static final field Companion Lme/ahoo/wow/spring/boot/store/DataSourceAutoConfiguration$Companion;
 	public static final field PREFIX Ljava/lang/String;
 	public fun <init> ()V
-	public final fun wowDataSource (Lorg/springframework/core/env/Environment;)Lcom/zaxxer/hikari/HikariDataSource;
 }
 
 public final class me/ahoo/wow/spring/boot/store/DataSourceAutoConfiguration$Companion {
@@ -156,7 +149,6 @@ public final class me/ahoo/wow/spring/boot/store/MongoClientAutoConfiguration {
 	public static final field Companion Lme/ahoo/wow/spring/boot/store/MongoClientAutoConfiguration$Companion;
 	public static final field URI Ljava/lang/String;
 	public fun <init> ()V
-	public final fun wowMongoClient (Lorg/springframework/core/env/Environment;Lorg/springframework/beans/factory/ObjectProvider;)Lcom/mongodb/client/MongoClient;
 }
 
 public final class me/ahoo/wow/spring/boot/store/MongoClientAutoConfiguration$Companion {
@@ -164,7 +156,6 @@ public final class me/ahoo/wow/spring/boot/store/MongoClientAutoConfiguration$Co
 
 public final class me/ahoo/wow/spring/boot/store/MongoPoolAutoConfiguration {
 	public fun <init> ()V
-	public final fun wowMongoPoolGauge ()Lme/ahoo/wow/mongo/MongoPoolGauge;
 }
 
 public final class me/ahoo/wow/spring/boot/transport/SinkAutoConfiguration {
@@ -182,8 +173,5 @@ public final class me/ahoo/wow/spring/boot/transport/TransportAutoConfiguration$
 
 public final class me/ahoo/wow/spring/boot/transport/TransportAutoConfiguration$Transport {
 	public fun <init> ()V
-	public final fun wowPartitionedSource (Lme/ahoo/wow/spi/transport/TopicTransport;)Lme/ahoo/wow/spi/transport/PartitionedSource;
-	public final fun wowTopicAdmin (Lme/ahoo/wow/spi/transport/TopicTransport;)Lme/ahoo/wow/spi/transport/TopicAdmin;
-	public final fun wowTopicProducer (Lme/ahoo/wow/spi/transport/TopicTransport;)Lme/ahoo/wow/spi/transport/TopicProducer;
 }
 

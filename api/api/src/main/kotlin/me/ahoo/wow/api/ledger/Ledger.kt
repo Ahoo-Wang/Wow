@@ -16,6 +16,7 @@ package me.ahoo.wow.api.ledger
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.naming.Escapes
 import java.security.MessageDigest
@@ -453,6 +454,7 @@ enum class Recoverable {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@WowSpi
 enum class LedgerRequest {
     /** Handle the aggregate again from where it is parked. */
     RETRY,

@@ -44,10 +44,11 @@ import kotlin.time.Duration.Companion.seconds
  * consumers' `metadata.max.age.ms` unless [properties] set it: the longest before a consumer sees partitions added to
  * a topic it reads, 30 seconds instead of Kafka's 5 minutes.
  *
- * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
- * to Wow.
+ * Internal to Wow, as the transport's other parts are: [KafkaTransportProvider] builds it from the host's
+ * configuration, and an application configures `wow.kafka.*` instead.
  */
-class KafkaOptions @InternalWowApi constructor(
+@InternalWowApi
+class KafkaOptions(
     val bootstrapServers: String,
     val properties: Map<String, String> = emptyMap(),
     val pollTimeout: Duration = DEFAULT_POLL_TIMEOUT,
@@ -101,6 +102,7 @@ class KafkaOptions @InternalWowApi constructor(
 
     private fun valueFields(): List<Any?> = listOf(bootstrapServers, properties, pollTimeout, metadataMaxAge)
 
+    @InternalWowApi
     companion object {
         val DEFAULT_POLL_TIMEOUT: Duration = 200.milliseconds
         val DEFAULT_METADATA_MAX_AGE: Duration = 30.seconds

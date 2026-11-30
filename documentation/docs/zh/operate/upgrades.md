@@ -346,11 +346,13 @@ after 钩子（`@AfterCommand`、`afterCommand`）调用 `reject(...)`，或其�
 
 应用用不到的几个声明离开了公开 API：`wow-client` 的 `ClientMode`、`HttpCommandClient` 与 `HttpQueryApi`（用 `WowClient` 的构建器）、测试 DSL 的 spec 构造函数（用 `aggregateSpec`、`sagaSpec`、`scheduleSpec`）、`JobState` 的 setter、TCK 套件的常量（`TAIL_TIMEOUT_MS` 改为 `tailTimeout`），以及改为 Wow 内部的 `CommandWire`、`CallerWire`、`ReplyTo`、`EnvelopeCodec`（命令主题以协议页为契约）与 `WowHttpContract`。`ServerCommandRequest` 用 `of` 构造，各项以命名参数给出：`ServerCommandRequest.of(command, ref, caller = caller, wait = plan)`。`WowContainers` 的镜像标签不再是常量。
 
+又有一些声明改为 Wow 内部。Kafka 传输的组成部分 `KafkaPartitionedSource`、`KafkaTopicAdmin`、`KafkaTopicProducer` 与 `KafkaOptions` 改为 `@InternalWowApi`，`TopicDurability` 改为 `wow-kafka` 模块内部：`KafkaTransportProvider`、它的选项与 `OffsetGapPolicy` 仍是公开的，传输在 `wow.kafka.*` 下配置（[Kafka](./kafka)）。`WaitSignal`、`CommandRoutes.JOBS` 与 `SystemCommands.JOBS`，以及宿主中仍然公开的 `@Bean` 方法（`wowJsonMapper`、`wowObserver`、`wowOtelQueryObserver`、`wowParkedMetrics`、`wowTracingTopicProducers`、`wowDataSource`、`wowMongoClient`、`wowMongoPoolGauge`、`wowTopicProducer`、`wowPartitionedSource`、`wowTopicAdmin`）也改为内部：这些 Bean 的名字不变，应用自己的 Bean 仍像以前一样取代它们。Gradle 插件的 `WowPlugin.CONTRACT_ATTRIBUTE` 与 `WowPlugin.version` 改为插件内部。`LedgerRequest`，即账本中搁置条目携带的运维请求，改为 SPI 级别（`@OptIn(WowSpi::class)`），与持有它的账本记录一样。
+
 `ParkedNotifier` 读 `ParkedNotice` 自己的属性：`ref`、`subscription`、`fromVersion`、`reason`、`failedAt`、`retries`、`maxRetries` 与 `nextRetryAt`。它背后的台账记录 `notice.entry`、`notice.spec` 以及 `ParkedNotice.of` 现在属于 SPI 级别（`@OptIn(WowSpi::class)`）：原来读 `notice.entry.reason` 的通知器改读 `notice.reason`。
 
 应用现在可以按类发送快照重建、在授权器里点名它的类型：`RebuildSnapshot.of(ids)` 与 `SnapshotRebuilds.REBUILD_SNAPSHOT`（`me.ahoo.wow.spi.snapshot`），无需选择使用内部 API。实现宿主取用的 SPI 扩展点（`GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`Observer`、`CommandCaller`、`QueryObserver`）的类，用 `@OptIn(WowSpi::class)` 选择使用，Spring Boot 指南现已写明。
 
-运行时的选项改为与设置它们的配置键同名：`ClusterOptions.maxInFlightPerNode`、`SnapshotOptions.maintenanceInterval`、`rebuildPageSize`、`rebuildMaxPages`、`AccessStampOptions.stampBatch`、`TimerOptions.claimTtl`、`SourceTopics.partitionRefreshInterval`（也是 `SourceTopics.of` 的参数），默认值常量随之改名。`wow-cosid` 的 `CosIdProperties` 改名为 `WowCosIdProperties`。后端的 TCK 测试用 `stream.withEvents(...)` 构造它拒绝的流。
+运行时的选项改为与设置它们的配置键同名：`ClusterOptions.maxInFlightPerNode`、`SnapshotOptions.maintenanceInterval`、`rebuildPageSize`、`rebuildMaxPages`、`AccessStampOptions.stampBatch`、`TimerOptions.claimTtl`、`SourceTopics.partitionRefreshInterval`（也是 `SourceTopics.of` 的参数），默认值常量随之改名。`wow-cosid` 的 `CosIdProperties`（最近几个预发布版本中为 `WowCosIdProperties`）改为该模块内部的类；它的配置键 `wow.cosid.aggregate-generator` 不变。后端的 TCK 测试用 `stream.withEvents(...)` 构造它拒绝的流。
 
 本版本使用 springdoc-openapi 3.2.1，它基于 swagger-core 3.0 和 Jackson 3：
 

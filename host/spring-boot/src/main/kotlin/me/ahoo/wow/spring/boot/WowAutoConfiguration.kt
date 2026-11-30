@@ -200,6 +200,7 @@ class WowAutoConfiguration {
 
     /** Wow's JSON mapper; not a default candidate, so Spring's own mapper stays Spring's. */
     @Bean(WOW_JSON_MAPPER, defaultCandidate = false)
+    @InternalWowApi
     fun wowJsonMapper(): JsonMapper = WowJson.mapper
 
     @Bean

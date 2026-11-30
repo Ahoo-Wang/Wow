@@ -114,7 +114,7 @@ class WowPlugin : Plugin<Project> {
          * a service to find every api's contract among its dependencies ([ContractDerivation]). No consumer asks for
          * it, so it takes part in no variant selection.
          */
-        val CONTRACT_ATTRIBUTE: Attribute<String> = Attribute.of("me.ahoo.wow.contract", String::class.java)
+        internal val CONTRACT_ATTRIBUTE: Attribute<String> = Attribute.of("me.ahoo.wow.contract", String::class.java)
 
         /**
          * The Gradle property that lets [UPDATE_BASELINE_TASK] record a breaking change within the baseline's
@@ -221,7 +221,7 @@ class WowPlugin : Plugin<Project> {
         }
 
         /** The plugin's version, which is also the version of the Wow modules it adds. */
-        val version: String by lazy { properties.getProperty("version") }
+        internal val version: String by lazy { properties.getProperty("version") }
     }
 }
 

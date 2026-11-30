@@ -56,6 +56,7 @@ import kotlin.time.toJavaDuration
  * ([KafkaOptions.CLOSE_TIMEOUT]); past it, the producer fails the records it has not delivered, and a warning says so.
  * Their senders had not had them acknowledged, so they send them again.
  */
+@InternalWowApi
 class KafkaTopicProducer(
     private val producer: Producer<String, ByteArray>,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
@@ -121,11 +122,11 @@ class KafkaTopicProducer(
         }
     }
 
+    @InternalWowApi
     companion object {
         private val log = LoggerFactory.getLogger(KafkaTopicProducer::class.java)
 
         /** A producer of [options]' configuration ([KafkaOptions.producerConfig]). */
-        @InternalWowApi
         fun create(options: KafkaOptions): KafkaTopicProducer =
             KafkaTopicProducer(KafkaProducer<String, ByteArray>(options.producerConfig()))
     }
