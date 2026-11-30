@@ -142,6 +142,14 @@ class ClusterCodecTest {
     }
 
     @Test
+    fun `a command's wire text names its type, and nothing of its body, which holds its write-only values`() {
+        val wire = ClusterCodec.wire("bank.account.Deposit", command)
+            .copyWith(body = ClusterCodec.mapper.readTree("""{"amount":1,"pin":"1234"}"""))
+
+        wire.toString().assert().contains("bank.account.Deposit").doesNotContain("1234")
+    }
+
+    @Test
     fun `a command's acting tenant travels with it, and an older writer's command has none`() {
         val wire = ClusterCodec.wire("bank.account.Deposit", command, actingTenant = "t1")
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))

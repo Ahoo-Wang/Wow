@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 
@@ -20,6 +21,10 @@ class StructuralDiffTest {
     data class Line(val sku: String, val price: Int)
     data class Order(val id: String, val lines: List<Line>, val note: Map<String, Any?> = emptyMap())
     data class Other(val id: String)
+
+    data class Card(val number: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String)
+
+    data class Pay(val order: String, val card: Card?)
 
     @Test
     fun `equal values should have no difference`() {
@@ -46,6 +51,12 @@ class StructuralDiffTest {
             .assert().containsExactly("note.k: expected 1, was nothing")
         StructuralDiff.of(Order("o", emptyList()), Order("o", emptyList(), mapOf("k" to 1)))
             .assert().containsExactly("note.k: expected nothing, was 1")
+    }
+
+    @Test
+    fun `a command's value against another should be shown without its write-only values`() {
+        StructuralDiff.ofCommands(Pay("o", Card("4111", "123")), Pay("o", null))
+            .assert().containsExactly("card: expected {\"number\":\"4111\"}, was null")
     }
 
     @Test

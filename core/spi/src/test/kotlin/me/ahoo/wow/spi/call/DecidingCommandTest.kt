@@ -132,6 +132,18 @@ class DecidingCommandTest {
     }
 
     @Test
+    fun `a call decided again in another target scope names the scopes, and blames no write-only value`() {
+        val deciding = deciding()
+        deciding.nextRequestId(reserve())
+        deciding.nextAttempt()
+        val changed = CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of("other"))
+
+        val failure = runCatching { deciding.nextRequestId(changed) }.exceptionOrNull()
+
+        failure!!.message.assert().contains("target scope", "other").doesNotContain("write-only")
+    }
+
+    @Test
     fun `a call an earlier attempt did not make takes its index as the first one`() {
         val deciding = deciding()
         deciding.nextRequestId(reserve())

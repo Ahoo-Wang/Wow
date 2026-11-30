@@ -24,6 +24,13 @@
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/schedule-parcel" }]
+            },
+            {
+              "name": "MoveParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.MoveParcel",
+              "creation": "none",
+              "idProperty": "parcelId",
+              "routes": [{ "method": "POST", "path": "/shipping/parcel/move-parcel" }]
             }
           ]
         }

@@ -15,6 +15,7 @@ package me.ahoo.wow.test
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
@@ -79,6 +80,32 @@ class CommandDiffSpecTest {
                     .hasMessage("The commands differ:\n  [0].pin: a write-only value differs, not shown")
                 assertThrownBy<AssertionError> { expectScheduled("unlock", Unlock("l-1", "9999")) }
                     .hasMessage("The schedule unlock differs:\n  command.pin: a write-only value differs, not shown")
+            }
+        }
+
+    /** An order that schedules its own unlock with a PIN, as a decide function does. */
+    private val unlockingModel: AggregateModel<Order> = aggregate("shop", "order") {
+        initial { Order(it.id) }
+        decide<OrderPaid>(Creation.REQUIRED) { _, _ ->
+            schedule("unlock", ScheduleRule.after(30.minutes), Unlock("l-1", "1234"))
+            Decision.events(Opened("l-1"))
+        }
+        decide<Unlock> { _, body -> Decision.events(Opened(body.locker)) }
+        evolve<Opened> { }
+    }
+
+    @Test
+    fun `an aggregate's schedule that differs names its differences, and no write-only value`() =
+        aggregateSpec(unlockingModel) {
+            whenCommand(OrderPaid(1)) {
+                expectScheduled("unlock", Unlock("l-1", "1234"))
+                assertThrownBy<AssertionError> { expectScheduled("unlock", Unlock("l-2", "9999")) }
+                    .hasMessage(
+                        "The schedule unlock differs:\n  command.locker: expected \"l-2\", was \"l-1\"\n" +
+                            "  command.pin: a write-only value differs, not shown",
+                    )
+                assertThrownBy<AssertionError> { expectScheduled("lock", Unlock("l-1", "1234")) }
+                    .hasMessageNotContaining("1234")
             }
         }
 
