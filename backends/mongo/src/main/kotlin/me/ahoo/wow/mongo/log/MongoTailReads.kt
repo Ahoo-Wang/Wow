@@ -104,7 +104,8 @@ internal class MongoTailReads(
         doneBlocks.due(partition, found.blocks, through = next - 1) { block ->
             block.from > last || readThrough(partition, block, known)
         }.forEach { sequencer.remove(partition, it) }
-        return TailBatch(run, through = next - 1, missing, again, sealing = missing != null && missing in found.notFinal)
+        val sealing = missing != null && missing in found.notFinal
+        return TailBatch(run, through = next - 1, missing, again, sealing)
     }
 
     /**
@@ -154,7 +155,11 @@ internal class MongoTailReads(
      * sequences in each collection it names. Its counter decides as the tail's does: one that still lists the block
      * keeps the seals' placeholders in it from counting, and after one that no longer lists it the pull is a no-op.
      */
-    private fun readThrough(partition: Int, block: MongoSequencer.OpenBlock, known: List<AggregateCollection>): Boolean {
+    private fun readThrough(
+        partition: Int,
+        block: MongoSequencer.OpenBlock,
+        known: List<AggregateCollection>,
+    ): Boolean {
         val before = block.from - 1
         val found = window(partition, before, block.to, known)
         return finalRun(found.entries, found.gaps, before, (block.to - before).toInt()).second > block.to
