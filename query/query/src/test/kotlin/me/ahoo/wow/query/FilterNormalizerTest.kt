@@ -18,15 +18,19 @@ package me.ahoo.wow.query
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.*
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.resolve.FilterNormalizer
 import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.boundSchemaFixture
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -242,6 +246,64 @@ class FilterNormalizerTest {
         normalizer.normalize(BeforeNowFilter(field, timeZone = "Asia/Shanghai"), Temporal.Formatted("yyyy-MM-dd HH:mm"))
             .assert()
             .isEqualTo(LessThanFilter(field, "2026-08-22 20:00"))
+    }
+
+    @Test
+    fun `a now offset no field can hold is the caller's value mismatch, not a server fault`() {
+        val field = QueryField("timeoutAt")
+        val nanos = Temporal.Epoch(TimeUnit.NANOSECONDS)
+        val cases = listOf(
+            // Past the instant's range, either way.
+            Triple(AfterNowFilter(field, "P400000000000D"), millis, noon),
+            Triple(BeforeNowFilter(field, "-P400000000000D"), millis, noon),
+            // An instant, but past what a Long of milliseconds holds, whether the moment has a millisecond part or not.
+            Triple(AfterNowFilter(field, "P110000000000D"), millis, noon),
+            Triple(AfterNowFilter(field, "P110000000000D"), millis, noon.plusMillis(1)),
+            // About 301 years on: past a Long of nanoseconds, whether the moment has a nanosecond part or not.
+            Triple(AfterNowFilter(field, "P110000D"), nanos, noon),
+            Triple(AfterNowFilter(field, "P110000D"), nanos, noon.plusNanos(1)),
+            Triple(BeforeNowFilter(field, "-P150000D"), nanos, noon),
+        )
+        // Each case's answer, a refusal as its code and violation, so that one failure shows them all.
+        val answers = cases.map { (filter, temporal, at) ->
+            runCatching { normalizer.normalize(filter, temporal, at) }.fold(
+                { lowered -> "lowered to $lowered" },
+                { error ->
+                    if (error is QuerySchemaValidationException) "${error.errorCode} ${error.violation}" else "$error"
+                },
+            )
+        }
+        // Answered as every value a field cannot take: wow.query.invalid, with the field's value mismatch.
+        answers.assert().isEqualTo(List(cases.size) { "${QueryErrors.INVALID} ${QueryViolation.ValueMismatch(field)}" })
+        // Within the range, the same field takes the window.
+        val within = noon.plus(Duration.ofDays(50_000)).epochSecond * 1_000_000_000L
+        normalizer.normalize(AfterNowFilter(field, "P50000D"), nanos).assert()
+            .isEqualTo(GreaterThanFilter(field, within))
+    }
+
+    @Test
+    fun `a now offset refused in an element scope names the field by its whole path`() {
+        val epoch = QueryValueSchema(
+            QueryValueKind.SCALAR,
+            valueTypes = setOf(QueryValueType.INTEGER),
+            semanticType = Temporal.Epoch(TimeUnit.MILLISECONDS),
+        )
+        val definition = LogicalQuerySchema(
+            QueryValueSchema(
+                QueryValueKind.OBJECT,
+                properties = mapOf(
+                    "orders" to QueryValueSchema(
+                        QueryValueKind.ARRAY,
+                        items = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("createdAt" to epoch)),
+                    ),
+                ),
+            ),
+        )
+        val past = AfterNowFilter(QueryField("createdAt"), "P400000000000D")
+        assertThrows<QuerySchemaValidationException> {
+            QueryResolver(boundSchemaFixture(definition.root), noon)
+                .filter(ElementMatchFilter(QueryField("orders"), past))
+        }.violation.assert().isEqualTo(QueryViolation.ValueMismatch(QueryField("orders.createdAt")))
     }
 
     @Test
