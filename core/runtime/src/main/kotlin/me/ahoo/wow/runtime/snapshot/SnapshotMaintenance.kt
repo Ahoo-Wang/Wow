@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -29,7 +28,6 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
-import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -95,8 +93,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - **A removed table**: a table whose record says its structure was removed under it ([SnapshotTable.removed]) holds
  *   nothing the log committed before, and its store serves it no more. The maintenance neither rebuilds it nor checks
- *   or marks its backfill, so no revision's rebuild reports it rebuilt; it logs an error once a node meets it, naming
- *   the type, the store and what restores it, and queries of it are refused.
+ *   or marks its backfill, so no revision's rebuild reports it rebuilt: a run that finds it removed after a page or
+ *   before its last mark stops, marking nothing, and the round checks no backfill on that record. It logs an error once
+ *   a node meets it, naming the type, the store and what restores it, and queries of it are refused.
  * - **A table's generation** ([SnapshotGenerations]): a claim whose configured generation is above the record's renews
  *   the table, which a backfill named after the record's generation then fills from the log's beginning; a lowered one
  *   leaves the record's. A node that first sees a table's generation in round n (its [prepare] is round 0) checks its
@@ -153,8 +152,13 @@ class SnapshotMaintenance(
         address,
     )
 
+    /** The snapshots the rebuilds write, each from an aggregate's whole log. */
+    private val records = RebuiltSnapshots(kernel, codec, log)
+
     /** The in-place rebuild of the tables claimed at this node's revision, a run of a table at a time. */
-    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref -> recordOf(model, ref) }
+    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref ->
+        records.recordOf(model, ref)
+    }
 
     /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
@@ -282,28 +286,34 @@ class SnapshotMaintenance(
             types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
         }
         val heads = if (catchingUp) heads() else null
-        placed.forEach { (store, types) ->
-            types.forEach { type ->
-                val table = claim(store, type)
-                if (table.removed) {
-                    return@forEach
-                }
-                val revision = revisionOf(type)
-                if (table.revision == revision) {
-                    if (table.rebuilding) {
-                        val lease = rebuildGroup(store, type)
-                        rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
-                            tables[store to type] = it
-                        }
-                    }
-                } else if (!table.rebuilding) {
-                    // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
-                    rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { tables[store to type] = it }
-                }
-                if (!table.backfilled) checkBackfill(store, type, table) else backfills.marked(store, type)
-            }
-        }
+        placed.forEach { (store, types) -> types.forEach { type -> maintainTable(store, type) } }
         previousHeads = heads?.let { round to it }
+    }
+
+    /** A round's work on [type]'s table in [store]: its claim, its rebuild or its mark, its backfill check. */
+    private suspend fun maintainTable(store: String, type: AggregateType) {
+        val table = claim(store, type)
+        if (table.removed) {
+            return
+        }
+        val revision = revisionOf(type)
+        if (table.revision == revision) {
+            if (table.rebuilding) {
+                val lease = rebuildGroup(store, type)
+                rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
+                    recorded(store, type, it)
+                }
+            }
+        } else if (!table.rebuilding) {
+            // This node's refused saves may mark snapshots stale: the node of the claimed revision rewrites them.
+            rebuildsOf(store).mark(type, table.revision, rebuilding = true)?.let { recorded(store, type, it) }
+        }
+        // The record as the round left it: a table found removed meanwhile is not checked or marked.
+        val now = tables.getValue(store to type)
+        if (now.removed) {
+            return
+        }
+        if (!now.backfilled) checkBackfill(store, type, now) else backfills.marked(store, type)
     }
 
     /** Checks [type]'s backfill in [store] against the last round's heads, read after every node saw its generation. */
@@ -322,7 +332,7 @@ class SnapshotMaintenance(
      */
     suspend fun rebuild(ref: AggregateRef) {
         val model = models[ref.type] ?: return
-        page(model) { it.rebuild(ref) { recordOf(model, ref) } }
+        page(model) { it.rebuild(ref) { records.recordOf(model, ref) } }
     }
 
     /**
@@ -331,7 +341,7 @@ class SnapshotMaintenance(
      */
     suspend fun rebuild(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState) {
         val model = models[ref.type] ?: return
-        page(model) { it.rebuild(ref) { recordOf(model, ref, streams, state) } }
+        page(model) { it.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
     }
 
     /**
@@ -345,7 +355,7 @@ class SnapshotMaintenance(
     ) {
         val model = models[type] ?: return rewrites { _, _, _ -> }
         page(model) { page ->
-            rewrites { ref, streams, state -> page.rebuild(ref) { recordOf(model, ref, streams, state) } }
+            rewrites { ref, streams, state -> page.rebuild(ref) { records.recordOf(model, ref, streams, state) } }
             true
         }
     }
@@ -359,7 +369,7 @@ class SnapshotMaintenance(
     suspend fun retry(ref: AggregateRef): Boolean {
         val model = models[ref.type] ?: return false
         val skips = skips ?: return false
-        return skips.retry(ref) { page(model) { it.rebuild(ref) { recordOf(model, ref) } } }
+        return skips.retry(ref) { page(model) { it.rebuild(ref) { records.recordOf(model, ref) } } }
     }
 
     /** Runs [rebuilds] in a page of [model]'s rebuilds ([RebuildPage]); whether they and the page kept every target. */
@@ -482,7 +492,7 @@ class SnapshotMaintenance(
         page(model) { page ->
             ids.forEach { id ->
                 val ref = type.ref(stream.ref.tenantId, id)
-                val rebuild: suspend () -> Unit = { page.rebuild(ref) { recordOf(model, ref) } }
+                val rebuild: suspend () -> Unit = { page.rebuild(ref) { records.recordOf(model, ref) } }
                 val skipping = skips
                 if (skipping == null) rebuild() else skipping.attempt(ref, rebuild)
             }
@@ -514,6 +524,14 @@ class SnapshotMaintenance(
         return claimed
     }
 
+    /** Keeps [table], [type]'s record in [store] after a write or a read of a round, telling once of a removed one. */
+    private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
+        tables[store to type] = table
+        if (table.removed) {
+            generations.removed(store, type, table)
+        }
+    }
+
     /**
      * Marks [type]'s [table] in [store] backfilled at the revision and generation checked, and keeps the record after;
      * null when it is claimed elsewhere or renewed since.
@@ -528,38 +546,6 @@ class SnapshotMaintenance(
                 head?.let { put(group.group to partition, it) }
             }
         }
-    }
-
-    /** The snapshot of [ref] rebuilt from its whole log, at [model]'s state revision; null when the log holds none. */
-    private suspend fun recordOf(model: AggregateModel<*>, ref: AggregateRef): SnapshotRecord? {
-        val streams = log.read(ref).toList()
-        val state = replaying(ref) { kernel.replayed(model, ref, streams) } ?: return null
-        return recordOf(model, ref, streams, state)
-    }
-
-    /** The snapshot of [ref] from [streams], its whole log, replayed as [state]; with no store, so a [replaying]. */
-    private fun recordOf(
-        model: AggregateModel<*>,
-        ref: AggregateRef,
-        streams: List<EventStreamRecord>,
-        state: CachedState,
-    ): SnapshotRecord = replaying(ref) {
-        val first = streams.first()
-        val last = streams.last()
-        codec.snapshotOf(
-            model,
-            ref,
-            codec.stateText(state.state),
-            last.version,
-            state.scope,
-            first.commitTime,
-            last.commitTime,
-            state.deleted,
-            last.operator,
-            first.operator,
-            state.schedules,
-            codec.accessOf(model, state.state),
-        )
     }
 
     private fun storeOf(name: String): SnapshotStore = targets.stores.getValue(name)

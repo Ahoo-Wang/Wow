@@ -53,9 +53,11 @@ internal class SnapshotRebuildLoop(
      * claimed again since, is left: that claim marked it rebuilding at its own revision.
      * At the end of the table the scan starts over, for the snapshots marked stale behind it meanwhile; the table is
      * rebuilt once a scan from the first finds none, or parks every one it finds (those left are the ones that cannot
-     * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile. The run holds
+     * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile. A table whose
+     * record, read after a page or before that mark, says it was removed under it stops the run, which marks nothing:
+     * a removed table's [SnapshotRebuildStore.pending] lists none, and it is never marked rebuilt. The run holds
      * [lease], the table's rebuild lease, rewrites through [snapshots], the store's rebuild control plane, replays with
-     * [model], and hands the record marked rebuilt to [rebuilt].
+     * [model], and hands [recorded] the record it marked rebuilt, or the one it found removed.
      */
     suspend fun run(
         store: String,
@@ -64,7 +66,7 @@ internal class SnapshotRebuildLoop(
         lease: String,
         snapshots: SnapshotRebuildStore,
         model: AggregateModel<*>,
-        rebuilt: (SnapshotTable) -> Unit,
+        recorded: (SnapshotTable) -> Unit,
     ) {
         val key = store to type
         val held = leases.acquire(lease, 0, node, options.leaseTtl)
@@ -81,15 +83,7 @@ internal class SnapshotRebuildLoop(
             if (pending.isEmpty()) {
                 if (after == null || parkedOnly) {
                     cursors.remove(key)
-                    val marked = snapshots.mark(type, revision, rebuilding = false)
-                    leases.release(lease, 0, node)
-                    if (marked == null) {
-                        // Claimed at another revision meanwhile: the next run acts on that claim.
-                        logger.info { "The table of $type in $store was claimed at another revision than $revision." }
-                    } else {
-                        rebuilt(marked)
-                        logger.info { "The snapshots of $type in $store are rebuilt at state revision $revision." }
-                    }
+                    finish(store, type, revision, lease, snapshots, recorded)
                     return
                 }
                 after = null
@@ -102,22 +96,95 @@ internal class SnapshotRebuildLoop(
                 }
             }
             after = pending.last()
-            val renewed = leases.renew(lease, listOf(0), node, options.leaseTtl).isNotEmpty()
-            val claimed = snapshots.table(type)
-            if (!renewed || claimed?.revision != revision) {
+            if (stopsAfterPage(store, type, revision, lease, snapshots, recorded)) {
                 cursors.remove(key)
-                // Its own, the node of the claimed revision may take it at once; another node's stays.
-                leases.release(lease, 0, node)
-                if (claimed != null && claimed.revision != revision) {
-                    // This page's rewrites are of this node's revision, pending for the claimed one: its rebuild scans
-                    // again, though it may have marked the table rebuilt meanwhile.
-                    snapshots.mark(type, claimed.revision, rebuilding = true)
-                }
-                logger.info { "The rebuild of $type in $store stops: its lease was lost, or its table claimed at another revision." }
                 return
             }
         }
         cursors[key] = RebuildCursor(held.epoch, after, parkedOnly)
+    }
+
+    /**
+     * Ends a run of [type] in [store] whose scan found nothing left to rewrite: marks the table rebuilt at [revision]
+     * and hands the record to [recorded], unless the record read first says it was removed ([removed]); releases
+     * [lease]. A mark that matches nothing, the table claimed at another revision meanwhile, is left to the next run.
+     */
+    private suspend fun finish(
+        store: String,
+        type: AggregateType,
+        revision: Int,
+        lease: String,
+        snapshots: SnapshotRebuildStore,
+        recorded: (SnapshotTable) -> Unit,
+    ) {
+        snapshots.table(type)?.takeIf { it.removed }?.let {
+            removed(store, type, lease, it, recorded)
+            return
+        }
+        val marked = snapshots.mark(type, revision, rebuilding = false)
+        leases.release(lease, 0, node)
+        when {
+            // Claimed at another revision meanwhile: the next run acts on that claim.
+            marked == null ->
+                logger.info { "The table of $type in $store was claimed at another revision than $revision." }
+
+            // Found removed between the read and the mark: not rebuilt, whatever the mark set.
+            marked.removed -> recorded(marked)
+
+            else -> {
+                recorded(marked)
+                logger.info { "The snapshots of $type in $store are rebuilt at state revision $revision." }
+            }
+        }
+    }
+
+    /**
+     * Whether the run of [type] in [store] stops after a page, releasing [lease]: its renewal no longer answers the
+     * lease, or the table is claimed at another revision than [revision], which it then marks rebuilding at the
+     * revision claimed (see [run]), or its record says it was removed ([removed]).
+     */
+    private suspend fun stopsAfterPage(
+        store: String,
+        type: AggregateType,
+        revision: Int,
+        lease: String,
+        snapshots: SnapshotRebuildStore,
+        recorded: (SnapshotTable) -> Unit,
+    ): Boolean {
+        val renewed = leases.renew(lease, listOf(0), node, options.leaseTtl).isNotEmpty()
+        val claimed = snapshots.table(type)
+        if (claimed?.removed == true) {
+            removed(store, type, lease, claimed, recorded)
+            return true
+        }
+        if (renewed && claimed?.revision == revision) {
+            return false
+        }
+        // Its own, the node of the claimed revision may take it at once; another node's stays.
+        leases.release(lease, 0, node)
+        if (claimed != null && claimed.revision != revision) {
+            // This page's rewrites are of this node's revision, pending for the claimed one: its rebuild scans
+            // again, though it may have marked the table rebuilt meanwhile.
+            snapshots.mark(type, claimed.revision, rebuilding = true)
+        }
+        logger.info { "The rebuild of $type in $store stops: its lease was lost, or its table claimed at another revision." }
+        return true
+    }
+
+    /**
+     * Stops the run of [type] in [store], whose [table] record says it was removed under it, marking nothing: releases
+     * [lease] and hands the record to [recorded].
+     */
+    private suspend fun removed(
+        store: String,
+        type: AggregateType,
+        lease: String,
+        table: SnapshotTable,
+        recorded: (SnapshotTable) -> Unit,
+    ) {
+        leases.release(lease, 0, node)
+        recorded(table)
+        logger.info { "The rebuild of $type in $store stops: its table was removed under its record." }
     }
 
     /**

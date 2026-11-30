@@ -13,11 +13,15 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
@@ -31,9 +35,11 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 
@@ -61,16 +67,26 @@ class SnapshotRemovedTableTest {
     private val kernel = Kernel(log, codec)
     private val type = AggregateType(CONTEXT, "counter")
 
-    /** An in-memory store whose records say removed once [gone] is set, as a store that found its table missing. */
-    private class RemovedTables(private val memory: InMemorySnapshotStore = InMemorySnapshotStore()) :
+    /**
+     * An in-memory store whose records say removed once [gone] is set, as a store that found its table missing: its
+     * pending snapshots are none and its rewrites write nothing from then on.
+     */
+    private class RemovedTables(val memory: InMemorySnapshotStore = InMemorySnapshotStore()) :
         SnapshotStore by memory,
         SnapshotRebuildStore by memory {
         @Volatile
         var gone = false
 
-        /** The records asked for, and the marks of a table rebuilding. */
+        /** The records asked for, the marks of a table rebuilding and rebuilt, and the rewrites written. */
         val reads = AtomicInteger()
         val rebuildingMarks = AtomicInteger()
+        val rebuiltMarks = AtomicInteger()
+        val rewrites = AtomicInteger()
+
+        /** What happens once a snapshot is rewritten, before a scan of the pending ones after a ref, before a mark. */
+        var afterRewrite: () -> Unit = {}
+        var beforePending: (AggregateRef?) -> Unit = {}
+        var beforeMark: (Boolean?) -> Unit = {}
 
         override val rebuilds: SnapshotRebuildStore get() = this
 
@@ -92,7 +108,30 @@ class SnapshotRemovedTableTest {
             backfilled: Boolean?,
         ): SnapshotTable? {
             if (rebuilding == true) rebuildingMarks.incrementAndGet()
+            if (rebuilding == false) rebuiltMarks.incrementAndGet()
+            beforeMark(rebuilding)
             return memory.mark(type, revision, rebuilding, backfilled)?.read()
+        }
+
+        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+            memory.markBackfilled(type, revision, generation)?.read()
+
+        override suspend fun pending(
+            type: AggregateType,
+            revision: Int,
+            after: AggregateRef?,
+            limit: Int,
+        ): List<AggregateRef> {
+            beforePending(after)
+            return if (gone) emptyList() else memory.pending(type, revision, after, limit)
+        }
+
+        override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+            if (gone) return false
+            return memory.rewrite(snapshot).also {
+                rewrites.incrementAndGet()
+                afterRewrite()
+            }
         }
     }
 
@@ -100,6 +139,8 @@ class SnapshotRemovedTableTest {
         revision: Int,
         store: SnapshotStore,
         leases: InMemoryLeaseStore = InMemoryLeaseStore(),
+        checkpoints: InMemoryCheckpointStore = InMemoryCheckpointStore(),
+        pages: Int = SnapshotOptions.DEFAULT_REBUILD_MAX_PAGES,
     ) = SnapshotMaintenance(
         CONTEXT,
         GROUP,
@@ -110,8 +151,14 @@ class SnapshotRemovedTableTest {
         codec,
         log,
         leases,
-        listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
-        SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+        listOf(LogProgress(GROUP, log, checkpoints, InMemoryFailureLedger())),
+        SnapshotOptions(
+            maintenanceInterval = 1.hours,
+            rebuildPageSize = 1,
+            rebuildMaxPages = pages,
+            leaseTtl = 2.hours,
+            memberTtl = 2.hours,
+        ),
     )
 
     private suspend fun commit(id: String): AggregateRef {
@@ -158,6 +205,76 @@ class SnapshotRemovedTableTest {
         // The request reads the record from the store before it writes, not the round's; having written nothing, it
         // reads it no second time.
         store.reads.get().assert().isEqualTo(reads + 1)
+    }
+
+    @Test
+    fun `a table found removed after a page of its rebuild is neither marked rebuilt nor backfilled by the round`():
+        Unit = runBlocking {
+        val store = RemovedTables()
+        val checkpoints = InMemoryCheckpointStore()
+        // A log that holds entries before any node starts: the table's record names the store's subscription.
+        val refs = (0 until 5).map { commit("r$it") }
+        refs.forEach { store.save(codec.snapshotOf(model(1), it, Counter(), 1, Scope.NONE, 0, 0)) }
+        // Two pages a run: the run that meets the removal ends before a scan from the first, so only the read
+        // after its page finds it.
+        val raised = maintenance(2, store, checkpoints = checkpoints, pages = 2)
+        raised.prepare()
+        store.memory.table(type)!!.let {
+            it.fill.assert().isEqualTo(SnapshotFill.SUBSCRIPTION)
+            it.backfilled.assert().isFalse()
+        }
+        // The store's subscription has caught up: the round after the next checks the backfill and marks it.
+        val primary = SnapshotTargets.single(store).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
+        (0 until log.partitions).forEach { partition ->
+            log.head(partition)?.let { checkpoints.save(GROUP, primary, partition, it) }
+        }
+        // Round 1 rewrites two of the five; an operator drops the table after round 2's first rewrite.
+        raised.maintain()
+        store.rewrites.get().assert().isEqualTo(2)
+        store.afterRewrite = { if (store.rewrites.get() == 3) store.gone = true }
+        raised.maintain()
+        store.rebuiltMarks.get().assert().isZero()
+        raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
+        store.memory.table(type)!!.let {
+            it.rebuilding.assert().isTrue()
+            it.backfilled.assert().isFalse()
+        }
+        store.load(refs.last())!!.stateRevision.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a table found removed before the final mark of its rebuild is not marked rebuilt`(): Unit = runBlocking {
+        val store = RemovedTables()
+        commit("a")
+        val raised = maintenance(2, store)
+        raised.prepare()
+        // Nothing pending: the scan from the first is empty, and the table is dropped as it runs.
+        store.beforePending = { after -> if (after == null) store.gone = true }
+        raised.maintain()
+        store.rebuiltMarks.get().assert().isZero()
+        store.memory.table(type)!!.rebuilding.assert().isTrue()
+        raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
+    }
+
+    @Test
+    fun `a table found removed by the final mark of its rebuild is answered removed, not rebuilt`(): Unit = runBlocking {
+        val store = RemovedTables()
+        commit("a")
+        val raised = maintenance(2, store)
+        raised.prepare()
+        // Dropped between the read before the mark and the mark: the mark lands, on a record that says removed.
+        store.beforeMark = { rebuilding -> if (rebuilding == false) store.gone = true }
+        val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java.name) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            raised.maintain()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        store.rebuiltMarks.get().assert().isEqualTo(1)
+        raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
+        appender.list.map { it.formattedMessage }.filter { "are rebuilt" in it }.assert().isEmpty()
     }
 
     @Test
