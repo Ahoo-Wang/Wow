@@ -193,9 +193,8 @@ class QueryValueSchemaTest {
         )
         holder.sameDefinitionAs(QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("note" to text)))
             .assert().isFalse()
-        QueryValueSchema(
-            QueryValueKind.UNKNOWN
-        ).sameDefinitionAs(QueryValueSchema(QueryValueKind.UNKNOWN, hidesWriteOnly = true))
+        val opaque = QueryValueSchema(QueryValueKind.UNKNOWN)
+        opaque.sameDefinitionAs(QueryValueSchema(QueryValueKind.UNKNOWN, hidesWriteOnly = true))
             .assert().isFalse()
         holder.sameDefinitionAs(
             QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("note" to text), writeOnlyNames = setOf("pin")),
