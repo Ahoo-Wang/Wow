@@ -48,11 +48,15 @@ private const val CLASS = "x-wow-class"
  * @param defs the Manifest's `$defs`, which `$ref`s point into.
  * @param contextName the bounded context of the model, the one an `x-wow-reference` without `context` names.
  * @param strategies resolves the custom mask strategies `x-wow-mask` names.
+ * @param queryFacts whether the query model's own facts are read: an alias (`x-wow-alias`) and a deprecation, which
+ * decide what a query may name. A payload's mask names nothing, so it reads neither, and an alias a query model refuses
+ * leaves every masked read and publish as it was.
  */
 internal class ManifestSchemaReader(
     private val defs: Map<String, Any?>,
     private val contextName: String,
     private val strategies: MaskStrategyResolver,
+    private val queryFacts: Boolean = true,
 ) {
     fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration =
         read(schema, field.path, emptySet()).settled(field.path)
@@ -287,7 +291,9 @@ internal class ManifestSchemaReader(
         (schema["title"] as? String)?.let { result = result.copy(title = DeclarationValue.Set(it)) }
         (schema["description"] as? String)?.let { result = result.copy(description = DeclarationValue.Set(it)) }
         schema.listedValues()?.let { result = result.copy(enumValues = DeclarationValue.Set(it)) }
-        if (schema["deprecated"] == true) result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
+        if (queryFacts && schema["deprecated"] == true) {
+            result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
+        }
         return result
     }
 
@@ -309,7 +315,7 @@ internal class ManifestSchemaReader(
             is Temporal -> withTemporal(semantic, field)
             else -> withScalarSemantic(semantic, field)
         }
-        keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
+        if (queryFacts) keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
         keywords.maskRule(strategies)?.let { rule ->
             // The build refuses a sensitive value no read masks by the same rule (SensitiveSchemas).
             SensitiveSchemas.unmaskable(schema, defs)?.let { reason ->
