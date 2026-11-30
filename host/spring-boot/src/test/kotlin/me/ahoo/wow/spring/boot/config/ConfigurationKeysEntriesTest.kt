@@ -122,11 +122,16 @@ class ConfigurationKeysEntriesTest {
 
     @Test
     fun `two entries are one when Spring's names of them are equal, and only then`() {
-        // An underscore is no letter or digit to Spring: main_store and main-store are one name, two stores.
+        // An underscore is no letter or digit to Spring: main_store and main-store are one name, two stores; a third
+        // store beside them is no second entry.
         val underscore = environment(
-            files = mapOf("wow.stores.main_store.type" to "memory", "wow.stores.main-store.type" to "memory")
+            files = mapOf(
+                "wow.stores.main_store.type" to "memory",
+                "wow.stores.main-store.type" to "memory",
+                "wow.stores.docs.type" to "memory",
+            ),
         )
-        bound(underscore).stores.keys.assert().containsExactlyInAnyOrder("main_store", "main-store")
+        bound(underscore).stores.keys.assert().containsExactlyInAnyOrder("main_store", "main-store", "docs")
         keys.refused(underscore).assert().containsExactly("wow.stores.main_store.type")
         assertThrows<WowConfigurationException> { keys.check(underscore) }.message.assert()
             .contains("write the entry as wow.stores.main-store")
@@ -135,6 +140,18 @@ class ConfigurationKeysEntriesTest {
             files = mapOf("wow.stores.[a-b].type" to "memory", "wow.stores.[ab].type" to "memory")
         )
         keys.refused(brackets).assert().isEmpty()
+    }
+
+    @Test
+    fun `a misspelt variable under a second entry is unknown, the rest of the entry's read wrongly`() {
+        val environment = environment(
+            mapOf("WOW_STORES_MAINSTORE_TYPE" to "memory", "WOW_STORES_MAINSTORE_COLOUR" to "red"),
+            mapOf("wow.stores.main-store.type" to "postgres"),
+        )
+        assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().contains(
+            "Unknown Wow configuration keys: WOW_STORES_MAINSTORE_COLOUR.",
+            "Wow configuration keys read wrongly: WOW_STORES_MAINSTORE_TYPE (",
+        )
     }
 
     @Test

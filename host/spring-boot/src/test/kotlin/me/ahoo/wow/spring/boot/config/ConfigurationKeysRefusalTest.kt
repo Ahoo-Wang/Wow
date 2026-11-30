@@ -17,10 +17,13 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
+import java.time.Duration
 
 /**
  * What the configuration key check's refusal says (#7515): never a value, where an unreadable value was set, the
@@ -81,6 +84,19 @@ class ConfigurationKeysRefusalTest {
         )
         keys.refused(environment).assert().containsExactly("WOW_OPS_WEBHOOK_EVENTS_0")
         refusal(environment).assert().contains("WOW_OPS_WEBHOOK_EVENTS_0 (").doesNotContain("wow.ops.webhook.events (")
+        // An array the same way.
+        val timeouts = ConfigurationPropertyName.of("wow.acme.timeouts")
+        val array = ConfigurationKeys(mapOf(timeouts to Bindable.of(Array<Duration>::class.java)))
+        array.refused(environment(mapOf("WOW_ACME_TIMEOUTS_0" to "soon"), mapOf("wow.acme.timeouts" to "1s")))
+            .assert().containsExactly("WOW_ACME_TIMEOUTS_0")
+    }
+
+    @Test
+    fun `a list that cannot be read names its type`() {
+        val limits = ConfigurationPropertyName.of("wow.acme.limits")
+        val keys = ConfigurationKeys(mapOf(limits to Bindable.listOf(Int::class.javaObjectType)))
+        assertThrows<WowConfigurationException> { keys.check(environment(files = mapOf("wow.acme.limits" to "1,x"))) }
+            .message.assert().contains("wow.acme.limits (from application.yaml: cannot be read as List)")
     }
 
     @Test
