@@ -28,7 +28,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
@@ -44,8 +46,8 @@ import kotlin.time.Duration
  * a unique index.
  *
  * A save is one conditional upsert whose filter admits only a lower stored position, so concurrent saves leave the
- * highest and a lower one changes nothing (see [conditionalUpsert]). Calls run on [dispatcher], virtual
- * threads by default.
+ * highest and a lower one changes nothing (see [conditionalUpsert]); under `ddl: none` the first save of a process
+ * first makes sure of the key ([MongoUniqueKeys]). Calls run on [dispatcher], virtual threads by default.
  */
 @InternalWowApi
 class MongoCheckpointStore(
@@ -60,15 +62,13 @@ class MongoCheckpointStore(
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
     private val checkpoints: MongoCollection<Document> = database.getCollection(COLLECTION)
 
+    /** The key a save stands on, made sure of before the first save under `ddl: none`. */
+    private val keys = MongoUniqueKeys(listOf(CHECKPOINT_INDEX), ddl)
+
     /** Creates the key index when missing. */
     fun createSchema() {
         MongoFormat.claim(database, COLLECTION, FORMAT, ddl)
-        MongoFormat.index(
-            checkpoints,
-            Indexes.ascending(GROUP, SUBSCRIPTION, PARTITION),
-            IndexOptions().unique(true).name(CHECKPOINT_KEY),
-            ddl,
-        )
+        MongoFormat.index(checkpoints, CHECKPOINT_INDEX, ddl)
     }
 
     override suspend fun load(group: String, subscription: String, partition: Int): Long? = dispatcher.mongo {
@@ -90,6 +90,7 @@ class MongoCheckpointStore(
 
     override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
         dispatcher.mongo {
+            keys.beforeWrite(checkpoints)
             val guarded = Filters.and(keyFilter(group, subscription, partition), Filters.lt(POSITION, position))
             conditionalUpsert { upsert ->
                 checkpoints.updateOne(guarded, Updates.set(POSITION, position), UpdateOptions().upsert(upsert))
@@ -108,6 +109,7 @@ class MongoCheckpointStore(
         }
         val saves = this.checkpoints
         dispatcher.mongo {
+            keys.beforeWrite(saves)
             fun write(upsert: Boolean, of: List<Checkpoint>) = saves.bulkWrite(
                 of.map {
                     UpdateOneModel<Document>(
@@ -150,6 +152,12 @@ class MongoCheckpointStore(
         const val SUBSCRIPTION = "subscription"
         const val PARTITION = "partition"
         const val POSITION = "position"
+
+        /** The key: one checkpoint a (group, subscription, partition), so a lower save changes nothing. */
+        val CHECKPOINT_INDEX = MongoIndexDefinition(
+            Indexes.ascending(GROUP, SUBSCRIPTION, PARTITION),
+            IndexOptions().unique(true).name(CHECKPOINT_KEY),
+        )
 
         /** Each checkpoint of a [saveAll] is saved whatever happens to the others. */
         val UNORDERED: BulkWriteOptions = BulkWriteOptions().ordered(false)

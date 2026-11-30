@@ -196,7 +196,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     context = context.context,
                     retry = handler.retry
                 ) { entry ->
-                    val events = publishedEventsOf(entry, context)
+                    val events = publishedEventsOf(entry, handler, context)
                     if (handler.skips(events)) {
                         HandledEntry.NOTHING
                     } else {
@@ -219,7 +219,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     context = context.context,
                     retry = handler.retry,
                 ) { entry ->
-                    val events = publishedEventsOf(entry, context)
+                    val events = publishedEventsOf(entry, handler, context)
                     if (!handler.skips(events)) {
                         val event = publishedStateEventOf(entry, handler, context, events)
                         call(handler, event, executionOf(handler, name, event, context))
@@ -489,7 +489,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             entry: SubscribedEntry,
             handler: ProcessorBinding<*>,
             context: ContextNode,
-            events: List<Any> = publishedEventsOf(entry, context),
+            events: List<Any> = publishedEventsOf(entry, handler, context),
         ): StateEvent<Any?> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
             val view = record.state
@@ -516,11 +516,17 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
         /**
          * The events of [entry], a record of another context's topic, each the class of its context's api at the
          * contract's revision, else a `PublishedEvent`: a handler of each event of a type skips a stream
-         * without one, before its state is decoded.
+         * without one, before its state is decoded. A record holding an event [handler] takes at a revision its
+         * contract does not declare fails first, before any call ([me.ahoo.wow.runtime.contract.PeerEvents.requireRevisions], #7604).
          */
-        private fun publishedEventsOf(entry: SubscribedEntry, context: ContextNode): List<Any> {
+        private fun publishedEventsOf(
+            entry: SubscribedEntry,
+            handler: ProcessorBinding<*>,
+            context: ContextNode,
+        ): List<Any> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
-            return context.peerEvents.decode(record.events, context.codec)
+            context.peerEvents.requireRevisions(record.ref.type, record.events, handler.eventType)
+            return context.peerEvents.decode(record.ref.type, record.events, context.codec)
         }
 
         /**

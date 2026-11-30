@@ -200,7 +200,10 @@ internal class MongoQuerySchemaAdapter internal constructor(
                         when (it.kind) {
                             QueryValueKind.OBJECT -> OBJECT_TYPES
                             QueryValueKind.ARRAY -> ARRAY_TYPES
-                            QueryValueKind.SCALAR -> it.storageRequirements(QueryCapability.SORT).flatten().toSet()
+                            // The types a scalar is stored as, which a terms group reads of every value: SORT has
+                            // none for text that does not order as its values, and an empty set proves nothing.
+                            QueryValueKind.SCALAR ->
+                                it.storageRequirements(QueryCapability.AGGREGATE_TERMS).flatten().toSet()
                             else -> null
                         }
                     }

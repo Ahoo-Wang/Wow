@@ -290,11 +290,11 @@ class MongoEventLog(
     }
 
     /**
-     * The bound of an append of streams of [types] (#6744), started once their collections are made sure of: the first
-     * use of a type is the schema's, under the schema's bounds, and takes nothing from the append's.
+     * The bound of an append of streams of [types] (#6744), started once their collections are made sure of, their keys
+     * under `ddl: none` too ([MongoLogCollections.writable]): that is the schema's, under its bounds, not the append's.
      */
     private fun deadlineAfter(types: Collection<AggregateType>): AppendDeadline {
-        types.forEach { if (it.context == context) collections.of(it) }
+        types.forEach { if (it.context == context) collections.writable(it) }
         return AppendDeadline(appendMillis)
     }
 

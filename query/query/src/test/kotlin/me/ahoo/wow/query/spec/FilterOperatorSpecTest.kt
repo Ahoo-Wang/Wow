@@ -129,6 +129,9 @@ class FilterOperatorSpecTest {
         NotEqualFilter(field, "a").let { it.spec.requiredCapability(it) }
             .assert().isEqualTo(QueryCapability.EXACT_MATCH)
         NotEqualFilter(field, "a").let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.EXPENSIVE)
+        // Equality with null runs as IS_NULL, and costs what IS_NULL costs; with a value it is an exact match.
+        EqualFilter(field, null).let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.EXPENSIVE)
+        EqualFilter(field, "a").let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.NORMAL)
     }
 
     @Test
@@ -222,6 +225,44 @@ class FilterOperatorSpecTest {
     fun `an equality rewrite rejects a node of another operator`() {
         val rewrite = FilterOperator.EQ.spec.lowering as Lowering.Rewrite
         assertThrows<IllegalStateException> { rewrite.lower(ExistsFilter(F)) }
+    }
+
+    @Test
+    fun `a rewritten node costs no less than any node it is lowered to`() {
+        // A node each rewriting operator changes, keyed by operator: a new rewrite must name one here.
+        val rewritten = mapOf(
+            FilterOperator.EQ to EqualFilter(F, null),
+            FilterOperator.NE to NotEqualFilter(F, null),
+            FilterOperator.IS_EMPTY_STRING to IsEmptyStringFilter(F),
+            FilterOperator.IS_NOT_EMPTY_STRING to IsNotEmptyStringFilter(F),
+        )
+        rewritten.keys.assert()
+            .isEqualTo(FilterOperator.entries.filter { it.spec.lowering is Lowering.Rewrite }.toSet())
+        val capabilities = rewritten.values.associate { node ->
+            val lowered = node.spec.lower(node)
+            lowered.assert().describedAs("${node.operator} rewritten").isNotEqualTo(node)
+            val nodes = nodesOf(lowered)
+            // The entry budget judges the node as submitted, and the store runs what it is lowered to.
+            node.spec.cost(node).assert().describedAs("${node.operator} cost, lowered to $lowered")
+                .isGreaterThanOrEqualTo(nodes.maxOf { it.spec.cost(it) })
+            node.operator to (node.spec.requiredCapability(node) to nodes.mapNotNull { it.spec.requiredCapability(it) })
+        }
+        // What a submitted node asks of its field against what its lowered nodes ask. Reported, not decided here:
+        // IS_NOT_EMPTY_STRING asks EXACT_MATCH, and the IS_NOT_NULL it is lowered to asks PRESENCE besides.
+        capabilities.filterValues { (asked, lowered) -> lowered.toSet() != setOfNotNull(asked) }.assert().isEqualTo(
+            mapOf(
+                FilterOperator.IS_NOT_EMPTY_STRING to
+                    (QueryCapability.EXACT_MATCH to listOf(QueryCapability.PRESENCE, QueryCapability.EXACT_MATCH)),
+            ),
+        )
+    }
+
+    /** [node] and, under a logical node, every node beneath it. */
+    private fun nodesOf(node: FilterExpression): List<FilterExpression> = listOf(node) + when (node) {
+        is AndFilter -> node.operands.flatMap(::nodesOf)
+        is OrFilter -> node.operands.flatMap(::nodesOf)
+        is NorFilter -> node.operands.flatMap(::nodesOf)
+        else -> emptyList()
     }
 
     private companion object {

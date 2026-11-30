@@ -15,11 +15,18 @@ package me.ahoo.wow.mongo.query
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryStorageType
+import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.SupportMode
+import me.ahoo.wow.query.schema.Temporal
 import org.bson.Document
 import org.junit.jupiter.api.Test
 
@@ -120,6 +127,44 @@ class MongoQuerySchemaAdapterTest {
             .assert().isEqualTo(setOf(QueryStorageType("int"), QueryStorageType("long")))
         // A container the validator contradicts proves nothing below it.
         schema.capabilities("state.keywords").assert().isEmpty()
+    }
+
+    @Test
+    fun `a union holding text that does not order keeps its bindings where the validator names its types`() {
+        // A `dd/MM/yyyy` string has no order, so no SORT families; the union's types are those its values are stored as.
+        val issuedOn = QueryValueSchema(
+            QueryValueKind.UNION,
+            alternatives = listOf(
+                QueryValueSchema(
+                    QueryValueKind.SCALAR,
+                    valueTypes = setOf(QueryValueType.STRING),
+                    semanticType = Temporal.Formatted("dd/MM/yyyy"),
+                ),
+                QueryValueSchema(
+                    QueryValueKind.OBJECT,
+                    properties = mapOf(
+                        "day" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER)),
+                    ),
+                ),
+            ),
+        )
+        val state = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("issuedOn" to issuedOn))
+        val root = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("state" to state))
+        val validator = Document("bsonType", "object").append(
+            "properties",
+            Document(
+                "state",
+                Document("bsonType", "object").append(
+                    "properties",
+                    Document("issuedOn", Document("bsonType", listOf("string", "object"))),
+                ),
+            ),
+        )
+        val bindings = MongoQuerySchemaAdapter.facts(LogicalQuerySchema(root), emptyList(), validator).bindings
+        fun granted(path: String): Set<QueryCapability> =
+            bindings.getValue(QueryPathTemplate(path.split('.').map(QueryPathSegment::Property))).bindings.keys
+        granted("state.issuedOn").assert().contains(QueryCapability.PRESENCE)
+        granted("state.issuedOn.day").assert().contains(QueryCapability.PRESENCE, QueryCapability.RANGE)
     }
 
     @Test

@@ -26,8 +26,10 @@ import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoShards
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_WALK
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE
@@ -95,7 +97,8 @@ internal class AggregateCollection(
 /**
  * The aggregate collections of one context's log on MongoDB and their registry ([MongoEventLog.REGISTRY]): each
  * collection is made sure of (format claimed, indexes created, sharded on a sharded cluster, registered) once, on its
- * first use, and the log reads across the ones it knows.
+ * first use, and the log reads across the ones it knows. Under `ddl: none` a collection's unique keys are looked for
+ * before its first write ([writable]), not at its first use: a read or a node's start checks nothing.
  */
 internal class MongoLogCollections(
     private val client: MongoClient,
@@ -110,6 +113,9 @@ internal class MongoLogCollections(
 ) {
     /** The aggregate collections whose creation and registration this log has made sure of, each once. */
     private val ensured = EnsuredOnce<String, AggregateCollection>()
+
+    /** The unique keys an append stands on, looked for under `ddl: none` before a collection's first write. */
+    private val keys = MongoUniqueKeys(INDEXES, ddl)
 
     /** The access schema the node serves for each aggregate, recorded as its walk when its collection is registered. */
     @Volatile
@@ -126,6 +132,33 @@ internal class MongoLogCollections(
 
     /** The collection of [aggregate], created and registered when this log has not yet made sure it is. */
     fun of(aggregate: String): AggregateCollection = ensured.get(aggregate) { ensure(aggregate) }
+
+    /**
+     * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
+     * ([MongoUniqueKeys]), within the store's operation timeout. The keys come first, so a collection refused for
+     * them is not recorded in the registry.
+     */
+    fun writable(type: AggregateType): AggregateCollection {
+        require(type.context == context) { "$type is not in context $context." }
+        keys.beforeWrite(unensuredLogOf(type.name))
+        return of(type.name)
+    }
+
+    /**
+     * Why a seal may not write into the collections [names] under `ddl: none`: the refusal of the first that does not
+     * exist or lacks a unique key ([MongoUniqueKeys]), else null. A seal writes into every collection a block names, and
+     * would create a missing one without its keys.
+     */
+    fun sealRefusal(names: List<String>): String? {
+        names.forEach { name ->
+            try {
+                keys.beforeWrite(database.getCollection(name))
+            } catch (refused: IllegalStateException) {
+                return refused.message
+            }
+        }
+        return null
+    }
 
     /** The name of [aggregate]'s log collection, `wow_log__<context>__<aggregate>`. */
     fun logNameOf(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
@@ -153,8 +186,9 @@ internal class MongoLogCollections(
     )
 
     /**
-     * Claims the format of [aggregate]'s collection, creates its indexes and records it in the registry. Each step is
-     * idempotent, so nodes creating one collection at once agree; two aggregates that take one name are refused.
+     * Claims the format of [aggregate]'s collection, creates its indexes ([INDEXES]) and records it in the registry.
+     * Each step is idempotent, so nodes creating one collection at once agree; two aggregates that take one name are
+     * refused.
      */
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
@@ -164,20 +198,7 @@ internal class MongoLogCollections(
         }
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
-        // Placeholders have no version and no request: the two keys cover the streams alone. Both lead with the
-        // partition, so they stay unique on a collection sharded by it.
-        MongoFormat.index(
-            log,
-            Indexes.ascending(PARTITION, AGGREGATE_ID, TENANT_ID, VERSION),
-            streams(VERSION_KEY, VERSION),
-            ddl,
-        )
-        MongoFormat.index(
-            log,
-            Indexes.ascending(PARTITION, TENANT_ID, REQUEST_ID),
-            streams(REQUEST_KEY, REQUEST_ID),
-            ddl
-        )
+        INDEXES.forEach { MongoFormat.index(log, it, ddl) }
         // The claims: the `_id`'s index alone, created with the collection by the first claim, after its record.
         MongoFormat.claim(database, collection.claimsName, FORMAT, ddl)
         if (sharded) {
@@ -196,12 +217,14 @@ internal class MongoLogCollections(
      * started. A collection that exists without one (a database restored without the registry's documents, collections
      * made by hand) would take appends that no other node's tail reads, nor its own after a restart.
      *
-     * A collection that does not exist yet is recorded too, unlike a table on PostgreSQL: MongoDB reads a missing
-     * collection as empty, so its record fails no read, and under `ddl: none` the first append creates it. The record
-     * is read first and written only when missing ([insert]), as the timer store's is: MongoDB checks an account's
-     * privilege before the key, so an insert of a record already there by an account that may only read the registry
-     * is refused as unauthorized, not answered as a duplicate (#7230). Only a creation records the collection's access
-     * walk as done: a collection recorded after it existed may hold streams a walk has to stamp.
+     * Under `ddl: none` a collection that does not exist yet is recorded too, at a first use that writes nothing (a
+     * read, a node's start): MongoDB reads a missing collection as empty, so its record fails no read, and its first
+     * write is refused until it exists with its keys ([writable]).
+     *
+     * The record is read first and written only when missing ([insert]), as the timer store's is: MongoDB checks an
+     * account's privilege before the key, so an insert of a record already there by an account that may only read the
+     * registry is refused as unauthorized, not answered as a duplicate (#7230). Only a creation records the
+     * collection's access walk as done: a collection recorded after it existed may hold streams a walk has to stamp.
      */
     private fun record(collection: AggregateCollection, aggregate: String) {
         val holder = holderOf(collection.name) ?: run {
@@ -267,12 +290,6 @@ internal class MongoLogCollections(
         }
     }
 
-    private fun unique(name: String): IndexOptions = IndexOptions().unique(true).name(name)
-
-    /** A unique index of the documents that have [field], the streams'. */
-    private fun streams(name: String, field: String): IndexOptions =
-        unique(name).partialFilterExpression(Filters.exists(field))
-
     /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
     fun known(): List<AggregateCollection> =
         ((registered ?: register()) + ensured.values).distinctBy { it.name }
@@ -293,4 +310,23 @@ internal class MongoLogCollections(
             .map { AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context) }
             .toList()
             .also { registered = it }
+
+    private companion object {
+        /**
+         * A log collection's indexes, its two unique keys: the version key (one entry an aggregate and version) and
+         * the request key (one request a tenant). Placeholders have no version and no request: the keys cover the
+         * streams alone. Both lead with the partition, so they stay unique on a collection sharded by it.
+         */
+        val INDEXES = listOf(
+            MongoIndexDefinition(
+                Indexes.ascending(PARTITION, AGGREGATE_ID, TENANT_ID, VERSION),
+                streams(VERSION_KEY, VERSION),
+            ),
+            MongoIndexDefinition(Indexes.ascending(PARTITION, TENANT_ID, REQUEST_ID), streams(REQUEST_KEY, REQUEST_ID)),
+        )
+
+        /** A unique index named [name] of the documents that have [field], the streams'. */
+        fun streams(name: String, field: String): IndexOptions =
+            IndexOptions().unique(true).name(name).partialFilterExpression(Filters.exists(field))
+    }
 }

@@ -25,10 +25,12 @@ import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.boot.SpringApplication
+import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 
 /**
  * A setting the host's environment post-processors read that does not parse: each adds nothing and refuses nothing, and
@@ -61,6 +63,59 @@ class EarlyRefusalTest {
         output: CapturedOutput,
     ) {
         refused("wow.cosec.mode" to "gatewayy", output, "Property: wow.cosec.mode", "Value: \"gatewayy\"")
+    }
+
+    /**
+     * A value a setting of the host's cannot take: Spring Boot binds the host's settings while it configures the
+     * application, before the configuration key check runs, lazily initialized or not, so the log carries its failure
+     * analysis, naming the property, the value and where it was set, and not the check's refusal.
+     */
+    @Test
+    fun `a peer's timeout that does not bind should be refused by Spring's binding before the key check`(
+        output: CapturedOutput,
+    ) {
+        refused(
+            "wow.peers.ordering.timeout" to "soon",
+            output,
+            "Failed to bind properties under 'wow.peers.ordering.timeout'",
+            "Value: \"soon\"",
+        )
+        assertThrows<Exception> {
+            startHost("wow.peers.ordering.timeout" to "soon", "spring.main.lazy-initialization" to true)
+        }
+        output.out.assert().doesNotContain("Wow configuration values that cannot be read")
+        Regex("Failed to bind properties under 'wow.peers.ordering.timeout'").findAll(output.out).count().assert()
+            .isEqualTo(2)
+    }
+
+    /**
+     * The variables Kubernetes gives a pod for a Service named `wow-internal`: Spring Boot's binding reads
+     * `WOW_INTERNAL_PORT` as `wow.internal.port` before the configuration key check runs, and its failure analysis
+     * names the variable as where the value was set.
+     */
+    @Test
+    fun `a Service's variable Spring reads as a key should be refused by Spring's binding, naming the variable`(
+        output: CapturedOutput,
+    ) {
+        assertThrows<Exception> { startWith(SERVICE_WOW_INTERNAL) }
+        output.out.assert().contains(
+            "APPLICATION FAILED TO START",
+            "Failed to bind properties under 'wow.internal.port'",
+            "System Environment Property \"WOW_INTERNAL_PORT\"",
+        ).doesNotContain("Wow configuration keys read wrongly")
+        output.out.assert().containsPattern("ERROR .*--- \\[bank-service] .*LoggingFailureAnalysisReporter")
+    }
+
+    /** Starts a host whose environment variables are [variables] alone, as the operating system gives them. */
+    private fun startWith(variables: Map<String, String>): Host {
+        val environment = StandardEnvironment()
+        environment.propertySources.replace(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables),
+        )
+        return Host(
+            SpringApplicationBuilder(HostTestApp::class.java).environment(environment).properties(hostProperties).run(),
+        )
     }
 
     /**
@@ -134,5 +189,16 @@ class EarlyRefusalTest {
     private companion object {
         const val PROBES = HealthGroupsEnvironmentPostProcessor.PROBES
         const val MONGO_URI = MongoClientAutoConfiguration.URI
+
+        /** What the kubelet gives every pod of the namespace for a Service `wow-internal` of one port, 9090/TCP. */
+        val SERVICE_WOW_INTERNAL = mapOf(
+            "WOW_INTERNAL_SERVICE_HOST" to "10.96.0.5",
+            "WOW_INTERNAL_SERVICE_PORT" to "9090",
+            "WOW_INTERNAL_PORT" to "tcp://10.96.0.5:9090",
+            "WOW_INTERNAL_PORT_9090_TCP" to "tcp://10.96.0.5:9090",
+            "WOW_INTERNAL_PORT_9090_TCP_PROTO" to "tcp",
+            "WOW_INTERNAL_PORT_9090_TCP_PORT" to "9090",
+            "WOW_INTERNAL_PORT_9090_TCP_ADDR" to "10.96.0.5",
+        )
     }
 }

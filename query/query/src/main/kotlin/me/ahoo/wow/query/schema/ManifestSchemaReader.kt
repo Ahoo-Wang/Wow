@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
@@ -27,9 +28,6 @@ private const val REF = "\$ref"
 /** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
 private const val PREFIX_ITEMS = "prefixItems"
 
-/** The class a value is written from, as `manifest-tools` writes it: an object of one closes it ([closes]). */
-private const val CLASS = "x-wow-class"
-
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
@@ -37,7 +35,9 @@ private const val CLASS = "x-wow-class"
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
  * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
  * `description`,
- * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], and the `x-wow-*` keywords
+ * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
+ * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
+ * and the `x-wow-*` keywords
  * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
  * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
  *
@@ -48,11 +48,16 @@ private const val CLASS = "x-wow-class"
  * @param defs the Manifest's `$defs`, which `$ref`s point into.
  * @param contextName the bounded context of the model, the one an `x-wow-reference` without `context` names.
  * @param strategies resolves the custom mask strategies `x-wow-mask` names.
+ * @param queryFacts whether the query model's own facts are read: an alias (`x-wow-alias`) and a deprecation, which
+ * decide what a query may name. A payload's mask (`PayloadMasks`) names nothing, so it reads neither, and is built
+ * whatever they are. A state read through the query engine is masked by its snapshot model, which reads them and
+ * still refuses an alias it cannot hold; the build refuses that alias first.
  */
 internal class ManifestSchemaReader(
     private val defs: Map<String, Any?>,
     private val contextName: String,
     private val strategies: MaskStrategyResolver,
+    private val queryFacts: Boolean = true,
 ) {
     fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration =
         read(schema, field.path, emptySet()).settled(field.path)
@@ -169,10 +174,13 @@ internal class ManifestSchemaReader(
             kind = DeclarationValue.Set(QueryValueKind.SCALAR),
             valueTypes = DeclarationValue.Set(types),
             nullable = DeclarationValue.Set(nullable),
-            semanticType = if (types == setOf(QueryValueType.STRING) && format in DATE_FORMATS) {
-                DeclarationValue.Set(Temporal.Date)
-            } else {
-                DeclarationValue.Unset
+            semanticType = when {
+                types != setOf(QueryValueType.STRING) -> DeclarationValue.Unset
+                format in DATE_FORMATS -> DeclarationValue.Set(Temporal.Date)
+                // A duration, and a time with its offset, are text that does not order as the values it writes.
+                format == DURATION_FORMAT || format == TIME_FORMAT && schema[CLASS_KEYWORD] != LOCAL_TIME ->
+                    DeclarationValue.Set(UnorderedText(format))
+                else -> DeclarationValue.Unset
             },
         )
     }
@@ -228,7 +236,8 @@ internal class ManifestSchemaReader(
      * of than its properties carry); a schema of neither, a free object, is open.
      */
     private fun Map<*, *>.closes(): Boolean =
-        (this[CLASS] is String || "properties" in this) && this["additionalProperties"].let { it == null || it == false }
+        (this[CLASS_KEYWORD] is String || "properties" in this) &&
+            this["additionalProperties"].let { it == null || it == false }
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
@@ -287,7 +296,9 @@ internal class ManifestSchemaReader(
         (schema["title"] as? String)?.let { result = result.copy(title = DeclarationValue.Set(it)) }
         (schema["description"] as? String)?.let { result = result.copy(description = DeclarationValue.Set(it)) }
         schema.listedValues()?.let { result = result.copy(enumValues = DeclarationValue.Set(it)) }
-        if (schema["deprecated"] == true) result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
+        if (queryFacts && schema["deprecated"] == true) {
+            result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
+        }
         return result
     }
 
@@ -309,7 +320,7 @@ internal class ManifestSchemaReader(
             is Temporal -> withTemporal(semantic, field)
             else -> withScalarSemantic(semantic, field)
         }
-        keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
+        if (queryFacts) keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
         keywords.maskRule(strategies)?.let { rule ->
             // The build refuses a sensitive value no read masks by the same rule (SensitiveSchemas).
             SensitiveSchemas.unmaskable(schema, defs)?.let { reason ->
@@ -359,6 +370,15 @@ internal class ManifestSchemaReader(
             "boolean" to QueryValueType.BOOLEAN,
         )
         val DATE_FORMATS = setOf("date", "date-time")
+        const val DURATION_FORMAT = "duration"
+        const val TIME_FORMAT = "time"
+
+        /**
+         * The one class `format: time` holds that orders as its text: a time with no offset, its hour, minute and second
+         * at fixed widths. Its fraction varies in length, and it still orders: the fraction is left-aligned, and a text
+         * that is a prefix of another is the smaller value (`10:00:00.5` before `10:00:00.51`).
+         */
+        const val LOCAL_TIME = "java.time.LocalTime"
         val NULL_BRANCH = QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.NULL),
             nullable = DeclarationValue.Set(true),

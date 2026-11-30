@@ -1,0 +1,59 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.matrix
+
+import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
+
+/**
+ * The rows of a target the service reserves ([RESERVED]), with the answer the rule gives each, by hand
+ * (`CallerAdmission.admit`, `TenantPolicy.reservedTargets`): any caller names a reserved target, with or without
+ * `crossScope`, and acts there as it would in a cross-scope target, recorded acting elsewhere; naming it reaches
+ * nothing else.
+ */
+object ReservedRows {
+    /** `alice`, who may not act across scopes, naming the reserved owner `(shared)`, which names no tenant. */
+    val NO_TENANT_WITHOUT_REACH = EntryCase(
+        "reserved-no-tenant-without-reach",
+        caller = "alice",
+        scope = "owner=\"(shared)\"",
+        expected = Admitted("acme", owner = "(shared)", space = null, "alice", "acme", actedElsewhere = true),
+    )
+
+    /** `admin`, who may, naming the same. */
+    val NO_TENANT_WITH_REACH = EntryCase(
+        "reserved-no-tenant-with-reach",
+        caller = "admin",
+        scope = "owner=\"(shared)\"",
+        expected = Admitted("acme", owner = "(shared)", space = null, "admin", "acme", actedElsewhere = true),
+    )
+
+    /** `alice` naming the reserved owner `(team)` of her own tenant, the tenant named. */
+    val OWN_TENANT_WITHOUT_REACH = EntryCase(
+        "reserved-own-tenant-without-reach",
+        caller = "alice",
+        scope = "tenant=\"acme\", owner=\"(team)\"",
+        expected = Admitted("acme", owner = "(team)", space = null, "alice", "acme", actedElsewhere = true),
+    )
+
+    /** `admin` naming the same. */
+    val OWN_TENANT_WITH_REACH = EntryCase(
+        "reserved-own-tenant-with-reach",
+        caller = "admin",
+        scope = "tenant=\"acme\", owner=\"(team)\"",
+        expected = Admitted("acme", owner = "(team)", space = null, "admin", "acme", actedElsewhere = true),
+    )
+
+    val ALL: List<EntryCase> =
+        listOf(NO_TENANT_WITHOUT_REACH, NO_TENANT_WITH_REACH, OWN_TENANT_WITHOUT_REACH, OWN_TENANT_WITH_REACH)
+}

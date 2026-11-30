@@ -1,0 +1,221 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.matrix
+
+import kotlinx.coroutines.flow.Flow
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.api.wire.ScopeHeader
+import me.ahoo.wow.http.AddItem
+import me.ahoo.wow.http.CONTEXT
+import me.ahoo.wow.http.HttpNode
+import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.cartManifest
+import me.ahoo.wow.http.cartModel
+import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.route.RouteRequest
+import me.ahoo.wow.kernel.route.ServiceRouteHandler
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.runtime.client.InProcessCommandClient
+import me.ahoo.wow.runtime.matrix.MatrixKey
+import me.ahoo.wow.spi.tenant.TenantPolicy
+
+/**
+ * What an entry answers for a case (#7610): the command admitted, in which tenant and scope and recorded as whose,
+ * with which request facts, or refused, with which code and detail.
+ */
+sealed interface EntryAnswer {
+    data class Admitted(
+        val tenant: String,
+        val owner: String?,
+        val space: String?,
+        val operator: String?,
+        val operatorTenant: String?,
+        val actedElsewhere: Boolean,
+        val facts: Map<String, String> = emptyMap(),
+    ) : EntryAnswer
+
+    data class Refused(val code: String, val detail: String) : EntryAnswer
+
+    companion object {
+        /** What a node recorded of [command]: where it landed, its operator and the facts admission took. */
+        fun admitted(command: Command<*>): Admitted = Admitted(
+            tenant = command.ref.tenantId,
+            owner = command.scope.ownerId,
+            space = command.scope.spaceId,
+            operator = command.operator?.id,
+            operatorTenant = command.operator?.tenantId,
+            actedElsewhere = command.operator?.actedElsewhere == true,
+            facts = command.headers.filterKeys { it in CallerAdmission.FACTS },
+        )
+
+        /** What admission decided: the same fields from its answer. */
+        fun admitted(admission: CallerAdmission): Admitted = Admitted(
+            tenant = admission.tenantId,
+            owner = admission.scope.ownerId,
+            space = admission.scope.spaceId,
+            operator = admission.operator?.id,
+            operatorTenant = admission.operator?.tenantId,
+            actedElsewhere = admission.operator?.actedElsewhere == true,
+            facts = admission.facts,
+        )
+    }
+}
+
+/** The callers of the cases, by name: an HTTP entry names one in [HEADER], which the matrix node resolves. */
+object MatrixCallers {
+    const val HEADER = "X-Matrix-Caller"
+
+    /** The owner `alice` of [TENANT], who may not act across scopes. */
+    val alice: Caller = Caller.of(tenantId = TENANT, scope = Scope("alice"), subject = "alice")
+
+    /** The owner `admin` of [TENANT], who may act across scopes. */
+    val admin: Caller = Caller.of(tenantId = TENANT, scope = Scope("admin"), subject = "admin", crossScope = true)
+
+    /** The operator `ops` of the platform tenant, who may act across scopes. */
+    val ops: Caller = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "ops", crossScope = true)
+
+    /** The owner `carol` of [TENANT], calling from the application `console`. */
+    val carol: Caller = Caller.of(
+        tenantId = TENANT,
+        scope = Scope("carol"),
+        subject = "carol",
+        attributes = mapOf(Caller.APP to listOf("console")),
+    )
+
+    /** A caller of [TENANT] whose subject takes the prefix the framework reserves for a service identity. */
+    val impostor: Caller = Caller.of(tenantId = TENANT, subject = "service:billing")
+
+    /** The service identity `billing` of [TENANT]. */
+    val billing: Caller = Caller.ofService("billing", TENANT)
+
+    val all: Map<String, Caller> = mapOf(
+        "alice" to alice,
+        "admin" to admin,
+        "ops" to ops,
+        "carol" to carol,
+        "anonymous" to Caller.ANONYMOUS,
+        "impostor" to impostor,
+        "billing" to billing,
+    )
+
+    val resolver = CallerResolver { request -> request.headers().firstHeader(HEADER)?.let(all::getValue) }
+}
+
+/**
+ * A case of the matrix: the caller named [caller] adds an item to the cart `c-1`, naming [scope] in `Wow-Scope` (none
+ * when null), and the rule says it answers [expected]: written by hand from the admission's rule as Concepts ›
+ * Identity and `CallerAdmission.admit`'s KDoc state it, never computed by the code under test.
+ */
+class EntryCase(
+    override val key: String,
+    val caller: String,
+    val scope: String?,
+    val expected: EntryAnswer,
+    /** The tenant the cart is fixed to, on the node and in the DSL; none when null. */
+    val fixedTenant: String? = null,
+    /** The cells of the case the matrix does not judge, by column, each saying what holds it. */
+    val outside: Map<EntryColumn, Outside> = emptyMap(),
+) : MatrixKey {
+    val sender: Caller get() = MatrixCallers.all.getValue(caller)
+
+    /** The tenant policy of the case's node: [RESERVED] and the cart's [fixedTenant], when it has one. */
+    val tenants: TenantPolicy
+        get() = TenantPolicy.fixed(fixedTenant?.let { mapOf(cartModel.type to it) }.orEmpty()).withReserved(RESERVED)
+
+    /** The target a client puts on its request for the same `Wow-Scope`. */
+    val target: TargetScope? get() = scope?.let(ScopeHeader::parse)
+
+    override fun toString(): String = key
+}
+
+/**
+ * A cell the matrix does not judge: the entry cannot express its case, or a rule of that entry decides it otherwise.
+ * [reason] names what holds it; [holder], given the case and the column, asserts that it still holds.
+ */
+class Outside(val reason: String, val holder: (EntryCase, EntryColumn) -> Unit)
+
+/** The cart of every case. */
+const val CART = "c-1"
+
+/**
+ * The targets every case's node reserves, which any caller names: the owner `(shared)` with no tenant (the
+ * caller's), the owner `(team)` of the tenant acme, and the owner `(system)` of the platform tenant.
+ */
+val RESERVED: List<TargetScope> = listOf(
+    TargetScope.of(scope = Scope("(shared)")),
+    TargetScope.of(TENANT, Scope("(team)")),
+    TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)")),
+)
+
+/**
+ * A node of [tenants] serving the cart and the service route `relay`, whose handler sends the case's command through
+ * `call.commands` (`/relay/plain/{id}`) or through `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its
+ * commands going through the node's own client, as the host gives its service routes one.
+ */
+fun matrixNode(tenants: TenantPolicy = TenantPolicy.CALLERS): HttpNode {
+    lateinit var node: HttpNode
+    node = HttpNode(
+        manifest = relayManifest,
+        callers = MatrixCallers.resolver,
+        tenants = tenants,
+        serviceRoutes = ServiceRoutes(listOf(relay), commands = NodeCommands { node }),
+    )
+    return node
+}
+
+private val relayManifest: Manifest = cartManifest().let { manifest ->
+    val context = manifest.contexts.single()
+    manifest.copyWith(
+        contexts = listOf(
+            context.copyWith(
+                routes = listOf(
+                    ServiceRouteManifest(name = "relay", route = RouteManifest("POST", "/$CONTEXT/relay/{how}/{id}")),
+                ),
+            ),
+        ),
+    )
+}
+
+private val relay = object : ServiceRouteHandler {
+    override val context: String = CONTEXT
+    override val name: String = "relay"
+
+    override suspend fun handle(call: RouteCall, request: RouteRequest): Any? {
+        val id = request.path("id", String::class)
+        val asCaller = request.path("how", String::class) == "as-caller"
+        val commands = if (asCaller) call.commands.of(call.caller) else call.commands
+        return commands.wait(CommandRequest.of(AddItem("apple"), id)).version
+    }
+}
+
+/** The node's own command client, over the gateway of the node [of] gives. */
+private class NodeCommands(private val of: () -> HttpNode) : CommandClient {
+    private val client get() = InProcessCommandClient(of().gateway)
+    override fun of(caller: Caller): CommandClient = client.of(caller)
+    override suspend fun send(request: CommandRequest<*>): CommandResult = client.send(request)
+    override suspend fun wait(request: CommandRequest<*>): CommandResult = client.wait(request)
+    override fun stream(request: CommandRequest<*>): Flow<CommandResult> = client.stream(request)
+}

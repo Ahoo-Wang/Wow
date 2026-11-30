@@ -17,6 +17,7 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
+import me.ahoo.wow.runtime.contract.PeerRevisionException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
@@ -57,6 +58,12 @@ internal enum class RuntimePhrase {
     WAIT_AND_A_LATE_RECORD_RESOLVES_IT_IN_ORDER,
     OR_RETRY_BY_HAND_TO_ACCEPT_THE_GAP_AND_GO_ON_FROM_THE_NEXT_VERSION,
     OR_SKIP_TO_DROP_WHAT_IT_HOLDS,
+    PEER_EVENT,
+    IS_AT_REVISION,
+    WHILE_THE_CONTRACT_DECLARES_REVISION,
+    RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION,
+    AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
+    SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
 }
 
 /**
@@ -64,7 +71,10 @@ internal enum class RuntimePhrase {
  * ([UndecodableEntryException]), what it could not decode being its cause's; a version a state topic did not deliver
  * ([VersionGapException]), by its code and what each of an operator's actions does; and a saga's command to another context
  * from a context that reads no receipts ([UnreadReceiptsException]), by the handler, the command's class and its
- * target's context.
+ * target's context; and another context's event a typed handler takes at a revision its contract does not declare
+ * ([PeerRevisionException], #7604), by the event's name, the revision found and the contract's, and what an operator
+ * does: retry once the consumer holds the newer contract, or, for an earlier revision no later contract reads, skip
+ * the entry or read it with a handler of the whole stream.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -91,6 +101,26 @@ internal object RuntimeDescriptions : FailureDescriber {
                 FailureDescription.phrase(RuntimePhrase.DECLARE_A_REJECTION_HANDLER_OF),
                 command,
             )
+        }
+
+        is PeerRevisionException -> {
+            val then = if (failure.newer) {
+                listOf(RuntimePhrase.RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION)
+            } else {
+                listOf(
+                    RuntimePhrase.AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
+                    RuntimePhrase.SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
+                )
+            }
+            val parts = listOf(
+                FailureDescription.phrase(RuntimePhrase.PEER_EVENT),
+                FailureDescription.name(failure.name),
+                FailureDescription.phrase(RuntimePhrase.IS_AT_REVISION),
+                FailureDescription.code(failure.found.toLong()),
+                FailureDescription.phrase(RuntimePhrase.WHILE_THE_CONTRACT_DECLARES_REVISION),
+                FailureDescription.code(failure.declared.toLong()),
+            ) + then.map { FailureDescription.phrase(it) }
+            FailureDescription.of(*parts.toTypedArray())
         }
 
         else -> null

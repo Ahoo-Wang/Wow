@@ -71,7 +71,7 @@ outline: deep
 
 ### 值 {#values}
 
-值是一个 JSON 标量：字符串、数字、布尔值，或者在操作符允许的地方为 `null`。数字保持它的精度：`1.50` 仍是小数，超过 2^53 的整数是精确的。一个数字小数点后至多 16,383 位、小数点前至多 131,072 位，即 PostgreSQL `numeric` 的上限，也是各存储里最宽的精确小数：`1e-500000000` 在问任何存储之前就被拒绝（`storage-unsupported`），与 `NaN` 和无穷大一样。与 `Float32` 或 `Float64` 的数据集列比较时，数字按它的双精度值比较，双精度装不下的（超出范围，或舍入为次正规数或零）同样被拒绝。值必须与状态 schema 中字段的类型相符（否则为 `value-mismatch`）：字符串字段与字符串比较，数字字段与数字比较，整数字段与整数比较：小数的形式 `7.0` 和 `1e2` 不能用于整数字段。时间字段（`Instant`、`LocalDate`，或带 `@QueryTemporal` 的整数或字符串）与它自己的编码比较：`Instant` 用纪元毫秒，`LocalDate` 用 `"2026-10-13"`。日期字符串按它所指的时刻比较，精确到毫秒：`eq` `"2026-10-13"` 匹配那一天的第一个时刻（`2026-10-13T00:00:00Z`），而不是一整天；`"2026-10-13T08:00:00Z"` 也不包含那一秒余下的部分。其操作数是带偏移的日期时间（RFC 3339，`"2026-10-13T08:00:00Z"`、`"2026-10-13T16:00:00+08:00"`）或只有日期（那一天在 UTC 的第一个时刻）；其他任何文本（没有偏移的时间、纪元毫秒的文本、`"2026-10"`）都是 `value-mismatch`。没有偏移的时间（`"2026-11-02T05:00:00"`，即 HTML `datetime-local` 输入给出的值）在有人假定一个时区之前不指明任何时刻，而服务端不作这种假定：请写出它的偏移。精确到毫秒在每个后端上都成立：同一毫秒内的操作数与存储的时刻相等（`"2026-10-13T08:00:00.0005Z"` 等于 `"2026-10-13T08:00:00Z"`），范围把操作数所在的整个毫秒包含在内。要匹配一天，请用范围（`gte` 当天、`lt` 次日），或在当天所在时区里用[日历过滤器](#relative-time)。含有未配对代理项的字符串（单独的 `"\ud800"`，JSON 可以写出）在每个操作符、每个后端上都是 `value-mismatch`：没有存储能保存它，存储的驱动会把它当作 `?` 发送。
+值是一个 JSON 标量：字符串、数字、布尔值，或者在操作符允许的地方为 `null`。数字保持它的精度：`1.50` 仍是小数，超过 2^53 的整数是精确的。一个数字小数点后至多 16,383 位、小数点前至多 131,072 位，即 PostgreSQL `numeric` 的上限，也是各存储里最宽的精确小数：`1e-500000000` 在问任何存储之前就被拒绝（`storage-unsupported`），与 `NaN` 和无穷大一样。与 `Float32` 或 `Float64` 的数据集列比较时，数字按它的双精度值比较，双精度装不下的（超出范围，或舍入为次正规数或零）同样被拒绝。值必须与状态 schema 中字段的类型相符（否则为 `value-mismatch`）：字符串字段与字符串比较，数字字段与数字比较，整数字段与整数比较：小数的形式 `7.0` 和 `1e2` 不能用于整数字段。时间字段（`Instant`、`LocalDate`，或带 `@QueryTemporal` 的整数或字符串）与它自己的编码比较：`Instant` 用纪元毫秒，`LocalDate` 用 `"2026-10-13"`。`@QueryTemporal` 模式没有从年开始按固定宽度写出各字段的字符串（`dd/MM/yyyy`），以及 `Duration`、`Period` 或 `OffsetTime` 字段，只能做等值比较：它们的文本顺序不是值的顺序（`PT10M` 排在 `PT5M` 之前），所以对它们做范围比较、排序或[相对时间过滤](#relative-time)都是 `unsupported-capability`。日期字符串按它所指的时刻比较，精确到毫秒：`eq` `"2026-10-13"` 匹配那一天的第一个时刻（`2026-10-13T00:00:00Z`），而不是一整天；`"2026-10-13T08:00:00Z"` 也不包含那一秒余下的部分。其操作数是带偏移的日期时间（RFC 3339，`"2026-10-13T08:00:00Z"`、`"2026-10-13T16:00:00+08:00"`）或只有日期（那一天在 UTC 的第一个时刻）；其他任何文本（没有偏移的时间、纪元毫秒的文本、`"2026-10"`）都是 `value-mismatch`。没有偏移的时间（`"2026-11-02T05:00:00"`，即 HTML `datetime-local` 输入给出的值）在有人假定一个时区之前不指明任何时刻，而服务端不作这种假定：请写出它的偏移。精确到毫秒在每个后端上都成立：同一毫秒内的操作数与存储的时刻相等（`"2026-10-13T08:00:00.0005Z"` 等于 `"2026-10-13T08:00:00Z"`），范围把操作数所在的整个毫秒包含在内。要匹配一天，请用范围（`gte` 当天、`lt` 次日），或在当天所在时区里用[日历过滤器](#relative-time)。含有未配对代理项的字符串（单独的 `"\ud800"`，JSON 可以写出）在每个操作符、每个后端上都是 `value-mismatch`：没有存储能保存它，存储的驱动会把它当作 `?` 发送。
 
 ### 比较 {#comparisons}
 
@@ -180,7 +180,7 @@ outline: deep
 
 ### 相对时间 {#relative-time}
 
-每个操作符都接收 `field`，以及可选的 `timeZone`（IANA 时区，例如 `Asia/Shanghai`，或者偏移量，例如 `+08:00`；默认 UTC，从不使用服务器自己的时区）。过滤器不带编码：服务器按字段记时间的方式写出窗口的边界，即模型声明的方式（`@QueryTemporal`），纪元数字用它的单位，文本用它的模式。
+每个操作符都接收 `field`，以及可选的 `timeZone`（IANA 时区，例如 `Asia/Shanghai`，或者偏移量，例如 `+08:00`；默认 UTC，从不使用服务器自己的时区）。过滤器不带编码：服务器按字段记时间的方式写出窗口的边界，即模型声明的方式（`@QueryTemporal`），纪元数字用它的单位，文本用它的模式。文本只有在它的模式从年开始按固定宽度写出各字段（`yyyy-MM-dd`）时才能取窗口，与范围比较一样。
 
 | `op` | 其他属性 | 匹配 |
 | --- | --- | --- |
@@ -192,6 +192,8 @@ outline: deep
 | `recent-days` | `days`：整数 | 最近 `days` 天之内，包括今天 |
 | `earlier-days` | `days` | 最近 `days` 天之前 |
 | `before-now`、`after-now` | `offset`：ISO-8601 时长，默认 `PT0S` | 服务器当前时间加上 `offset` 之前或之后（`-PT30M` 表示往回看半小时） |
+
+窗口的边界若是字段无法容纳的值，会被拒绝（`value-mismatch`）：偏移超出时间点的范围，时刻超出该字段纪元单位的 64 位计数，或在以文本保存时间的字段上，时刻落在 1 至 9999 年之外，其模式无法以四位数字写出年份。
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/relative-time.json -->
 
@@ -285,7 +287,7 @@ outline: deep
 
 ### 上限与开销 {#limits-and-cost}
 
-经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
+经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
 
 ## 排序与投影 {#sort-and-projection}
 

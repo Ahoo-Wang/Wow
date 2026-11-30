@@ -232,13 +232,7 @@ class ManifestCompatibilityTest {
                 "ADDITIVE $CART.events[ItemAdded]: event retired",
                 "ADDITIVE $CART.retired: retired event shop.cart.ItemAdded added",
             ),
-
-            row(
-                "event renamed with an alias",
-                BASELINE.itemAdded { it.copyWith(name = "ItemPut", aliases = listOf("ItemAdded")) },
-                "ADDITIVE $CART.events[ItemAdded]: event renamed to ItemPut, which keeps ItemAdded as an alias",
-                "ADDITIVE $CART.events[ItemPut].aliases: alias ItemAdded added",
-            ),
+            // An event renamed with an alias: RenameCompatibilityTest.
             row(
                 "event schema broken without a new revision",
                 BASELINE.def("shop.ItemAdded", NARROWED_EVENT),

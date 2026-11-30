@@ -94,30 +94,26 @@ class MongoStoreRegistryTest {
     }
 
     @Test
-    fun `validate records a timer collection without its record, and its timers are due`(): Unit = runBlocking {
+    fun `validate records a timer collection without its record, and its timers are due`(): Unit =
+        timersDueWithoutTheirRecord(Ddl.VALIDATE)
+
+    @Test
+    fun `none records a timer collection without its record, and its timers are due`(): Unit =
+        // A collection that does not exist is refused at its first use under none (MongoNoneFirstWriteTest).
+        timersDueWithoutTheirRecord(Ddl.NONE)
+
+    private fun timersDueWithoutTheirRecord(ddl: Ddl): Unit = runBlocking {
         val context = MongoLogFixture.newContext("timer-registry")
         val order = AggregateType(context, ORDER)
         val auto = MongoTimerStore(client, database, context, PARTITIONS).also { it.createSchema() }
         auto.put(timer(order.ref("t", "o-1"))).assert().isTrue()
         client.getDatabase(database).getCollection(TIMERS)
             .deleteOne(Filters.eq("_id", auto.collectionName(ORDER)))
-        val validating = MongoTimerStore(client, database, context, PARTITIONS, ddl = Ddl.VALIDATE)
-            .also { it.createSchema() }
-        validating.put(timer(order.ref("t", "o-2"))).assert().isTrue()
+        val store = MongoTimerStore(client, database, context, PARTITIONS, ddl = ddl).also { it.createSchema() }
+        store.put(timer(order.ref("t", "o-2"))).assert().isTrue()
 
-        validating.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10).map { it.owner }
+        store.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10).map { it.owner }
             .assert().containsExactlyInAnyOrder(order.ref("t", "o-1"), order.ref("t", "o-2"))
-    }
-
-    @Test
-    fun `none records a timer collection that does not exist yet, and its timers are due`(): Unit = runBlocking {
-        // MongoDB creates the collection at the first write and reads a missing one as empty: it is recorded at once.
-        val context = MongoLogFixture.newContext("timer-registry")
-        val store = MongoTimerStore(client, database, context, PARTITIONS, ddl = Ddl.NONE).also { it.createSchema() }
-        val ref = AggregateType(context, ORDER).ref("t", "o-1")
-        store.put(timer(ref)).assert().isTrue()
-
-        store.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10).map { it.owner }.assert().containsExactly(ref)
     }
 
     @Test

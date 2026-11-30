@@ -21,7 +21,9 @@ import java.util.concurrent.TimeUnit
  *
  * - An integer field holds an epoch timestamp in [unit]: `@field:QueryTemporal(unit = TimeUnit.SECONDS)`.
  * - A string field holds a formatted time: `@field:QueryTemporal(pattern = "yyyy-MM-dd HH:mm:ss")`; [unit] then
- *   keeps its default.
+ *   keeps its default. Such a string is ranged, sorted and filtered by relative time as its text, so only a pattern
+ *   that writes its fields from the year down at fixed widths (`yyyy-MM-dd HH:mm:ss`, `yyyyMMdd`) is; any other
+ *   (`dd/MM/yyyy`, `HH:mm`) compares by equality only. A time of day is a `LocalTime`.
  *
  * A property also takes it from the members it overrides, a getter of an interface the state implements or a
  * property of its superclass, when it declares none itself: `@get:QueryTemporal` on a read model interface's getter

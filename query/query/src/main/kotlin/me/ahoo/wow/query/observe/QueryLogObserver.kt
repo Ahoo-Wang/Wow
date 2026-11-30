@@ -19,6 +19,7 @@ import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.filter.QueryType
@@ -28,9 +29,10 @@ import me.ahoo.wow.query.state.StateNotFoundException
 
 /**
  * Logs every failed query by who must act on it:
- * - a rejection the caller can fix (an error-catalog violation, a missing caller scope, a state read's parameter) at
- *   DEBUG, by its message alone: it is the client's error, answered 4xx, and logging it louder lets callers flood the
- *   log; so is a state read answered as not found, whatever the reason, which the audit keeps;
+ * - a rejection the caller can fix (an error-catalog violation, a missing caller scope, a state read's parameter, a
+ *   computed value past a double's range, [QueryOutOfRangeException]) at DEBUG, by its message alone: it is the
+ *   client's error, answered 4xx, and logging it louder lets callers flood the log; so is a state read answered as not
+ *   found, whatever the reason, which the audit keeps;
  * - a query its store's bulkhead refused ([QueryBusyException], answered 429 with `Retry-After`) at DEBUG only: the
  *   store shedding load, not a defect, and every query beyond its limit meets it while it lasts. The bulkhead logs the
  *   burst, its first refusal at WARN and its end at INFO, under this category
@@ -81,6 +83,7 @@ class QueryLogObserver : QueryObserver {
 private fun Throwable.isRejection(): Boolean =
     this is QuerySchemaValidationException ||
         this is QueryRequestException ||
+        this is QueryOutOfRangeException ||
         this is InvalidStateReadException ||
         this is StateNotFoundException ||
         isMissingScope()

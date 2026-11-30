@@ -25,6 +25,7 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -35,6 +36,17 @@ class RouteCallsTest {
 
     private val stock = AggregateType("inventory", "stock")
     private val mary = Caller.of(tenantId = "t1", scope = Scope(ownerId = "mary"), subject = "mary")
+    private val billing = Caller.ofService("billing", "ops")
+
+    /** A caller of t1 who may act across scopes, as a node lets name another tenant and scope in `Wow-Scope`. */
+    private val ops = Caller.of(tenantId = "t1", scope = Scope(ownerId = "ops"), subject = "ops", crossScope = true)
+
+    /** A query side whose every caller's queries are [answered], keeping the callers it was asked as in [askedAs]. */
+    private val answered: Queries = mockk()
+    private val askedAs = mutableListOf<Caller>()
+    private val queries = object : QueryApi {
+        override fun of(caller: Caller): Queries = answered.also { askedAs += caller }
+    }
 
     @Test
     fun `a route call acts in its caller's tenant and scope, and names what a handler that uses more lacks`() {
@@ -95,13 +107,72 @@ class RouteCallsTest {
         }
 
     @Test
-    fun `a route call hands over the queries and commands it was given`() {
-        val queries: Queries = mockk()
-        val commands = answeringCommandClient { it.committed() }
-        val call = routeCall(queries = queries, commands = commands)
-        call.queries.assert().isSameAs(queries)
-        call.commands.assert().isSameAs(commands)
-    }
+    fun `a route call hands over its queries, and sends its commands through the client it was given`(): Unit =
+        runBlocking {
+            val commands = answeringCommandClient { it.committed() }
+            val call = routeCall(queries = queries, commands = commands)
+            call.queries.assert().isSameAs(answered)
+            askedAs.single().assert().isEqualTo(Caller.ANONYMOUS)
+            call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+            commands.calls.single().caller.assert().isEqualTo(Caller.ANONYMOUS)
+        }
+
+    @Test
+    fun `a route call may act in another tenant and scope than its caller's, and sends there as the caller`(): Unit =
+        runBlocking {
+            val commands = answeringCommandClient { it.committed() }
+            val call = routeCall(
+                caller = ops,
+                tenantId = "t2",
+                scope = Scope(ownerId = "bob"),
+                queries = queries,
+                commands = commands,
+            )
+            call.caller.assert().isEqualTo(ops)
+            call.tenantId.assert().isEqualTo("t2")
+            call.scope.assert().isEqualTo(Scope(ownerId = "bob"))
+            // Its reads run as the caller in the call's tenant and scope.
+            call.queries.assert().isSameAs(answered)
+            askedAs.single().let { listOf(it.subject, it.tenantId, it.scope, it.crossScope) }.assert()
+                .isEqualTo(listOf("ops", "t2", Scope(ownerId = "bob"), true))
+            call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+            // A request that names a tenant of its own keeps the call's scope.
+            val elsewhere = TargetScope.of("t3")
+            call.commands.wait(CommandRequest.of(Reserve("cup"), "cup", type = stock, targetScope = elsewhere))
+            // The call's tenant and scope are its caller's to act in, not another caller's.
+            call.commands.of(billing).wait(CommandRequest.of(Reserve("pen"), "pen", type = stock))
+            // A call in its caller's own tenant and another scope acts in that scope.
+            routeCall(caller = ops, scope = Scope(ownerId = "bob"), commands = commands).commands
+                .wait(CommandRequest.of(Reserve("ink"), "ink", type = stock))
+            // A call that names its caller's own tenant and scope acts as one that names none.
+            routeCall(caller = ops, tenantId = "t1", scope = Scope(ownerId = "ops"), commands = commands).commands
+                .wait(CommandRequest.of(Reserve("pad"), "pad", type = stock))
+            commands.calls.map { listOf(it.caller, it.request.targetScope) }.assert().containsExactly(
+                listOf(ops, TargetScope.of("t2", Scope(ownerId = "bob"))),
+                listOf(ops, TargetScope.of("t3", Scope(ownerId = "bob"))),
+                listOf(billing, null),
+                listOf(ops, TargetScope.of("t1", Scope(ownerId = "bob"))),
+                listOf(ops, null),
+            )
+            commands.calls.map { it.ref }.assert().containsExactly(
+                stock.ref("t2", "mug"),
+                stock.ref("t3", "cup"),
+                stock.ref("ops", "pen"),
+                stock.ref("t1", "ink"),
+                stock.ref("t1", "pad"),
+            )
+        }
+
+    @Test
+    fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =
+        runBlocking {
+            val commands = answeringCommandClient { it.committed() }
+            val call = routeCall(caller = mary, commands = commands)
+            call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+            val sent = commands.calls.single()
+            sent.caller.assert().isEqualTo(mary)
+            sent.ref.assert().isEqualTo(stock.ref("t1", "mug"))
+        }
 
     @Test
     fun `a call's result takes its ref from the request, else from the test, else says what to give`(): Unit =

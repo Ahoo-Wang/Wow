@@ -42,12 +42,27 @@ Such a failure, and any other value the host cannot start with, is a `WowConfigu
 
 ## Keys are checked
 
-Spring ignores a key no property binds, so a misspelled key would leave its default in place without a word. The host compares every `wow.*` key with the configuration metadata on the class path when it starts:
+Spring ignores a key no property binds, so a misspelled key would leave its default in place without a word. When the host starts, it binds every `wow.*` key of the configuration metadata on the class path, and every option a provider declares, the way it then binds them. It stops on any `wow.*` key that this binding does not read:
 
 - An unknown key stops the start, naming it, and the module that declares it when that module is not on the class path; the message points at the migration guide's configuration page, which maps the keys of earlier versions to today's.
-- Under a map of settings (`wow.aggregates`, `wow.stores`, `wow.subscriptions`, `wow.schedules`, `wow.callers`, `wow.peers`, `wow.http.errors`), each entry's own keys are checked to their leaves: a mistyped `commands` would otherwise leave a service allowed to call every command.
+- A key under one read as a single value is unknown. `wow.kafka.bootstrap-servers` is one comma-separated string, so `wow.kafka.bootstrap-servers[0]` is refused rather than leaving Kafka unconfigured.
+- Under a map of settings (`wow.aggregates`, `wow.stores`, `wow.subscriptions`, `wow.schedules`, `wow.callers`, `wow.peers`, `wow.http.errors`), each entry's own keys are checked to their leaves: a mistyped `commands` would otherwise leave a service allowed to call every command. A store's settings are read only under a store that has its `type`.
+- A key left empty (`wow.cluster.forward-timeout:` in a file, `WOW_WAIT_MAXTIMEOUT=`, `wow.ddl: ${DDL:}`) is read, and its default applies.
+- A single value where settings go stops the start, with keys under it or without: `WOW_PEERS_ORDERING=http://x` beside the file's `wow.peers.ordering.timeout` is passed over by Spring, which builds the peer from its timeout.
 
-An environment variable named after a Wow group (`WOW_KAFKA_…`, `WOW_CLUSTER_…`: the first word of a key) is checked as Spring maps it, with underscores as dots and dashes left out (`WOW_COSEC_TENANTLEVEL_ROLES`) or, Spring's legacy form, written as underscores too (`WOW_COSEC_TENANT_LEVEL_ROLES`), so a mistyped `WOW_CLUSTER_FORWARDTIMOUT` refuses the start like `wow.cluster.forward-timout`; give a variable of your own a name outside these groups. A variable whose first word is not a group is left alone, whatever its later words (`WOW_APP_KAFKA_URL`).
+A value the key cannot take stops the start too. Spring Boot binds the host's settings before the check runs, lazily initialized or not, so for `wow.peers.ordering.timeout: soon` the log carries Spring Boot's failure analysis, `Failed to bind properties under 'wow.peers.ordering.timeout' to java.time.Duration`, with the property, its value and where it was set. The check refuses a value no binding before it met, such as a single value where a map or nested settings go, under `Wow configuration values that cannot be read`: it names the key and the property source it was set in, and says what the key takes (its type, an enumeration's values, or the keys that go under it), never the value, which may be a secret.
+
+An environment variable named after a Wow group (`WOW_KAFKA_…`, `WOW_CLUSTER_…`: the first word of a key) is checked the same way. It is known when Spring reads it for a key in either of Spring's forms: underscores as dots with dashes left out (`WOW_COSEC_TENANTLEVEL_ROLES`), or the legacy form with dashes written as underscores too (`WOW_COSEC_TENANT_LEVEL_ROLES`). So a mistyped `WOW_CLUSTER_FORWARDTIMOUT` refuses the start like `wow.cluster.forward-timout`; give a variable of your own a name outside these groups. A variable in neither form, some dashes left out and some written as underscores (`WOW_LOG_MAX_POLLINTERVAL` for `wow.log.max-poll-interval`), is read by nothing, and refused. A variable whose first word is not a group is left alone, whatever its later words (`WOW_APP_KAFKA_URL`).
+
+A variable cannot write the dash or the dot of a map entry's name, because Spring takes its first word after the map as the entry:
+
+- An entry whose name holds a dot (`wow.aggregates.[shop.cart]`, a subscription, a dotted error code) is set in the configuration alone. A variable written for it (`WOW_AGGREGATES_SHOP_CART_TENANT`) is refused.
+- An entry whose name holds a dash (`wow.peers.eshop-ordering`) is defined in the application's file. A variable then overrides its settings in the legacy form, every dash of the key written as an underscore, the entry's and the setting's (`WOW_PEERS_ESHOP_ORDERING_PUBLIC_URL` for `wow.peers.eshop-ordering.public-url`). Without that entry the variable reaches nothing, and it is refused, saying so.
+- Under the chart's `settings`, the entry comes as `SPRING_APPLICATION_JSON`, which overrides every variable: beside it, a variable can only add a setting the tree leaves out.
+- Written with the dashes left out (`WOW_PEERS_ESHOPORDERING_URL`), the variable gives the map a second entry, `eshopordering`, beside the configuration's; under `wow.stores` that is a second store. It is refused, naming the variable to write instead. Alone, it gives the map an entry `eshopordering`, which no peer named `eshop-ordering` matches.
+- Two entries of one map that Spring takes for one name are refused the same way, wherever they are written. Spring compares the names without their dashes, underscores and case, except a name in brackets, which it compares as written: `wow.stores.main_store` beside `wow.stores.main-store` is refused, naming the entry to keep, the one with the most dashes; `wow.peers.Ordering` beside `wow.peers.ordering` is refused, naming both.
+
+The variables Kubernetes gives a pod for a Service named `wow-<group>` are left alone ([Kubernetes](./kubernetes#service-links)).
 
 ## What must match across nodes
 

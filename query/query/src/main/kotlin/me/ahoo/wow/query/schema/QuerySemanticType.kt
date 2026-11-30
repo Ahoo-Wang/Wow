@@ -72,6 +72,17 @@ sealed interface Temporal : QuerySemanticType {
             DateTimeFormatter.ofPattern(pattern)
         }
 
+        /**
+         * Whether text written in [pattern] orders as the moments it writes: its fields from the year down (year,
+         * month, day, hour, minute, second, then a fraction), none skipped, each at a fixed width (`yyyy-MM-dd
+         * HH:mm:ss`). Text written otherwise (`dd/MM/yyyy`, a month's name, a 12-hour clock, an offset) is compared by
+         * equality alone ([storageFamilies]): a range, a sort or a relative-time window over it would compare text.
+         * Read once from the pattern, and no member of the descriptor's JSON.
+         */
+        internal fun ordersAsText(): Boolean = textOrdered
+
+        private val textOrdered: Boolean = writesFieldsFromTheYearDown(pattern)
+
         /** [moment] written in [pattern]. */
         internal fun format(moment: TemporalAccessor): String = formatter.format(moment)
 
@@ -216,6 +227,63 @@ internal data class Reference(
         val AGGREGATE_NAME = Regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
         val PROPERTY_NAME = Regex("^@?[A-Za-z_][A-Za-z0-9_-]*$")
     }
+}
+
+/**
+ * Text read from a schema `format` whose written form does not order as the values it writes: an ISO-8601 duration
+ * (`duration`, a `Duration`, a `Period` or a `kotlin.time.Duration`: `PT10M` before `PT5M`, `P1Y` before `P2M`) or a
+ * time with its offset (`time` of an `OffsetTime`: `10:00+08:00`, 02:00 at UTC, after `03:00Z`). The Manifest's
+ * reader declares it from the format, never the model; it is granted equality and no order ([storageFamilies]), and
+ * the descriptor names no semantic type for it, as it named none before.
+ */
+internal data class UnorderedText(val format: String) : QuerySemanticType
+
+/** The fields a pattern that orders as text writes, in order, each by its letters and its fixed width. */
+private val TEXT_ORDERED_FIELDS = listOf(
+    setOf('y', 'u') to 4,
+    setOf('M') to 2,
+    setOf('d') to 2,
+    setOf('H') to 2,
+    setOf('m') to 2,
+    setOf('s') to 2,
+)
+
+/** The letter of a fraction of a second, which may end a pattern that orders as text, at any fixed width. */
+private const val FRACTION = 'S'
+
+/** Whether [pattern] writes its fields from the year down, each at a fixed width ([Temporal.Formatted.ordersAsText]). */
+private fun writesFieldsFromTheYearDown(pattern: String): Boolean {
+    val fields = patternFields(pattern)
+    return !fields.isNullOrEmpty() && fields.withIndex().all { (index, field) ->
+        val (letter, width) = field
+        TEXT_ORDERED_FIELDS.getOrNull(index)?.let { (letters, fixed) -> letter in letters && width == fixed }
+            ?: (index == TEXT_ORDERED_FIELDS.size && letter == FRACTION)
+    }
+}
+
+/**
+ * The fields of a `DateTimeFormatter` [pattern], each its letter and how many times it repeats, quoted text and other
+ * literals left out; null when an optional section (`[…]`) makes its width vary. [pattern] is one the formatter accepted
+ * ([Temporal.Formatted] builds it first), so each quote is closed and each `]` follows a `[`.
+ */
+private fun patternFields(pattern: String): List<Pair<Char, Int>>? {
+    val fields = ArrayList<Pair<Char, Int>>()
+    var at = 0
+    while (at < pattern.length) {
+        val char = pattern[at]
+        when {
+            char == '\'' -> at = pattern.indexOf('\'', at + 1) + 1
+            char == '[' -> return null
+            char in 'A'..'Z' || char in 'a'..'z' -> {
+                var end = at
+                while (end < pattern.length && pattern[end] == char) end++
+                fields += char to end - at
+                at = end
+            }
+            else -> at++
+        }
+    }
+    return fields
 }
 
 /**

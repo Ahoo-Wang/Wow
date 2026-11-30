@@ -266,6 +266,7 @@ class FilterOperatorSpec private constructor(
                 QueryCapability.EXACT_MATCH,
                 ValueArity.ONE,
                 nodeCapability = ::equalityCapability,
+                nodeCost = ::equalityCost,
                 lowering = Lowering.Rewrite(::lowerNullEquality),
             )
             FilterOperator.NE -> field(
@@ -469,6 +470,13 @@ class FilterOperatorSpec private constructor(
             }
             return if (value == null) QueryCapability.PRESENCE else QueryCapability.EXACT_MATCH
         }
+
+        /**
+         * `EQ` of `null` is lowered to `IS_NULL` and costs what `IS_NULL` costs: an entry gate that refuses `IS_NULL`
+         * refuses it too, judged on the query as submitted.
+         */
+        private fun equalityCost(node: FilterExpression): OperatorCost =
+            if ((node as EqualFilter).value == null) OperatorCost.EXPENSIVE else OperatorCost.NORMAL
 
         private fun startsWithCost(node: FilterExpression): OperatorCost {
             node as StartsWithFilter

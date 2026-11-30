@@ -162,7 +162,17 @@ chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemory
 
 ## 共用的设置 {#shared-settings}
 
-服务的每个节点都从 ConfigMap 获得相同的配置，以环境变量形式提供，由 Spring Boot 按宽松规则绑定：即 values 中的 `config`，如上面 ordering 的那样，写成规范形式（`wow.log.partitions` 写作 `WOW_LOG_PARTITIONS`）。映射键是环境变量表达不了的（带短横线或点）的键，以树的形式写在 `settings` 下，chart 把它渲染为 `SPRING_APPLICATION_JSON`。数据库的连接来自一个 Secret，经 `envFrom` 提供。内部端口不需要密钥：网络就是它的边界。
+服务的每个节点都从 ConfigMap 获得相同的配置，以环境变量形式提供，由 Spring Boot 按宽松规则绑定：即 values 中的 `config`，如上面 ordering 的那样，写成规范形式（`wow.log.partitions` 写作 `WOW_LOG_PARTITIONS`）。环境变量写不出映射项名字里的短横线或点，所以这样的项（`wow.peers.eshop-ordering`、`wow.aggregates.[shop.cart]`）以树的形式写在 `settings` 下，chart 把它渲染为 `SPRING_APPLICATION_JSON`。它覆盖所有变量，所以变量改不了树里已有的设置，只能用旧形式补上树里没有的设置，把键的每个短横线都写成下划线（与树里的 `eshop-ordering` 并存的 `WOW_PEERS_ESHOP_ORDERING_TIMEOUT`）。读不到任何项的变量，或给映射添加第二项的变量，宿主会拒绝（[键会被检查](./configuration#keys-are-checked)）。数据库的连接来自一个 Secret，经 `envFrom` 提供。内部端口不需要密钥：网络就是它的边界。
+
+## Service 链接变量 {#service-links}
+
+除非 pod 设置 `enableServiceLinks: false`，Kubernetes 会为它所在命名空间的每个 Service 给它的容器一组变量。对集群 IP 为 10.96.0.12、第一个端口为 9092/TCP 的 Service `wow-kafka`，它们是 `WOW_KAFKA_SERVICE_HOST=10.96.0.12`、`WOW_KAFKA_SERVICE_PORT=9092` 和 `WOW_KAFKA_PORT=tcp://10.96.0.12:9092`。每个端口再加上 `WOW_KAFKA_PORT_9092_TCP=tcp://10.96.0.12:9092` 及其 `_PROTO`、`_PORT`、`_ADDR`，每个具名端口再加上 `WOW_KAFKA_SERVICE_PORT_<NAME>`。所以名为 `wow-<分组>` 的 Service 给出的变量以 Wow 的分组命名。
+
+chart 设置了 `enableServiceLinks: false`，所以它的 pod 没有这些变量。chart 之外的 pod，在有这样的 Service 的命名空间里，会看到它们：
+
+- 一个 Service 的变量齐全、彼此一致，如 Kubernetes 所写时，宿主不检查它们，并记录一次不检查的是哪些 Service。
+- 形如这些变量、值却不一致的变量（`WOW_KAFKA_PORT=9092`）是配置，照常检查，所以拼错的设置无法冒充 Service 链接变量。
+- 若某个 Service 的变量被 Spring 读作一个键，启动会被拒绝：`wow-internal` 给出 `WOW_INTERNAL_PORT=tcp://10.96.0.5:9090`，Spring 把它读作 `wow.internal.port`。Spring Boot 在配置键检查运行之前就绑定这个设置，所以日志里是它的失败分析 `Failed to bind properties under 'wow.internal.port' to int`，带有 `Origin: System Environment Property "WOW_INTERNAL_PORT"`。检查之前没有任何绑定遇到的 Service 变量由检查拒绝，在 `Wow configuration keys read wrongly` 下，并指明这个 Service。在这样的 pod 上设置 `enableServiceLinks: false`，或给 Service 换个名字。
 
 ## 节点 {#the-nodes}
 

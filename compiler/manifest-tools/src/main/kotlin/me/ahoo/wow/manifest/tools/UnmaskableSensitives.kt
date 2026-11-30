@@ -52,7 +52,7 @@ internal object UnmaskableSensitives {
 
     /** Where the payloads of [contexts] hold a sensitive value no query path names, each by its payload and path. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
-        payloads(contexts).forEach { payload ->
+        ManifestPayload.of(contexts).forEach { payload ->
             Walk(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
         }
     }.distinct()
@@ -69,7 +69,7 @@ internal object UnmaskableSensitives {
      * cycle of definitions, the path that closes it and a sensitive value its values hold.
      */
     fun recursions(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
-        payloads(contexts).forEach { payload ->
+        ManifestPayload.of(contexts).forEach { payload ->
             Cycles(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
         }
     }.distinct()
@@ -87,7 +87,7 @@ internal object UnmaskableSensitives {
      * rules; each by its payload and path.
      */
     fun unmasked(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
-        payloads(contexts).forEach { payload ->
+        ManifestPayload.of(contexts).forEach { payload ->
             Masks(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
         }
     }.distinct()
@@ -99,18 +99,9 @@ internal object UnmaskableSensitives {
             "list, as a map's values or in an Optional, not as a number or in a list of maps; and let the alternatives " +
             "of one type mask each path by one rule."
 
-    /** A payload Wow masks: its [label] (`<context>.<aggregate> state`), the [root] of its paths, its schema's [ref]. */
-    private data class Payload(val label: String, val root: String, val ref: String)
-
-    private fun payloads(contexts: List<ContextManifest>): List<Payload> = contexts.flatMap { context ->
-        context.commands.map { Payload("${context.name} command ${it.name}", BODY, it.schema) } +
-            context.aggregates.flatMap { aggregate ->
-                val owner = "${context.name}.${aggregate.name}"
-                listOf(Payload("$owner state", STATE, aggregate.state.schema)) +
-                    aggregate.events.map { Payload("$owner event ${it.name}", BODY, it.schema) } +
-                    aggregate.commands.map { Payload("$owner command ${it.name}", BODY, it.schema) }
-            }
-    }.filter { Manifest.isSchemaRef(it.ref) }
+    /** The root of a payload's paths in a message: `state` for a state, `body` for an event's or a command's. */
+    private val ManifestPayload.root: String
+        get() = if (kind == ManifestPayload.Kind.STATE) STATE else BODY
 
     /**
      * A walk of one payload's schema through [defs], each place [found] by the first path that reaches it: a
