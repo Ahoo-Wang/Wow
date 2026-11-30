@@ -17,6 +17,7 @@ import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
 import com.mongodb.client.MongoClient
 import com.mongodb.client.model.Filters
+import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
@@ -31,7 +32,7 @@ import kotlin.time.TimeSource
  */
 internal class SealNode(
     client: MongoClient,
-    context: String,
+    private val context: String,
     name: String,
     doneGrace: Duration = DoneBlocks.GRACE,
     time: TimeSource = TimeSource.Monotonic,
@@ -64,6 +65,10 @@ internal class SealNode(
         DoneBlocks(doneGrace, time),
     )
     val placeholders = MongoLogPlaceholders(sequencer, collections)
+
+    /** The missing sequences one tail of the partition meets, as [MongoEventLog.tail] makes them. */
+    fun missingSequences() =
+        MongoMissingSequences(context, 0, sequencer, placeholders, collections, committedCounters, Dispatchers.IO)
 
     fun counter(): Document? = committedCounters.find(Filters.eq("_id", 0)).first()
 

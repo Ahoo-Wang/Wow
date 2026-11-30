@@ -46,16 +46,24 @@ import kotlin.time.TestTimeSource
  */
 class MongoSealBlockTest : MongoLogFixtures() {
     @Test
-    fun `a seal from a later sequence takes the block off the list only with its earlier sequences sealed too`(): Unit =
+    fun `a seal takes the block off the list only with every sequence of it held in every collection`(): Unit =
         runBlocking {
-            val (context, first, late) = halfSealed()
-            // A second node, a subscription started at the log's end, waits further on and seals from there.
+            val (context, _, _) = halfSealed()
+            // A second node seals the block again, a tail that waits at any of its sequences.
             val second = SealNode(MongoLogFixture.client, context, "second")
-            second.placeholders.seal(0, second.blocks().single())
-            // The block is off the list: the late sequence must be taken in refund too, or Z's late insert lands there
-            // and a tail that already stepped over order's placeholder never reads it.
-            refunds(context).find(Filters.eq("_id", positionId(0, late))).first().assert().isNotNull()
-            first.assert().isLessThan(late)
+            val block = second.blocks().single()
+            second.placeholders.seal(0, block)
+            second.blocks().assert().isEmpty()
+            // The block is off the list: refund, which held none of its sequences, must hold each of them now, its
+            // first included, or Z's late insert lands there and a tail that stepped over order's placeholder never
+            // reads it.
+            refunds(context).countDocuments(
+                Filters.and(
+                    Filters.eq(MongoEventLog.PARTITION, 0),
+                    Filters.gte("_id", positionId(0, block.from)),
+                    Filters.lte("_id", positionId(0, block.to)),
+                ),
+            ).assert().isEqualTo(block.to - block.from + 1)
         }
 
     @Test
@@ -152,7 +160,9 @@ class MongoSealBlockTest : MongoLogFixtures() {
         val first = zombie.sequenceOf(stream("r-1", 1, aggregate = AggregateType(context, REFUND)))
         zombie.sequenceOf(stream("o-2", 1, aggregate = AggregateType(context, ORDER)))
         zombie.handedOff(0)
-        refunds(context).deleteOne(Filters.eq("_id", positionId(0, first)))
+        refunds(context).deleteOne(
+            Filters.and(Filters.eq(MongoEventLog.PARTITION, 0), Filters.eq("_id", positionId(0, first))),
+        )
         val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
         val block = sealer.blocks().single()
         block.from.assert().isEqualTo(first)
@@ -198,8 +208,11 @@ class MongoSealBlockTest : MongoLogFixtures() {
         val block = sealer.blocks().single()
         assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
 
-        // Z's own tail fills the lost sequence, meets the seal's placeholder there, and then must finish the seal
-        // itself: no other node's tail runs here.
+        // Z's own tail waits at the lost sequence, where order holds the seal's placeholder, not final while the block
+        // is listed, and must finish the seal itself after the grace: its lane would fill the sequence in order, where
+        // the placeholder already lies, and no other node's tail runs here. The seal writes refund's placeholder there.
+        // Each wait ends at an event only that seal produces (DoneBlocks' 30 s grace is longer than WAIT, and no read
+        // goes through a half sealed block), about 2 s after the tail starts (WAIT).
         val tailing = launch(Dispatchers.IO) { zombie.tail(0, first).collect {} }
         try {
             withTimeout(WAIT) {
@@ -222,6 +235,8 @@ class MongoSealBlockTest : MongoLogFixtures() {
         orders(context).insertOne(node.placeholders.placeholder(0, first + 1, MongoEventLog.GAP_SEALED))
 
         val reader = MongoLogFixture.log(1, context)
+        // Only the tail's seal takes the block off the list here (DoneBlocks' 30 s grace is longer than WAIT, and no
+        // read goes through a block with a seal's placeholder not final), about 2 s after the tail starts (WAIT).
         val tailing = launch(Dispatchers.IO) { reader.tail(0, first).collect {} }
         try {
             withTimeout(WAIT) { while (node.blocks().isNotEmpty()) delay(POLL) }
@@ -229,6 +244,26 @@ class MongoSealBlockTest : MongoLogFixtures() {
             tailing.cancelAndJoin()
         }
         refunds(context).find(Filters.eq("_id", positionId(0, first + 1))).first().assert().isNotNull()
+    }
+
+    @Test
+    fun `a seal's placeholder whose block left the list since the read seals no other block`(): Unit = runBlocking {
+        val (context, first, late) = halfSealed()
+        val node = SealNode(MongoLogFixture.client, context, "node")
+        val batch = node.reads.read(0, first)
+        batch.missing.assert().isEqualTo(late)
+        batch.sealing.assert().isTrue()
+        // Before this tail resolves it, another node's seal ends, so the block leaves the list, and a third node
+        // lists a block of its own, which does not hold the sequence.
+        SealNode(MongoLogFixture.client, context, "other").let { it.placeholders.seal(0, it.blocks().single()) }
+        MongoLogFixture.log(1, context).sequenceOf(stream("o-9", 1, aggregate = AggregateType(context, ORDER)))
+        val live = node.blocks().single()
+        val missing = node.missingSequences()
+        missing.met(late, sealing = true).assert().isFalse()
+        // Certain: the second sighting comes at least the grace after the first, so it resolves the sequence.
+        delay(MongoEventLog.STALL_GRACE)
+        missing.met(late, sealing = true).assert().isFalse()
+        node.blocks().assert().containsExactly(live)
     }
 
     /**
@@ -243,7 +278,9 @@ class MongoSealBlockTest : MongoLogFixtures() {
         val first = zombie.sequenceOf(stream("o-1", 1, aggregate = order))
         val late = zombie.sequenceOf(stream("r-1", 1, aggregate = AggregateType(context, REFUND)))
         zombie.sequenceOf(stream("o-2", 1, aggregate = order)).assert().isEqualTo(late + 1)
-        refunds(context).deleteOne(Filters.eq("_id", positionId(0, late)))
+        refunds(context).deleteOne(
+            Filters.and(Filters.eq(MongoEventLog.PARTITION, 0), Filters.eq("_id", positionId(0, late))),
+        )
         val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
         val block = sealer.blocks().single()
         assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
@@ -281,6 +318,13 @@ class MongoSealBlockTest : MongoLogFixtures() {
     private companion object {
         const val ORDER = "order"
         const val REFUND = "refund"
+
+        /**
+         * The bound of a wait for what a tail does past the grace: its first read finds the sequence missing at once,
+         * a read at least [MongoEventLog.STALL_GRACE] later (1 s, then at most the 1 s an idle tail waits between
+         * reads) resolves it, and the seal is a few round trips, so the event comes about 2 s after the tail starts.
+         * 15 s leaves a loaded machine seven times that, and the wait ends as soon as the event is seen.
+         */
         const val WAIT = 15_000L
         const val POLL = 50L
 

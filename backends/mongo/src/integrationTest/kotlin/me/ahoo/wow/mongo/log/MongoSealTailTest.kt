@@ -123,6 +123,8 @@ class MongoSealTailTest : MongoLogFixtures() {
         val refunds = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoNames.of(MongoEventLog.PREFIX, context, REFUND))
         val reader = MongoLogFixture.log(1, context)
+        // Each wait ends at an event only the tail's seal produces (no other node's tail runs, DoneBlocks' 30 s grace is
+        // longer than WAIT, and no read goes through a half sealed block), about 2 s after the tail starts (WAIT).
         val tailing = launch(Dispatchers.IO) { reader.tail(0, first).collect {} }
         try {
             withTimeout(WAIT) {
@@ -144,7 +146,12 @@ class MongoSealTailTest : MongoLogFixtures() {
         const val ORDER = "order"
         const val REFUND = "refund"
 
-        /** Some graces of the tail's, at most. */
+        /**
+         * The bound of a wait for what a tail does past the grace: its first read finds the sequence missing at once,
+         * a read at least [MongoEventLog.STALL_GRACE] later (1 s, then at most the 1 s an idle tail waits between
+         * reads) resolves it, and the seal is a few round trips, so the event comes about 2 s after the tail starts.
+         * 15 s leaves a loaded machine seven times that, and the wait ends as soon as the event is seen.
+         */
         const val WAIT = 15_000L
         const val POLL = 50L
     }
