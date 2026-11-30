@@ -184,6 +184,23 @@ class FilterNormalizerTest {
     }
 
     @Test
+    fun `an epoch bound floors in a unit finer than a second and truncates toward zero in a coarser one`() {
+        val field = QueryField("startedAt")
+        val minutes = Temporal.Epoch(TimeUnit.MINUTES)
+        // Noon is minute 29,790,000 of the epoch; ninety seconds later is within minute 29,790,001.
+        normalizer.normalize(AfterNowFilter(field, "PT90S"), minutes).assert()
+            .isEqualTo(GreaterThanFilter(field, 29_790_001L))
+        // Before 1970 a coarser unit truncates toward zero: 30 seconds before the epoch is minute 0, 90 is minute -1.
+        normalizer.normalize(BeforeNowFilter(field), minutes, Instant.parse("1969-12-31T23:59:30Z")).assert()
+            .isEqualTo(LessThanFilter(field, 0L))
+        normalizer.normalize(BeforeNowFilter(field), minutes, Instant.parse("1969-12-31T23:58:30Z")).assert()
+            .isEqualTo(LessThanFilter(field, -1L))
+        // A finer unit floors: 1.5 milliseconds before the epoch is millisecond -2.
+        normalizer.normalize(BeforeNowFilter(field), millis, Instant.parse("1969-12-31T23:59:59.9985Z")).assert()
+            .isEqualTo(LessThanFilter(field, -2L))
+    }
+
+    @Test
     fun `should expand extended calendar filters in their local zone across leap year`() {
         val field = QueryField("createdAt")
         val timeZone = "Asia/Shanghai"

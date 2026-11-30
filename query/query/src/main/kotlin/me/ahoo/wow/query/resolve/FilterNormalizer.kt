@@ -183,7 +183,9 @@ class FilterNormalizer {
         }
 
         /**
-         * [instant] as a count of [unit] since the epoch, truncated as [TimeUnit.convert] truncates. A count a `Long`
+         * [instant] as a count of [unit] since the epoch. A unit finer than a second floors, as the instant counts
+         * its nanoseconds up from a floored second (1.5 ms before the epoch is millisecond `-2`); a coarser one
+         * truncates toward zero, as [TimeUnit.convert] divides (30 s before the epoch is minute `0`). A count a `Long`
          * cannot hold throws [ArithmeticException], where [TimeUnit.convert] would saturate to the end of the range.
          */
         private fun epoch(instant: Instant, unit: TimeUnit): Long {
