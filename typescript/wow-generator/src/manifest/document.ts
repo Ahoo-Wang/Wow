@@ -87,10 +87,21 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * The full type name of a command's or an event's `name` in the aggregate
+ * `owner` (`context.aggregate`): a name without a dot is within the
+ * aggregate, one with dots a full type name already, as the Wow compiler's
+ * Manifest merger reads it (`ManifestMerger.fullName`).
+ */
+export function fullName(owner: string, name: string): string {
+  return name.includes('.') ? name : `${owner}.${name}`;
+}
+
+/**
  * The names an event of the aggregate `owner` (`context.aggregate`) is
  * answered by, each once: its name, then each former name its `aliases`
- * lists (#7575), a name alone qualified by `owner` and a full one taken as it
- * is, as the Kotlin consumer keys a peer's events (`PeerEvents.namesOf`).
+ * lists (#7575), each its {@link fullName}, the names the Manifest merger
+ * counts when it refuses a name two events claim
+ * (`ManifestMerger.typeNameConflicts`).
  *
  * @param owner - The aggregate's full name, `context.aggregate`
  * @param event - The event, its `name` a string
@@ -99,8 +110,7 @@ export function eventNames(
   owner: string,
   event: Pick<ManifestEvent, 'name'> & { readonly aliases?: unknown },
 ): [string, ...string[]] {
-  const qualified = (name: string) =>
-    name.includes('.') ? name : `${owner}.${name}`;
+  const qualified = (name: string) => fullName(owner, name);
   const own = qualified(event.name);
   const aliases = Array.isArray(event.aliases)
     ? event.aliases.filter(

@@ -17,9 +17,10 @@
  * query under the former name until the last node is upgraded, and the
  * client knew the current name only, so the event narrowed to nothing and its
  * exact numbers were read rounded. The generated `<Aggregate>Event` union and
- * the exact-number marks know the event under each former name, as the
- * Kotlin consumer's `PeerEvents` keys it (#7567): a name alone takes the
- * aggregate's prefix, a full name is taken as it is.
+ * the exact-number marks know the event under each former name, named as
+ * the Wow compiler's Manifest merger names an event's type
+ * (`ManifestMerger.fullName`): a name alone takes the aggregate's prefix, a
+ * full name is taken as it is.
  */
 
 import { afterAll, describe, expect, it } from 'vitest';

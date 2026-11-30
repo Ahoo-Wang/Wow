@@ -18,6 +18,7 @@ import {
   type ManifestCommand,
   type ManifestContext,
   eventNames,
+  fullName,
   isObject,
   requiresOf,
   schemaKey,
@@ -367,7 +368,7 @@ export function aggregateModel(
       // By the full name, as the events are and as a request names it.
       return mark === undefined
         ? []
-        : [[wireNameOf(context, aggregate, command.name), mark]];
+        : [[fullName(ownerOf(context, aggregate), command.name), mark]];
     }),
   );
   const access = accessOf(aggregate);
@@ -435,21 +436,10 @@ export function aggregateModel(
   };
 }
 
-/** An aggregate's full name, `context.aggregate`, which qualifies its events' names ({@link eventNames}). */
+/** An aggregate's full name, `context.aggregate`, which qualifies its commands' and events' names ({@link fullName}). */
 function ownerOf(
   context: ManifestContext,
   aggregate: ManifestAggregate,
 ): string {
   return `${context.name}.${aggregate.name}`;
-}
-
-/** The name the server knows a command by: `context.aggregate.Command`, or a name already qualified. */
-function wireNameOf(
-  context: ManifestContext,
-  aggregate: ManifestAggregate,
-  name: string,
-): string {
-  return name.includes('.')
-    ? name
-    : `${context.name}.${aggregate.name}.${name}`;
 }
