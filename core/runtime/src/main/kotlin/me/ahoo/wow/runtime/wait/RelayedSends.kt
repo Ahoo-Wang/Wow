@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.wait
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -23,6 +24,8 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.traceContext
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
@@ -36,15 +39,31 @@ import kotlin.time.Duration.Companion.milliseconds
  * send may block its thread past any deadline, which no cancellation cuts short, as Kafka's producer does for up to
  * `max.block.ms` while it has no metadata for the topic or its buffer is full, and a peer's relay while it looks up the
  * topic's partitions. Joined, it would answer the wait that late and hold its registration all that time, until the
- * node's waits were all taken and it refused every command that waits. The send the deadline left is cancelled, and
- * ends once what blocks it returns; the command may be written all the same, which the answer says.
+ * node's waits were all taken and it refused every command that waits.
+ *
+ * A send its wait left, at the deadline or with its caller, runs on to its own end, as an execution its waiter left
+ * does: the command may be written all the same, which the answer says, and a failure is logged, the client's own
+ * give-up included. Cancelled, it would end as a cancellation whatever the broker did. The node counts those sends
+ * ([WaitRegistry.sendsLeft]) and holds at most [maxLeft] of them, the waits' own limit: at it, a command for a command
+ * topic is answered at once as busy and starts no send, while a command that goes to no topic is not affected. Without
+ * that bound, a broker that does not answer would let the node pile up a send for every command its clients send in
+ * `max.block.ms`, since nothing holds their callers any more. The bound is checked, not reserved: sends started
+ * together may pass it by as many as were started at once.
  */
-internal class RelayedSends(private val clock: Clock, private val executions: CoroutineScope) {
+internal class RelayedSends(
+    private val clock: Clock,
+    private val executions: CoroutineScope,
+    private val registry: WaitRegistry,
+    /** The most sends that outlived their waits the node holds ([WaitOptions.maxRegistered]). */
+    private val maxLeft: Int,
+    private val observer: Observer,
+) {
     /**
      * Writes [command] to [relay]'s command topic with [wait] (the topic router, or a peer's topic);
      * null once the broker acknowledged it, else its result at ACCEPTED, FAILED: [ResultCodes.UNKNOWN] when the
      * send failed, the command perhaps written all the same, or [ResultCodes.WAIT_TIMEOUT] at [deadline]. Either way a
-     * retry with the same request id is safe.
+     * retry with the same request id is safe. [ResultCodes.BUSY] at once, with no send started, when the node holds
+     * [maxLeft] sends that outlived their waits.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the producer throws, the command may or may not be written.
     suspend fun sendThrough(
@@ -55,6 +74,14 @@ internal class RelayedSends(private val clock: Clock, private val executions: Co
         deadline: Long,
     ): CommandResult? {
         val accepted = { reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis()) }
+        if (!registry.sendsBelow(maxLeft)) {
+            observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.BUSY))
+            return accepted().failed(
+                ResultCodes.BUSY,
+                "The node holds the $maxLeft sends to command topics it allows that outlived their waits, the broker " +
+                    "not having answered them; the command was not sent. Retry it later.",
+            )
+        }
         val sending = executions.async(currentCoroutineContext().traceContext) { relay.send(command, wait) }
         val sent = try {
             withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { sending.await() }
@@ -68,8 +95,9 @@ internal class RelayedSends(private val clock: Clock, private val executions: Co
                     "with the same request id.",
             )
         } finally {
-            // Settled, or no longer waited for.
-            sending.cancel()
+            if (!sending.isCompleted) {
+                left(sending, command, relay)
+            }
         }
         return if (sent == null) {
             accepted().failed(
@@ -78,6 +106,19 @@ internal class RelayedSends(private val clock: Clock, private val executions: Co
             )
         } else {
             null
+        }
+    }
+
+    /** Counts [sending], left by its wait, until it ends, and logs its failure then: nobody else reads it. */
+    private fun left(sending: Deferred<Unit>, command: Command<*>, relay: CommandRelay) {
+        registry.left(sending)
+        sending.invokeOnCompletion { failure ->
+            if (failure != null && failure !is CancellationException) {
+                logger.warn(failure) {
+                    "Command ${command.id} on ${command.ref} was not acknowledged on ${relay.topic}, after its wait " +
+                        "had ended."
+                }
+            }
         }
     }
 
