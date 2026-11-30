@@ -182,7 +182,10 @@ class SourcedRevisionTest {
             eventually { parkedReason(older) != null || seen.isNotEmpty() }
             seen.assert().isEmpty()
             parkedReason(older)!!.assert()
-                .contains("'$SHIPPED' is at revision 2 while the contract declares revision 1")
+                .contains(
+                    "'$SHIPPED' is at revision 2 while the contract declares revision 1 retry once the consumer " +
+                        "holds the contract of that revision",
+                )
             older.stop()
 
             // The consumer takes the producer's new contract, then the operator retries what parked.
@@ -201,7 +204,7 @@ class SourcedRevisionTest {
         topics.publish(record(1, 1), record(2, 2), topic = TOPIC)
         eventually { parkedReason(newer) != null || seen.isNotEmpty() }
         seen.assert().isEmpty()
-        parkedReason(newer)!!.assert().contains("'$SHIPPED' is at revision 1 while the contract declares revision 2")
+        parkedReason(newer)!!.assert().contains(OLDER_REASON)
     }
 
     @Test
@@ -211,7 +214,7 @@ class SourcedRevisionTest {
         // The handling is attempted, then the aggregate parks: whatever it called is in [seen] by then.
         eventually { parkedReason(newer) != null || seen.isNotEmpty() }
         seen.assert().isEmpty()
-        parkedReason(newer)!!.assert().contains("'$SHIPPED' is at revision 1 while the contract declares revision 2")
+        parkedReason(newer)!!.assert().contains(OLDER_REASON)
     }
 
     @Test
@@ -243,5 +246,9 @@ class SourcedRevisionTest {
         const val TOPIC = PREFIX + ORDER_TOPIC
         const val SHIPPED = "sales.order.Shipped"
         val SHIPPING = SubscriptionId(BANK, "Shipping.onShipped")
+
+        /** What an operator is told of a record older than the contract, which no later contract reads. */
+        const val OLDER_REASON = "'$SHIPPED' is at revision 1 while the contract declares revision 2 an earlier " +
+            "revision no later contract reads skip the entry or read it with a handler of the whole stream"
     }
 }

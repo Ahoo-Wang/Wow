@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.state.StateEventPayload
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -167,6 +168,24 @@ class PeerEventsTest {
         // A stream of an aggregate no contract declares reads no name as an event.
         both.decode(AggregateType("ledger", "entry"), listOf(payload("legacy.ledger.Entry", 1, "{}")), codec).single()
             .assert().isInstanceOf(PublishedEvent::class.java)
+    }
+
+    @Test
+    fun `a revision the contract does not declare should refuse a commit only to a handler of that event`() {
+        val newer = listOf(payload("payment.payment.Paid", 3, "{}"))
+        assertThrows<PeerRevisionException> { events.requireRevisions(PAYMENT, newer, Paid::class.java) }
+            .assert().matches { it.found == 3 && it.declared == 2 && it.newer }
+        assertThrows<PeerRevisionException> {
+            events.requireRevisions(PAYMENT, listOf(payload("payment.payment.Paid", 1, "{}")), Any::class.java)
+        }.newer.assert().isFalse()
+        // The contract's revision, a handler of another event or of the whole stream, a class not on the class path,
+        // a name the contract does not know and an aggregate no contract declares refuse nothing.
+        events.requireRevisions(PAYMENT, listOf(payload("payment.payment.Paid", 2, "{}")), Paid::class.java)
+        events.requireRevisions(PAYMENT, newer, Charged::class.java)
+        events.requireRevisions(PAYMENT, newer, null)
+        events.requireRevisions(PAYMENT, listOf(payload("payment.payment.Refunded", 2, "{}")), Any::class.java)
+        events.requireRevisions(PAYMENT, listOf(payload("payment.payment.Unknown", 2, "{}")), Any::class.java)
+        events.requireRevisions(CHARGE, newer, Any::class.java)
     }
 
     @Test
