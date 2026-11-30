@@ -184,7 +184,7 @@ function pluralRules(locale = 'en'): Intl.PluralRules {
  * The closest entry: the key itself, else the longest prefix that has one.
  *
  * `/react` composes a code from a command and what the store said, as in
- * `view.open.failed.not_found`, so the catalogue would otherwise need an
+ * `view.open.failed.not-found`, so the catalogue would otherwise need an
  * entry for every command crossed with every store code. Falling back along
  * the dots keeps it to the commands, and an application that wants to name
  * one of those combinations still can, by adding the longer key.

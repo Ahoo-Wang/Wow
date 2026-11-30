@@ -90,7 +90,7 @@ export const CODE_REVISION = 'code';
  * engine refuses a longer one before sending (`view.title.too-long`), and
  * `MemoryViewStore` refuses it as the server does.
  */
-export const MAX_VIEW_TITLE_LENGTH = 120;
+export const MAX_VIEW_TITLE_LENGTH: number = 120;
 
 /**
  * The largest config a saved view may store, in UTF-8 bytes of its JSON:

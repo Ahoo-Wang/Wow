@@ -151,7 +151,6 @@ export interface AnalysisChartProps {
     // (undocumented)
     data: ChartData;
     highlight?: (row: RecordData) => boolean;
-    image?: ChartImageSlot;
     menuOpen?: boolean;
     onPick?: OnPick;
     pressHint?: boolean;
@@ -178,7 +177,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
-    fn?: MetricFunction;
+    function?: MetricFunction;
     interval?: number;
     kind?: string;
     label: string;
@@ -603,9 +602,6 @@ interface CandlestickSpec {
 }
 
 // @public
-type CaptureChart = (minWidth: number) => ChartCapture | undefined;
-
-// @public
 interface CartesianData {
     // (undocumented)
     chart: ChartType;
@@ -683,38 +679,16 @@ interface CartesianSpec {
 }
 
 // @public
-export type CellField = DisplayField;
-
-// @public
 export type CellSurface = 'table' | 'card' | 'detail';
 
 // @public
 export function cellText(value: unknown, field: DisplayField, messages: MessageFormatters, context: DisplayContext): string;
 
 // @public
-export function cellValue(value: unknown, field: CellField, messages: MessageFormatters, display: DisplayContext, surface: CellSurface): React_2.ReactNode;
-
-// @public
-interface ChartCapture {
-    // (undocumented)
-    height: number;
-    legend: readonly LegendEntry[];
-    // (undocumented)
-    library: ChartPictureLibrary;
-    option: ChartOption;
-    palette: ChartTheme;
-    // (undocumented)
-    width: number;
-}
+export function cellValue(value: unknown, field: DisplayField, messages: MessageFormatters, display: DisplayContext, surface: CellSurface): React_2.ReactNode;
 
 // @public
 type ChartData = CartesianData | PieData | HeatmapData | ScatterData | FunnelData | MetricCardData | WaterfallData | TreemapData | BoxplotData | CandlestickData | GaugeData | RadarData | ParallelData | HierarchyData | SankeyData | CalendarData | ThemeRiverData | MapData;
-
-// @public
-export interface ChartImageSlot {
-    // (undocumented)
-    register(capture: CaptureChart | null): void;
-}
 
 // @public
 export interface ChartMapGeoJson {
@@ -735,30 +709,6 @@ export interface ChartMapSource {
     label?: string;
     load(): Promise<ChartMapGeoJson>;
     name: string;
-}
-
-// @public
-type ChartOption = Readonly<Record<string, unknown>>;
-
-// @public
-interface ChartPicture {
-    // (undocumented)
-    dispose(): void;
-    // (undocumented)
-    renderToSVGString(): string;
-    // (undocumented)
-    setOption(option: ChartOption): void;
-}
-
-// @public
-interface ChartPictureLibrary {
-    // (undocumented)
-    init(dom: null, theme: null, options: {
-        renderer: 'svg';
-        ssr: true;
-        width: number;
-        height: number;
-    }): ChartPicture;
 }
 
 // @public
@@ -816,48 +766,6 @@ interface ChartSpec {
 
 // @public
 type ChartStage = 'load' | 'draw';
-
-// @public
-interface ChartTheme {
-    axis: {
-        color: string;
-    };
-    bar: {
-        radius: number;
-        minWidth?: number;
-        maxWidth: number;
-    };
-    foreground: string;
-    grid: {
-        color: string;
-        width: number;
-    };
-    ground: string;
-    ink: {
-        dark: string;
-        light: string;
-    };
-    key: string;
-    line: {
-        width: number;
-        areaOpacity: number;
-    };
-    map: {
-        edge: string;
-    };
-    muted: string;
-    palette: readonly string[];
-    patterns?: boolean;
-    resolve(color: string): string;
-    slice: {
-        border: number;
-    };
-    text: {
-        family: string;
-        size: number;
-        labelSize: number;
-    };
-}
 
 // @public
 type ChartType = 'bar' | 'line' | 'area' | 'combo' | 'waterfall' | 'pie' | 'treemap' | 'heatmap' | 'scatter' | 'funnel' | 'metric' | 'gauge' | 'boxplot' | 'candlestick' | 'radar' | 'parallel' | 'sunburst' | 'tree' | 'sankey' | 'calendar' | 'themeRiver' | 'map';
@@ -1080,7 +988,7 @@ export interface DashboardExtensionsOptions {
     // (undocumented)
     engine: ViewEngine;
     messages: MessageFormatters;
-    optionsFor?: Parameters<typeof NewAnalysisDialog>[0]['optionsFor'];
+    optionsFor?(remote: string): FieldOption[] | undefined;
     runtime: DashboardRuntime | null;
     say(message: string): void;
     tabBar?: ReactNode;
@@ -1754,8 +1662,7 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
     caption?: ReactNode;
     defaultFilters?: DashboardFilters | null;
     defaultTab?: string | null;
-    filterModes?: Readonly<Record<string, DashboardFilterMode>>;
-    groupingMode?: DashboardFilterMode;
+    filterModes?: DashboardFilterModes;
     interaction?: EmbedInteraction;
     onFiltersChange?(filters: DashboardFilters): void;
     onTabChange?(tabId: string | null): void;
@@ -2442,8 +2349,8 @@ const enCatalogue: {
     'label.content.required': string;
     'label.content.submit-add': string;
     'label.content.submit-edit': string;
-    'dashboard.binding.global-duplicate': string;
-    'dashboard.binding.global-unknown': string;
+    'dashboard.binding.dashboard-field-duplicate': string;
+    'dashboard.binding.dashboard-field-unknown': string;
     'dashboard.binding.kind-mismatch': string;
     'dashboard.binding.missing': string;
     'dashboard.binding.panel-unknown': string;
@@ -3403,13 +3310,13 @@ const enCatalogue: {
     'view.write.conflict': string;
     'view.write.forbidden': string;
     'view.write.invalid': string;
-    'view.write.not_found': string;
+    'view.write.not-found': string;
     'view.write.unavailable': string;
     'view.write.unavailable.server': string;
     'view.write.unsupported': string;
     'view.write.storage': string;
     'record.detail.forbidden': string;
-    'view.open.failed.not_found': string;
+    'view.open.failed.not-found': string;
     'view.open.failed.forbidden': string;
     'view.open.failed.unavailable': string;
     'view.list.failed.unavailable': string;
@@ -4544,9 +4451,6 @@ interface FilterTreeController {
 type FilterValue = JsonValue;
 
 // @public
-export type FinalFocus = () => HTMLElement | boolean;
-
-// @public
 interface FixedMoneyNumeric {
     currency: string;
     // (undocumented)
@@ -4701,19 +4605,6 @@ interface HeldFilters {
 }
 
 // @public
-interface HeldView {
-    dashboardOrigin?: DashboardOrigin;
-    // (undocumented)
-    draft: ViewConfig;
-    from: HeldView | null;
-    handed?: true;
-    named?: GroupNaming;
-    origin: ViewOrigin | null;
-    // (undocumented)
-    runtime: AnyViewRuntime;
-}
-
-// @public
 interface HierarchyData {
     depth: number;
     nodes: HierarchyNode[];
@@ -4814,18 +4705,6 @@ interface LeaveGuard {
     saving?: boolean;
 }
 
-// @public (undocumented)
-interface LegendEntry {
-    color: string;
-    dashed?: 'dashed' | 'dotted';
-    hidden?: boolean;
-    // (undocumented)
-    key: string;
-    // (undocumented)
-    label: string;
-    value?: string;
-}
-
 // @public
 export function LinksPanel(input: LinksPanelProps): JSX.Element;
 
@@ -4895,7 +4774,7 @@ export function MarkdownPanel(input: MarkdownPanelProps): JSX.Element;
 export interface MarkdownPanelProps {
     // (undocumented)
     content: string;
-    headingLevel?: number;
+    headingLevel?: PanelHeadingLevel;
 }
 
 // @public
@@ -5022,32 +4901,6 @@ interface NestedTree {
 }
 
 // @public
-export interface NewAnalysis {
-    // (undocumented)
-    config: AnalysisViewConfig;
-    // (undocumented)
-    definitionId: string;
-    // (undocumented)
-    title: string;
-}
-
-// @public
-export function NewAnalysisDialog(input: NewAnalysisDialogProps): JSX.Element;
-
-// @public
-export interface NewAnalysisDialogProps {
-    // (undocumented)
-    engine: ViewEngine;
-    finalFocus?: FinalFocus;
-    onAdd(analysis: NewAnalysis): boolean;
-    // (undocumented)
-    onOpenChange(open: boolean): void;
-    // (undocumented)
-    open: boolean;
-    optionsFor?(remote: string): FieldOption[] | undefined;
-}
-
-// @public
 type NewContentPanel = DashboardContentPanel extends infer P ? P extends DashboardContentPanel ? Omit<P, 'id' | 'layout' | 'tab'> : never : never;
 
 // @public
@@ -5119,17 +4972,6 @@ interface OpenOptions {
     scopeFilter?: FilterTree | null;
     signal?: AbortSignal;
     tab?: string | null;
-}
-
-// @public (undocumented)
-interface OpenViewState {
-    // (undocumented)
-    error: Issue | null;
-    retry(): void;
-    // (undocumented)
-    runtime: AnyViewRuntime | null;
-    scopeFilterIssues: Issue[];
-    status: QueryStatus;
 }
 
 // @public
@@ -5588,14 +5430,14 @@ interface RecordDetailSectionContext {
 interface RecordExportController {
     cancel(): void;
     error: Issue | null;
+    // (undocumented)
+    extents: RecordExportExtents;
     outcome: RecordExportOutcome | null;
     // (undocumented)
     progress: RecordExportProgress | null;
     reset(): void;
-    run(scope: RecordExportExtent, fileName: string): void;
+    run(extent: RecordExportExtent, fileName: string): void;
     running: RecordExportExtent | null;
-    // (undocumented)
-    scopes: RecordExportExtents;
 }
 
 // @public
@@ -5610,17 +5452,17 @@ interface RecordExportExtents {
 // @public
 interface RecordExportOutcome {
     capped: boolean;
-    rows: number;
     // (undocumented)
-    scope: RecordExportExtent;
+    extent: RecordExportExtent;
+    rows: number;
     total?: number;
 }
 
 // @public
 interface RecordExportProgress {
-    fetched: number;
     // (undocumented)
-    scope: RecordExportExtent;
+    extent: RecordExportExtent;
+    fetched: number;
     total?: number;
 }
 
@@ -5962,20 +5804,6 @@ interface RefreshConfig {
 }
 
 // @public
-interface RefreshController {
-    chosen: number | null;
-    dueAt: number | null;
-    error: Issue | null;
-    interval: number | null;
-    intervals: readonly number[];
-    refreshNow(): void;
-    remaining(): number | null;
-    setInterval(interval: number | null): void;
-    status: QueryStatus;
-    unsound: boolean;
-}
-
-// @public
 export function registerChartMap(source: ChartMapSource): () => void;
 
 // @public
@@ -6298,7 +6126,7 @@ interface SummaryCell {
     // (undocumented)
     field: string;
     // (undocumented)
-    fn: SummaryFunction;
+    function: SummaryFunction;
     // (undocumented)
     label: string;
     // (undocumented)
@@ -8252,14 +8080,6 @@ export interface ViewNavigationView {
 }
 
 // @public
-interface ViewOrigin {
-    conditions: readonly FilterNode[];
-    runtime: AnyViewRuntime;
-    // (undocumented)
-    title: string;
-}
-
-// @public
 interface ViewPermissions {
     // (undocumented)
     createPersonal: boolean;
@@ -8515,46 +8335,6 @@ interface WaterfallStep {
 type WindowFunctionName = WindowFunction;
 
 // @public
-interface WorkbenchController {
-    autoRun: boolean;
-    back(): void;
-    canDrill: boolean;
-    choose(id: string | null): void;
-    // (undocumented)
-    commands: SaveCommands;
-    creatable: readonly ViewKind[];
-    create(kind: ViewKind): void;
-    dashboardOrigin: DashboardOrigin | null;
-    declaredAt: number | null;
-    definitionIssues: Issue[];
-    drill(conditions: readonly FilterNode[], title: string, subject?: string): void;
-    filter: FilterEditorController;
-    follow(config: ViewConfig, title: string, conditions: readonly FilterNode[], subject?: string): void;
-    handedOver: boolean;
-    held: HeldView | null;
-    // (undocumented)
-    leave: LeaveGuard;
-    list: ViewListState;
-    // (undocumented)
-    manager: ViewManagerController;
-    onDeleted(): void;
-    onRecovered(action: WriteAction): void;
-    onRenamed(instance: ViewInstance): void;
-    onSaved(instance: ViewInstance): void;
-    // (undocumented)
-    opened: OpenViewState;
-    openId: string | null;
-    refresh: RefreshController;
-    runtime: AnyViewRuntime | null;
-    // (undocumented)
-    setAutoRun(on: boolean): Promise<void>;
-    state: ViewRuntimeState<ViewConfig> | null;
-    toDashboard(): void;
-    unopenable: Issue | null;
-    viewKinds: readonly ViewKind[];
-}
-
-// @public
 export interface WorkbenchFeatures {
     columns?: boolean;
     export?: boolean;
@@ -8567,59 +8347,6 @@ export interface WorkbenchFeatures {
 
 // @public
 export type WorkbenchLandmark = 'main' | 'region';
-
-// @public
-export function WorkbenchShell(input: WorkbenchShellProps): JSX.Element;
-
-// @public
-export interface WorkbenchShellProps {
-    actions?: ReactNode;
-    applied?: boolean;
-    besideResult?: readonly string[];
-    build?: ReactNode;
-    className?: string;
-    clock?: ViewSurfaceProps['clock'];
-    colorMode?: ColorMode;
-    commitElsewhere?: boolean;
-    defaultEditorOpen?: boolean;
-    defaultSidebarOpen?: boolean;
-    density?: ViewDensity;
-    editor?: ReactNode;
-    editorLabel?: string;
-    editorModes?: ReactNode;
-    editorOpen?: boolean;
-    editorPending?: number;
-    errorAction?: ReactNode | ((editorOpen: boolean) => ReactNode);
-    expandable?: boolean;
-    freshness?: ReactNode;
-    hasResult?: boolean;
-    landmark?: WorkbenchLandmark;
-    locale?: string;
-    manage?: boolean;
-    messages?: ViewMessages;
-    nameIssue?(issue: Issue): Issue;
-    // (undocumented)
-    onEditorOpenChange?(open: boolean): void;
-    onPanelClose?(): void;
-    onRenderFailure?: RenderFailureHandler;
-    onSidebarOpenChange?(open: boolean): void;
-    panel?: ReactNode;
-    preset?: ViewPreset;
-    result?: ReactNode;
-    resultFramed?: boolean;
-    resultPending?: boolean;
-    resultSlots?: string;
-    resultWithoutQuery?: boolean;
-    search?: ReactNode;
-    strips?: ReactNode;
-    timeZone?: string;
-    title?: string;
-    tokens?: ViewSurfaceProps['tokens'];
-    toolbar?: ReactNode;
-    warnings?: readonly Issue[];
-    // (undocumented)
-    workbench: WorkbenchController;
-}
 
 // @public
 type WriteAction = WritePayload['action'];

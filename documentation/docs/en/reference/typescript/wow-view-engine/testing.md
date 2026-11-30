@@ -59,7 +59,7 @@ export interface AdmitOptions {
 
 export type Admissible = ViewDefinition | { definition: ViewDefinition; source?: ViewSource };
 
-export type AdmitFinding = Issue & { definition: string };
+export type AdmitFinding = Issue & { definitionId: string };
 ```
 
 ## actionHarness {#api-actionHarness}

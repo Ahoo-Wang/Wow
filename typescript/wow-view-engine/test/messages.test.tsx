@@ -475,7 +475,7 @@ describe('formatting', () => {
     expect(formatMessage(defaultMessages, 'view.save.failed.unavailable')).toBe(
       'This view could not be saved.',
     );
-    expect(formatMessage(defaultMessages, 'view.open.failed.not_found')).toBe(
+    expect(formatMessage(defaultMessages, 'view.open.failed.not-found')).toBe(
       'This view no longer exists.',
     );
   });

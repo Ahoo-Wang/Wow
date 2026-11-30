@@ -151,7 +151,7 @@ function CustomerPage({ engine }: { engine: ViewEngine }) {
               interaction="interactive"
               withExport
               expandable
-              filterModes={{ customer: 'locked' }}
+              filterModes={{ filters: { customer: 'locked' } }}
               pageValues={CUSTOMER_PAGE}
               defaultFilters={address}
               onFiltersChange={setAddress}
@@ -212,7 +212,7 @@ function WallScreen({ engine }: { engine: ViewEngine }) {
             instanceId={wallBoard.id}
             size="fill"
             withTitle
-            filterModes={{ region: 'locked' }}
+            filterModes={{ filters: { region: 'locked' } }}
             pageValues={{ values: { region: ['CN-EAST'] } }}
             {...HOST_LANGUAGE}
           />
@@ -268,7 +268,7 @@ function RefreshPage({ engine }: { engine: ViewEngine }) {
         interaction="interactive"
         withTitle
         withRefresh
-        filterModes={{ customer: 'hidden' }}
+        filterModes={{ filters: { customer: 'hidden' } }}
         pageValues={CUSTOMER_PAGE}
         {...HOST_LANGUAGE}
       />

@@ -67,7 +67,7 @@ const row = (...fields: string[]): SummaryRow => ({
   cells: fields.map(field => ({
     field,
     label: field.toUpperCase(),
-    fn: AggregationFunction.SUM,
+    function: AggregationFunction.SUM,
     value: 1,
   })),
 });
@@ -131,7 +131,7 @@ describe('which rows word whose number it is', () => {
     ...summary,
     cells: summary.cells.map(cell => ({
       ...cell,
-      fn: AggregationFunction.AVG,
+      function: AggregationFunction.AVG,
     })),
   });
 
@@ -285,7 +285,7 @@ describe('the hint in a record table', () => {
           {
             field: 'amount',
             label: 'Amount',
-            fn: AggregationFunction.SUM,
+            function: AggregationFunction.SUM,
             value: 900,
             numberFormat: { style: 'currency', currency: 'CNY' },
           },
@@ -341,13 +341,13 @@ describe('the hint in a record table', () => {
               {
                 field: 'amount',
                 label: 'Amount',
-                fn: AggregationFunction.SUM,
+                function: AggregationFunction.SUM,
                 value: 900,
               },
               {
                 field: 'warehouse',
                 label: 'Warehouse',
-                fn: AggregationMetricType.COUNT,
+                function: AggregationMetricType.COUNT,
                 value: 2,
               },
             ],
@@ -424,13 +424,13 @@ describe('the hint in a record table', () => {
                 {
                   field: 'amount',
                   label: 'Amount',
-                  fn: AggregationFunction.SUM,
+                  function: AggregationFunction.SUM,
                   value: 900,
                 },
                 {
                   field: 'warehouse',
                   label: '仓库',
-                  fn: AggregationMetricType.COUNT,
+                  function: AggregationMetricType.COUNT,
                   value: 2,
                 },
               ],

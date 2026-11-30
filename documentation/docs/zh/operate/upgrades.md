@@ -493,6 +493,16 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
   - `destinationBoard` 改为 `destinationDashboard`，`toBoard` 改为 `toDashboard`，`SaveCommands.boards` 改为 `dashboards`。
 - `/ui`：`RecordViewProps` 改为 `RecordViewOptions`，`ExportWindowProps` 改为 `ExportWindowOptions`，`BUILT_IN_PRESETS`／`BuiltInPreset` 改为 `BUILTIN_PRESETS`／`BuiltinPreset`。
 
+**wow-view-engine：审查剩下的名字，以及四处没有宿主用的部件退出 `/ui`。**
+- 问题码：`dashboard.binding.global-duplicate` 与 `dashboard.binding.global-unknown` 改为 `dashboard.binding.dashboard-field-duplicate` 与 `dashboard.binding.dashboard-field-unknown`，与绑定的 `dashboardField` 同名；由存储失败拼成的每个码里，存储的 `NOT_FOUND` 都写作 `not-found`（`view.open.failed.not-found`、`view.write.not-found`）。匹配这些码、或在自己的词表里给它们写了措辞的宿主，跟着改名。
+- `RecordExportController.scopes` 改为 `extents`，一次导出的 `progress.scope` 与 `outcome.scope` 改为 `extent`。
+- `SummaryCell.fn` 与 `AnalysisColumnView.fn` 改为 `function`。
+- `AdmitFinding.definition` 改为 `definitionId`。
+- `EmbeddedDashboard` 的 `filterModes` 采用 `DashboardGrid` 的形状 `{ filters, grouping }`：按筛选名给出的模式移进 `filters`（`{ customer: 'locked' }` 改为 `{ filters: { customer: 'locked' } }`），`groupingMode` 改为 `filterModes.grouping`。
+- `MarkdownPanel` 与 `ContentPanel` 的 `headingLevel` 是 `PanelHeadingLevel`（2 到 6），`defaultRecordConfig` 与 `defaultAnalysisConfig` 接受 `Partial<RuntimeLimits>`，`MAX_VIEW_TITLE_LENGTH` 的类型是 `number`。
+- `/ui` 不再导出：`WorkbenchShell` 与 `WorkbenchShellProps`；`NewAnalysisDialog`、`NewAnalysisDialogProps`、`NewAnalysis` 与 `FinalFocus`；`ChartImageSlot` 连同 `AnalysisChartProps.image`；以及 `CellField`（即 `DisplayField`）。`DashboardExtensionsOptions.optionsFor` 直接写成它的签名 `optionsFor?(remote: string): FieldOption[] | undefined`。
+- 存储的视图与配置不变。
+
 **未写名字的字段以标题作表头。** 视图定义没有给字段写 `label` 时，视图引擎现在先用查询描述符里该字段的 `title`（服务在状态属性上声明的 `@Summary`，属性没有声明时取其类型上的）为它命名，再用说明，再用路径；`defineDataset` 也这样为每一列命名。原先靠说明作未命名字段表头的控制台，在服务声明了标题之后会显示标题。要保留自己的表头，请给字段写 `label`；准入仍会记下每个未命名的字段（`definition.field.unlabelled`）。
 
 ### Chart {#the-chart}

@@ -38,13 +38,6 @@ import {
 } from './DetailStructure.js';
 
 /**
- * What a renderer knows about the field a value came from — which is what any
- * reading of a value needs, `cellText` in a CSV included, so it is that type
- * under the name this side uses for it.
- */
-export type CellField = DisplayField;
-
-/**
  * How wide a `text` cell may grow before it wraps. A table lays out by
  * content, so a paragraph with no ceiling makes one column as wide as its
  * longest note and pushes every other column off the screen; the clamp only
@@ -86,7 +79,7 @@ export type CellSurface = 'table' | 'card' | 'detail';
  */
 export function cellValue(
   value: unknown,
-  field: CellField,
+  field: DisplayField,
   messages: MessageFormatters,
   display: DisplayContext,
   surface: CellSurface,
@@ -266,7 +259,7 @@ export function cellValue(
  */
 function referenceValue(
   value: unknown,
-  field: CellField,
+  field: DisplayField,
   display: DisplayContext,
 ): React.ReactNode {
   const labels = display.labels;

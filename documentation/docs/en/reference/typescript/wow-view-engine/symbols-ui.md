@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 150 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports — 142 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -24,9 +24,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 150 — with its kind and
 | `AppliedBarProps` | interface | Props of `AppliedBar`. | — |
 | `BUILTIN_PRESETS` | const | The presets `@ahoo-wang/wow-view-engine/themes.css` ships, by name, in the order it lists them (themes.md 4.1) — for a host that builds its own picker, and for the completion of a `preset` prop. | — |
 | `BuiltinPreset` | type | The name of a preset the package ships. | — |
-| `CellField` | type | What a renderer knows about the field a value came from — which is what any reading of a value needs, `cellText` in a CSV included, so it is that type under the name this side uses for it. | — |
 | `CellSurface` | type | Where the reading is drawn, which is the one thing the two surfaces disagree about: **how many lines a value may take**. | — |
-| `ChartImageSlot` | interface | Where a chart hands over its capture; `null` takes it back. | — |
 | `ChartMapGeoJson` | interface | A GeoJSON feature collection, as far as a map chart reads one: each feature's `properties.name` is the region's name, which the region dimension's values — as their column shows them — are matched against. | — |
 | `ChartMapSource` | interface | A map a host offers the map chart. | — |
 | `ColorMode` | type | Light or dark: `light` or `dark` pins it, `system` follows the reader's `prefers-color-scheme`, live — the mode a surface is asked for, and the one a reader picks on `ViewHost` (`useColorMode`). | — |
@@ -65,7 +63,6 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 150 — with its kind and
 | `ExportedFile` | interface | One file an export produced, as it was handed over. | — |
 | `FilterPanel` | function | The condition builder. | — |
 | `FilterPanelProps` | interface | Props of `FilterPanel`. | — |
-| `FinalFocus` | type | Where a dialog the board opened hands the keyboard back as it closes. | — |
 | `FveToken` | type | Every host variable of the contract: `--fve-<token>`, and `--fve-dark-<token>` for a token with a dark half. | — |
 | `HeaderSorting` | interface | What the analysis table's headers read and write the sort through. | — |
 | `HeadingLevel` | type | The level of a heading, from `h1` to `h6`. | — |
@@ -86,9 +83,6 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 150 — with its kind and
 | `MessageOverrides` | type | A host's rewording of the engine's own keys, checked against them: write an override as `{ … } satisfies MessageOverrides`, and a key the engine renames or drops is a compile error rather than wording that silently falls back to the engine's sentence. | [Host Wiring](./host#api-MessagesProvider) |
 | `MessagesProvider` | function | The wording every default component reads. | [Host Wiring](./host#api-MessagesProvider) |
 | `MessagesProviderProps` | interface | — | [Host Wiring](./host#api-MessagesProvider) |
-| `NewAnalysis` | interface | What 「放进仪表盘」 hands the board: the analysis it owns, and its title. | — |
-| `NewAnalysisDialog` | function | A new analysis made inside the dashboard: a large dialog that is the analysis view itself — first the data it is about, then the same tray and the same result as the workbench's, running as it is edited under the reader's own 「改了就跑」 — and a title that follows what it shows until its author names it. | — |
-| `NewAnalysisDialogProps` | interface | Props of `NewAnalysisDialog`. | — |
 | `NewPanelSpot` | interface | Where a panel added from the edit bar goes: its tab, from the first row on screen. | — |
 | `OnPick` | type | Told which group of the result a mark stands for when it is pressed, and where — the mark's element, or the point pressed — so the follow-up menu opens against it. | — |
 | `PanelHeadingLevel` | type | Where a panel title may sit in a page's outline — never above a page title. | — |
@@ -146,8 +140,6 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 150 — with its kind and
 | `ViewWriteCallbacks` | interface | What a host is told about the writes of one open view. | — |
 | `WorkbenchFeatures` | interface | Which of the workbench's own controls a host wants on screen. | — |
 | `WorkbenchLandmark` | type | The landmark the work column is (Q64): `main`, the page's main content, or a named `region` for a host whose own `<main>` the workbench stands in — a page has one `main`, and one inside another is no longer top level. | — |
-| `WorkbenchShell` | function | The frame the three default workbenches share: the view list beside it, the title bar over it, the findings under that, and the two slots that make one kind different from another. | — |
-| `WorkbenchShellProps` | interface | Props of `WorkbenchShell`. | — |
 | `bind` | function | Binds a definition's behaviour in the host (host-integration.md 4). | [Host Wiring](./host#api-bind) |
 | `cellText` | function | One cell as text, for somewhere a React node cannot go — a CSV file, a copied selection, a title attribute. | — |
 | `cellValue` | function | One value as its field reads it. | — |

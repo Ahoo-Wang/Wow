@@ -60,7 +60,7 @@ const latest: AnalysisProjection['columns'][number] = {
   alias: 'latest',
   label: 'Created',
   role: 'metric',
-  fn: AggregationFunction.MAX,
+  function: AggregationFunction.MAX,
   kind: 'datetime',
   cell: 'datetime',
 };
@@ -74,7 +74,7 @@ describe('the earliest and the latest of a date, on screen', () => {
             columns: [
               { alias: 'wh', label: 'Warehouse', role: 'group' },
               latest,
-              { ...latest, alias: 'first', fn: AggregationFunction.MIN },
+              { ...latest, alias: 'first', function: AggregationFunction.MIN },
             ],
             rows: [{ wh: 'CN', latest: INSTANT, first: INSTANT - 86_400_000 }],
             totals: { latest: INSTANT },

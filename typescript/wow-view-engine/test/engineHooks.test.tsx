@@ -261,7 +261,7 @@ describe('useOpenView', () => {
 
     await waitFor(() =>
       expect(result.current.error).toMatchObject({
-        code: 'view.open.failed.not_found',
+        code: 'view.open.failed.not-found',
       }),
     );
     expect(result.current.runtime).toBeNull();
@@ -437,7 +437,7 @@ describe('useOpenView', () => {
 
     await waitFor(() =>
       expect(result.current.error).toMatchObject({
-        code: 'view.open.failed.not_found',
+        code: 'view.open.failed.not-found',
       }),
     );
     expect(result.current.runtime).toBeNull();
@@ -474,7 +474,7 @@ describe('useOpenView', () => {
     expect(retryableOpen(failed('view.open.failed.unavailable.server'))).toBe(
       true,
     );
-    expect(retryableOpen(failed('view.open.failed.not_found'))).toBe(false);
+    expect(retryableOpen(failed('view.open.failed.not-found'))).toBe(false);
     expect(retryableOpen(failed('view.open.failed.forbidden'))).toBe(false);
     expect(retryableOpen(failed('view.open.failed.unsupported'))).toBe(false);
     expect(retryableOpen(failed('view.open.wrong-kind'))).toBe(false);

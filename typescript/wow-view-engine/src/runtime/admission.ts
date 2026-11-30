@@ -49,8 +49,8 @@ export interface AdmitOptions {
   limits?: Partial<RuntimeLimits>;
 }
 
-/** One finding, with the definition it is about. */
-export type AdmitFinding = Issue & { definition: string };
+/** One finding, with the id of the definition it is about. */
+export type AdmitFinding = Issue & { definitionId: string };
 
 /**
  * Every finding the engine would have about `definitions` over
@@ -122,7 +122,7 @@ export function admit(
         limits,
         definitions: id => declared.get(id),
       }),
-    ].map(found => ({ ...found, definition: definition.id })),
+    ].map(found => ({ ...found, definitionId: definition.id })),
   );
 }
 

@@ -493,6 +493,16 @@ The TypeScript clients wow-generator writes name an error code's constant as the
   - `destinationBoard` is `destinationDashboard`, `toBoard` is `toDashboard`, and `SaveCommands.boards` is `dashboards`.
 - `/ui`: `RecordViewProps` is `RecordViewOptions`, `ExportWindowProps` is `ExportWindowOptions`, and `BUILT_IN_PRESETS`/`BuiltInPreset` are `BUILTIN_PRESETS`/`BuiltinPreset`.
 
+**wow-view-engine: the review's last names, and four parts no host used leave `/ui`.**
+- Issue codes: `dashboard.binding.global-duplicate` and `dashboard.binding.global-unknown` are `dashboard.binding.dashboard-field-duplicate` and `dashboard.binding.dashboard-field-unknown`, as the binding's `dashboardField` is named; a store's `NOT_FOUND` is said `not-found` in every code built from a store's failure (`view.open.failed.not-found`, `view.write.not-found`). A host that matches one of these codes, or words them in a catalogue of its own, renames it.
+- `RecordExportController.scopes` is `extents`, and a run's `progress.scope` and `outcome.scope` are `extent`.
+- `SummaryCell.fn` and `AnalysisColumnView.fn` are `function`.
+- `AdmitFinding.definition` is `definitionId`.
+- `EmbeddedDashboard`'s `filterModes` takes `DashboardGrid`'s shape, `{ filters, grouping }`: the modes by filter name move into `filters` (`{ customer: 'locked' }` is `{ filters: { customer: 'locked' } }`), and `groupingMode` is `filterModes.grouping`.
+- `MarkdownPanel`'s and `ContentPanel`'s `headingLevel` is a `PanelHeadingLevel` (2 to 6), `defaultRecordConfig` and `defaultAnalysisConfig` take `Partial<RuntimeLimits>`, and `MAX_VIEW_TITLE_LENGTH` is typed `number`.
+- No longer exported from `/ui`: `WorkbenchShell` and `WorkbenchShellProps`; `NewAnalysisDialog`, `NewAnalysisDialogProps`, `NewAnalysis` and `FinalFocus`; `ChartImageSlot`, with `AnalysisChartProps.image`; and `CellField`, which is `DisplayField`. `DashboardExtensionsOptions.optionsFor` is written as its signature, `optionsFor?(remote: string): FieldOption[] | undefined`.
+- Stored views and configs are unchanged.
+
 **An unlabelled field is headed by its title.** Where a view definition gives a field no `label`, the view engine now labels it by the field's `title` in the query descriptor (the `@Summary` the service declares on the state's property, else on its type), then by its description, then by its path; `defineDataset` labels a column the same way. A console that relied on the description as an unlabelled field's heading shows the title instead once the service declares one. Give the field a `label` to keep a heading of your own; admission still notes every unlabelled field (`definition.field.unlabelled`).
 
 ### The chart {#the-chart}

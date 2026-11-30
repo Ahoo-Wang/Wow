@@ -71,10 +71,18 @@ function commandIssue(error: unknown, code: string): Issue | null {
  * back along the dots.
  */
 function storeOutcome(error: ViewStoreError): string {
-  const outcome = error.code.toLowerCase();
+  const outcome = storeCodeWord(error);
   return error.code === 'UNAVAILABLE' && error.reachable
     ? `${outcome}.server`
     : outcome;
+}
+
+/**
+ * A store failure's code as an issue code writes it, lower-kebab like every
+ * other segment: `NOT_FOUND` is `not-found` (`view.write.not-found`).
+ */
+export function storeCodeWord(error: ViewStoreError): string {
+  return error.code.toLowerCase().replace(/_/g, '-');
 }
 
 function messageIssue(error: unknown, code: string): Issue {

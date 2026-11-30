@@ -447,7 +447,7 @@ describe('EmbeddedDashboard', () => {
   it('draws a locked filter as what it holds, keeps a hidden one off the bar, and lets the reader change neither', async () => {
     const { runtime } = embed({
       interaction: 'interactive',
-      filterModes: { region: 'locked', status: 'hidden' },
+      filterModes: { filters: { region: 'locked', status: 'hidden' } },
       pageValues: { values: { region: ['CN'], status: ['PENDING'] } },
     });
 
@@ -496,7 +496,7 @@ describe('EmbeddedDashboard', () => {
     const { runtime, rerender } = embed({
       engine,
       interaction: 'interactive',
-      groupingMode: 'locked',
+      filterModes: { grouping: 'locked' },
       pageValues: { values: {}, unit: AggregationDateUnit.WEEK },
     });
 
@@ -510,7 +510,7 @@ describe('EmbeddedDashboard', () => {
     // The reader's filters are still theirs to clear.
     expect(screen.getByRole('button', { name: 'Clear' })).toBeDefined();
 
-    rerender({ groupingMode: 'hidden' });
+    rerender({ filterModes: { grouping: 'hidden' } });
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="dashboard-grouping"]'),
@@ -519,7 +519,7 @@ describe('EmbeddedDashboard', () => {
   });
 
   it('reads a locked filter that holds nothing as any value', async () => {
-    embed({ filterModes: { region: 'locked' } });
+    embed({ filterModes: { filters: { region: 'locked' } } });
 
     const locked = await screen.findByRole('group', {
       name: 'Region (set by this page)',
@@ -530,7 +530,7 @@ describe('EmbeddedDashboard', () => {
   it('follows what the page holds as it changes, and never tells the address a held value', async () => {
     const onFiltersChange = vi.fn();
     const { runtime, rerender } = embed({
-      filterModes: { region: 'locked' },
+      filterModes: { filters: { region: 'locked' } },
       pageValues: { values: { region: ['CN'] } },
       defaultFilters: { values: { status: ['SHIPPED'] } },
       onFiltersChange,
@@ -568,8 +568,10 @@ describe('EmbeddedDashboard', () => {
     };
     const { runtime } = embed({
       engine: engineOf(grouped),
-      filterModes: { region: 'locked', status: 'hidden' },
-      groupingMode: 'locked',
+      filterModes: {
+        filters: { region: 'locked', status: 'hidden' },
+        grouping: 'locked',
+      },
       pageValues: {
         values: { region: ['CN'] },
         unit: AggregationDateUnit.WEEK,
@@ -601,7 +603,7 @@ describe('EmbeddedDashboard', () => {
     );
     const { runtime } = embed({
       engine: engineOf(withDefault),
-      filterModes: { region: 'locked' },
+      filterModes: { filters: { region: 'locked' } },
       pageValues: { values: { region: ['CN'] } },
       defaultFilters: { values: { region: ['EU'] } },
     });
@@ -616,7 +618,7 @@ describe('EmbeddedDashboard', () => {
 
   it('says what the board refuses of the page’s values, as a refused narrowing', async () => {
     embed({
-      filterModes: { ghost: 'locked', region: 'locked' },
+      filterModes: { filters: { ghost: 'locked', region: 'locked' } },
       pageValues: { values: { ghost: ['x'], region: ['CN'] } },
     });
 

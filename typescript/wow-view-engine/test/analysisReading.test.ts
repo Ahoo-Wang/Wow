@@ -60,7 +60,7 @@ const count: AnalysisColumnView = {
   alias: 'n',
   label: '',
   role: 'metric',
-  fn: AggregationMetricType.COUNT,
+  function: AggregationMetricType.COUNT,
 };
 
 describe('the reading line', () => {

@@ -31,8 +31,8 @@ import { outPanelNamer } from './PanelUnavailable.js';
  * what is wrong and the name would point past it.
  */
 const NAMES_A_FILTER: ReadonlySet<string> = new Set([
-  'dashboard.binding.global-duplicate',
-  'dashboard.binding.global-unknown',
+  'dashboard.binding.dashboard-field-duplicate',
+  'dashboard.binding.dashboard-field-unknown',
   'dashboard.binding.missing',
   'dashboard.field.not-multiple',
   'dashboard.field.options-empty',

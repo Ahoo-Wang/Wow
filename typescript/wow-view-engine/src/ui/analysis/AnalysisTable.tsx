@@ -568,7 +568,7 @@ export function AnalysisTable({
         </span>
       )}
       {view.columns.some(
-        column => column.fn === AggregationMetricTypes.PERCENTILE,
+        column => column.function === AggregationMetricTypes.PERCENTILE,
       ) && (
         <span id={approximateId} className="fve:sr-only">
           {messages.label('label.analysis.approximate')}

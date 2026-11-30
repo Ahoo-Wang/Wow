@@ -66,7 +66,7 @@ function table(
             {
               field: 'amount',
               label: 'Amount',
-              fn: AggregationFunction.SUM,
+              function: AggregationFunction.SUM,
               value: 3,
             },
           ],

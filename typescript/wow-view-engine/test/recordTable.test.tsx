@@ -620,7 +620,7 @@ describe('the table chrome', () => {
       {
         field: 'amount',
         label: 'Amount',
-        fn: AggregationMetricType.COUNT,
+        function: AggregationMetricType.COUNT,
         value: 2,
       },
     ],

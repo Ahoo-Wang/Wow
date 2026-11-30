@@ -104,7 +104,7 @@ describe('RecordCards outside the rows', () => {
           {
             field: 'amount',
             label: 'Amount',
-            fn: AggregationFunction.SUM,
+            function: AggregationFunction.SUM,
             value: 42,
           },
         ],
@@ -144,7 +144,7 @@ describe('RecordCards outside the rows', () => {
           {
             field: 'createdAt',
             label: 'Created',
-            fn: AggregationFunction.MAX,
+            function: AggregationFunction.MAX,
             value: INSTANT,
             cell: 'datetime',
           },

@@ -376,11 +376,14 @@ function firstGroups(
  *
  * An ungrouped aggregation is one row, so there is nothing to sort: Wow
  * refuses a `sort` without a `groupBy`, and the default must not carry one.
+ * `limits` are the ones a host sets (`ViewEngineOptions.limits`), each the
+ * default where it is absent.
  */
 export function defaultAnalysisConfig(
   definition: DataViewDefinition,
-  limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
+  limits: Partial<RuntimeLimits> = {},
 ): AnalysisViewConfig {
+  const within: RuntimeLimits = { ...DEFAULT_RUNTIME_LIMITS, ...limits };
   const capability = definition.analysis;
   if (!capability)
     throw new Error(
@@ -397,7 +400,7 @@ export function defaultAnalysisConfig(
   // starts as its table.
   const moments = momentMetrics([metric], scope.fields);
   const groups = firstGroups(definition, capability.fields);
-  const limit = limitBounds(capability, limits).fallback;
+  const limit = limitBounds(capability, within).fallback;
 
   return {
     filter: emptyFilter(),

@@ -241,7 +241,7 @@ function SummaryLine({
           >
             {hintIn(column.field, !selectable && index === 0)}
             {cells.map(cell => (
-              <SummaryValue key={cell.fn} cell={cell} reading />
+              <SummaryValue key={cell.function} cell={cell} reading />
             ))}
           </TableCell>
         );
@@ -279,7 +279,7 @@ export function SummaryValue({
   const display = useSurfaceDisplay();
   // In the words the column's own values take: the earliest of a date
   // column, the smallest of a number one.
-  const fn = messages.label(summaryFunctionKey(cell.fn, cell.cell));
+  const fn = messages.label(summaryFunctionKey(cell.function, cell.cell));
   // Which field this number is of, and by which function — the heading says
   // the field, several rows above, and nothing on screen says the pair. A
   // `Tooltip` rather than the native `title` this used to be (D16): `title`
