@@ -2046,7 +2046,7 @@ public final class me/ahoo/wow/api/wire/ScopeHeader {
 public final class me/ahoo/wow/api/wire/ScopeHeader$QueryTarget {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCrossTenant ()Lme/ahoo/wow/api/query/CrossTenant;
-	public final fun getTarget ()Lme/ahoo/wow/api/caller/TargetScope;
+	public final fun getTargetScope ()Lme/ahoo/wow/api/caller/TargetScope;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -122,7 +122,6 @@ public abstract interface class me/ahoo/wow/models/tree/Info : java/lang/Compara
 }
 
 public final class me/ahoo/wow/models/tree/InfoKt {
-	public static final field DEPARTMENT_CODE_DELIMITER Ljava/lang/String;
 	public static final field ROOT_CODE Ljava/lang/String;
 }
 
@@ -132,6 +131,7 @@ public abstract interface class me/ahoo/wow/models/tree/Leaf : me/ahoo/wow/model
 }
 
 public abstract interface class me/ahoo/wow/models/tree/TreeCoded {
+	public static final field CODE_DELIMITER Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/models/tree/TreeCoded$Companion;
 	public abstract fun getCode ()Ljava/lang/String;
 	public fun getLevel ()I
@@ -139,6 +139,7 @@ public abstract interface class me/ahoo/wow/models/tree/TreeCoded {
 }
 
 public final class me/ahoo/wow/models/tree/TreeCoded$Companion {
+	public static final field CODE_DELIMITER Ljava/lang/String;
 	public final fun childCodePrefix (Ljava/lang/String;)Ljava/lang/String;
 	public final fun isDirectChild (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun isRootNode (Ljava/lang/String;)Z

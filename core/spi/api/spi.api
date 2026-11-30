@@ -2081,7 +2081,7 @@ public final class me/ahoo/wow/spi/transport/TopicTransportOptions {
 	public static final field COMMAND_INTAKE Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field DDL Lme/ahoo/wow/spi/config/ProviderOption;
 	public static final field INSTANCE Lme/ahoo/wow/spi/transport/TopicTransportOptions;
-	public static final field PARTITION_REFRESH Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
+	public static final field PARTITION_REFRESH_INTERVAL Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field TOPIC_PREFIX Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final fun of (Lme/ahoo/wow/spi/transport/TransportProvider;)Ljava/util/List;
 }

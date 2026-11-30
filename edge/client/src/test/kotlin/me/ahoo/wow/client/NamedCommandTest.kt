@@ -204,7 +204,7 @@ class NamedCommandTest {
         assertThrownBy<IllegalArgumentException> { NamedCommand("box.Deliver", WowJson.mapper.readTree("{}")) }
         val command = deliver()
         command.name.assert().isEqualTo("DeliverItems")
-        command.target.assert().isEqualTo("mail.box")
+        command.aggregateType.assert().isEqualTo("mail.box")
         command.assert().isEqualTo(deliver())
         command.hashCode().assert().isEqualTo(deliver().hashCode())
         command.assert().isNotEqualTo(deliver("cup"))

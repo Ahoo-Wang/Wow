@@ -36,7 +36,7 @@ class NamedCommand(val type: String, val body: JsonNode) {
     val name: String get() = type.substringAfterLast('.')
 
     /** The `context.aggregate` of the aggregate type [type] names. */
-    val target: String get() = type.substringBeforeLast('.')
+    val aggregateType: String get() = type.substringBeforeLast('.')
 
     override fun equals(other: Any?): Boolean =
         this === other || other is NamedCommand && type == other.type && body == other.body

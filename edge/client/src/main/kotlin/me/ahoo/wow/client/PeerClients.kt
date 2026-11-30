@@ -144,7 +144,7 @@ class RoutedCommandClient(
         if (request.type != null) return request
         val command = request.command
         val type = if (command is NamedCommand) {
-            AggregateType(command.target.substringBefore('.'), command.target.substringAfter('.'))
+            AggregateType(command.aggregateType.substringBefore('.'), command.aggregateType.substringAfter('.'))
         } else {
             typeOf(request, aggregatesOf)
         }

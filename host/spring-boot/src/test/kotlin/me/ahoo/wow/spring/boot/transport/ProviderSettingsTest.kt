@@ -64,7 +64,7 @@ class ProviderSettingsTest {
         )
         settings.option(TopicTransportOptions.COMMAND_INTAKE).assert().isTrue()
         settings.option(TopicTransportOptions.TOPIC_PREFIX).assert().isEqualTo("shop.")
-        settings.option(TopicTransportOptions.PARTITION_REFRESH).assert().isEqualTo(5.seconds)
+        settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL).assert().isEqualTo(5.seconds)
     }
 
     @Test

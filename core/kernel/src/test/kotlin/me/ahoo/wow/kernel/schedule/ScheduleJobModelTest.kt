@@ -334,7 +334,7 @@ class ScheduleJobModelTest {
             whenCommand(TickJob()) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
             val timer = "${ScheduleJobModel.refOf("billing", "invoice", "acme")}#tick@1"
             whenCommand(TickJob(), headers = ScheduleContext(timer, "tick", 2, 7).headers()) {
-                expectEvents(JobTicked(timer, 2, 0, 7))
+                expectEvents(JobTicked(timer, 2, 7, 0))
             }
             // The same slot again, or an older one: nothing.
             whenCommand(TickJob(), headers = ScheduleContext(timer, "tick", 2, 7).headers()) { expectUnchanged() }
@@ -345,7 +345,7 @@ class ScheduleJobModelTest {
             }
             val later = "${ScheduleJobModel.refOf("billing", "invoice", "acme")}#tick@5"
             whenCommand(TickJob(), headers = ScheduleContext(later, "tick", 1, 9, 0).headers()) {
-                expectEvents(JobTicked(later, 1, 0, 9))
+                expectEvents(JobTicked(later, 1, 9, 0))
             }
             whenCommand(DisableJob()) { expectEventTypes(JobDisabled::class) }
             whenCommand(TickJob(), headers = ScheduleContext(later, "tick", 2, 10).headers()) { expectUnchanged() }
@@ -367,7 +367,7 @@ class ScheduleJobModelTest {
         val committed = outcome as CommandOutcome.Committed
         val rule = ScheduleRule.Cron("0 0 0 15 * *", "Asia/Shanghai")
         committed.stream.events.map { codec.decode(model, it) }.assert().containsExactly(
-            JobTicked(timer, 1, 0, 900),
+            JobTicked(timer, 1, 900, 0),
             JobRescheduled(rule, shanghai),
             ScheduleSet(ScheduleJobs.TICK_KEY, rule, ref, ScheduleJobs.TICK_JOB, commandOf()),
         )

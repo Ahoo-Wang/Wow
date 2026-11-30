@@ -294,7 +294,7 @@ class KafkaTransportProvider : TransportProvider {
                     "Set it to a positive duration: the longest a consumer's poll waits.",
                 ) { "The poll timeout of the Kafka transport cannot be $timeout." }
             },
-            metadataMaxAge = config.settings.option(TopicTransportOptions.PARTITION_REFRESH),
+            metadataMaxAge = config.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL),
         )
 
         /** The replication factor the topics are created with; the broker's when not set. */

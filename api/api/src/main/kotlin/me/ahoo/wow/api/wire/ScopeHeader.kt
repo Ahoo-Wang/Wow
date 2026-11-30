@@ -53,12 +53,12 @@ object ScopeHeader {
         require(query.crossTenant == null) {
             "Wow-Scope names several tenants (tenant=* or an inner list) on a query route alone."
         }
-        return query.target
+        return query.targetScope
     }
 
     /**
      * The target scope [value] spells on a query route: a `tenant` of `*` or an inner list is the
-     * [QueryTarget.crossTenant] of a cross-tenant query, its [QueryTarget.target] then naming no tenant.
+     * [QueryTarget.crossTenant] of a cross-tenant query, its [QueryTarget.targetScope] then naming no tenant.
      */
     fun parseQuery(value: String): QueryTarget {
         val members = Dictionary(value).parse()
@@ -76,16 +76,16 @@ object ScopeHeader {
     }
 
     /**
-     * What `Wow-Scope` names on a query route: the [target] scope and, for a cross-tenant query, the tenants it reads
-     * ([crossTenant]), in which case [target] names no tenant.
+     * What `Wow-Scope` names on a query route: the [targetScope] and, for a cross-tenant query, the tenants it reads
+     * ([crossTenant]), in which case [targetScope] names no tenant.
      */
-    class QueryTarget @InternalWowApi constructor(val target: TargetScope, val crossTenant: CrossTenant?) {
+    class QueryTarget @InternalWowApi constructor(val targetScope: TargetScope, val crossTenant: CrossTenant?) {
         override fun equals(other: Any?): Boolean =
-            this === other || other is QueryTarget && target == other.target && crossTenant == other.crossTenant
+            this === other || other is QueryTarget && targetScope == other.targetScope && crossTenant == other.crossTenant
 
-        override fun hashCode(): Int = 31 * target.hashCode() + crossTenant.hashCode()
+        override fun hashCode(): Int = 31 * targetScope.hashCode() + crossTenant.hashCode()
 
-        override fun toString(): String = "QueryTarget(target=$target, crossTenant=$crossTenant)"
+        override fun toString(): String = "QueryTarget(targetScope=$targetScope, crossTenant=$crossTenant)"
     }
 
     private fun Member.single(key: String): String {

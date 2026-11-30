@@ -14,6 +14,7 @@
 package me.ahoo.wow.cosid
 
 import me.ahoo.cosid.runtime.CosIdRuntime
+import me.ahoo.wow.api.annotation.InternalWowApi
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
@@ -39,6 +40,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata
 class WowCosIdAutoConfiguration {
     @Bean(AGGREGATE_ID_GENERATOR)
     @Conditional(NoAggregateIdGenerator::class)
+    @InternalWowApi
     fun wowCosIdAggregateIdGenerator(runtime: CosIdRuntime, environment: Environment): CosIdAggregateIdGenerator =
         CosIdAggregateIdGenerator(runtime, aggregateGeneratorOf(environment))
 

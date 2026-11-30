@@ -242,24 +242,24 @@ class JobDisabled(val held: Boolean = false) {
 
 /**
  * The system event `wow.schedule.JobTicked`: the instance ran the [slot] of its [timer], due at [due], after [skipped] slots the
- * schedule coalesced.
+ * schedule coalesced. Its fields are in [ScheduleContext]'s order: slot, due, skipped.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, val skipped: Long, val due: Long) {
+class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, val due: Long, val skipped: Long) {
     override fun equals(other: Any?): Boolean =
         this === other || other is JobTicked && valueFields() == other.valueFields()
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "JobTicked(timer=$timer, slot=$slot, skipped=$skipped, due=$due)"
+    override fun toString(): String = "JobTicked(timer=$timer, slot=$slot, due=$due, skipped=$skipped)"
 
-    private fun valueFields(): List<Any?> = listOf(timer, slot, skipped, due)
+    private fun valueFields(): List<Any?> = listOf(timer, slot, due, skipped)
 
     companion object {
         /** A JobTicked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(timer: String, slot: Long, skipped: Long, due: Long): JobTicked = JobTicked(timer, slot, skipped, due)
+        fun of(timer: String, slot: Long, due: Long, skipped: Long): JobTicked = JobTicked(timer, slot, due, skipped)
     }
 }
 
@@ -267,7 +267,8 @@ class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, v
  * What an [me.ahoo.wow.api.annotation.OnSchedule] handler receives: the [tenantId] of the instance
  * (the default tenant for a [JobScope.SYSTEM] or a [JobScope.SHARDED] job), the [job], the [slot] that was due at [due]
  * (epoch milliseconds), how many slots before it were [skipped] (coalesced, none by default), and, for a
- * [JobScope.SHARDED] job, the log [partition] whose aggregates this tick is for. A slot counts from 1.
+ * [JobScope.SHARDED] job, the log [partition] whose aggregates this tick is for. A slot counts from 1. The slot's fields
+ * are in [ScheduleContext]'s order: slot, due, skipped.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -275,8 +276,8 @@ class ScheduleTick @InternalWowApi constructor(
     val tenantId: String,
     val job: String,
     val slot: Long,
-    val skipped: Long = 0,
     val due: Long,
+    val skipped: Long = 0,
     val partition: Int? = null,
 ) {
     init {
@@ -291,24 +292,21 @@ class ScheduleTick @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "ScheduleTick(tenantId=$tenantId, job=$job, slot=$slot, skipped=$skipped, due=$due, partition=$partition)"
+        "ScheduleTick(tenantId=$tenantId, job=$job, slot=$slot, due=$due, skipped=$skipped, partition=$partition)"
 
-    private fun valueFields(): List<Any?> = listOf(tenantId, job, slot, skipped, due, partition)
+    private fun valueFields(): List<Any?> = listOf(tenantId, job, slot, due, skipped, partition)
 
     companion object {
-        /**
-         * A ScheduleTick of the given fields; parameters added later come last, with a default. No Java overloads:
-         * with [due] given and [skipped] left out, one would take a `long` where it took [skipped] before.
-         */
+        /** A ScheduleTick of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         fun of(
             tenantId: String,
             job: String,
             slot: Long,
-            skipped: Long = 0,
             due: Long,
+            skipped: Long = 0,
             partition: Int? = null,
-        ): ScheduleTick = ScheduleTick(tenantId, job, slot, skipped, due, partition)
+        ): ScheduleTick = ScheduleTick(tenantId, job, slot, due, skipped, partition)
     }
 }
 
