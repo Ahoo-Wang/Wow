@@ -32,7 +32,6 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedClass
-import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.BeanPropertyDefinition
@@ -134,21 +133,17 @@ object CommandBodyJson {
             val member = ann as? AnnotatedMember ?: return false
             val type = config.classIntrospectorInstance()
                 .introspectClassAnnotations(config.constructType(member.declaringClass))
+            // The introspectors name a field and a constructor's parameter; a getter is named as Jackson names one.
             val name = property.value.ifEmpty { null }
-                ?: config.annotationIntrospector?.findImplicitPropertyName(config, member)
-                ?: implicitName(config, type, member)
+                ?: config.annotationIntrospector.findImplicitPropertyName(config, member)
+                ?: (member as? AnnotatedMethod)?.let { getterName(config, type, it) }
             return name in readOtherwise(type)
         }
 
-        /** The name of [member] of [type] as Jackson names an accessor that names none. */
-        private fun implicitName(config: MapperConfig<*>, type: AnnotatedClass, member: AnnotatedMember): String? =
-            when (member) {
-                is AnnotatedField -> member.name
-                is AnnotatedMethod -> config.accessorNaming.forPOJO(config, type).let { naming ->
-                    naming.findNameForRegularGetter(member, member.name) ?: naming.findNameForIsGetter(member, member.name)
-                }
-
-                else -> null
+        /** The property [getter] of [type] reads, as Jackson names a getter (`getX`, `isX`). */
+        private fun getterName(config: MapperConfig<*>, type: AnnotatedClass, getter: AnnotatedMethod): String? =
+            config.accessorNaming.forPOJO(config, type).let { naming ->
+                naming.findNameForRegularGetter(getter, getter.name) ?: naming.findNameForIsGetter(getter, getter.name)
             }
     }
 
