@@ -256,6 +256,17 @@ class FakePeerTest {
     }
 
     @Test
+    fun `a command whose class the class path lacks should take its aggregate from the body's JSON`() {
+        val answer = WowHttp(returns.url).post(
+            "/returns/parcel/relabel-parcel",
+            """{"parcelId":"parcel-5","label":"fragile"}""",
+            mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme")),
+        )
+        answer.status.assert().describedAs(answer.text).isEqualTo(200)
+        returns.calls.single { it.commandType == "returns.parcel.RelabelParcel" }.ref.id.assert().isEqualTo("parcel-5")
+    }
+
+    @Test
     fun `a request that names no service or no root command should be refused and not recorded`() {
         val before = shipping.calls.size
         WowHttp(shipping.url).use { http ->

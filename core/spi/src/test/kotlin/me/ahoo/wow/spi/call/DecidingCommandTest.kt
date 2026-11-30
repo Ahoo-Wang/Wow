@@ -131,6 +131,24 @@ class DecidingCommandTest {
             .contains("the two differ in a write-only value, which is not shown")
     }
 
+    /** Another class of [Note]'s simple name, written as the same JSON. */
+    object Other {
+        class Note(val text: String)
+    }
+
+    @Test
+    fun `a call decided again as another class of the same name and JSON blames no write-only value`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Note("1"), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Other.Note("1"), "i-1", stock)) }
+            .exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().doesNotContain("write-only")
+    }
+
     @Test
     fun `a call decided again in another target scope names the scopes, and blames no write-only value`() {
         val deciding = deciding()

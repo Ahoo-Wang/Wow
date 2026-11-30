@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
@@ -33,6 +34,15 @@ class FieldPin(val sku: String) {
 class SetterPin(val sku: String) {
     @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     var pin: String = ""
+}
+
+/** A field Jackson ignores beside a PIN marked write-only on its parameter. */
+data class IgnoredPin(
+    val sku: String,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+) {
+    @field:JsonIgnore
+    val trace: String = ""
 }
 
 /**
@@ -59,6 +69,7 @@ class WriteOnlySitesTest {
             arrayOf("a Kotlin setter", SetterPin::class.java),
             arrayOf("a Java field", JavaWriteOnlySites.OnField::class.java),
             arrayOf("a Java setter", JavaWriteOnlySites.OnSetter::class.java),
+            arrayOf("a Kotlin parameter beside a field Jackson ignores", IgnoredPin::class.java),
         )
     }
 }

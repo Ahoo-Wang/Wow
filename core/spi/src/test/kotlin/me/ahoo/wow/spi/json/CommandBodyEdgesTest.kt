@@ -67,6 +67,30 @@ class CommandBodyEdgesTest {
 
     data class Carry(val a: String, val bag: Bag)
 
+    /** A class Jackson reads property by property, its delegating factory taking a value of another shape. */
+    data class Code(val value: String) {
+        val upper: String get() = value.uppercase()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(text: Int): Code = Code(text.toString())
+        }
+    }
+
+    data class Label(val a: String, val code: Code)
+
+    /** A property its holder reads as the one class it names (`@JsonDeserialize(as)`), by that class's own reader. */
+    interface Weighed {
+        val grams: Int
+    }
+
+    data class Parcel(override val grams: Int) : Weighed {
+        val kilos: Int get() = grams / 1000
+    }
+
+    data class Post(val a: String, @param:JsonDeserialize(`as` = Parcel::class) val parcel: Weighed)
+
     /** A class written from its getters, which a property's own deserializer or converter reads. */
     class Crate(private val v: Int) {
         val value: Int get() = v
@@ -220,6 +244,16 @@ class CommandBodyEdgesTest {
                 "a value Jackson reads through a creator it resolves as delegating",
                 Carry("a", Bag(mapOf("name" to "x"))),
                 """{"a":"a","bag":{"name":"x"}}""",
+            ),
+            BodyRow(
+                "a value Jackson reads property by property, a delegating factory beside its constructor",
+                Label("a", Code("x")),
+                """{"a":"a","code":{"value":"x"}}""",
+            ),
+            BodyRow(
+                "a value its property reads as the one class it names, by that class's reader",
+                Post("a", Parcel(2000)),
+                """{"a":"a","parcel":{"grams":2000}}""",
             ),
             BodyRow(
                 "a value its property's own deserializer reads",

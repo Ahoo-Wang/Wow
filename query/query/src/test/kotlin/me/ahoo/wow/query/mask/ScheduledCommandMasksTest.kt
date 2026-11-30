@@ -60,6 +60,11 @@ class ScheduledCommandMasksTest {
                             CommandManifest("OpenBuyer", schema = Manifest.schemaRef("OpenNote")),
                             CommandManifest("PayBuyer", schema = Manifest.schemaRef("Payment")),
                             CommandManifest("TreeBuyer", schema = Manifest.schemaRef("Node")),
+                            CommandManifest("GroveBuyer", schema = Manifest.schemaRef("Grove")),
+                            CommandManifest("EitherBuyer", schema = Manifest.schemaRef("Either")),
+                            CommandManifest("BranchBuyer", schema = Manifest.schemaRef("Branch")),
+                            CommandManifest("TwigBuyer", schema = Manifest.schemaRef("Twig")),
+                            CommandManifest("SprigBuyer", schema = Manifest.schemaRef("Sprig")),
                             CommandManifest("Ghost", schema = Manifest.schemaRef("Missing")),
                         ),
                     ),
@@ -84,7 +89,11 @@ class ScheduledCommandMasksTest {
             // An open object: a class with a @JsonAnyGetter, whose schema allows any other property.
             "OpenNote" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("note" to STRING, "pin" to WRITE_ONLY),
+                "properties" to mapOf(
+                    "note" to STRING,
+                    "pin" to WRITE_ONLY,
+                    "tags" to mapOf("type" to "array", "items" to STRING),
+                ),
                 "additionalProperties" to true,
             ),
             // A union: one subtype's pin is write-only, the other's, listed first, an ordinary property.
@@ -100,6 +109,23 @@ class ScheduledCommandMasksTest {
                     "children" to mapOf("type" to "array", "items" to ref("Node")),
                 ),
             ),
+            // The recursion below a map's values, in a union's alternative, and below a reference to the type that
+            // holds the write-only value; through `allOf`, its reference first and its reference last.
+            "Grove" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("nodes" to mapOf("type" to "object", "additionalProperties" to ref("Node"))),
+            ),
+            "Either" to mapOf("oneOf" to listOf(ref("CardPay"), ref("Node"))),
+            "Branch" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "leaf" to ref("Leaf"),
+                    "children" to mapOf("type" to "array", "items" to ref("Branch")),
+                ),
+            ),
+            "Leaf" to mapOf("type" to "object", "properties" to mapOf("label" to STRING, "pin" to WRITE_ONLY)),
+            "Twig" to twig("Twig", referenceFirst = true),
+            "Sprig" to twig("Sprig", referenceFirst = false),
         ),
     )
 
@@ -203,9 +229,8 @@ class ScheduledCommandMasksTest {
 
     @Test
     fun `a scheduled command answers no write-only property of an open object, nor of any alternative of a union`() {
-        answers { scheduled("shop.order.OpenBuyer", """{"note":"call","pin":"1234","extra":"x"}""") }.forEach {
-            it.properties().map { property -> property.key }.assert().containsExactly("note", "extra")
-        }
+        answers { scheduled("shop.order.OpenBuyer", """{"note":"call","pin":"1234","tags":["a"],"extra":"x"}""") }
+            .forEach { it.properties().map { property -> property.key }.assert().containsExactly("note", "tags", "extra") }
         // A name any alternative marks write-only is removed, whichever alternative the value is.
         answers { scheduled("shop.order.PayBuyer", """{"number":"4111","pin":"1234"}""") }.forEach {
             it.properties().map { property -> property.key }.assert().containsExactly("number")
@@ -219,7 +244,9 @@ class ScheduledCommandMasksTest {
     fun `a scheduled command with a write-only value below a recursive reference is answered as nothing`() {
         // No walk reaches below the reference: the command is answered as one without a schema is, never raw.
         val tree = """{"name":"root","pin":"1","children":[{"name":"leaf","pin":"2","children":[]}]}"""
-        answers { scheduled("shop.order.TreeBuyer", tree) }.forEach { it.isNull.assert().isTrue() }
+        listOf("TreeBuyer", "GroveBuyer", "EitherBuyer", "BranchBuyer", "TwigBuyer", "SprigBuyer").forEach { type ->
+            answers { scheduled("shop.order.$type", tree) }.forEach { it.isNull.assert().describedAs(type).isTrue() }
+        }
     }
 
     @Test
@@ -279,5 +306,19 @@ class ScheduledCommandMasksTest {
         val WRITE_ONLY = mapOf("type" to "string", "writeOnly" to true)
 
         fun ref(key: String): Map<String, String> = mapOf("\$ref" to Manifest.schemaRef(key))
+
+        /** A recursive type whose children are read through `allOf` of its reference and a description. */
+        fun twig(key: String, referenceFirst: Boolean): Map<String, Any> {
+            val parts = listOf(ref(key), mapOf("description" to "a $key"))
+            val children = mapOf("allOf" to if (referenceFirst) parts else parts.reversed())
+            return mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "name" to STRING,
+                    "pin" to WRITE_ONLY,
+                    "children" to mapOf("type" to "array", "items" to children),
+                ),
+            )
+        }
     }
 }

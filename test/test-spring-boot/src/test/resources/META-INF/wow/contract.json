@@ -48,6 +48,13 @@
               "schema": "#/$defs/me.ahoo.wow.test.server.ReturnParcel",
               "creation": "none",
               "routes": [{ "method": "POST", "path": "/returns/parcel/{id}/return-parcel" }]
+            },
+            {
+              "name": "RelabelParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.RelabelParcel",
+              "creation": "none",
+              "idProperty": "parcelId",
+              "routes": [{ "method": "POST", "path": "/returns/parcel/relabel-parcel" }]
             }
           ]
         }
