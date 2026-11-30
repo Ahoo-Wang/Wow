@@ -25,11 +25,13 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.route.RouteCallCommands
+import me.ahoo.wow.kernel.route.RouteCallQueries
 import me.ahoo.wow.spi.call.requestIdOf
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -39,8 +41,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * The call acts in its caller's own tenant and scope unless the test names others, as a node's call acts in the
  * `Wow-Scope` target of a caller that may name one: [RouteCall.caller] stays the caller in its own tenant and scope.
- * Its commands are [commands] sending as [caller], in [tenantId] and [scope] for what a request leaves out, by the rule
- * a node applies to them; the reads are [queries] as given, the test's to give for that tenant and scope.
+ * Its reads are [queries], the query side before a caller is chosen (what `memoryQueries` gives), asked as [caller] in
+ * [tenantId] and [scope]; its commands are [commands] sending as [caller], in [tenantId] and [scope] for what a request
+ * leaves out. Both by the rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
  *
  * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
  * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
@@ -51,7 +54,7 @@ fun routeCall(
     caller: Caller = Caller.ANONYMOUS,
     tenantId: String = caller.tenantId,
     scope: Scope = caller.scope,
-    queries: Queries? = null,
+    queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
 ): RouteCall = TestRouteCall(caller, tenantId, scope, queries, commands, requestId)
@@ -60,7 +63,7 @@ private class TestRouteCall(
     override val caller: Caller,
     override val tenantId: String,
     override val scope: Scope,
-    private val givenQueries: Queries?,
+    private val givenQueries: QueryApi?,
     private val givenCommands: CommandClient?,
     override val requestId: String,
 ) : RouteCall {
@@ -69,7 +72,12 @@ private class TestRouteCall(
         .takeUnless { tenantId == caller.tenantId && scope == caller.scope }
 
     override val queries: Queries
-        get() = checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." }
+        get() = RouteCallQueries.of(
+            checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
+            caller,
+            tenantId,
+            scope,
+        )
     override val commands: CommandClient
         get() = RouteCallCommands.of(
             checkNotNull(givenCommands) {

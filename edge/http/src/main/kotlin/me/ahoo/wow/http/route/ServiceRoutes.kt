@@ -36,6 +36,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.kernel.route.RouteCallCommands
+import me.ahoo.wow.kernel.route.RouteCallQueries
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.ContextManifest
@@ -285,7 +286,12 @@ internal class ServiceRouteHandling(
             )
 
         override val queries: Queries
-            get() = checkNotNull(queryApi) { "This node gives its service routes no query API." }.of(acting)
+            get() = RouteCallQueries.of(
+                checkNotNull(queryApi) { "This node gives its service routes no query API." },
+                caller,
+                acting.tenantId,
+                acting.scope,
+            )
     }
 
     /** The request's parameters, read as their route's function asks. */
