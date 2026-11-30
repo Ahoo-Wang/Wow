@@ -34,6 +34,8 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -139,18 +141,39 @@ class ElasticsearchEventSinkTest {
     }
 
     @Test
-    fun `a record the cluster cannot take now fails the write as retryable`() {
+    fun `a record the cluster rejects fails the write as busy`() {
         answer(item("6:tenant:o1@1", 201), item("6:tenant:o1@2", 429, "es_rejected_execution_exception"))
-        assertThrownBy<StorageUnavailableException> {
+        assertThrownBy<StorageBusyException> {
             runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
-        }.hasMessageContaining("1 of 2").hasMessageContaining("es_rejected_execution_exception")
+        }.hasMessageContaining("1 of 2 streams").hasMessageContaining("es_rejected_execution_exception")
     }
 
     @Test
-    fun `a record the cluster refuses fails the write`() {
-        answer(item("6:tenant:o1@1", 400, "document_parsing_exception"))
+    fun `a record the cluster cannot take now fails the write as unavailable, before a rejected one`() {
+        answer(
+            item("6:tenant:o1@1", 429, "es_rejected_execution_exception"),
+            item("6:tenant:o1@2", 503, "unavailable_shards_exception"),
+        )
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
+        }.isNotInstanceOf(StorageBusyException::class.java)
+            .hasMessageContaining("answered 503 for 2 of 2 streams")
+            .hasMessageContaining("es_rejected_execution_exception")
+    }
+
+    @Test
+    fun `a record the cluster refuses fails the write as refused, before an answer of another kind`() {
+        answer(item("6:tenant:o1@1", 500, "exception"), item("6:tenant:o1@2", 400, "document_parsing_exception"))
+        assertThrownBy<StorageRefusedException> {
+            runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
+        }.hasMessageContaining("answered 400").hasMessageContaining("document_parsing_exception")
+    }
+
+    @Test
+    fun `a record the cluster fails otherwise fails the write`() {
+        answer(item("6:tenant:o1@1", 500, "exception"))
         assertThrownBy<IllegalStateException> { runBlocking { sink.write(listOf(record("o1", 1))) } }
-            .hasMessageContaining("document_parsing_exception")
+            .hasMessageContaining("answered 500")
     }
 
     @Test
@@ -185,6 +208,26 @@ class ElasticsearchEventSinkTest {
         assertThrownBy<StorageUnavailableException> {
             runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
         }.hasMessageContaining("1 of 1 access stamps").hasMessageContaining("version_conflict_engine_exception")
+    }
+
+    @Test
+    fun `a document that kept changing under a stamp fails it as unavailable, before a rejected one`() {
+        answer(
+            updated("6:tenant:o1@1", 429, null, "es_rejected_execution_exception"),
+            updated("6:tenant:o1@2", 409, null, "version_conflict_engine_exception"),
+        )
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 3, from = 1, until = 3) }
+        }.isNotInstanceOf(StorageBusyException::class.java)
+            .hasMessageContaining("answered 409 for 2 of 2 access stamps")
+    }
+
+    @Test
+    fun `a stamp the cluster rejects fails as busy`() {
+        answer(updated("6:tenant:o1@1", 429, null, "es_rejected_execution_exception"))
+        assertThrownBy<StorageBusyException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }.hasMessageContaining("1 of 1 access stamps")
     }
 
     @Test

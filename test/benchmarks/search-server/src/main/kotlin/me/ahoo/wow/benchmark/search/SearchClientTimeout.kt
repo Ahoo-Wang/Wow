@@ -38,7 +38,7 @@ class SearchClientTimeout {
         /**
          * The store's `operation-timeout`, which this server leaves at its default: a request is never ended while its
          * caller still waits for it, and none outlives its caller by more. Above the longest request the measurements
-         * make (a search, the event index's access stamp).
+         * make (a search, a `_bulk` of the sink's).
          */
         val RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(30)
 

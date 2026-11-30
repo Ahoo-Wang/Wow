@@ -34,6 +34,8 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider.Companion.TYPE
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -62,17 +64,22 @@ import java.util.concurrent.ConcurrentHashMap
  *   write does not wait for the next refresh (searches see it within the index's refresh interval, 1 s by default),
  *   unless the store's `refresh` is `true` (an immediate refresh, for tests): waiting for one would hold each
  *   aggregate's next commit for up to the interval.
- * - **Failure**: a request that fails, or any record it did not write, fails the write: transient answers (`429`,
- *   `502`, `503`, `504`, a connection failure) as a [StorageUnavailableException] the runtime retries and classifies
- *   systemic, any other as an [IllegalStateException]. The records it wrote stay; the retry's
- *   `create`s of them answer `409`.
+ * - **Failure**: a request that fails, or any item it did not write, fails the call ([write], [stampAll]) as the
+ *   store's other writes fail ([ElasticsearchFailures.itemFailure]), the item a retry may get past soonest deciding:
+ *   an unavailable cluster (`502`, `503`, `504`, a connection failure) as a [StorageUnavailableException], which the
+ *   runtime classifies systemic; a rejection (`429`, a full queue) as a [StorageBusyException], backpressure; a
+ *   document refused (`400`) as a [StorageRefusedException], which parks its aggregate; any other as an
+ *   [IllegalStateException]. A conflict an update's retries did not get past fails as a [StorageUnavailableException]
+ *   too, where the store's guarded writes answer it themselves: the stamp's retry reads the document again. The
+ *   records a failed write wrote stay; the retry's `create`s of them answer `409`.
  *
  * - **Access attributes**: a document holds its record's attributes with the version they are of
  *   ([StateEventRecord.accessVersion]). After a write, each record whose attributes differ from those of the
  *   aggregate's stream before it (the record before it in the write, the last one this Sink wrote of the aggregate,
  *   [capacity] of them remembered, or else that stream's document) stamps them over the aggregate's earlier
  *   documents ([stamp]), the last such record of each aggregate only. A stamp writes each document by id, read in real
- *   time ([stampAll]), so the documents just written are among them without a refresh. Records are written in log order, so the Sink follows the history it writes as the log does
+ *   time ([stampAll]), so the documents just written are among them without a refresh. Records are written in log
+ *   order, so the Sink follows the history it writes as the log does
  *   ([me.ahoo.wow.spi.access.AccessStamps]): a record read before a stamp of the log and one read after it differ,
  *   and the later version wins.
  *
@@ -80,7 +87,8 @@ import java.util.concurrent.ConcurrentHashMap
  * store's DDL mode says (`auto` creates the pair, `validate` requires it, `none` assumes it), and its primary waited
  * for, as the snapshot indices are. Every `_bulk` carries `require_alias`, so a write to a missing alias is refused,
  * naming it, instead of having Elasticsearch create an index with a mapping it guesses; under `auto` the next write
- * creates the pair again, with a warning.
+ * creates the pair again, with a warning. A stamp's updates by id reach the alias's write index alone, so the alias
+ * holds one index: `auto` and `validate` refuse an alias of several, and under `none` nothing checks it.
  */
 @InternalWowApi
 class ElasticsearchEventSink internal constructor(
@@ -166,7 +174,7 @@ class ElasticsearchEventSink internal constructor(
         return before
     }
 
-    /** Writes [access] as of [asOf] over the documents of [ref] from [from] until [until]: [stampAll] of the one stamp. */
+    /** Writes [access] as of [asOf] over the documents of [ref] from [from] until [until]: [stampAll] of one stamp. */
     override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
         stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
 
@@ -178,9 +186,11 @@ class ElasticsearchEventSink internal constructor(
      *
      * - **Every write that returned**: an update reads its document in real time on its primary, searchable or not,
      *   so a stamp writes every stream of its range whose write returned before it began, at `refresh: none` and
-     *   from any node (#7546), and asks for no refresh, which under write load would add a segment a stamp. A
-     *   version the index does not hold is passed over (`document_missing_exception`): its write has not returned,
-     *   and its record carries the attributes its log held when the Sink read it.
+     *   from any node (#7546). At the store's default refresh it asks for none, which under write load would add a
+     *   segment a stamp; at `immediate` (for tests) each of its requests refreshes, as every write does. A version
+     *   the index does not hold is passed over (`document_missing_exception`): its write has not returned, and its
+     *   record carries the attributes its log held when the Sink read it. An update reaches the alias's write index
+     *   alone, so a document of another index behind the alias would be passed over as well: see the class.
      * - **Never older**: the Sink writes a document with `create` only, which never replaces one, and an update writes
      *   over the document it read, by its sequence number: a document another write changed meanwhile is read and
      *   decided again, [MAX_STAMP_RUNS] times at most, then the stamp fails as transient and its retry writes only
@@ -226,9 +236,7 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * Sends [operations], which write [what], in one `_bulk` request at the store's refresh; its items, each one done
-     * or [passed] over. Any other item fails the request: a missing alias as the class says, a transient answer or a
-     * conflict left after an update's retries as a [StorageUnavailableException], any other as an
-     * [IllegalStateException].
+     * or [passed] over. Any other item fails the request as the class says, a missing alias first.
      */
     private suspend fun bulk(
         operations: List<BulkOperation>,
@@ -247,22 +255,32 @@ class ElasticsearchEventSink internal constructor(
             item.error()?.takeUnless { passed(item) }?.let { item to it }
         }
         if (failed.isEmpty()) return response.items()
-        val missing = failed.any { (item, error) -> ElasticsearchFailures.isMissingAlias(item.status(), error.type()) }
+        if (failed.any { (item, error) -> ElasticsearchFailures.isMissingAlias(item.status(), error.type()) }) {
+            forget()
+            throw IllegalStateException(ElasticsearchIndices.missingAlias(index))
+        }
         val reported = failed.take(MAX_REPORTED).joinToString("; ") { (item, error) ->
-            "${item.id()}: ${item.status()} ${error.type()} ${error.reason()}"
+            "${item.id()}: ${item.status()} ${error.type()}"
         }
-        val message = "The Elasticsearch Sink of $type did not write ${failed.size} of ${operations.size} $what to " +
-            "[$index]: $reported."
-        throw when {
-            missing -> {
-                forget()
-                IllegalStateException(ElasticsearchIndices.missingAlias(index))
-            }
-            failed.any { (item) ->
-                ElasticsearchFailures.isTransient(item.status()) || item.status() == ElasticsearchFailures.CONFLICT
-            } -> StorageUnavailableException(message)
-            else -> IllegalStateException(message)
+        val failure = "${failed.size} of ${operations.size} $what the Elasticsearch Sink of $type wrote to [$index] " +
+            "($reported)"
+        val (item, error) = failed.minBy { (item) -> rankOf(item.status()) }
+        throw if (item.status() == ElasticsearchFailures.CONFLICT) {
+            StorageUnavailableException("Elasticsearch answered ${item.status()} for $failure: ${error.reason()}")
+        } else {
+            ElasticsearchFailures.itemFailure(item.status(), failure, error.reason())
         }
+    }
+
+    /**
+     * Which failed item decides a request's failure, the lowest first: one a retry may get past soonest. An
+     * unavailable cluster or a conflict left after an update's retries, then a rejection, then a refused document.
+     */
+    private fun rankOf(status: Int): Int = when (status) {
+        ElasticsearchFailures.TOO_MANY_REQUESTS -> RANK_REJECTED
+        ElasticsearchFailures.BAD_REQUEST -> RANK_REFUSED
+        ElasticsearchFailures.CONFLICT -> RANK_UNAVAILABLE
+        else -> if (ElasticsearchFailures.isTransient(status)) RANK_UNAVAILABLE else RANK_OTHER
     }
 
     /**
@@ -314,6 +332,10 @@ class ElasticsearchEventSink internal constructor(
         const val DEFAULT_MAX_BATCH: Int = 1_000
 
         private const val MAX_REPORTED = 3
+        private const val RANK_UNAVAILABLE = 0
+        private const val RANK_REJECTED = 1
+        private const val RANK_REFUSED = 2
+        private const val RANK_OTHER = 3
         private const val MAX_STAMP_RUNS = 5
         private const val INITIAL = 16
         private const val LOAD = 0.75f

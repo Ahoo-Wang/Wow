@@ -58,7 +58,7 @@ wow:
 - **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。
 - **早先预发布版本建出的索引**是一个与别名同名的具体索引。存储会拒绝它并指名：删除它，再从日志重新填充（[重建](#rebuild)）。
 
-`--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
+`--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章经由写索引按 ID 更新每个文档，会略过写索引不持有的版本（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
 
 ### 服务器不再应答 {#a-server-that-stops-answering}
 
@@ -148,7 +148,9 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 
 `query.events.store` 指向 Elasticsearch 存储的聚合，它的 `events` 查询从那个索引提供：事件条件是一个 nested 查询，`expand("events")` 聚合是一个 nested 聚合，不指明聚合的查询会检索索引，而不是扫描日志。索引显示的是 Sink 已写入的内容：一次提交在 Sink 写入并且索引刷新之后才可检索，刷新默认为一秒。
 
-Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 写每个文档，用一次实时读取文档的 update，正如命令加载时读取快照：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档；它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新。这些 update 需要事件索引上的索引权限 `index`（或 `write`），Sink 读取提交之前那个流需要 `read`；在默认的 `refresh: none` 下，Sink 不需要 `maintenance`。
+Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 写每个文档，用一次实时读取文档的 update，正如命令加载时读取快照：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档。在默认的 `refresh: none` 下它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新，检索在刷新间隔之内看到盖章，正如看到任何写入。按 ID 的 update 只到达别名的写索引，写索引不持有的版本会被当作尚未写入而略过，所以事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)）。
+
+Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章的 update（`create_doc` 能写入，但会拒绝 update）；`read`，用于读取提交之前的那个流。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
