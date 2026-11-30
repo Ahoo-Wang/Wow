@@ -17,6 +17,8 @@ import {
   type ManifestAggregate,
   type ManifestCommand,
   type ManifestContext,
+  eventNames,
+  fullName,
   isObject,
   requiresOf,
   schemaKey,
@@ -350,9 +352,14 @@ export function aggregateModel(
   const eventNumbers = Object.fromEntries(
     (aggregate.events ?? []).flatMap(event => {
       const mark = numbers.marks({ $ref: event.schema }, event.schema);
+      // Under each former name too: a node of the producer's earlier code
+      // answers it so, its body the renamed event's (#7575).
       return mark === undefined
         ? []
-        : [[wireNameOf(context, aggregate, event.name), mark]];
+        : eventNames(ownerOf(context, aggregate), event).map(name => [
+            name,
+            mark,
+          ]);
     }),
   );
   const commandNumbers = Object.fromEntries(
@@ -361,7 +368,7 @@ export function aggregateModel(
       // By the full name, as the events are and as a request names it.
       return mark === undefined
         ? []
-        : [[wireNameOf(context, aggregate, command.name), mark]];
+        : [[fullName(ownerOf(context, aggregate), command.name), mark]];
     }),
   );
   const access = accessOf(aggregate);
@@ -402,12 +409,19 @@ export function aggregateModel(
         ? []
         : types.fields({ $ref: aggregate.state.schema }, 'state'),
     commands,
-    events: (aggregate.events ?? []).map(event => ({
-      name: event.name,
-      wireName: wireNameOf(context, aggregate, event.name),
-      revision: event.revision ?? 1,
-      type: typeOfRef(types, event.schema, `${where}.${event.name}`),
-    })),
+    events: (aggregate.events ?? []).map(event => {
+      const [wireName, ...formerWireNames] = eventNames(
+        ownerOf(context, aggregate),
+        event,
+      );
+      return {
+        name: event.name,
+        wireName,
+        formerWireNames,
+        revision: event.revision ?? 1,
+        type: typeOfRef(types, event.schema, `${where}.${event.name}`),
+      };
+    }),
     lifecycle,
     // Domain commands first, then system ones, as the routing part has always listed them.
     routing: [
@@ -422,13 +436,10 @@ export function aggregateModel(
   };
 }
 
-/** The name the server sends an event by: `context.aggregate.Event`, or a name already qualified. */
-function wireNameOf(
+/** An aggregate's full name, `context.aggregate`, which qualifies its commands' and events' names ({@link fullName}). */
+function ownerOf(
   context: ManifestContext,
   aggregate: ManifestAggregate,
-  name: string,
 ): string {
-  return name.includes('.')
-    ? name
-    : `${context.name}.${aggregate.name}.${name}`;
+  return `${context.name}.${aggregate.name}`;
 }
