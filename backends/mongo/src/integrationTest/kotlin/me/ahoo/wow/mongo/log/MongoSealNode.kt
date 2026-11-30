@@ -22,16 +22,19 @@ import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * A node's tail reads, placeholders and sequencer of [context] over [client], as [MongoEventLog] wires them, its done
- * blocks taken out after [doneGrace]: what the seal tests drive one read or one seal at a time (#7597).
+ * blocks taken out after [doneGrace] as [time] counts it: what the seal tests drive one read or one seal at a time
+ * (#7597).
  */
 internal class SealNode(
     client: MongoClient,
     context: String,
     name: String,
     doneGrace: Duration = DoneBlocks.GRACE,
+    time: TimeSource = TimeSource.Monotonic,
 ) {
     private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
     private val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
@@ -58,7 +61,7 @@ internal class SealNode(
         MongoEventLogOptions.DEFAULT_TAIL_BATCH,
         registry.withReadConcern(ReadConcern.MAJORITY),
         context,
-        DoneBlocks(doneGrace),
+        DoneBlocks(doneGrace, time),
     )
     val placeholders = MongoLogPlaceholders(sequencer, collections)
 

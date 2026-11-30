@@ -35,7 +35,9 @@ import org.bson.Document
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * What takes a block off the counter's list, now that the list decides whether a seal's placeholder is final (#7597):
@@ -79,12 +81,90 @@ class MongoSealBlockTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `a tail that began past a half sealed block does not take it off the list`(): Unit = runBlocking {
-        val (context, _, _) = halfSealed()
-        val reader = SealNode(MongoLogFixture.client, context, "reader", doneGrace = Duration.ZERO)
-        val block = reader.blocks().single()
-        reader.reads.read(0, block.to)
-        reader.blocks().assert().containsExactly(block)
+    fun `a caught-up tail takes out a block it read as it was written once its node stopped and the grace passed`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("seal")
+            val order = AggregateType(context, ORDER)
+            val writer = MongoLogFixture.log(1, context, listOf(ORDER))
+            val time = TestTimeSource()
+            val tail = Tail(SealNode(MongoLogFixture.client, context, "reader", GRACE, time))
+            writer.sequenceOf(stream("o-1", 1, aggregate = order))
+            tail.read()
+            writer.sequenceOf(stream("o-2", 1, aggregate = order))
+            tail.read()
+            // The writer hands the partition off and stops: its block, its remainder closed, is done and stays listed.
+            writer.handedOff(0)
+            val block = tail.node.blocks().single()
+            tail.read().through.assert().isEqualTo(block.to)
+            time += GRACE - 1.milliseconds
+            tail.read()
+            tail.node.blocks().assert().describedAs("within the grace, for its node's next reservation")
+                .containsExactly(block)
+            time += 1.milliseconds
+            tail.read()
+            tail.node.blocks().assert().isEmpty()
+        }
+
+    @Test
+    fun `a tail that begins inside a closed block takes it out once the grace passed`(): Unit = runBlocking {
+        // The previous owner wrote o-1 and o-2 and handed off; the next owner's tail begins at its checkpoint, o-2.
+        val context = MongoLogFixture.newContext("seal")
+        val order = AggregateType(context, ORDER)
+        val writer = MongoLogFixture.log(1, context, listOf(ORDER))
+        writer.sequenceOf(stream("o-1", 1, aggregate = order))
+        val checkpoint = writer.sequenceOf(stream("o-2", 1, aggregate = order))
+        writer.handedOff(0)
+        val time = TestTimeSource()
+        val tail = Tail(SealNode(MongoLogFixture.client, context, "reader", GRACE, time), last = checkpoint)
+        val block = tail.node.blocks().single()
+        tail.read().through.assert().isEqualTo(block.to)
+        time += GRACE
+        tail.read()
+        tail.node.blocks().assert().isEmpty()
+    }
+
+    @Test
+    fun `a tail that begins inside or past a half sealed block does not take it off the list`(): Unit = runBlocking {
+        val (context, _, late) = halfSealed()
+        val time = TestTimeSource()
+        val node = SealNode(MongoLogFixture.client, context, "reader", GRACE, time)
+        val block = node.blocks().single()
+        val past = Tail(node, last = block.to)
+        val inside = Tail(node, last = late)
+        past.read()
+        inside.read()
+        time += GRACE
+        past.read()
+        inside.read()
+        node.blocks().assert().containsExactly(block)
+        // Looked at again a grace later, and still not read through.
+        time += GRACE
+        past.read()
+        node.blocks().assert().containsExactly(block)
+    }
+
+    @Test
+    fun `a read whose last is a block's first sequence has not read that sequence`(): Unit = runBlocking {
+        // Z wrote r-1 to refund at its block's first sequence, the insert late (taken out here), then o-2 to order, and
+        // handed off; a seal of its block wrote order and failed on refund. Only the first sequence is not final.
+        val context = MongoLogFixture.newContext("seal")
+        val zombie = MongoLogFixture.log(1, context, listOf(ORDER, REFUND))
+        val first = zombie.sequenceOf(stream("r-1", 1, aggregate = AggregateType(context, REFUND)))
+        zombie.sequenceOf(stream("o-2", 1, aggregate = AggregateType(context, ORDER)))
+        zombie.handedOff(0)
+        refunds(context).deleteOne(Filters.eq("_id", positionId(0, first)))
+        val sealer = SealNode(faulty(many = refusingTheSecondSeal()), context, "sealer")
+        val block = sealer.blocks().single()
+        block.from.assert().isEqualTo(first)
+        assertThrownBy<MongoException> { sealer.placeholders.seal(0, block) }
+
+        val time = TestTimeSource()
+        val node = SealNode(MongoLogFixture.client, context, "reader", GRACE, time)
+        // A tail past the block sees it first; a grace later, a tail beginning at its first sequence reads the rest.
+        Tail(node, last = block.to).read()
+        time += GRACE
+        Tail(node, last = first).read().through.assert().isEqualTo(block.to)
+        node.blocks().assert().containsExactly(block)
     }
 
     @Test
@@ -193,10 +273,18 @@ class MongoSealBlockTest : MongoLogFixtures() {
     private suspend fun MongoEventLog.sequenceOf(stream: EventStreamRecord): Long =
         (append(stream) as AppendOutcome.Committed).position.sequence
 
+    /** A tail of [node]'s after [last], as [MongoEventLog.tail] reads: each read from the end of the one before. */
+    private class Tail(val node: SealNode, private var last: Long = 0L) {
+        fun read(): TailBatch = node.reads.read(0, last).also { last = it.through }
+    }
+
     private companion object {
         const val ORDER = "order"
         const val REFUND = "refund"
         const val WAIT = 15_000L
         const val POLL = 50L
+
+        /** The done blocks' grace, counted on each test's own time source. */
+        val GRACE = 30.seconds
     }
 }
