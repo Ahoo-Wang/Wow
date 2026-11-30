@@ -39,23 +39,22 @@ import org.springframework.util.ClassUtils
 
 /**
  * The keys of the environment under `wow` that nothing reads: Spring binds what it knows and ignores the rest, so
- * `wow.cluster.forward-timout` would be a silent no-op. A key is under `wow` when Spring maps it there, however its root
- * is written (`Wow.cluster.forward-timout`, the variable `wow_cluster_forwardtimout`; #7637), since the binder reads
- * every such spelling; a key Spring maps elsewhere (`wowza.region`) is left alone. The keys that exist are the `wow.*`
- * keys of the configuration metadata on the class path ([METADATA], the host's and any module's; never Spring Boot's
- * own), each with its type, and the options the node's providers declare; whether a key or a variable is read is
- * decided by binding (#7515):
- * the check binds each of them as its type over the environment, as the host does, and under each entry of
- * `wow.stores` the options the store providers declare ([BoundKeys]). A key of a property source is known when it
- * gives a name the binder read, asked as the binder asks for it (as written or relaxed: `laneCapacity` is
+ * `wow.cluster.forward-timout` would be a silent no-op. A key is under `wow` when Spring maps it there, however its
+ * root is written (`Wow.cluster.forward-timout`, the variable `wow_cluster_forwardtimout`; #7637), since the binder
+ * reads every such spelling; a key Spring maps elsewhere (`wowza.region`) is left alone. The keys that exist are the
+ * `wow.*` keys of the configuration metadata on the class path ([METADATA], the host's and any module's; never Spring
+ * Boot's own), each with its type, and the options the node's providers declare; whether a key or a variable is read is
+ * decided by binding (#7515): the check binds each of them as its type over the environment, as the host does, and
+ * under each entry of `wow.stores` the options the store providers declare ([BoundKeys]). A key of a property source is
+ * known when it gives a name the binder read, asked as the binder asks for it (as written or relaxed: `laneCapacity` is
  * `lane-capacity`), and an environment variable the same way, in Spring's mapping of a variable to a name, both its
  * forms (`WOW_KAFKA_COMMANDINTAKE_ENABLED` and the legacy `WOW_COSEC_TENANT_LEVEL_ROLES`). So a key under one read as
  * one value is unknown (`wow.kafka.bootstrap-servers[0]`), and so is a variable for a map's entry whose name it cannot
  * write: Spring takes a variable's first element after the map as the entry, so `WOW_AGGREGATES_SHOP_CART_TENANT` names
  * no entry `[shop.cart]`, and `WOW_PEERS_ESHOP_ORDERING_URL` reaches `eshop-ordering` only when the configuration
- * defines that peer ([ENTRIES]). A key under the prefix of another
- * `@ConfigurationProperties` bean of the application that no metadata describes (its `owned` prefixes) is known in any
- * form: this check cannot tell its keys. Only property sources that list their names are read.
+ * defines that peer ([ENTRIES]). A key under the prefix of another `@ConfigurationProperties` bean of the application
+ * that no metadata describes (its `owned` prefixes) is known in any form: this check cannot tell its keys. Only
+ * property sources that list their names are read.
  *
  * Environment variables are checked when Spring maps them under one of Wow's groups (`WOW_<GROUP>_…` in any case: the
  * first element of a key or a [MODULES] prefix, in either of Spring's forms), so `WOW_BENCH_…` or a user's
@@ -185,7 +184,7 @@ class ConfigurationKeys(
                 val emptied = name?.let(bound::emptiedAbove)
                 if (emptied != null) {
                     val note = "${emptied.name} is given an empty value in ${emptied.source}"
-                    Refusal(key, name, note, Kind.EMPTIED, variables)
+                    Refusal(key, name, note, Kind.EMPTIED, variable = variables)
                 } else {
                     Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = variables)
                 }
@@ -234,7 +233,7 @@ class ConfigurationKeys(
         checked: List<String>,
         bound: BoundKeys
     ): List<Refusal> {
-        val variable = source is SystemEnvironmentPropertySource
+        val asVariable = source is SystemEnvironmentPropertySource
         return bound.sameEntries.flatMap { (root, groups) ->
             checked.mapNotNull { key ->
                 val name = BoundKeys.nameOf(source, key)?.takeIf { root.isAncestorOf(it) } ?: return@mapNotNull null
@@ -247,7 +246,7 @@ class ConfigurationKeys(
                         "Spring: keep one of them"
                     else ->
                         "makes $root.$entry beside $root.$kept: write " +
-                            writing(bound.nameRead(source, key) ?: name, root, kept, variable)
+                            writing(bound.nameRead(source, key) ?: name, root, kept, asVariable)
                 }
                 Refusal(key, name, note, Kind.MISREAD)
             }
@@ -298,16 +297,16 @@ class ConfigurationKeys(
 
     /**
      * How to write a key whose [name] writes an entry of the map [root] other than [kept], to reach [kept]: a key as
-     * the entry, a [variable] in Spring's legacy form, every dash of the key an underscore, the entry's and the
-     * setting's ([name] as the binder read it).
+     * the entry, a variable ([asVariable]) in Spring's legacy form, every dash of the key an underscore, the entry's
+     * and the setting's ([name] as the binder read it).
      */
     private fun writing(
         name: ConfigurationPropertyName,
         root: ConfigurationPropertyName,
         kept: String,
-        variable: Boolean,
+        asVariable: Boolean,
     ): String {
-        if (!variable) {
+        if (!asVariable) {
             return "the entry as $root.$kept"
         }
         val variable = (0 until name.numberOfElements).joinToString("_") { index ->
