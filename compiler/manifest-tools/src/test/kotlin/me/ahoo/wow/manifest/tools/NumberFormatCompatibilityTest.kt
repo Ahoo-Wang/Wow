@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -30,12 +31,25 @@ class NumberFormatCompatibilityTest {
         new: String,
         expected: List<String>,
     ) {
-        COLUMNS.map { direction ->
-            SchemaCompatibility(mapOf("t" to SCHEMAS.getValue(old)), mapOf("t" to SCHEMAS.getValue(new)))
-                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-                .filter { it.description.startsWith("format changed") }
-                .single().kind.name
-        }.assert().isEqualTo(expected)
+        kinds(SCHEMAS.getValue(old), SCHEMAS.getValue(new)).assert().isEqualTo(expected)
+    }
+
+    @Test
+    fun `a nullable number of no format should be a Double, and a value of no type any value`() {
+        val nullable = listOf("number", "null")
+        kinds(mapOf("type" to nullable), mapOf("type" to nullable, "format" to "decimal")).assert()
+            .containsExactly("BREAKING", "BREAKING", "BREAKING")
+        // A format imposed on a value of no type narrows it, as a type imposed does.
+        kinds(emptyMap<String, Any?>(), SCHEMAS.getValue("Long")).assert()
+            .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
+    }
+
+    /** The kind of the format's change from [old] to [new] in each of [COLUMNS]. */
+    private fun kinds(old: Map<String, Any?>, new: Map<String, Any?>): List<String> = COLUMNS.map { direction ->
+        SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
+            .filter { it.description.startsWith("format changed") }
+            .single().kind.name
     }
 
     companion object {
