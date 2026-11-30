@@ -90,7 +90,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 | `client.ts` | `<Context>Client`：上下文的 `CommandClient`（`commands`），它像聚合的命令客户端一样把每条命令的精确数字不加引号写出，以及每个聚合的命令、快照、事件和状态客户端；有服务路由时还有它们（`routes`） |
 | `routes.ts` | `<Context>Routes`：上下文每个服务路由一个方法，基于 `@ahoo-wang/wow-client/routes` 的 `ServiceRoutes`，返回路由的应答类型；Manifest 标为 `responseOptional` 的路由（`null` 以 `204 No Content` 应答）再加上 `undefined`，没有应答的路由返回 `void`；只在 Manifest 列出服务路由时写出 |
 | `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名。两个类共用的名字，或生成的模块已经占用的名字（它们用到的 TypeScript 全局类型，如 `Promise`、`Record`；它们从 `@ahoo-wang/wow-client` 导入的名字，如 `CommandClient`；生成器自己声明的名字，如 `<Aggregate>Event`），会以类的包名限定：`shop.Record` 生成为 `ShopRecord`。参数化类型在使用处原地写出，但引用自身的参数化类型（子节点也是 `Node<String>` 的 `Node<String>`）只声明一次，名字是类名、`Of` 与各类型参数的简单名，多个参数以 `And` 连接，嵌套的参数在其位置展开：`a.Node(java.lang.String)` 是 `NodeOfString`，`java.util.Map(java.lang.String,java.util.List(a.Item))` 是 `MapOfStringAndListOfItem`；重名时以类的包名限定 |
-| `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型 |
+| `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出，即尚未升级的服务端回答它的名字 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个 `…Stream` 孪生方法，以及聚合列出的生命周期命令。内部命令（`"internal": true`，[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）没有方法，`manifest.ts` 里也没有它的条目，只有它用到的类型也不生成：公开端口不提供它 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
 | `index.ts` | 以上全部，再导出一次 |
@@ -170,7 +170,7 @@ CI 正是用这个 `tsconfig.json` 编译本页的代码。
 
 Kotlin 的 `Long`、`BigInteger` 或 `BigDecimal` 字段（schema 格式为 `int64`、`bigint` 或 `decimal`），在生成的类型中是 `string`，按服务写出的样子精确地保存数字；JavaScript 的 `number` 会对它们取整。线上仍然传输 JSON 数字：聚合的描述符列出这些字段，客户端从响应的文本中读取它们，并在命令体中不加引号地写回去；查询的过滤条件也一样：这类字段上的比较操作数（`value`、`values` 中的每一个、`BETWEEN` 的两个边界，经由 `and`、`or`、`nor` 与 `elementMatch`）是这样的文本时，按它表示的数字写出，所以从记录读到的键按服务读取该字段的方式比较。不是 JSON 数字的操作数仍是字符串。
 
-这在任何深度、Manifest 描述了其值的每条路径上都成立：状态、事件、命令体、查询的记录，以及服务路由的请求体和响应（它没有描述的两类值见下文）。递归类型（`children` 仍是树的树）只在上下文的 `textNumbers.ts` 中标记一次，值到达哪里就在哪里读取。联合类型的各个分支保留各自的数字：一个值是 `decimal` 或由它们组成的对象时，按它实际是哪一种读取；由某个取常量值的成员区分的对象（Jackson 的 `@JsonTypeInfo` 写出子类型的方式）各自按自己的标记读取。如果分支对同一个数字的读法不同（一个精确、一个按数字），又没有这样的成员可以区分，生成就会失败（退出码 4），并指明 schema、路径和两种格式：给这些分支加上判别字段，或者使用同一种数字格式。
+这在任何深度、Manifest 描述了其值的每条路径上都成立：状态、事件（以旧名字 `@Alias` 到来时也是如此）、命令体、查询的记录，以及服务路由的请求体和响应（它没有描述的两类值见下文）。递归类型（`children` 仍是树的树）只在上下文的 `textNumbers.ts` 中标记一次，值到达哪里就在哪里读取。联合类型的各个分支保留各自的数字：一个值是 `decimal` 或由它们组成的对象时，按它实际是哪一种读取；由某个取常量值的成员区分的对象（Jackson 的 `@JsonTypeInfo` 写出子类型的方式）各自按自己的标记读取。如果分支对同一个数字的读法不同（一个精确、一个按数字），又没有这样的成员可以区分，生成就会失败（退出码 4），并指明 schema、路径和两种格式：给这些分支加上判别字段，或者使用同一种数字格式。
 
 <!-- typecheck: skip — generated code, compiled with the rest of the eShop web UI -->
 

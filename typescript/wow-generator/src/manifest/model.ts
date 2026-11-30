@@ -162,6 +162,11 @@ export interface AggregateModel {
      * qualified.
      */
     readonly wireName: string;
+    /**
+     * The names a node of the producer's earlier code may answer it by, after
+     * a rename (`@Alias`): each former name, qualified as `wireName` is.
+     */
+    readonly formerWireNames: readonly string[];
     readonly revision: number;
     readonly type: string;
   }[];

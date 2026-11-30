@@ -48,9 +48,15 @@ export function emitAggregate(
     ])}export type ${name}StateField = ${union(aggregate.stateFields.map(quoteStringLiteral))};`,
   );
   emitAccess(aggregate, module);
-  const events = aggregate.events.map(
-    event =>
-      `CommittedEvent<${quoteStringLiteral(event.wireName)}, ${event.type}>`,
+  // An event renamed with `@Alias` under each former name too, its body the
+  // renamed event's (#7575).
+  const events = aggregate.events.flatMap(event =>
+    [event.wireName, ...event.formerWireNames].map(
+      name => `CommittedEvent<${quoteStringLiteral(name)}, ${event.type}>`,
+    ),
+  );
+  const renamed = aggregate.events.some(
+    event => event.formerWireNames.length > 0,
   );
   module.imports.add(
     WOW_CLIENT,
@@ -59,7 +65,7 @@ export function emitAggregate(
   addStatement(
     module,
     `${doc([
-      `The events of \`${aggregate.name}\`, named as the server sends them, \`${aggregate.context}.${aggregate.name}.<Event>\` at its current revision (the \`events\` query upgrades older records), and the system events every aggregate has.`,
+      `The events of \`${aggregate.name}\`, named as the server sends them, \`${aggregate.context}.${aggregate.name}.<Event>\` at its current revision (the \`events\` query upgrades older records), and the system events every aggregate has.${renamed ? " An event renamed with `@Alias` is also listed under each former name, which a node of the earlier code answers until it is upgraded, with the renamed event's body." : ''}`,
     ])}export type ${name}Event = ${union([...events, 'SystemEvent'])};`,
   );
   importTypes(

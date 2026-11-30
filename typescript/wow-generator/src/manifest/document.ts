@@ -87,6 +87,30 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * The names an event of the aggregate `owner` (`context.aggregate`) is
+ * answered by, each once: its name, then each former name its `aliases`
+ * lists (#7575), a name alone qualified by `owner` and a full one taken as it
+ * is, as the Kotlin consumer keys a peer's events (`PeerEvents.namesOf`).
+ *
+ * @param owner - The aggregate's full name, `context.aggregate`
+ * @param event - The event, its `name` a string
+ */
+export function eventNames(
+  owner: string,
+  event: Pick<ManifestEvent, 'name'> & { readonly aliases?: unknown },
+): [string, ...string[]] {
+  const qualified = (name: string) =>
+    name.includes('.') ? name : `${owner}.${name}`;
+  const own = qualified(event.name);
+  const aliases = Array.isArray(event.aliases)
+    ? event.aliases.filter(
+        (alias): alias is string => typeof alias === 'string',
+      )
+    : [];
+  return [own, ...new Set(aliases.map(qualified).filter(name => name !== own))];
+}
+
+/**
  * Checks that a document is a Manifest of the format the generator reads,
  * with the members it needs.
  *
@@ -251,6 +275,9 @@ function aggregateProblems(
       commandProblems(command, `${owner}.${command.name}`, problems);
     }
   });
+  // The event each name is claimed by: a record under a name two events
+  // claim could be either (#7575).
+  const claims = new Map<string, string>();
   listOf(aggregate.events, `${owner}.events`, problems).forEach(event => {
     if (
       !isObject(event) ||
@@ -258,6 +285,16 @@ function aggregateProblems(
       typeof event.schema !== 'string'
     ) {
       problems.push(`an event of ${owner} has no name or schema`);
+      return;
+    }
+    const names = eventNames(owner, { ...event, name: event.name });
+    for (const name of names) {
+      const claimed = claims.get(name);
+      if (claimed === undefined) claims.set(name, names[0]);
+      else
+        problems.push(
+          `the event name ${name} is claimed by ${claimed} and ${names[0]}`,
+        );
     }
   });
   // A query's or an access attribute's members are read as far as they go, as before.
