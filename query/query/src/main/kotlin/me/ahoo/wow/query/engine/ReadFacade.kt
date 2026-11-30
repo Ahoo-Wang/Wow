@@ -182,12 +182,15 @@ class ReadFacade(
      *    log does not decide who reads the commits after it. Hidden there, it is not found, whatever the snapshot let
      *    it see; shown there, it reads the history, whatever the snapshot hid. The entry reads no version after that
      *    state's.
-     * 2. A catch-up longer than the node replays reaches no head the node can read, so the caller is checked on the
-     *    latest state as stored, the one state it can: hidden there, it is not found, never told how far the log runs;
-     *    shown there, it is refused with the catch-up's [InvalidStateReadException] (`replay-too-long`, the bound in
-     *    its detail), never answered on the snapshot's word.
+     * 2. A catch-up longer than the node replays (from a snapshot that lags its log by more, or from version 1 past
+     *    one that no longer fits the model) reaches no head the node can read, so the caller is checked on the latest
+     *    state as stored, the one state it can: hidden there, it is not found, never told how far the log runs; shown
+     *    there, it is refused with the catch-up's [InvalidStateReadException] (`replay-too-long`, the bound in its
+     *    detail), never answered on the snapshot's word.
      *
      * A caller who may not see the aggregate makes the node read at most one bounded catch-up beyond the latest state.
+     * One case reaches no verdict at all: with no snapshot, the latest state is the log replayed, and a log longer than
+     * the node replays fails that read before any caller is checked, as a read of the latest state does (#7661).
      */
     suspend fun current(
         caller: QueryCaller,
@@ -232,6 +235,11 @@ class ReadFacade(
      * at its head already. A catch-up longer than the node replays reaches no head the node can read: the head is
      * then the latest state as [stored], the one state it can read, [Head.beyond] the catch-up's
      * [InvalidStateReadException] (`replay-too-long`). Any other failure of the catch-up is thrown as it is.
+     *
+     * It reads twice when the catch-up finds no snapshot: a first snapshot written between the catch-up's read and
+     * [stored]'s is the head then, as a read of the latest state would see it, though it may lag its log. That window
+     * is the first snapshot's write, once in an aggregate's life; closing it would need the catch-up to answer the log
+     * replayed when there is no snapshot, which [reached] would then pay a second replay for.
      */
     private suspend fun head(
         states: CommittedStates,
