@@ -25,8 +25,8 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
+import org.springframework.boot.origin.PropertySourceOrigin
 import org.springframework.core.env.ConfigurableEnvironment
-import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -168,15 +168,15 @@ internal class BoundKeys private constructor(
 
         /**
          * Records the settings at [name], of [target]'s type, as [emptied] when the [property] they were bound from is
-         * an empty value, named as its property source writes them, with the name of that source.
+         * an empty value, named as the key that gave it, with the name of its property source: the property's origin
+         * holds both ([PropertySourceOrigin], the key as the source writes it), and the binder may have asked for the
+         * name in another spelling (`orderingservice` for `ordering-service`).
          */
         private fun emptiedBy(name: ConfigurationPropertyName, target: Bindable<*>, property: ConfigurationProperty?) {
-            val source = property?.source?.underlyingSource as? EnumerablePropertySource<*> ?: return
+            val origin = property?.origin as? PropertySourceOrigin ?: return
             if (takesKeys(target) && ObjectUtils.isEmpty(property.value)) {
-                val written = source.propertyNames.firstNotNullOfOrNull { key ->
-                    nameOf(source, key)?.takeIf { it == name }
-                }
-                emptied += Emptied(written ?: name, source.name)
+                val source = origin.propertySource
+                emptied += Emptied(nameOf(source, origin.propertyName) ?: name, source.name)
             }
         }
 
