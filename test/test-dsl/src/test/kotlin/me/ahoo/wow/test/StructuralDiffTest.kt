@@ -60,7 +60,17 @@ class StructuralDiffTest {
     }
 
     @Test
-    fun `a command against none should show the command as its target reads it`() {
+    fun `a command's object against an array, or lists of other sizes, should show no write-only value`() {
+        StructuralDiff.ofCommands(mapOf("card" to Card("4111", "123")), mapOf("card" to listOf(1)))
+            .assert().containsExactly("card: expected {\"number\":\"4111\"}, was [1]")
+        StructuralDiff.ofCommands(listOf(Card("1", "123")), listOf(Card("1", "123"), Card("2", "456")))
+            .assert().containsExactly("the value: expected 1 items, was 2", "[1]: unexpected Card {\"number\":\"2\"}")
+        StructuralDiff.ofCommands(listOf(Card("1", "123"), Card("2", "456")), listOf(Card("1", "123")))
+            .assert().containsExactly("the value: expected 2 items, was 1", "[1]: missing Card {\"number\":\"2\"}")
+    }
+
+    @Test
+    fun `a command against none should show the command as Wow's JSON writes it`() {
         StructuralDiff.ofCommands(null, Other("a"))
             .assert().containsExactly("the value: expected null, was {\"id\":\"a\"}")
     }

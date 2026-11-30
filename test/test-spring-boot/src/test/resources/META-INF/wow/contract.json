@@ -31,6 +31,13 @@
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/move-parcel" }]
+            },
+            {
+              "name": "CountParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.CountParcel",
+              "creation": "none",
+              "idProperty": "parcelNo",
+              "routes": [{ "method": "POST", "path": "/shipping/parcel/count-parcel" }]
             }
           ]
         }

@@ -55,6 +55,9 @@ data class ShipParcel(val address: String)
 
 data class ScheduleParcel(val parcelId: String, val day: String)
 
+/** A count of a parcel whose contract names its number as the aggregate's id, a number where an id is a string. */
+data class CountParcel(val parcelNo: Int)
+
 /** A parcel's move to another day, its aggregate id computed from its depot and its number (`@AggregateId`). */
 data class MoveParcel(val depot: String, val number: String, val day: String) {
     @AggregateId
@@ -264,6 +267,19 @@ class FakePeerTest {
         )
         answer.status.assert().describedAs(answer.text).isEqualTo(200)
         returns.calls.single { it.commandType == "returns.parcel.RelabelParcel" }.ref.id.assert().isEqualTo("parcel-5")
+    }
+
+    @Test
+    fun `a body whose aggregate id is no string should be refused as malformed, as the peer refuses it`() {
+        val answer = WowHttp(shipping.url).post(
+            "/shipping/parcel/count-parcel",
+            """{"parcelNo":5}""",
+            mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme")),
+        )
+
+        answer.status.assert().describedAs(answer.text).isEqualTo(400)
+        answer.problem!!.code.assert().isEqualTo("wow.command.malformed")
+        shipping.calls.none { it.commandType == "shipping.parcel.CountParcel" }.assert().isTrue()
     }
 
     @Test

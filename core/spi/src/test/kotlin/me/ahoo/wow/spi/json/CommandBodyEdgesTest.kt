@@ -30,11 +30,13 @@ import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonNaming
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.databind.exc.InvalidDefinitionException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
 import tools.jackson.databind.util.StdConverter
 
@@ -112,6 +114,44 @@ class CommandBodyEdgesTest {
     data class Load(val a: String, @param:JsonDeserialize(using = CrateReader::class) val crate: Crate)
 
     data class Haul(val a: String, @param:JsonDeserialize(converter = CrateConverter::class) val crate: Crate)
+
+    data class Rack(val a: String, @param:JsonDeserialize(contentUsing = CrateReader::class) val crates: List<Crate>)
+
+    data class Pallet(
+        val a: String,
+        @param:JsonDeserialize(contentConverter = CrateConverter::class) val crates: List<Crate>,
+    )
+
+    /** A map key a key deserializer of its own reads, from the text its class's `toString` writes. */
+    class Bin(val row: Int) {
+        override fun toString(): String = "bin-$row"
+
+        override fun equals(other: Any?): Boolean = other is Bin && other.row == row
+
+        override fun hashCode(): Int = row
+    }
+
+    class BinReader : KeyDeserializer() {
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = Bin(key.removePrefix("bin-").toInt())
+    }
+
+    data class Stock(val a: String, @param:JsonDeserialize(keyUsing = BinReader::class) val counts: Map<Bin, Int>)
+
+    /** A class its own converter reads, from a value of another shape. */
+    @JsonDeserialize(converter = TagConverter::class)
+    class Tag(private val v: String) {
+        val text: String get() = v
+
+        override fun equals(other: Any?): Boolean = other is Tag && other.v == v
+
+        override fun hashCode(): Int = v.hashCode()
+    }
+
+    class TagConverter : StdConverter<Map<String, String>, Tag>() {
+        override fun convert(value: Map<String, String>): Tag = Tag(value.getValue("text"))
+    }
+
+    data class Tagged(val a: String, val tag: Tag)
 
     /** A sealed type whose read-only type id getter a naming strategy renames. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type_name")
@@ -216,8 +256,21 @@ class CommandBodyEdgesTest {
     }
 
     @Test
-    fun `a read-only identity is written, as its reader reads it`() {
-        CommandBodyJson.text(Booking("a", Seat("x"))).assert().isEqualTo("""{"a":"a","seat":{"id":"s-x","name":"x"}}""")
+    fun `a read-only identity is written, as its reader reads it, and no reader of Jackson's reads it back`() {
+        val written = CommandBodyJson.text(Booking("a", Seat("x")))
+
+        written.assert().isEqualTo("""{"a":"a","seat":{"id":"s-x","name":"x"}}""")
+        // Jackson reads an identity into a property it sets, never a read-only one's: no node reads such a body back,
+        // as at the base; a command decided where it was built, never read, is admitted as written.
+        assertThrows<InvalidDefinitionException> { WowJson.mapper.readValue(written, Booking::class.java) }
+    }
+
+    @Test
+    fun `a null its class leaves out reads back as the default it has instead`() {
+        val written = CommandBodyJson.text(Memo("a", null))
+
+        written.assert().isEqualTo("""{"a":"a"}""")
+        WowJson.mapper.readValue(written, Memo::class.java).assert().isEqualTo(Memo("a", "n/a"))
     }
 
     @Test
@@ -261,6 +314,26 @@ class CommandBodyEdgesTest {
                 """{"a":"a","crate":{"value":3}}""",
             ),
             BodyRow(
+                "values their property's own content deserializer reads",
+                Rack("a", listOf(Crate(5))),
+                """{"a":"a","crates":[{"value":5}]}""",
+            ),
+            BodyRow(
+                "values their property's content converter reads",
+                Pallet("a", listOf(Crate(6))),
+                """{"a":"a","crates":[{"value":6}]}""",
+            ),
+            BodyRow(
+                "a map whose keys a key deserializer of its own reads",
+                Stock("a", mapOf(Bin(1) to 2)),
+                """{"a":"a","counts":{"bin-1":2}}""",
+            ),
+            BodyRow(
+                "a value its class's own converter reads",
+                Tagged("a", Tag("x")),
+                """{"a":"a","tag":{"text":"x"}}""",
+            ),
+            BodyRow(
                 "a value its property's converter reads",
                 Haul("a", Crate(4)),
                 """{"a":"a","crate":{"value":4}}""",
@@ -284,13 +357,6 @@ class CommandBodyEdgesTest {
                 "a value written whole leaves out its read-only property",
                 Stamp("a", Stamped.Builder().withName("x").build()),
                 """{"a":"a","stamped":{"name":"x"}}""",
-            ),
-            BodyRow(
-                "a null its class leaves out, over a default that is not null",
-                Memo("a", null),
-                """{"a":"a"}""",
-                carried = false,
-                why = "Its class leaves a null out (@JsonInclude(NON_NULL)): a reader reads the default, n/a.",
             ),
         )
     }
