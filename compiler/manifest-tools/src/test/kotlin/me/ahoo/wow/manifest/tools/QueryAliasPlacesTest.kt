@@ -73,6 +73,9 @@ data class SpacedAliasState(@field:QueryAlias("state.old name") val name: String
 /** An alias that is no query path: a trailing dot. */
 data class TrailingDotAliasState(@field:QueryAlias("state.old.") val code: String)
 
+/** An event holding the aliased class under a map's values. */
+data class Booked(val addresses: Map<String, AliasedAddress>)
+
 /** An event whose alias is the path of another of its fields in the events model. */
 data class Retitled(@field:QueryAlias("events.body.label") val title: String, val label: String)
 
@@ -179,6 +182,29 @@ class QueryAliasPlacesTest {
         )
     }
 
+    /** The contexts of one aggregate `shop.plan` whose state is the definition [state]. */
+    private fun plan(state: String): List<ContextManifest> {
+        val plan = AggregateManifest("plan", state = StateManifest(schemaRef(state)))
+        return listOf(ContextManifest("shop", aggregates = listOf(plan)))
+    }
+
+    @Test
+    fun `an alias under a map's values of an event names the event`() {
+        refusal(aggregate(OneAddressState::class.java, events = listOf(Booked::class.java))).assert().contains(
+            "shop.plan events: the alias [state.shipping.town] of events.body.addresses.{key}.city (event Booked) " +
+                "is under a map's values",
+        )
+    }
+
+    @Test
+    fun `an alias a hand-written definition carries that is no query path is refused by the walk`() {
+        val name = mapOf("type" to "string", QueryKeywords.ALIAS_KEYWORD to listOf("state.old name"))
+        val defs = mapOf("Plan" to mapOf("type" to "object", "properties" to mapOf("name" to name)))
+        QueryAliasPlaces.problems(plan("Plan"), defs).assert().containsExactly(
+            "shop.plan state: the alias [state.old name] of state.name is no query path",
+        )
+    }
+
     @Test
     fun `an alias the oneOf alternatives of a schema hold under two names is refused, as the reader reads oneOf`() {
         // The generator writes no oneOf; a schema override can, and the reader reads its alternatives at their path.
@@ -192,9 +218,7 @@ class QueryAliasPlacesTest {
                 ),
             ),
         )
-        val plan = AggregateManifest("plan", state = StateManifest(schemaRef("Plan")))
-        val contexts = listOf(ContextManifest("shop", aggregates = listOf(plan)))
-        QueryAliasPlaces.problems(contexts, defs).assert().containsExactly(
+        QueryAliasPlaces.problems(plan("Plan"), defs).assert().containsExactly(
             "shop.plan state: the alias [state.shipping.town] names state.home.city and state.office.city",
         )
     }

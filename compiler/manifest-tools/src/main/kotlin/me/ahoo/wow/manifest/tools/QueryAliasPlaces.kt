@@ -32,7 +32,13 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
  * that hold a class under one name hold it at one place). A refusal failed every snapshot query of the aggregate (and
  * the start of a node whose backend manages its indexes), or every events query of it. The build refuses it here
  * instead, naming the payload and the places as the model names them ([problems]). A payload's mask reads no alias
- * (`PayloadMasks`), so a command, which no query model holds, is not checked.
+ * (`PayloadMasks`), so a command, which no query model holds, is not walked; that every alias is a query path, a
+ * command's too, is [QueryKeywords]'s check as it writes the alias, and the walk repeats it for an alias a schema
+ * override or a hand-written definition carries.
+ *
+ * An alias of a state path is checked in the aggregate's `events` model too wherever an event holds its class, as
+ * the reader reads it there: a class one event holds at two properties, or two events under two names, names two
+ * fields of that model whatever its alias's root.
  *
  * The walk reads what the reader reads: properties whose names are one query path segment (the reader leaves any other
  * out), array items and tuple positions at their array's path, a map's values below a key, and `allOf`, `anyOf` and
@@ -88,6 +94,10 @@ internal object QueryAliasPlaces {
         "${EventStreamFields.EVENTS}.${EventFields.REVISION}",
     ) + operator(EventStreamFields.OPERATOR)
 
+    /** The system fields of each query model of [contexts], by its label: what the reader's profiles declare. */
+    fun systemFields(contexts: List<ContextManifest>): Map<String, Set<String>> =
+        models(contexts).associate { it.label to it.system }
+
     /** Where the query models of [contexts] would refuse an alias, each by its payload and places. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> =
         models(contexts).flatMap { model ->
@@ -105,8 +115,8 @@ internal object QueryAliasPlaces {
             "${problems.joinToString("; ")}. A @QueryAlias value is the full query path of one field, and it holds " +
             "wherever its class is held: on a class a state holds at two places, or two events hold under different " +
             "names, it names several fields; one that is the path of a field (another one's, its own or a system " +
-            "field's) names that field too; and below a map's values no path names it. Put the alias on a property " +
-            "held at one place, under a path no field has, or drop it."
+            "field's) names that field too; below a map's values no path names it; and one that is no query path names " +
+            "nothing. Put the alias on a property held at one place, under a path no field has, or drop it."
 
     /** A query model the reader builds of a Manifest: its [label], the schemas held in it, and its [system] fields. */
     private class Model(val label: String, val roots: List<Root>, val system: Set<String>)
@@ -139,18 +149,19 @@ internal object QueryAliasPlaces {
     private class Aliases(private val system: Set<String>) {
         private val named = LinkedHashMap<String, LinkedHashMap<String, String>>()
         private val fields = HashSet<String>()
-        private val underMaps = LinkedHashSet<String>()
+        private val others = LinkedHashSet<String>()
 
-        /** A field the model holds at [path]: not one below a map's values, whose key varies. */
+        /** A field the model holds at [path]; one below a map's values holds its key's mark, which no alias can name. */
         fun field(path: String) {
-            if (KEY !in path) fields += path
+            fields += path
         }
 
         fun met(alias: String, path: String, where: String?) {
-            if (KEY in path) {
-                underMaps += "the alias [$alias] of $path is under a map's values"
-            } else {
-                named.getOrPut(alias, ::LinkedHashMap).putIfAbsent(path, where?.let { "$path ($it)" } ?: path)
+            val place = where?.let { "$path ($it)" } ?: path
+            when {
+                !QueryField.isPath(alias) -> others += "the alias [$alias] of $place is no query path"
+                KEY in path -> others += "the alias [$alias] of $place is under a map's values"
+                else -> named.getOrPut(alias, ::LinkedHashMap).putIfAbsent(path, place)
             }
         }
 
@@ -161,7 +172,7 @@ internal object QueryAliasPlaces {
                 if (alias in fields) add("the alias [$alias] of $first names the field $alias")
                 if (alias in system) add("the alias [$alias] of $first names the system field $alias")
             }
-            addAll(underMaps)
+            addAll(others)
         }
     }
 

@@ -142,7 +142,8 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         aliases.forEach { alias ->
             check(QueryField.isPath(alias)) {
                 "$field declares the alias [$alias], which is no query path: a @QueryAlias value is a full query path, " +
-                    "segments of a letter or `_` followed by letters, digits, `_` and `-`, joined by dots."
+                    "segments joined by dots, each a name (an optional `@`, then a letter or `_` followed by letters, " +
+                    "digits, `_` and `-`) or, after the first, an index of digits."
             }
         }
         if (aliases.isNotEmpty()) {
