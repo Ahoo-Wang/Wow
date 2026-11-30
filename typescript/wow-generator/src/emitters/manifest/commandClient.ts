@@ -98,6 +98,9 @@ function commandMethods(
         '  ',
       )
     : commandDoc(command, own);
+  // A domain command's name has no dot (checkNames refuses a dotted one, and
+  // one under `wow.` that is no system command), so its full name is always
+  // the aggregate's prefixed (#7513).
   const commandName = quoteStringLiteral(
     `${aggregate.context}.${aggregate.name}.${command.name}`,
   );
