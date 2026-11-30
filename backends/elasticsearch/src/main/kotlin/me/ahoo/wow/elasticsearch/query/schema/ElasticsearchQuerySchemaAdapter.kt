@@ -48,8 +48,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The storage facts of one index (the Catalog's port): what its mapping proves about a logical model, per
- * path, read through [mappingResolver]. [beforeLoad] runs before each load, with the logical model: the snapshot
- * queries map the state fields the index lacks there ([me.ahoo.wow.elasticsearch.query.ElasticsearchStateMappings]).
+ * path, read through [mappingResolver]. [beforeLoad] runs before each load, with the logical model: the queries map
+ * the payload fields and the access attributes the index lacks there
+ * ([me.ahoo.wow.elasticsearch.query.ElasticsearchStateMappings]).
  */
 internal class ElasticsearchQuerySchemaAdapter(
     private val indexName: String,

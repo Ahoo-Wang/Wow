@@ -37,7 +37,7 @@ outline: deep
 
 ## 你的代码：访问属性 {#your-code-access-attributes}
 
-新增或删除访问属性什么都不用做：上一版本的最后一个节点停下之后，节点会遍历历史。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
+新增或删除访问属性什么都不用做：上一版本的最后一个节点停下之后，节点会遍历历史。在 Elasticsearch 上用 `ddl: validate` 时，先在每个快照索引上映射新属性：有快照索引缺少它时节点拒绝启动。在 `auto` 下也一样，改了类型的属性若在快照索引中仍以先前的类型映射，节点拒绝启动，直到重建该索引（[Elasticsearch](./elasticsearch#field-mapped-later)）。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
 
 ## 你的代码：契约 {#your-code-the-contract}
 

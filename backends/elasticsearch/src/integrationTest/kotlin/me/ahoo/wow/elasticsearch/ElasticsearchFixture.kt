@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.elasticsearch
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
@@ -21,6 +25,7 @@ import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.hc.core5.http.HttpHost
+import org.slf4j.LoggerFactory
 import java.util.UUID
 
 /** The shared Elasticsearch container of the integration tests, a client over it, and fresh names for each test. */
@@ -52,6 +57,19 @@ internal object ElasticsearchFixture {
     val names: ElasticsearchNames = ElasticsearchNames()
 
     val REFRESH: Refresh = Refresh.True
+
+    /** The warnings the store's code logs while [block] runs that name [index]: other tests' run beside them. */
+    inline fun warningsOf(index: String, block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.elasticsearch") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }.filter { "[$index]" in it }
+    }
 
     private const val CONTEXT_SUFFIX = 12
 }
