@@ -59,6 +59,8 @@ Each parameter binds by its kind:
 | A `RouteCall` | The call: the authenticated caller, the tenant and scope the call acts in, the request id, and the commands and queries the handler runs as that caller, there |
 | The one other parameter, on a `POST`, `PUT` or `PATCH` | The request body ([below](#bodies)) |
 
+No parameter has a default value: the binding passes every one, so a default fails the compilation, saying what to write instead. An optional query parameter is nullable and the function takes its default (`limit ?: 20`), as does a body that accepts a JSON `null`; a path variable and the call are always given.
+
 The storefront's category listing takes a path variable, an optional query parameter and the call:
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/product/Storefront.kt#category -->
@@ -122,7 +124,7 @@ suspend fun quote(call: RouteCall, request: QuoteRequest): Quote {
 }
 ```
 
-A body, like an answer, is a class of its own, or a `List`, a `Set` or a `Collection` of one; a map, a scalar, a bare `JsonNode` or a stream (a `Flow`, a `Publisher`) fails the compilation. Keep the classes in the api module beside the commands (`ProductListing`, `QuoteRequest` and `Quote` are in `eshop-catalog-api`), so the Manifest carries their schemas and peers get them. A Jackson `ObjectNode`, a JSON object of any shape, is for a route that relays a body it does not own, such as another service's command; a route of your own takes a class, so its contract is typed.
+A body, like an answer, is a class of its own, or a `List`, a `Set` or a `Collection` of one; a map, a scalar, a bare `JsonNode` or a stream (a `Flow`, a `Publisher`) fails the compilation. A nullable body (`QuoteRequest?`) takes a JSON `null`; a non-null one refuses it, `400 wow.route.malformed`. Keep the classes in the api module beside the commands (`ProductListing`, `QuoteRequest` and `Quote` are in `eshop-catalog-api`), so the Manifest carries their schemas and peers get them. A Jackson `ObjectNode` (`tools.jackson.databind`), a JSON object of any shape, is for a route that relays a body it does not own, such as another service's command; a route of your own takes a class, so its contract is typed. A Jackson 2 tree (`com.fasterxml.jackson.databind`) fails the compilation, as a body, an item or an answer: Wow's JSON is Jackson 3's, which writes it as a bean of its getters, not as the JSON it holds.
 
 A body is JSON, read as a command's is ([JSON Values](../reference/json-values)), and a route answers before its handler runs when the request is not one it reads: a body sent as another type than `application/json` or `application/<name>+json`, or with no `Content-Type`, is `415`, one that gives a property twice or a property the request's class does not have is `400 wow.route.malformed`, and a request whose `Accept` takes no JSON is `406`. A route that takes no body checks its `Accept` alone.
 
