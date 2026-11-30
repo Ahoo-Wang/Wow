@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.ledger.ApplyParkedRetrySpec
@@ -34,6 +35,7 @@ import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
+import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Violation
@@ -54,6 +56,7 @@ import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.ScheduleTick
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.api.schedule.TickJob
+import me.ahoo.wow.api.wire.ScopeHeader
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
@@ -176,6 +179,17 @@ class PlainValuesTest {
             one.toString().assert().isEqualTo(one.javaClass.simpleName)
         }
         kinds.map { it() }.toSet().assert().hasSize(kinds.size)
+    }
+
+    @Test
+    fun `a query route's target is a value of its scope and the tenants it reads`() {
+        val scope = TargetScope("t", Scope("u"))
+        valueSemantics({ ScopeHeader.QueryTarget(scope, null) }, ScopeHeader.QueryTarget(scope, CrossTenant.ALL))
+        val crossTenant = TargetScope(scope = Scope("u"))
+        valueSemantics(
+            { ScopeHeader.QueryTarget(crossTenant, CrossTenant.ALL) },
+            ScopeHeader.QueryTarget(TargetScope(scope = Scope("v")), CrossTenant.ALL),
+        )
     }
 }
 
