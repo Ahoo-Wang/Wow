@@ -20,7 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.id.DerivedIds
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.CommandBodyJson
 import tools.jackson.databind.JsonNode
 import java.util.ServiceLoader
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -139,7 +139,7 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
                 first.targetScope == call.targetScope &&
                 (first.command == call.command || treeOf(first.command) == treeOf(call.command))
 
-        private fun treeOf(body: Any): JsonNode = WowJson.mapper.valueToTree(body)
+        private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
 
         private fun describe(call: CommandRequest<*>): String {
             val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }

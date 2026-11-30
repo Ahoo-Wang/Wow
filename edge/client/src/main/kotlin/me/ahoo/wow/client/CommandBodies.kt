@@ -16,7 +16,7 @@ package me.ahoo.wow.client
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import tools.jackson.databind.JsonNode
+import me.ahoo.wow.spi.json.CommandBodyJson
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -32,9 +32,9 @@ internal object CommandBodies {
      */
     fun of(name: String, body: Any, idProperty: String?, id: String?): ByteArray {
         if (idProperty == null || id == null) {
-            return ClientJson.write(body)
+            return CommandBodyJson.bytes(body)
         }
-        val tree = ClientJson.mapper.valueToTree<JsonNode>(body)
+        val tree = CommandBodyJson.tree(body)
         val inBody = try {
             BodyAggregateIds.of(tree, idProperty)
         } catch (invalid: IllegalArgumentException) {

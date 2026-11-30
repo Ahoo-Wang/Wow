@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.security.MessageDigest
 import java.time.Clock
@@ -390,7 +391,7 @@ class LedgerPublisher internal constructor(
             id = ids.next(),
             requestId = requestId,
             ref = target,
-            body = ClusterCodec.mapper.valueToTree(body),
+            body = CommandBodyJson.tree(body),
             operator = OPERATOR,
         )
         return try {

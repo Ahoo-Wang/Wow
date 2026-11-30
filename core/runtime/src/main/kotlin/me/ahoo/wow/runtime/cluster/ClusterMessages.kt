@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.Decoded
 import me.ahoo.wow.runtime.admission.Undecodable
 import me.ahoo.wow.runtime.admission.error
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
@@ -376,8 +377,10 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * [ForwardCommand] and [ForwardReply], and the [WaitSignal] a node sends to the origin of a wait,
  * reading leniently: unknown fields are ignored at every level, and an unknown status, stage or function kind of a
  * result is read as `UNKNOWN` ([WowJson.readerBuilder]), so a node of the minor version before reads a newer one's.
- * A command's body is the domain's, not the message's: [command] reads one that comes from outside its context as
- * admission reads a port's, strictly; [storedCommand] reads the context's own stored one as its stored events are read.
+ * A command's body is the domain's, not the message's: [wire] writes it with exactly what its class reads
+ * ([CommandBodyJson]); [command] reads one that comes from outside its context as admission reads a port's, strictly,
+ * but for a property it lacks that holds `null`, which is absent; [storedCommand] reads the context's own stored one as
+ * its stored events are read.
  *
  * Each reader compares the formats a message carries, its own and its results' ([CommandResult.format]), with the one
  * this node writes, and refuses a message of another with an [UnknownFormatException]: a later format is a change this
@@ -456,7 +459,8 @@ object ClusterCodec {
 
     /**
      * [command], of the command type named [type], in its wire form, with the [replyTo] of a rejection, sent for the
-     * [actingTenant] ([CommandWire.actingTenant]).
+     * [actingTenant] ([CommandWire.actingTenant]). Its body is written with exactly what its class reads
+     * ([CommandBodyJson]): a write-only property in, a computed one out, a `null` as `null` (#7534, #7574).
      */
     fun wire(type: String, command: Command<*>, replyTo: ReplyTo? = null, actingTenant: String? = null): CommandWire =
         CommandWire(
@@ -464,7 +468,7 @@ object ClusterCodec {
             id = command.id,
             requestId = command.requestId,
             ref = command.ref,
-            body = mapper.valueToTree(command.body),
+            body = CommandBodyJson.tree(command.body),
             expectedVersion = command.expectedVersion,
             scope = command.scope,
             headers = command.headers,
@@ -476,16 +480,18 @@ object ClusterCodec {
         )
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]). */
-    private val bodies = CommandBodies(mapper)
+    private val bodies = CommandBodies(mapper, nullIsAbsent = true)
 
     /**
      * The command [wire] holds, its body read as [model]'s command type of that name by the rule admission reads a
      * port's body with ([CommandBodies.decode]): a property the type does not have, or a value it cannot take, refuses
      * it ([WireCommand.Malformed], with the error a port refuses it with). A body that reaches the context from
      * outside it, on its command topic or in a forward from another node, is input, and the owner of the command type
-     * refuses what it does not declare, as on its ports (#7303). [WireCommand.UnknownType] when the model has no
-     * command type of that name. One read of the tree, as before: the reader differs from [mapper]'s only in refusing
-     * an unknown property.
+     * refuses what it does not declare, as on its ports (#7303). A property the type does not have that holds `null` is
+     * absent, at any depth (#7534): the body was written by a node from an object whose class has the property, or read
+     * by a port with such a class, and the `null` gives nothing this node's class could keep; a port, where it can be a
+     * client's misspelt "clear it", refuses it. [WireCommand.UnknownType] when the model has no command type of that
+     * name. One read of the tree, as before: the reader differs from [mapper]'s only in refusing an unknown property.
      */
     fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
         val type = model.findCommandType(wire.type) ?: return WireCommand.UnknownType

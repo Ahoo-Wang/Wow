@@ -20,6 +20,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -113,7 +114,7 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
      * but an object is refused.
      */
     fun commandBody(command: Any): ObjectNode {
-        val body = mapper.readTree(mapper.writeValueAsString(command))
+        val body = mapper.readTree(CommandBodyJson.text(command))
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         requireUse(body is ObjectNode) {
             "A scheduled command is written as a JSON object; ${command.javaClass.name} is written as ${body.nodeType}."

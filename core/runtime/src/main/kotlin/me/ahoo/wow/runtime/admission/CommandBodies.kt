@@ -18,37 +18,52 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.JsonReadFailures
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
 import tools.jackson.core.exc.InputCoercionException
 import tools.jackson.core.exc.StreamReadException
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.deser.DeserializationProblemHandler
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.ConcurrentHashMap
 
-/** How admission reads a request's body as its command type, step 4 of admission ([CommandGateway]), with [mapper]. */
-internal class CommandBodies(private val mapper: JsonMapper) {
+/**
+ * How admission reads a request's body as its command type, step 4 of admission ([CommandGateway]), with [mapper].
+ *
+ * With [nullIsAbsent], a property the command does not have that holds `null` is read as absent, at any depth: the
+ * reading of a body that reaches the context on its command topic or in a forward between its nodes
+ * ([me.ahoo.wow.runtime.cluster.ClusterCodec.command]), written by a node from an object whose class has the property,
+ * or read already by a port with such a class (#7534). It gives nothing this node's class could keep. A port refuses it
+ * like any property its command lacks, since there it can be a client's misspelt "clear it".
+ */
+internal class CommandBodies(private val mapper: JsonMapper, private val nullIsAbsent: Boolean = false) {
     private val failures = JsonReadFailures(mapper)
 
     /**
      * Each command type's reader of a body: Wow's JSON, refusing a property given more than once in one object, of
      * which a plain read would keep the last silently, and a property the command does not have, which Wow's JSON
-     * ignores where an older or a newer writer's message must read (events, snapshots, cluster messages).
+     * ignores where an older or a newer writer's message must read (events, snapshots, cluster messages); one that
+     * holds `null` is absent with [nullIsAbsent].
      */
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
 
     /**
      * Why [body] cannot be taken, or null when it can: it writes `\u0000` in a string or a key ([AdmissionLimits]); a
-     * command object ([CommandBody.Value]) is checked as the JSON it is written as, which it must be.
+     * command object ([CommandBody.Value]) is checked as the JSON it is written as ([CommandBodyJson]), which it must be.
      */
     fun bodyProblem(body: CommandBody): String? {
         val nul = when (body) {
             is CommandBody.Bytes -> AdmissionLimits.writesNul(body.bytes)
             is CommandBody.Tree -> AdmissionLimits.holdsNul(body.node)
             is CommandBody.Value -> try {
-                AdmissionLimits.holdsNul(mapper.valueToTree(body.command))
+                AdmissionLimits.holdsNul(CommandBodyJson.tree(body.command))
             } catch (failure: JacksonException) {
                 return "The command ${body.command.javaClass.name} is not written as JSON: ${failure.originalMessage}"
             }
@@ -89,7 +104,8 @@ internal class CommandBodies(private val mapper: JsonMapper) {
 
     private fun readerOf(type: Class<*>): ObjectReader =
         readers.computeIfAbsent(type) {
-            failures.requestReader.forType(it).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            val reader = failures.requestReader.forType(it).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            if (nullIsAbsent) reader.withHandler(UnknownNullIsAbsent) else reader
         }
 
     /** [bytes] as a tree, or null when they are not JSON. */
@@ -98,6 +114,17 @@ internal class CommandBodies(private val mapper: JsonMapper) {
     } catch (_: JacksonException) {
         null
     }
+}
+
+/** Reads a property its type does not have as absent when it holds `null`; any other value stays unknown, refused. */
+private object UnknownNullIsAbsent : DeserializationProblemHandler() {
+    override fun handleUnknownProperty(
+        ctxt: DeserializationContext,
+        p: JsonParser,
+        deserializer: ValueDeserializer<*>,
+        beanOrClass: Any?,
+        propertyName: String,
+    ): Boolean = p.currentToken() == JsonToken.VALUE_NULL
 }
 
 /** Named after the gateway, whose admission this is. */
