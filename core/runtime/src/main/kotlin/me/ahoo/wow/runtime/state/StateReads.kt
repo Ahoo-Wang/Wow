@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.ReplayLimitExceededException
+import me.ahoo.wow.kernel.readAccessOf
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -181,6 +182,10 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode)
  * folds the log as it reads it and at most [maxReplay] streams of it: a read that needs more is refused with
  * [StateReplayLimitException].
  *
+ * A snapshot's declared access attributes, which a read is admitted on, are what its state derives now under the
+ * model, as a replayed state's are; one of another state revision, or whose state the model does not read, keeps
+ * those it stored.
+ *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
@@ -216,7 +221,7 @@ class KernelStateReads(
         val deadline = TimeSource.Monotonic.markNow() + minVersionWait
         var snapshot = reads.snapshots.load(ref)
         while (true) {
-            snapshot?.takeIf { it.version >= minVersion }?.let { return it.view() }
+            snapshot?.takeIf { it.version >= minVersion }?.let { return it.view(reads.kernel, model) }
             val caughtUp = gate.replay(ref) {
                 bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
             }
@@ -240,7 +245,7 @@ class KernelStateReads(
     private suspend fun latest(ref: AggregateRef, gate: ReplayGate, maxReplay: Int): Snapshot<JsonNode>? {
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
-        reads.snapshots.load(ref)?.let { return it.view() }
+        reads.snapshots.load(ref)?.let { return it.view(reads.kernel, model) }
         return gate.replay(ref) {
             bounded { reads.kernel.stateAt(model, ref, Instant.MAX, maxReplay = maxReplay) }
         }?.view(ref, reads.kernel, model, null)
@@ -324,19 +329,34 @@ class KernelStateReads(
         @Suppress("UNCHECKED_CAST") // The kernel takes the model and its state together; nothing here names the type.
         private fun AggregateModel<*>.erased(): AggregateModel<Any> = this as AggregateModel<Any>
 
-        private fun SnapshotRecord.view(): Snapshot<JsonNode> = Snapshot.of(
-            ref = ref,
-            version = version,
-            scope = scope,
-            access = access,
-            deleted = deleted,
-            operator = operator,
-            firstEventTime = firstEventTime,
-            lastEventTime = lastEventTime,
-            state = WowJson.mapper.readTree(state),
-            firstOperator = firstOperator,
-            schedules = schedules,
-        )
+        /**
+         * This snapshot as the latest state of [model]'s aggregate: its state as stored. Its declared access attributes,
+         * which a read is admitted on, are what that state derives now under [model] (#7471), as a replayed state's
+         * are: read from the tree the state was parsed into ([readAccessOf]), owner and space the snapshot's scope. A
+         * snapshot of another state revision, or whose state does not read as [model]'s, keeps the ones it stored, as
+         * its queries read them. A model that declares none reads only the tree.
+         */
+        private fun SnapshotRecord.view(kernel: Kernel, model: AggregateModel<Any>): Snapshot<JsonNode> {
+            val tree = WowJson.mapper.readTree(state)
+            val derived = if (model.accessAttributes.isEmpty()) {
+                null
+            } else {
+                kernel.codec.readAccessOf(model, this, tree)
+            }
+            return Snapshot.of(
+                ref = ref,
+                version = version,
+                scope = scope,
+                access = derived ?: access,
+                deleted = deleted,
+                operator = operator,
+                firstEventTime = firstEventTime,
+                lastEventTime = lastEventTime,
+                state = tree,
+                firstOperator = firstOperator,
+                schedules = schedules,
+            )
+        }
 
         /**
          * This replayed state of [ref] as a snapshot of it: the time and operator of its last commit are its stream's,
