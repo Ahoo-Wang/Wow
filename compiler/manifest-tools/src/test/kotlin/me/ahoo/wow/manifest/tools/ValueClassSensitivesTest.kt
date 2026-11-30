@@ -37,8 +37,9 @@ import java.util.Optional
 /**
  * The shapes in which Kotlin's value classes and type parameters hid a `@Sensitive` value from the generator, which
  * left it unmarked, so answered and published raw (#7503): each is marked as the plain property is. The KSP side
- * (`AccessResolver`, `AccessTest`) holds the same declarations sensitive: a value class carrying `@Sensitive` on
- * itself or on its property, and a property inheriting it from the getter it overrides.
+ * (`AccessResolver`, `AccessTest`) holds these declarations sensitive too: a value class carrying `@Sensitive` on
+ * itself or on its property, and a property inheriting it from the getter it overrides. Nothing here checks that the
+ * two sides agree on every shape (#7554).
  */
 class ValueClassSensitivesTest {
     /** A value class that is not sensitive itself: its getter's name is mangled (`getPhone-<hash>`). */

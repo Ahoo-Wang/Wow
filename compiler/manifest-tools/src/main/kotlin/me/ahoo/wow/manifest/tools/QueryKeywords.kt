@@ -77,7 +77,9 @@ import kotlin.reflect.KType
  * - a property has at most one semantic type, and `@QueryTemporal` declares a unit or a pattern, not both;
  * - `@Sensitive` is declared at most once per property (directly or through an annotation class), only on a `String`
  *   property or one of a sensitive value type, never loosens its value type's level, and a class carrying it is a
- *   Kotlin value class or has a `@JsonValue` member, which never loosens the level of the value type it wraps;
+ *   Kotlin value class or has a `@JsonValue` member, which never loosens the level of the value type it wraps; no
+ *   other member of a value type carries it, and no generic value type holds a sensitive one through its type
+ *   parameter;
  * - a mask keeps no negative count, a custom strategy keeps none and is a Kotlin `object` or a public class with a
  *   public no-argument constructor;
  * - `@QueryText` marks a `String` property or a list or array of them, never a map, a field of a semantic type or a
