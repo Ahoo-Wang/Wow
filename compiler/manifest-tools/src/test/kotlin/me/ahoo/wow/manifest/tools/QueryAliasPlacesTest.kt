@@ -52,6 +52,18 @@ data class Billed(val billing: AliasedAddress)
 
 data class Relocate(val from: AliasedAddress, val to: AliasedAddress)
 
+/** An alias that is the path of another field of the state: it would name that field and its own. */
+data class TakenNameState(@field:QueryAlias("state.name") val title: String, val name: String)
+
+/** An alias that is the field's own path. */
+data class OwnPathState(@field:QueryAlias("state.code") val code: String)
+
+/** An alias that is a system field of the snapshot model, and one of the operator's. */
+data class SystemNameState(@field:QueryAlias("tenantId") val owner: String, @field:QueryAlias("operator.id") val by: String)
+
+/** An event whose alias is the path of another of its fields where a masked read reads the event's body. */
+data class Renamed(@field:QueryAlias("state.customer") val buyer: String, val customer: String)
+
 /**
  * A `@QueryAlias` value is the full query path of one field, written on the property's schema in its class's
  * definition. On a class held at two places of one payload, or under a map's values, it names several fields or a
@@ -115,6 +127,31 @@ class QueryAliasPlacesTest {
     fun `an alias a command holds at two places fails the generation`() {
         refusal(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java))).assert().contains(
             "shop.plan command Relocate: the alias [state.shipping.town] names body.from.city and body.to.city",
+        )
+    }
+
+    @Test
+    fun `an alias that is the path of a field, its own or another's, fails the generation`() {
+        refusal(stateFragment(TakenNameState::class.java)).assert().contains(
+            "shop.plan state: the alias [state.name] of state.title names the field state.name",
+        )
+        refusal(stateFragment(OwnPathState::class.java)).assert().contains(
+            "shop.plan state: the alias [state.code] of state.code names the field state.code",
+        )
+    }
+
+    @Test
+    fun `an alias that is a system field's path fails the generation`() {
+        refusal(stateFragment(SystemNameState::class.java)).assert().contains(
+            "shop.plan state: the alias [tenantId] of state.owner names the system field tenantId",
+            "shop.plan state: the alias [operator.id] of state.by names the system field operator.id",
+        )
+    }
+
+    @Test
+    fun `an alias that is the path of another field of its event, where its masked read reads the body, fails the generation`() {
+        refusal(aggregate(OneAddressState::class.java, events = listOf(Renamed::class.java))).assert().contains(
+            "shop.plan event Renamed: the alias [state.customer] of body.buyer names the field body.customer",
         )
     }
 
