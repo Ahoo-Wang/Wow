@@ -32,7 +32,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
@@ -55,7 +54,6 @@ import java.time.Clock
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Runs commands and waits for their chains.
@@ -143,6 +141,9 @@ class WaitCoordinator(
 
     /** What this node answers for a command it runs itself. */
     private val local = LocalExecution(executor, directory, observer, clock) { origin }
+
+    /** The sends of the commands a command topic takes, within their waits' deadlines. */
+    private val relayed = RelayedSends(clock)
 
     /** The commands that inherit a wait instead of starting one, run in [executions]. */
     private val inherited =
@@ -234,12 +235,13 @@ class WaitCoordinator(
 
     /**
      * Sends [command], whose plan has only an ACCEPTED hop, as [relay] does, and returns its result at ACCEPTED once
-     * the broker acknowledged it; FAILED at ACCEPTED when it did not within the plan's timeout ([sendThrough]).
+     * the broker acknowledged it; FAILED at ACCEPTED when it did not within the plan's timeout
+     * ([RelayedSends.sendThrough]).
      */
     suspend fun acceptRelayed(command: Command<*>, function: FunctionInfo, relay: CommandRelay): CommandResult {
         require(command.wait.isAcceptedOnly) { "Only a plan whose only hop is ACCEPTED is answered at once." }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds
-        return sendThrough(relay, command, function, null, deadline)
+        return relayed.sendThrough(relay, command, function, null, deadline)
             ?: reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis())
     }
 
@@ -310,7 +312,7 @@ class WaitCoordinator(
                 // A command topic: ACCEPTED once durable; the owner signals the rest.
                 val remaining = chain.hops.dropWhile { it.stage == Stage.ACCEPTED }
                 val wait = WaitContext(waitId, origin, remaining, deadline).takeIf { remaining.isNotEmpty() }
-                sendThrough(relay, command, function, wait, deadline)?.let { failed ->
+                relayed.sendThrough(relay, command, function, wait, deadline)?.let { failed ->
                     // The owner ran it and told this wait so: the command was written, whatever the broker answered.
                     // The wait goes on with what it was told, its deadline ending it at the last hop reached.
                     if (!waiting.heard) {
@@ -407,45 +409,8 @@ class WaitCoordinator(
             return reachedResult(command, function, hop, clock.millis())
         }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds
-        return sendThrough(topic.relayOf(model), command, function, null, deadline)
+        return relayed.sendThrough(topic.relayOf(model), command, function, null, deadline)
             ?: reachedResult(command, function, hop, clock.millis())
-    }
-
-    /**
-     * Writes [command] to [relay]'s command topic with [wait] (the topic router, or a peer's topic);
-     * null once the broker acknowledged it, else its result at ACCEPTED, FAILED: [ResultCodes.UNKNOWN] when the
-     * send failed, the command perhaps written all the same, or [ResultCodes.WAIT_TIMEOUT] at [deadline]. Either way a
-     * retry with the same request id is safe.
-     */
-    @Suppress("TooGenericExceptionCaught") // Whatever the producer throws, the command may or may not be written.
-    private suspend fun sendThrough(
-        relay: CommandRelay,
-        command: Command<*>,
-        function: FunctionInfo,
-        wait: WaitContext?,
-        deadline: Long,
-    ): CommandResult? {
-        val accepted = { reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis()) }
-        val sent = try {
-            withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { relay.send(command, wait) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Command ${command.id} on ${command.ref} was not acknowledged on ${relay.topic}." }
-            return accepted().failed(
-                ResultCodes.UNKNOWN,
-                "The command topic did not acknowledge the command; whether it was written is unknown. Retry it " +
-                    "with the same request id.",
-            )
-        }
-        return if (sent == null) {
-            accepted().failed(
-                ResultCodes.WAIT_TIMEOUT,
-                "The wait timed out at ACCEPTED, before the command topic ${relay.topic} acknowledged the command.",
-            )
-        } else {
-            null
-        }
     }
 
     @Suppress("TooGenericExceptionCaught") // Nobody waits for a detached command: whatever fails is logged.
