@@ -38,7 +38,9 @@ object BodyAggregateIds {
 
     /**
      * The id [command] holds in [property], stored or computed, as Wow's JSON writes the command ([WowJson]): null
-     * when it holds none; an [IllegalArgumentException] when it holds anything but a string. A computed id is no part
+     * when it holds none, and when the property is write-only, which Wow's JSON does not write, whatever it holds (the
+     * build does not refuse such an `@AggregateId` yet); an [IllegalArgumentException] when it holds anything but a
+     * string. A computed id is no part
      * of the body a node writes, which holds what the command's class reads ([CommandBodyJson]): the command's ref
      * carries it, and a node that sends the command reads it here.
      */
