@@ -25,8 +25,9 @@ import me.ahoo.wow.api.read.Queries
  * as that caller, in that tenant and scope. A handler sees no HTTP request, as a decide function sees none: it is
  * tested by calling it with a call of its own.
  *
- * A caller that may act across scopes names another tenant or scope in `Wow-Scope`, as on a command route: [caller]
- * stays the caller in its own tenant and scope, and [tenantId] and [scope] are the ones it named.
+ * A caller that may act across scopes, or any caller for a target the service reserves, names another tenant or scope
+ * in `Wow-Scope`, as on a command route: [caller] stays the caller in its own tenant and scope, and [tenantId] and
+ * [scope] are the ones it named.
  *
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
  * application does not give, so members may be added in a minor release.
@@ -35,7 +36,12 @@ import me.ahoo.wow.api.read.Queries
  */
 @SubclassOptInRequired(InternalWowApi::class)
 interface RouteCall {
-    /** The authenticated caller, in its own tenant and scope whichever the call acts in. */
+    /**
+     * Who calls: the authenticated caller, in its own tenant and scope whichever the call acts in. It says who, not
+     * where: a command client or a query API of the application's own given this caller (`of(call.caller)`) acts in
+     * the caller's own tenant and scope, not in [tenantId] and [scope]. A handler sends through [commands] and reads
+     * through [queries], which act where the call acts.
+     */
     val caller: Caller
 
     /** The tenant the call acts in: the caller's own, or the one its `Wow-Scope` targets when it may act elsewhere. */
@@ -49,11 +55,15 @@ interface RouteCall {
 
     /**
      * The commands the handler sends as [caller], such as a relay of the caller's command to the service of it, in
-     * [tenantId] and [scope]: as the command route sends a command under the same `Wow-Scope`, so admission records
-     * [caller] as its operator, acting elsewhere when the call does, and refuses what it refuses there. A request that
-     * names a target of its own ([me.ahoo.wow.api.client.CommandRequest.targetScope]) replaces the tenant and the
-     * scope it names; what it leaves out stays the call's. A client of another caller ([CommandClient.of]) sends in
-     * them too.
+     * [tenantId] and [scope]. Admission records [caller] as their operator, in its own tenant, acting elsewhere when the
+     * call does; its right to act there, the platform tenant's backstop and the authorizers are asked of [caller]
+     * itself, for a command this node admits. A request that names a target of its own
+     * ([me.ahoo.wow.api.client.CommandRequest.targetScope]) replaces the tenant and the scope it names; what it leaves
+     * out stays the call's.
+     *
+     * The tenant and scope `Wow-Scope` named are [caller]'s: admission let that caller name them, and no other. So a
+     * client of [caller] ([CommandClient.of]) still sends in them, and a client of another caller, such as a service
+     * identity, sends in that caller's own tenant and scope.
      */
     val commands: CommandClient
 

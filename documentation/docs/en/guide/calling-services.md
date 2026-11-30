@@ -10,7 +10,7 @@ Application code that sends a command, such as a controller, a job or an integra
 
 ## Send a command
 
-The host provides a `CommandClient` bean. Choose the caller with `of(caller)`, then send the command object with the aggregate's id:
+The host provides a `CommandClient` bean. Choose the caller with `of(caller)` (a service route's handler sends through `call.commands` instead, which acts where the call acts: [Service Routes](./service-routes)), then send the command object with the aggregate's id:
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#send -->
 

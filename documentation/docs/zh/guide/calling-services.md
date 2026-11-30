@@ -10,7 +10,7 @@ outline: deep
 
 ## 发送命令 {#send-a-command}
 
-宿主提供一个 `CommandClient` Bean。用 `of(caller)` 选择调用方，然后连同聚合的 id 发送命令对象：
+宿主提供一个 `CommandClient` Bean。用 `of(caller)` 选择调用方（服务路由的处理函数则经 `call.commands` 发送，它在这次调用所在之处行事：[服务路由](./service-routes)），然后连同聚合的 id 发送命令对象：
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#send -->
 
