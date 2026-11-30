@@ -47,8 +47,8 @@ import kotlin.time.Duration.Companion.seconds
  * [QueryBusyException] (`wow.query.busy`, 429 with `Retry-After`) when the queue is full (at once) or the wait runs
  * out, as a command beyond the node's in-flight limit is `wow.command.busy`. A [maxWait] of zero or
  * a [maxQueued] of zero refuses at once. A caller cancelled while it waits leaves its queue slot and takes no permit. A
- * permit handed to a waiter as its wait runs out is the waiter's, and its query runs; one handed to a caller cancelled
- * at that moment is given back.
+ * permit the waiter has already received when its wait runs out is kept, and its query runs; one it has received when
+ * its caller is cancelled is given back.
  *
  * A query holds its permit from the backend call to its end: a streamed list or aggregation until its last row is
  * emitted, or until it fails or its collector cancels it. A paged query takes one permit: a total it counts comes from
@@ -170,10 +170,10 @@ class QueryBulkhead(
     /**
      * Takes a permit: at once when one is free, else after waiting in the queue at most [maxWait], or fails with
      * [QueryBusyException]. The semaphore hands a released permit to the longest waiter (FIFO) and gives it back when
-     * that waiter was cancelled meanwhile. A permit handed over as the wait runs out is taken; one handed over as the
-     * caller is cancelled is given back before the cancellation goes on. Each permit taken is given back with one
-     * [release]: a caller that reads in chunks may give it back between two and take it again, so a lowered [limit]
-     * applies to it from its next chunk.
+     * that waiter was cancelled before it ran, a wait that ran out included. A permit the waiter has already received
+     * when its wait runs out is kept; one it has received when its caller is cancelled is given back, with [release],
+     * before the cancellation goes on. Each permit taken is given back with one [release]: a caller that reads in chunks
+     * may give it back between two and take it again, so a lowered [limit] applies to it from its next chunk.
      */
     suspend fun acquire() {
         if (permits.tryAcquire()) {
@@ -188,8 +188,9 @@ class QueryBulkhead(
     /**
      * Waits in the queue, whose slot [enqueue] took, at most [maxWait] for the semaphore to hand over a permit, and
      * leaves the queue. The block records the hand-over: withTimeoutOrNull drops the block's result when its timer, or
-     * the caller's cancellation, lands after the semaphore handed the permit over and before the block returned. Called
-     * last in [acquire], so that a permit free at once allocates nothing.
+     * the caller's cancellation, lands after the waiter received the permit and before the block's coroutine completes,
+     * which is after the block's code returned. Called last in [acquire], so that a permit free at once allocates
+     * nothing.
      */
     private suspend fun awaitPermit() {
         var taken = false
