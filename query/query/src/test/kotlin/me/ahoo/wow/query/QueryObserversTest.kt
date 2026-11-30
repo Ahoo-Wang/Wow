@@ -28,6 +28,7 @@ import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryAudit
@@ -159,8 +160,25 @@ class QueryObserversTest {
                 QueryType.TRACE,
                 StateNotFoundException(aggregate.ref("t", "a-1"), StateNotFoundException.Reason.HIDDEN),
             )
+            // A computed value past a double's range: the caller narrows its operands (400 wow.query.out-of-range).
+            QueryLogObserver().onError(aggregate, QueryType.LIST, QueryOutOfRangeException())
         }
         errors.assert().isEmpty()
+    }
+
+    @Test
+    fun `a value out of range is the caller's to narrow, logged at debug by its message and never with its cause`() {
+        // The store's own error can echo the operands, record values included.
+        val store = IllegalStateException("value out of range: double precision, state.amount * 1e308")
+        val events = capture(null) {
+            QueryLogObserver().onError(aggregate, QueryType.LIST, QueryOutOfRangeException(store))
+        }.filter { it.loggerName == QueryLogObserver::class.java.name }
+        events.map { it.level }.assert().containsExactly(Level.DEBUG)
+        events.single().formattedMessage.assert().isEqualTo(
+            "Query [$aggregate/LIST] rejected: A computed value went beyond a double's range on this backend; narrow " +
+                "the operands, or compute from stored fields.",
+        )
+        events.single().throwableProxy.assert().isNull()
     }
 
     @Test

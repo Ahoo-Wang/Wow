@@ -42,9 +42,11 @@ import me.ahoo.wow.api.query.ThisYearFilter
 import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.YesterdayFilter
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.spec.Lowering
 import me.ahoo.wow.query.spec.spec
+import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -59,7 +61,9 @@ import java.util.concurrent.TimeUnit
  * Lowers relative time and derived operators. A relative-time filter reads its days in its
  * [resolved zone][RelativeTimeFilter.resolvedTimeZone], UTC when it names none: never the JVM's zone, so nodes in
  * different zones answer a filter alike. Its window's bounds are written as the field stores time, its [Temporal]: the
- * filter carries no encoding of its own.
+ * filter carries no encoding of its own. A bound the field cannot hold, past the instant's range, past a `Long` of its
+ * epoch unit, or outside the years 1 to 9999 on a field kept as text, is the caller's value mismatch on the field,
+ * never a server fault, a bound saturated to the end of the range or text that sorts as another year.
  */
 @InternalWowApi
 class FilterNormalizer {
@@ -69,12 +73,15 @@ class FilterNormalizer {
      * `IS_NULL`/`IS_NOT_NULL`, the empty-string predicates to equality), or relative time to a range at [now], encoded
      * as [temporal], the field's encoding, stores time. Admission calls this with the encoding it resolved, so
      * lowering never looks a field up again; a relative-time filter is admitted only on a field that keeps time. On a
-     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]).
+     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]). A
+     * window bound the field cannot hold is refused as a value mismatch on [logical], the field as the caller names it
+     * (in an element scope, its whole path, where [expression] names it within the scope).
      */
     internal fun lower(
         expression: FilterExpression,
         now: Instant,
         temporal: Temporal?,
+        logical: QueryField<*>,
         date: Boolean = false,
     ): FilterExpression = when (val lowering = expression.spec.lowering) {
         null -> expression
@@ -84,7 +91,13 @@ class FilterNormalizer {
             val resolved = checkNotNull(temporal) {
                 "Admission resolves the temporal of a relative-time filter on [${relative.field.path}]."
             }
-            Window(relative, now, resolved).lower()
+            try {
+                Window(relative, now, resolved).lower()
+            } catch (_: DateTimeException) {
+                throw QueryViolation.ValueMismatch(logical).rejection()
+            } catch (_: ArithmeticException) {
+                throw QueryViolation.ValueMismatch(logical).rejection()
+            }
         }
     }.let { if (date) DateOperands.lower(it) else it }
 
@@ -152,14 +165,39 @@ class FilterNormalizer {
         /** [moment] as the field stores time: an epoch in its unit (a date, in milliseconds), or text in its pattern. */
         private fun encoded(moment: ZonedDateTime): Any = when (temporal) {
             is Temporal.Epoch -> epoch(moment.toInstant(), temporal.timeUnit)
-            is Temporal.Formatted -> temporal.format(moment)
+            is Temporal.Formatted -> text(moment, temporal)
             Temporal.Date -> epoch(moment.toInstant(), TimeUnit.MILLISECONDS)
         }
 
-        private fun epoch(instant: Instant, unit: TimeUnit): Long = Math.addExact(
-            unit.convert(instant.epochSecond, TimeUnit.SECONDS),
-            unit.convert(instant.nano.toLong(), TimeUnit.NANOSECONDS),
-        )
+        /**
+         * [moment] in [temporal]'s pattern. Text sorts as time only while its year is written with four digits: past
+         * 9999 a pattern writes the year signed (`+10240`), and before year 1 `yyyy` writes the year of its era
+         * unsigned (713 BC as `0713`, 1 BC as `0001`, year 1's text) and `uuuu` a signed year. A moment outside the
+         * years 1 to 9999 throws [DateTimeException].
+         */
+        private fun text(moment: ZonedDateTime, temporal: Temporal.Formatted): String {
+            if (moment.year !in FOUR_DIGIT_YEARS) {
+                throw DateTimeException("Year [${moment.year}] is not written with four digits.")
+            }
+            return temporal.format(moment)
+        }
+
+        /**
+         * [instant] as a count of [unit] since the epoch. A unit finer than a second floors, as the instant counts
+         * its nanoseconds up from a floored second (1.5 ms before the epoch is millisecond `-2`); a coarser one
+         * truncates toward zero, as [TimeUnit.convert] divides (30 s before the epoch is minute `0`). A count a `Long`
+         * cannot hold throws [ArithmeticException], where [TimeUnit.convert] would saturate to the end of the range.
+         */
+        private fun epoch(instant: Instant, unit: TimeUnit): Long {
+            val perSecond = unit.convert(1, TimeUnit.SECONDS)
+            // A unit coarser than a second divides, and cannot overflow.
+            val seconds = if (perSecond == 0L) {
+                unit.convert(instant.epochSecond, TimeUnit.SECONDS)
+            } else {
+                Math.multiplyExact(instant.epochSecond, perSecond)
+            }
+            return Math.addExact(seconds, unit.convert(instant.nano.toLong(), TimeUnit.NANOSECONDS))
+        }
     }
 
     private fun FilterExpression.isConstant(): Boolean = this === MatchAllFilter || this === MatchNoneFilter
@@ -225,3 +263,6 @@ internal inline fun FilterExpression.mapLogical(map: (FilterExpression) -> Filte
         is NorFilter -> NorFilter(operands.map(map))
         else -> null
     }
+
+/** The years a date pattern writes with four digits and no sign or era, so that its text sorts as time. */
+private val FOUR_DIGIT_YEARS = 1..9999

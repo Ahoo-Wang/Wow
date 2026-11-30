@@ -193,6 +193,8 @@ Each takes `field`, and optionally `timeZone` (an IANA zone such as `Asia/Shangh
 | `earlier-days` | `days` | Before the last `days` days |
 | `before-now`, `after-now` | `offset`: an ISO-8601 duration, `PT0S` by default | Before or after the server's now plus `offset` (`-PT30M` looks back half an hour) |
 
+A window whose bound the field cannot hold is refused (`value-mismatch`): an offset past the range of instants, a moment past a 64-bit count of the field's epoch unit, or, on a field kept as text, a moment outside the years 1 to 9999, whose year its pattern cannot write with four digits.
+
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/relative-time.json -->
 
 ```json
@@ -285,7 +287,7 @@ There is no `not`: a `nor` of one operand negates it.
 
 ### Limits and cost
 
-Over HTTP, a filter holds at most `wow.query.budgets.http.max-filter-nodes` nodes (128), the caller's scope included, and any one node lists at most `max-filter-values` values (1000), such as an `in`'s (`filter-too-large`). Some operators cannot use an index: `nor`, `ne`, `not-in`, `contains`, `ends-with`, a case-insensitive or empty `starts-with`, `is-empty`, `is-not-empty-string`, `is-null`, `is-not-null`, `not-exists` and `expression`. With `wow.query.budgets.http.allow-expensive-operators: false` they are refused (`expensive-operator-disabled`).
+Over HTTP, a filter holds at most `wow.query.budgets.http.max-filter-nodes` nodes (128), the caller's scope included, and any one node lists at most `max-filter-values` values (1000), such as an `in`'s (`filter-too-large`). Some operators cannot use an index: `nor`, `ne`, `not-in`, `contains`, `ends-with`, a case-insensitive or empty `starts-with`, `is-empty`, `is-not-empty-string`, `is-null` (and an `eq` with `null`, which asks the same), `is-not-null`, `not-exists` and `expression`. With `wow.query.budgets.http.allow-expensive-operators: false` they are refused (`expensive-operator-disabled`).
 
 ## Sort and projection
 
