@@ -46,8 +46,9 @@ import kotlin.concurrent.withLock
  * allocated sequence whose placeholder could not be written is filled again, another node's block is the log's to seal
  * with placeholders (a node that stopped, or a zombie, may still write it, and the placeholders take its sequences
  * first). A node whose block another node sealed meets a taken position on its next insert and drops the block
- * ([abandon]). A done block holds no sequence a tail waits at, so a done block still listed is never resolved, and the
- * collections it names were registered when it was reserved.
+ * ([abandon]). A done block holds no sequence a tail waits at, but a seal's placeholder another node's seal left
+ * there, not final while the block is listed ([MongoTailReads.read]): the tail then seals the block, which takes it off
+ * the list. The collections a block names were registered when it was reserved.
  *
  * A node that does not own a partition keeps no block of it open: an append run without the lease (`exact`) closes
  * the node's current block and reserves exactly the one sequence it writes, and a hand-off closes the current block's
@@ -296,16 +297,14 @@ internal class MongoSequencer(
 
         /**
          * Taken under the lane's lock, so no reservation of the lane is in flight: a block of [holder]'s that the lane
-         * does not hold was never known to it. A done block it forgot when a reservation took it out after the
-         * counter was read is sealed in vain: each of its sequences is an entry or a placeholder already, and a read
-         * steps over any placeholder the seal adds inside a closed range.
+         * does not hold, never known to it or done, is sealed. A done block it forgot when a reservation took it out
+         * after the counter was read is sealed in vain: each of its sequences is an entry or a placeholder already,
+         * and a read steps over any placeholder the seal adds inside a closed range. A done block still listed holds a
+         * sequence the tail waits at only when another node's seal of it stopped half done, its placeholders not final
+         * while the block is listed (#7597): the seal is done here, and takes it off the list.
          */
         fun resolve(sequence: Long, holder: OpenBlock): Resolution = lock.withLock {
-            val block = block(sequence) ?: return if (finished.any { sequence in it.from..it.to }) {
-                Resolution.Wait
-            } else {
-                Resolution.Seal(holder)
-            }
+            val block = block(sequence) ?: return Resolution.Seal(holder)
             when {
                 sequence in block.unfilled -> Resolution.Fill(block.unfilled.getValue(sequence))
                 sequence < block.next -> Resolution.Wait

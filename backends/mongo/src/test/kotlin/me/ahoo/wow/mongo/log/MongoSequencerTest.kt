@@ -127,7 +127,7 @@ class MongoSequencerTest {
     }
 
     @Test
-    fun `the tail seals a block of this node no lane holds, and waits in a done block the lane still keeps`() {
+    fun `the tail seals a block of this node no lane holds, a done one the lane still keeps included`() {
         // Two blocks done, the second first, each kept for the next reservation to take out.
         val first = allocate().sequence
         val second = allocate(CART)
@@ -136,8 +136,10 @@ class MongoSequencerTest {
         sequencer.settle(checkNotNull(third.closing))
         sequencer.settle(0, first)
         sequencer.settle(checkNotNull(second.closing))
+        // A done block holds a sequence the tail waits at only when another node's seal of it stopped half done: its
+        // placeholders are not final while it is listed (#7597), so the tail seals it, which takes it off the list.
         val done = MongoSequencer.OpenBlock(NODE, 1, BLOCK, listOf(ORDER))
-        sequencer.resolve(0, first + 2, listOf(done)).assert().isEqualTo(MongoSequencer.Resolution.Wait)
+        (sequencer.resolve(0, first + 2, listOf(done)) as MongoSequencer.Resolution.Seal).block.assert().isEqualTo(done)
         // Listed in this node's name, never known to its lane: a reservation whose reply was lost.
         val lost = MongoSequencer.OpenBlock(NODE, BLOCK * 3 + 1, BLOCK * 4, listOf(ORDER))
         (sequencer.resolve(0, BLOCK * 3 + 1, listOf(lost)) as MongoSequencer.Resolution.Seal).block
