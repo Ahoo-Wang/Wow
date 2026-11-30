@@ -129,6 +129,9 @@ class FilterOperatorSpecTest {
         NotEqualFilter(field, "a").let { it.spec.requiredCapability(it) }
             .assert().isEqualTo(QueryCapability.EXACT_MATCH)
         NotEqualFilter(field, "a").let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.EXPENSIVE)
+        // Equality with null runs as IS_NULL, and costs what IS_NULL costs; with a value it is an exact match.
+        EqualFilter(field, null).let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.EXPENSIVE)
+        EqualFilter(field, "a").let { it.spec.cost(it) }.assert().isEqualTo(OperatorCost.NORMAL)
     }
 
     @Test
