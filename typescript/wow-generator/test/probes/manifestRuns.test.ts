@@ -22,13 +22,10 @@
  * parameter became a query parameter.
  */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { EXIT_CODES } from '../../src/api/errors';
-import { generateCold, removeDirectories } from '../support/generation';
+import { removeDirectories } from '../support/generation';
 import { schema } from '../support/manifestProbes';
-import { generateFailing } from '../support/probes';
+import { generateCompiling, generateFailing } from '../support/probes';
 
 const directories: string[] = [];
 afterAll(() => removeDirectories(directories));
@@ -53,22 +50,17 @@ const manifest = (contexts: unknown[]) => ({
 
 describe('a Manifest', () => {
   it('whose two contexts share an aggregate name generates with no warning, the root index leaving the shared names out', async () => {
-    const result = await generateCold(
+    // Each context's index exports its own, as the generated-output page says.
+    const result = await generateCompiling(
       manifest([context('left'), context('right')]),
-      directories,
+      `import { ThingAggregate as Left } from './out/left/index.js';
+       import { ThingAggregate as Right } from './out/right/index.js';
+       void [Left, Right];`,
     );
-    expect(result.errors).toEqual([]);
-    expect(result.exitCode).toBe(EXIT_CODES.success);
+    directories.push(result.dir);
     // --strict exits 4 on any warning (runGenerate.test.ts).
     expect(result.logger.warnings).toEqual([]);
-    const index = (path: string) =>
-      readFileSync(join(result.output, path), 'utf8');
-    expect(index('index.ts')).not.toContain('ThingAggregate');
-    // Each context's module still exports its own.
-    for (const name of ['left', 'right'])
-      expect(index(`${name}/thing/aggregate.ts`), name).toContain(
-        'export const ThingAggregate',
-      );
+    expect(result.read('index.ts')).not.toContain('ThingAggregate');
   });
 
   it("without an access attribute's type or name, or with one that is no object, is refused naming each", async () => {

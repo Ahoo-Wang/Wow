@@ -93,7 +93,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 | `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出，即尚未升级的服务端回答它的名字 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个 `…Stream` 孪生方法，以及聚合列出的生命周期命令。内部命令（`"internal": true`，[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）没有方法，`manifest.ts` 里也没有它的条目，只有它用到的类型也不生成：公开端口不提供它 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
-| `index.ts` | 以上全部，再导出一次 |
+| `index.ts` | 以上全部，再导出一次；在根目录，两个上下文都导出的名字（两者都有的聚合名）不进入根索引，也不产生警告：从它所在上下文的 `index.ts` 导入 |
 | `.wow-generator.json` | 这次运行写出的文件及其哈希，以便之后的运行删除它不再写出的文件，以及因此变空的目录 |
 
 错误码的常量按 Kotlin 契约的命名：取聚合（`context.aggregate.code`）或上下文之后的部分，以点分隔的每一段写成大写蛇形，用 `__` 连接，以数字开头时前加 `_`。`invalid-item` 是 `INVALID_ITEM`，`invalidURLValue` 是 `INVALID_URL_VALUE`，上下文 `analytics-catalog` 的 `analytics.catalog.incomplete` 是 `ANALYTICS__CATALOG__INCOMPLETE`。常量相同的两个错误码会被拒绝，并点名两者（见下文）。名字与生成器在旁边声明的成员相同时，它得到自己的名字：方法或 `…Stream` 孪生方法已被占用的命令（`Start` 旁的 `StartStream`、`Commands`、`Then`，或生命周期命令的名字）加 `Command`，再占用就加 `Command2`（所以新增一条命令可能让原有的方法改名：单有 `StartStream` 时它是 `startStream`，加上 `Start` 之后 `startStream` 成了 `Start` 的孪生方法，`StartStream` 的方法变成 `startStreamCommand`；`tsc` 会指出每一处移动了的调用）；名为 `commands` 或 `routes` 的聚合在 `<Context>Client` 中是 `commandsAggregate`，名为 `errors` 或 `wait` 的聚合在契约中是 `ErrorsAggregate` 或 `WaitAggregate`，与 Kotlin 契约的对象同名；服务路由的方法与命令的方法同样命名（`export-orders` 是 `exportOrders`），名为 `routes` 的服务路由是 `routesRoute`。生成的类都不取成员 `then`：有它的对象会成为 thenable，`await` 会把它当作 promise。

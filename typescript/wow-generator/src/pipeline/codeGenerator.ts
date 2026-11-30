@@ -248,11 +248,16 @@ export class CodeGenerator {
     output.forgetStale();
     const outputDirectory = this.project.getDirectory(options.outputDir);
     if (outputDirectory) {
-      warn(
-        emitIndexFiles(outputDirectory, directory =>
-          output.claim('index.ts', directory),
-        ),
-      );
+      // A name two of a Manifest's indexes export can only be one two
+      // contexts share (an aggregate name in both, which the Manifest merger
+      // allows; within a context a clash is refused), so the root index
+      // leaves it out by design: no warning, which `--strict` would fail
+      // on (#7513).
+      for (const line of emitIndexFiles(outputDirectory, directory =>
+        output.claim('index.ts', directory),
+      )) {
+        logger.debug(line);
+      }
       finalizeSourceFiles(
         outputDirectory
           .getDescendantSourceFiles()

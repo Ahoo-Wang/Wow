@@ -32,7 +32,7 @@ For each bounded context, a directory named after it:
 | `<aggregate>/aggregate.ts` | `<Aggregate>Aggregate`, the aggregate's descriptor; `<Aggregate>StateField`, the `state.*` fields a query names, those the Kotlin contract names, within arrays and nullable objects included; `<Aggregate>Access`, its access attributes; `<Aggregate>Event`, the union of its events, an event renamed with `@Alias` also under each former name (a name alone in the aggregate, a full name as it is), with the renamed event's body and exact numbers |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`: a method per command, a `…Stream` twin of each answering each hop, and the lifecycle commands the aggregate lists, sending through its `commands`, a `CommandClient` over the context's `manifest.ts` |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`, `<Aggregate>EventQueryClient` and `<Aggregate>StateClient` |
-| `index.ts` | Recursive exports for the .ts files of this run and nonempty subdirectories |
+| `index.ts` | Recursive exports for the .ts files of this run and nonempty subdirectories. A name two contexts both export, such as the types of an aggregate name both have, is left out of the root index with no warning (`--strict` passes): import it from its context's `index.ts` |
 | `.wow-generator.json` | Version 1 ownership manifest with SHA-256 hashes of generated .ts files |
 
 ### From an OpenAPI document
