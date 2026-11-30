@@ -51,7 +51,7 @@ class ClickHouseSinkSchemaTest {
                 `operator_acted_elsewhere` Bool,
                 `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
                 `state` String CODEC(ZSTD(1)),
-                `state_fingerprint` String CODEC(ZSTD(1)),
+                `schema_fingerprint` String CODEC(ZSTD(1)),
                 `state_numbers` Map(String, String) CODEC(ZSTD(1))
             )
             ENGINE = ReplacingMergeTree
@@ -83,7 +83,7 @@ class ClickHouseSinkSchemaTest {
         )
         ddl[2].assert().contains("`event_name` LowCardinality(String)")
         ddl[2].assert().endsWith(
-            "ENGINE = ReplacingMergeTree\nPARTITION BY toYYYYMM(commit_time)\nORDER BY (tenant_id, aggregate_id, version, sequence)\n" +
+            "ENGINE = ReplacingMergeTree\nPARTITION BY toYYYYMM(commit_time)\nORDER BY (tenant_id, aggregate_id, version, event_index)\n" +
                 "TTL toDateTime(commit_time) + toIntervalSecond(86400)\nSETTINGS non_replicated_deduplication_window = 50\n" +
                 "COMMENT 'wow-sink-format:1'",
         )
@@ -95,11 +95,11 @@ class ClickHouseSinkSchemaTest {
         )
         ddl[4].assert().isEqualTo(
             "CREATE MATERIALIZED VIEW IF NOT EXISTS `analytics`.`shop_order_events_mv` TO `analytics`.`shop_order_events` AS\n" +
-                "(SELECT id, tenant_id, aggregate_id, version, toUInt32(sequence) AS sequence, event.name AS event_name, " +
+                "(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, " +
                 "event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, " +
                 "commit_time, owner_id, space_id, correlation_id, causation_id\n" +
                 "FROM `analytics`.`shop_order_state_events`\n" +
-                "ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence)\nCOMMENT 'wow-sink-format:1'",
+                "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)\nCOMMENT 'wow-sink-format:1'",
         )
         val schema = ClickHouseSinkSchema(ORDER, "analytics", AggregateSinkOptions(historyTtl = 1.days), flat, 50)
         schema.flatView(FlatLineage(listOf("0a", schema.flatFingerprint))).assert().isEqualTo(

@@ -194,8 +194,8 @@ describe('useRecordExport scopes', () => {
 
     // Two scopes, not three: "this page" was an artefact of paging and is
     // gone with D14 — a sample is select-all plus "selected".
-    expect(result.current.exporter.scopes).toEqual({ all: 2 });
-    expect(result.current.exporter.scopes.selected).toBeUndefined();
+    expect(result.current.exporter.extents).toEqual({ all: 2 });
+    expect(result.current.exporter.extents.selected).toBeUndefined();
   });
 
   it('offers the selection once there is one', async () => {
@@ -203,7 +203,7 @@ describe('useRecordExport scopes', () => {
 
     act(() => result.current.table.toggle('o-1'));
 
-    expect(result.current.exporter.scopes.selected).toBe(1);
+    expect(result.current.exporter.extents.selected).toBe(1);
   });
 
   it('has no count for a result whose total nobody reports', async () => {
@@ -217,7 +217,7 @@ describe('useRecordExport scopes', () => {
       }),
     });
 
-    expect(result.current.exporter.scopes.all).toBeNull();
+    expect(result.current.exporter.extents.all).toBeNull();
   });
 
   it('claims no count for "all" where the total is a lower bound', async () => {
@@ -234,7 +234,7 @@ describe('useRecordExport scopes', () => {
       total: 1000,
       exact: false,
     });
-    expect(result.current.exporter.scopes.all).toBeNull();
+    expect(result.current.exporter.extents.all).toBeNull();
   });
 });
 
@@ -258,7 +258,7 @@ describe('useRecordExport runs', () => {
     // for rather than read off the render that handed the rows over.
     await waitFor(() =>
       expect(result.current.exporter.outcome).toEqual({
-        scope: 'selected',
+        extent: 'selected',
         rows: 1,
         capped: false,
       }),
@@ -289,7 +289,7 @@ describe('useRecordExport runs', () => {
     expect(delivered[0].rows).toHaveLength(5);
     await waitFor(() =>
       expect(result.current.exporter.outcome).toEqual({
-        scope: 'all',
+        extent: 'all',
         rows: 5,
         capped: false,
         total: 5,
@@ -307,7 +307,7 @@ describe('useRecordExport runs', () => {
 
     await waitFor(() => expect(result.current.exporter.running).toBe('all'));
     expect(result.current.exporter.progress).toEqual({
-      scope: 'all',
+      extent: 'all',
       fetched: 0,
       total: 2,
     });
@@ -363,7 +363,7 @@ describe('useRecordExport limits and failures', () => {
     // off as everything the conditions match.
     await waitFor(() =>
       expect(result.current.exporter.outcome).toEqual({
-        scope: 'all',
+        extent: 'all',
         rows: 10,
         capped: true,
         total: 40,
@@ -505,7 +505,9 @@ describe('useRecordExport limits and failures', () => {
         await act(async () => held[1]!.resolve());
         expect(delivered).toHaveLength(2);
         expect(result.current.exporter.running).toBeNull();
-        expect(result.current.exporter.outcome).toMatchObject({ scope });
+        expect(result.current.exporter.outcome).toMatchObject({
+          extent: scope,
+        });
       });
     },
   );
@@ -555,7 +557,7 @@ describe('useRecordExport limits and failures', () => {
       useRecordExport(null, { table: useRecordTable(null), deliver: () => {} }),
     );
 
-    expect(result.current.scopes).toEqual({ all: null });
+    expect(result.current.extents).toEqual({ all: null });
     act(() => result.current.run('all', FILE));
     expect(result.current.running).toBeNull();
   });

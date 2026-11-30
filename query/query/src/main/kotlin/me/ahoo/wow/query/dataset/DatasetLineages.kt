@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
@@ -24,7 +25,7 @@ import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 
 /**
  * Gives a dataset of [QueryDatasetLineage.SOURCE] its source's protection, as [sources] say what its table holds; a
- * dataset of another lineage is left as it is.
+ * dataset of another lineage keeps its declaration.
  *
  * - A column its source masks ([QueryDatasetSource.Masked]) is masked by the stricter of the dataset's declaration and
  *   the source's rule: the source's when the dataset declares nothing, the declaration's when it is as strict or
@@ -35,19 +36,35 @@ import me.ahoo.wow.query.schema.QuerySchemaDeclaration
  * - A dataset whose table's source is unknown is served [unavailable][QueryDataset.unavailable], [UNRESOLVED], and
  *   the node logs why: a missing link fails closed, until its author declares `"lineage": "none"`.
  *
+ * A dataset file, of either lineage, is held to what [sources] know of its table ([requireHeld]), a refusal naming
+ * what to declare: its tenant column the table's, never tenantless over one; a binding of the table's aggregate by
+ * the table's id column; no read of an aggregate read through its access policy but through that binding; no `none`
+ * over protected columns. Such an aggregate is one a policy this node holds is of ([governs]: one it hosts, or one
+ * the policy names), or one its source says declares access attributes, which has a policy on the node that hosts it.
+ * Bound, it is then refused by a node that does not host it ([QueryDatasets]' access check, [hosts]), so only a node
+ * that hosts it serves it. Over a table they do not know, and of an aggregate this node does not host, declaring no
+ * attribute, that no policy here names, its declaration is its author's. A dataset of
+ * [QueryDatasetLineage.DECLARED] is left as it is: whoever built it held it to its source.
+ *
  * A custom mask strategy of the source is resolved by [strategies], as a snapshot read resolves it.
  */
 internal class DatasetLineages(
     private val sources: QueryDatasetSources,
     private val strategies: MaskStrategyResolver,
+    private val governs: (AggregateType) -> Boolean,
+    private val hosts: (AggregateType) -> Boolean,
 ) {
     fun resolve(dataset: QueryDataset): QueryDataset {
-        when (dataset.lineage) {
-            QueryDatasetLineage.NONE, QueryDatasetLineage.DECLARED -> return dataset
-            // SOURCE, and a lineage this version does not know: given its source's protection, never served as is.
-            else -> Unit
+        if (dataset.lineage == QueryDatasetLineage.DECLARED) {
+            return dataset
         }
-        val source = sources.sourceOf(dataset) ?: return unresolved(dataset)
+        val source = sources.sourceOf(dataset)
+        source?.let { requireHeld(dataset, it) }
+        if (dataset.lineage == QueryDatasetLineage.NONE) {
+            return dataset
+        }
+        // SOURCE, and a lineage this version does not know: given its source's protection, never served as is.
+        source ?: return unresolved(dataset)
         val fields = dataset.declaration.fields.mapValues { (field, declaration) ->
             when (val column = source.columns[field.path.substringBefore('.')]) {
                 null -> declaration
@@ -57,6 +74,57 @@ internal class DatasetLineages(
             }
         }
         return dataset.withDeclaration(QuerySchemaDeclaration(fields))
+    }
+
+    /**
+     * Refuses [dataset] where its declaration contradicts what [source] says of its table, naming what to declare: a
+     * tenantless scope, or another tenant column, over a table whose rows hold their tenant; a binding of the table's
+     * aggregate by another id column, which would read each row by another aggregate's attributes; a table of an
+     * aggregate read through its access policy, read without that aggregate's binding, which would read its rows by no
+     * policy; `"lineage": "none"` over a table with protected columns, which would serve them raw.
+     */
+    private fun requireHeld(dataset: QueryDataset, source: QueryDatasetSource) {
+        val name = dataset.name
+        val scope = dataset.scope
+        source.tenant?.let { tenant ->
+            val declared = scope.tenant?.let { "holds its tenant in ${it.path}" } ?: "declares itself tenantless"
+            require(scope.tenant?.path == tenant) {
+                "Dataset [$name] $declared, but reads ${source.description}, whose rows each hold their tenant in " +
+                    "$tenant: declare \"scope\": {\"tenant\": \"$tenant\"}, so each caller reads its own tenant's rows."
+            }
+        }
+        val aggregate = source.aggregate ?: return requireNoneUnprotected(dataset, source)
+        scope.access?.takeIf { it.aggregate == aggregate }?.let { binding ->
+            require(binding.id.path == source.id) {
+                "Dataset [$name] binds $aggregate by ${binding.id.path}, but reads ${source.description}, whose rows " +
+                    "hold their $aggregate id in ${source.id}: declare \"id\": \"${source.id}\" in its \"access\"."
+            }
+        }
+        if (source.declaresAccess || governs(aggregate)) {
+            val bound = scope.access?.aggregate
+            require(bound == aggregate) {
+                val declare = "\"scope\": {\"access\": {\"aggregate\": \"$aggregate\", \"id\": \"${source.id}\"}}"
+                val way = if (hosts(aggregate)) {
+                    "Declare $declare."
+                } else {
+                    "This node does not host $aggregate and cannot read its policy: serve the dataset from a node " +
+                        "that hosts it, declaring $declare."
+                }
+                "Dataset [$name] reads ${source.description}, whose rows are of $aggregate, which is read through " +
+                    "its access policy, but ${if (bound == null) "binds no aggregate" else "is bound to $bound"}: its " +
+                    "rows would be read without that policy. $way"
+            }
+        }
+        requireNoneUnprotected(dataset, source)
+    }
+
+    /** Refuses [dataset] when it declares `"lineage": "none"` over a table [source] says holds protected values. */
+    private fun requireNoneUnprotected(dataset: QueryDataset, source: QueryDatasetSource) {
+        require(dataset.lineage != QueryDatasetLineage.NONE || source.columns.isEmpty()) {
+            "Dataset [${dataset.name}] declares \"lineage\": \"none\", but reads ${source.description}, which holds " +
+                "the protected values of ${source.columns.keys}: declare \"lineage\": \"source\", the default, so it " +
+                "inherits their protection."
+        }
     }
 
     private fun inherited(

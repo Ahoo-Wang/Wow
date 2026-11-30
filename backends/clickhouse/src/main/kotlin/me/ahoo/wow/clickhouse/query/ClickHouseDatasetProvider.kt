@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import com.clickhouse.client.api.Client
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.QueryBindings
@@ -24,6 +25,8 @@ import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.spi.config.ProviderOption
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The ClickHouse dataset backend (`wow.clickhouse.*`), found by `ServiceLoader`: the [ClickHouseDatasetBindings] over
@@ -61,12 +64,20 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         return if (client.owned) OwnedClientBindings(bindings, client) else bindings
     }
 
-    /** What the Sink's tables of the node's Manifest hold, in [options]' database; none known without a Manifest. */
+    /**
+     * What the Sink's tables of the node's Manifest hold, in [options]' database; none known without a Manifest, which
+     * is logged once: a dataset over a Sink table is then served as declared, unchecked.
+     */
     private fun sourcesOf(config: QueryDatasetConfig, options: ClickHouseDatasetOptions): QueryDatasetSources =
         if (config.resources.has(Manifest::class.java)) {
             val manifest = config.resources.resource(Manifest::class.java, null, config.key)
             ClickHouseDatasetSources(manifest, options.database)
         } else {
+            logger.warn {
+                "The ClickHouse datasets of ${config.key} have no Manifest: they cannot tell what the Sink's tables " +
+                    "hold, so a dataset of \"lineage\": \"none\" over one is served as declared, unchecked against " +
+                    "its table, and any other is unavailable."
+            }
             QueryDatasetSources.NONE
         }
 

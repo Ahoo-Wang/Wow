@@ -68,7 +68,7 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
             PostgresFixture.dataSource.connection.use { locker ->
                 locker.autoCommit = false
                 try {
-                    locker.lock("wow_lease WHERE subscription_group = ? AND partition = 0", group)
+                    locker.lock("wow_lease WHERE lease_group = ? AND partition = 0", group)
                     locker.lock("wow_lease_member WHERE service = ? AND node = 'node-a'", group)
                     within(SHORT) { store.acquire(group, 0, "node-a", SHORT) }
                     within(SHORT) { store.renew(group, listOf(0), "node-a", SHORT) }

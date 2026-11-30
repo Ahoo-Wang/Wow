@@ -339,7 +339,7 @@ export const viewMessages = {
   'view.write.conflict': 'Someone else saved this view first.',
   'view.write.forbidden': 'You may not write to this view.',
   'view.write.invalid': 'The server refused this write: {reason}',
-  'view.write.not_found': 'This view no longer exists.',
+  'view.write.not-found': 'This view no longer exists.',
   'view.write.unavailable': 'The server could not be reached.',
   // The server answered, with an error of its own (a 5xx, a timeout it
   // reported): not the network, so the reader is not sent to check theirs.
@@ -361,7 +361,7 @@ export const viewMessages = {
 
   // `/react` composes `<command>.<outcome>`; these say more than the command
   // alone, and anything not named here falls back along the dots.
-  'view.open.failed.not_found': 'This view no longer exists.',
+  'view.open.failed.not-found': 'This view no longer exists.',
   'view.open.failed.forbidden':
     'You do not have access to this view. Ask an administrator to grant it.',
   'view.open.failed.unavailable':

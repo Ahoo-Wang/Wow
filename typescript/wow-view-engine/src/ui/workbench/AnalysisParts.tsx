@@ -30,7 +30,10 @@ import {
 import { AnalysisChart } from '../analysis/AnalysisChart.js';
 import { AnalysisTable } from '../analysis/AnalysisTable.js';
 import { AnalysisToolbar } from '../analysis/AnalysisToolbar.js';
-import { useChartImageSlot } from '../analysis/imageExport.js';
+import {
+  ChartImageTarget,
+  useChartImageSlot,
+} from '../analysis/imageExport.js';
 import { Tray } from '../analysis/Tray.js';
 import {
   useVisualizationFocus,
@@ -409,17 +412,18 @@ export function AnalysisParts({
           ) : view.rows.length === 0 ? (
             <AnalysisEmpty wayOut={empty.wayOut} onAction={empty.take} />
           ) : layout === 'chart' && chartData ? (
-            <AnalysisChart
-              data={chartData}
-              spec={chart}
-              columns={view.schema ?? view.columns}
-              onPick={onPick}
-              cutShort={view.truncated || view.atLimit !== undefined}
-              menuOpen={followUp !== null && pick !== null}
-              pressHint={result.pickable && !!followUps}
-              zoomGestures
-              image={image.slot}
-            />
+            <ChartImageTarget.Provider value={image.slot}>
+              <AnalysisChart
+                data={chartData}
+                spec={chart}
+                columns={view.schema ?? view.columns}
+                onPick={onPick}
+                cutShort={view.truncated || view.atLimit !== undefined}
+                menuOpen={followUp !== null && pick !== null}
+                pressHint={result.pickable && !!followUps}
+                zoomGestures
+              />
+            </ChartImageTarget.Provider>
           ) : (
             <AnalysisTable
               view={view}

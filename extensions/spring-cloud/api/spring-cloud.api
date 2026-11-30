@@ -40,8 +40,5 @@ public final class me/ahoo/wow/spring/cloud/WowRegistrationMetadata : org/spring
 
 public final class me/ahoo/wow/spring/cloud/WowSpringCloudAutoConfiguration {
 	public fun <init> ()V
-	public final fun wowRegistrationMetadata (Lorg/springframework/beans/factory/ObjectProvider;)Lme/ahoo/wow/spring/cloud/WowRegistrationMetadata;
-	public final fun wowSpringCloudDiscoveryHint (Lme/ahoo/wow/spring/cloud/SpringCloudPeerDiscovery;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/beans/factory/SmartInitializingSingleton;
-	public final fun wowSpringCloudPeerDiscovery (Lorg/springframework/beans/factory/ObjectProvider;)Lme/ahoo/wow/spring/cloud/SpringCloudPeerDiscovery;
 }
 

@@ -232,7 +232,8 @@ internal class SelectedTransport(val provider: TransportProvider, val config: Tr
 
     val commandIntake: Boolean get() = config.settings.option(TopicTransportOptions.COMMAND_INTAKE)
 
-    val partitionRefreshInterval: Duration get() = config.settings.option(TopicTransportOptions.PARTITION_REFRESH)
+    val partitionRefreshInterval: Duration
+        get() = config.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL)
 
     /** The transport's `ddl`, null when it sets none. */
     val ddl: Ddl? get() = config.settings.option(TopicTransportOptions.DDL)

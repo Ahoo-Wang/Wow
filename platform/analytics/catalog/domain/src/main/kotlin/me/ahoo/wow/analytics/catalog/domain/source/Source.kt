@@ -111,14 +111,17 @@ class Source(private val state: SourceState) {
     suspend fun onRevise(command: ReviseSource, known: KnownAggregates): SourceRevised? {
         analystOnly()
         val scoped = listOfNotNull(command.tenantColumn, command.ownerColumn, command.spaceColumn)
-        if (command.platform && scoped.isNotEmpty()) {
+        if (command.tenantless && scoped.isNotEmpty()) {
             reject(
                 SourceRejections.INVALID,
-                "A platform dimension is every tenant's: it declares no tenant, owner or space column."
+                "A shared dimension is tenantless: it declares no tenant, owner or space column."
             )
         }
-        if (!command.platform && command.tenantColumn == null) {
-            reject(SourceRejections.INVALID, "A source declares its tenant column, or that it is a platform dimension.")
+        if (!command.tenantless && command.tenantColumn == null) {
+            reject(
+                SourceRejections.INVALID,
+                "A source declares its tenant column, or that it is a tenantless shared dimension."
+            )
         }
         val names = state.columns.mapTo(HashSet()) { it.name }
         val declared = scoped + command.references.map { it.path }
@@ -139,7 +142,7 @@ class Source(private val state: SourceState) {
         }
         val unchanged = command.tenantColumn == state.tenantColumn && command.ownerColumn == state.ownerColumn &&
             command.spaceColumn == state.spaceColumn && command.references == state.references &&
-            command.platform == state.platform
+            command.tenantless == state.tenantless
         if (unchanged) {
             return null
         }
@@ -149,7 +152,7 @@ class Source(private val state: SourceState) {
             command.spaceColumn,
             command.references,
             reopened = state.status == SourceStatus.REVIEWED,
-            platform = command.platform,
+            tenantless = command.tenantless,
         )
     }
 
@@ -198,7 +201,7 @@ class Source(private val state: SourceState) {
         if (state.status == SourceStatus.REVIEWED) {
             return null
         }
-        incomplete(state.columns, state.tenantColumn, platform = state.platform)?.let {
+        incomplete(state.columns, state.tenantColumn, tenantless = state.tenantless)?.let {
             reject(SourceRejections.INCOMPLETE, it)
         }
         return SourceReviewed
@@ -277,7 +280,7 @@ class Source(private val state: SourceState) {
                     state.tenantColumn,
                     state.ownerColumn,
                     state.spaceColumn,
-                    platform = state.platform,
+                    tenantless = state.tenantless,
                 ) != null
             add(SourceTableChanged(table.uuid, table.tableEngine, table.columns, reopened))
         }
@@ -335,15 +338,15 @@ class Source(private val state: SourceState) {
         )
     }
 
-    /** Why the analyst's source of [columns] is not complete, or null when it is; a [platform] one has no tenant. */
+    /** Why the analyst's source of [columns] is not complete, or null when it is; a [tenantless] one has no tenant. */
     private fun incomplete(
         columns: List<SourceColumn>,
         tenantColumn: String?,
         vararg declared: String?,
-        platform: Boolean,
+        tenantless: Boolean,
     ): String? {
         val names = columns.mapTo(HashSet()) { it.name }
-        if (!platform && (tenantColumn == null || tenantColumn !in names)) {
+        if (!tenantless && (tenantColumn == null || tenantColumn !in names)) {
             return "The source declares no tenant column of its table."
         }
         declared.filterNotNull().firstOrNull { it !in names }?.let { return "The declared column $it is gone." }

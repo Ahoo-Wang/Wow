@@ -310,7 +310,7 @@ object ScheduleJobModel {
             cancelSchedule(ScheduleJobs.TICK_KEY)
             return Decision.events(JobDisabled())
         }
-        val ticked = JobTicked(slot.timer, slot.slot, slot.skipped, slot.due)
+        val ticked = JobTicked(slot.timer, slot.slot, slot.due, slot.skipped)
         val rule = ruleOf(job, state.override, fires = false).getOrNull()
         if (rule == null || rule == state.rule) {
             return Decision.events(ticked)

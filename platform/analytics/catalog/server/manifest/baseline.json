@@ -12,7 +12,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState",
-        "fingerprint" : "0a98fcccfd4b1214"
+        "fingerprint" : "6f366dbf4b51b9df"
       },
       "snapshot" : {
         "enabled" : true
@@ -115,7 +115,7 @@
         "aliases" : [ ],
         "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset",
         "creation" : "none",
-        "produces" : [ "DatasetRolledBack" ],
+        "produces" : [ "DatasetPublicationRequested", "DatasetPublished", "DatasetRolledBack" ],
         "routes" : [ {
           "method" : "POST",
           "path" : "/analytics-catalog/dataset/{id}/rollback-dataset"
@@ -219,7 +219,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.domain.source.SourceState",
-        "fingerprint" : "d954de4f60b61306"
+        "fingerprint" : "dd6436c18ca3c9c2"
       },
       "snapshot" : {
         "enabled" : true
@@ -863,14 +863,14 @@
             "owner" : {
               "type" : [ "string", "null" ]
             },
-            "platform" : {
-              "type" : "boolean"
-            },
             "space" : {
               "type" : [ "string", "null" ]
             },
             "tenant" : {
               "type" : [ "string", "null" ]
+            },
+            "tenantless" : {
+              "type" : "boolean"
             }
           },
           "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope"
@@ -1351,9 +1351,6 @@
         "ownerColumn" : {
           "type" : [ "string", "null" ]
         },
-        "platform" : {
-          "type" : "boolean"
-        },
         "references" : {
           "type" : "array",
           "items" : {
@@ -1365,6 +1362,9 @@
         },
         "tenantColumn" : {
           "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
         }
       },
       "title" : "Revise an analyst's source",
@@ -1467,9 +1467,6 @@
         "ownerColumn" : {
           "type" : [ "string", "null" ]
         },
-        "platform" : {
-          "type" : "boolean"
-        },
         "references" : {
           "type" : "array",
           "items" : {
@@ -1484,6 +1481,9 @@
         },
         "tenantColumn" : {
           "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
         }
       },
       "title" : "An analyst's source was revised",
@@ -1832,9 +1832,6 @@
             "type" : "string"
           }
         },
-        "platform" : {
-          "type" : "boolean"
-        },
         "references" : {
           "type" : "array",
           "items" : {
@@ -1872,9 +1869,12 @@
         },
         "tenantColumn" : {
           "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
         }
       },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "platform", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid" ],
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
     },
     "me.ahoo.wow.analytics.catalog.server.CatalogSettings" : {

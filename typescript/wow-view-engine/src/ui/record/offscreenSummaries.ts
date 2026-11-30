@@ -94,7 +94,7 @@ export function hintCaptions(
     a !== null &&
     b !== null &&
     a.column.field === b.column.field &&
-    a.cell.fn === b.cell.fn &&
+    a.cell.function === b.cell.function &&
     a.count === b.count;
   return hints.map((hint, index) =>
     index > 0 && same(hints[index - 1], hint)

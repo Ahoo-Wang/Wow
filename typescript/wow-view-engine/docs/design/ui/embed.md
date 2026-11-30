@@ -56,7 +56,7 @@
 
 ## 仪表盘的筛选：逐个三态
 
-`filterModes`（按筛选名）与 `groupingMode`（时间粒度），没点名的都是 `adjustable`（`ui/dashboard/filterModes.ts`；原名 `editable`，[D36](../decisions.md#d36-嵌入一律不写档位是-staticinteractive2026-09-24) 起「编辑」只指会写的东西，读者调一个筛选的值什么也不存，所以改名）：
+`filterModes` 的 `filters`（按筛选名）与 `grouping`（时间粒度，与 `DashboardGrid` 的 `filterModes` 同形），没点名的都是 `adjustable`（`ui/dashboard/filterModes.ts`；原名 `editable`，[D36](../decisions.md#d36-嵌入一律不写档位是-staticinteractive2026-09-24) 起「编辑」只指会写的东西，读者调一个筛选的值什么也不存，所以改名）：
 
 - **可调**（`adjustable`）：在筛选条上，归读者，与工作台一样——`interactive` 一档里；`static` 一档里读者什么也不改，它读作它的值，与锁定同一读法。
 - **锁定**：在筛选条上读作它的值——「客户 是 晨光食品」，与已应用条同一套读法（`describeFilter` + `summaryText`）——旁边一把锁（`IconTooltip`「由页面设定」），没有控件、没有 ✕；读屏念「客户（由页面设定）」。画出来而不藏起来是 D24 Q19：不想让读者看见的用隐藏。时间粒度锁定时读作「时间粒度 按月」。

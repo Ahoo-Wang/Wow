@@ -23,7 +23,7 @@ class QuerySchemaTypesTest {
     @Test
     fun `schema identifiers must be safe single segments`() {
         QueryModel("snapshot").assert().isEqualTo(QueryModel.SNAPSHOT)
-        QueryModel.from("dataset").assert().isEqualTo(QueryModel.DATASET)
+        QueryModel.of("dataset").assert().isEqualTo(QueryModel.DATASET)
         QueryModel.SNAPSHOT.toString().assert().isEqualTo("snapshot")
         QueryValueType("string").assert().isEqualTo(QueryValueType.STRING)
         QueryValueType.from("decimal").assert().isEqualTo(QueryValueType.DECIMAL)

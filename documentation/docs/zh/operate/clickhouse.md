@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events`
     `operator_acted_elsewhere` Bool,
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state`
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
     `tenant_id` String CODEC(ZSTD(1)),
     `aggregate_id` String,
     `version` UInt32 CODEC(Delta, ZSTD(1)),
-    `sequence` UInt32,
+    `event_index` UInt32,
     `event_name` LowCardinality(String),
     `event_revision` UInt32,
     `body` String CODEC(ZSTD(1)),
@@ -192,19 +192,19 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)
-ORDER BY (tenant_id, aggregate_id, version, sequence)
+ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` TO `default`.`shop_order_state` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, state_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
 FROM `default`.`shop_order_state_events`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` TO `default`.`shop_order_events` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(sequence) AS sequence, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop_order_state_events`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence)
+ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` AS
@@ -219,7 +219,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
 | --- | --- | --- | --- |
 | `_state_events` | `ReplacingMergeTree` | `commit_time` 所在的月 | `(tenant_id, aggregate_id, version)` |
 | `_state` | `ReplacingMergeTree(version)`：同一个键保留版本最高的行 | 无 | `(tenant_id, aggregate_id)` |
-| `_events` | `ReplacingMergeTree` | `commit_time` 所在的月 | `(tenant_id, aggregate_id, version, sequence)` |
+| `_events` | `ReplacingMergeTree` | `commit_time` 所在的月 | `(tenant_id, aggregate_id, version, event_index)` |
 | `wow_catalog` | `ReplacingMergeTree(written_at)` | 无 | `(database, table, fingerprint)` |
 
 导入的历史保留它原来的提交时间，所以它的提交落在各自发生的月份里，Sink 的一次插入可能跨越其中许多个月：它的插入设置 `max_partitions_per_insert_block = 0`，所以一批数据永远不会因为涉及的月份数量而被拒绝。
@@ -241,10 +241,10 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
 | `headers` | 命令携带的请求事实；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
-| `state`、`state_fingerprint` | 提交之后的状态（JSON 文本）和它的 schema 的指纹；不发布状态的聚合为空 |
+| `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和它的 schema 的指纹；不发布状态的聚合为空 |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
 
-**`_events`**，每个事件一行：`sequence`（事件在它所属提交中的位置，从 1 开始）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
+**`_events`**，每个事件一行：`event_index`（事件在它所属提交中的位置，从 1 开始）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
 
 **`_state` 的计算列。** 在存储列之后，`_state` 还有 ClickHouse 在插入一行时由它们计算的列（`MATERIALIZED`）：任何插入都不设置它们，`SELECT *` 也不包含它们，所以要按名字读。每一列的注释记着它的类型与表达式的指纹（`wow:<指纹>`）。它们是：
 
@@ -350,7 +350,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events_local` ON CLUSTER 
     `operator_acted_elsewhere` Bool,
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
@@ -380,7 +380,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_local` ON CLUSTER '{clust
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
@@ -405,7 +405,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{clus
     `tenant_id` String CODEC(ZSTD(1)),
     `aggregate_id` String,
     `version` UInt32 CODEC(Delta, ZSTD(1)),
-    `sequence` UInt32,
+    `event_index` UInt32,
     `event_name` LowCardinality(String),
     `event_revision` UInt32,
     `body` String CODEC(ZSTD(1)),
@@ -420,7 +420,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{clus
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
-ORDER BY (tenant_id, aggregate_id, version, sequence)
+ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
@@ -443,14 +443,14 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, state_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
 FROM `default`.`shop_order_state_events_local`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_events_local` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(sequence) AS sequence, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop_order_state_events_local`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence)
+ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` ON CLUSTER '{cluster}' AS
@@ -508,4 +508,4 @@ Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西
 2. 把 `wow.clickhouse.sink.generation` 加一，默认 1。
 3. 滚动重启节点。
 
-Sink 随后作为新的订阅 `wow.clickhouse-sink-g<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉：带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。
+Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉：带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。

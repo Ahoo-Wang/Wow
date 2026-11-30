@@ -47,7 +47,7 @@ function control(
   overrides: Partial<RecordExportController> = {},
 ): RecordExportController {
   return {
-    scopes: { all: 42 },
+    extents: { all: 42 },
     running: null,
     progress: null,
     outcome: null,
@@ -87,7 +87,7 @@ describe('the export window with nothing to count', () => {
    * inventing a number or standing empty where one would go.
    */
   it('promises what the conditions match rather than a count', async () => {
-    const { dialog } = await open({ scopes: { all: null } });
+    const { dialog } = await open({ extents: { all: null } });
 
     expect(
       within(dialog).getByText('Whatever the current conditions match'),
@@ -98,7 +98,7 @@ describe('the export window with nothing to count', () => {
 
   /** The same on the radio, where a count would otherwise be in brackets. */
   it('offers the uncounted scope beside the rows that are picked', async () => {
-    const { dialog } = await open({ scopes: { selected: 2, all: null } });
+    const { dialog } = await open({ extents: { selected: 2, all: null } });
 
     // The radio renders as a span, so each is named by the label beside it.
     expect(
@@ -120,7 +120,7 @@ describe('what the export window picks', () => {
   it('goes from the picked rows to everything and back', async () => {
     const run = vi.fn();
     const { dialog, user } = await open({
-      scopes: { selected: 2, all: 42 },
+      extents: { selected: 2, all: 42 },
       run,
     });
 
@@ -149,7 +149,7 @@ describe('what the export window picks', () => {
   it('asks what the file is called once, as it opens', async () => {
     const nameFile = vi.fn(() => 'Mine-2026-09-21.csv');
     const { dialog } = await open(
-      { scopes: { selected: 2, all: 42 } },
+      { extents: { selected: 2, all: 42 } },
       nameFile,
     );
 
@@ -198,7 +198,7 @@ describe('how the export window ends', () => {
    */
   it('says the ceiling was reached without a total nobody has', async () => {
     const { dialog } = await open({
-      outcome: { scope: 'all', rows: 10000, capped: true },
+      outcome: { extent: 'all', rows: 10000, capped: true },
     });
 
     expect(dialog.textContent).toContain('10,000 records exported');
@@ -215,7 +215,7 @@ describe('how the export window ends', () => {
   it('forgets the outcome when the window is dismissed after one', async () => {
     const reset = vi.fn();
     const { user } = await open({
-      outcome: { scope: 'all', rows: 42, capped: false },
+      outcome: { extent: 'all', rows: 42, capped: false },
       reset,
     });
 

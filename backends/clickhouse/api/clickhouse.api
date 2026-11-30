@@ -66,8 +66,8 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider : me/ahoo/
 	public static final field DDL Lme/ahoo/wow/spi/config/ProviderOption;
 	public static final field DEDUPLICATION_WINDOW Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field ENABLED Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
+	public static final field GENERATION Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field INSERT_INTERVAL Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
-	public static final field SINK_GENERATION Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field TYPE Ljava/lang/String;
 	public fun <init> ()V
 	public fun available (Lme/ahoo/wow/spi/sink/SinkConfig;)Z

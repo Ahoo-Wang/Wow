@@ -182,23 +182,23 @@ class PostgresCheckpointStore(
 
         val DDL = """
             CREATE TABLE IF NOT EXISTS $TABLE (
-                subscription_group text COLLATE "C" NOT NULL,
+                lease_group text COLLATE "C" NOT NULL,
                 subscription text COLLATE "C" NOT NULL,
                 partition integer NOT NULL,
                 position bigint NOT NULL,
-                PRIMARY KEY (subscription_group, subscription, partition)
+                PRIMARY KEY (lease_group, subscription, partition)
             )
         """.trimIndent()
 
-        const val LOAD = "SELECT position FROM $TABLE WHERE subscription_group = ? AND subscription = ? AND partition = ?"
+        const val LOAD = "SELECT position FROM $TABLE WHERE lease_group = ? AND subscription = ? AND partition = ?"
 
-        const val LIST = "SELECT subscription, partition, position FROM $TABLE WHERE subscription_group = ?"
+        const val LIST = "SELECT subscription, partition, position FROM $TABLE WHERE lease_group = ?"
 
-        const val LIST_OF = "SELECT partition, position FROM $TABLE WHERE subscription_group = ? AND subscription = ?"
+        const val LIST_OF = "SELECT partition, position FROM $TABLE WHERE lease_group = ? AND subscription = ?"
 
         /** Upserts one checkpoint ([save]), moving its position only forward. */
-        const val SAVE = "INSERT INTO $TABLE AS c (subscription_group, subscription, partition, position) " +
-            "VALUES (?, ?, ?, ?) ON CONFLICT (subscription_group, subscription, partition) " +
+        const val SAVE = "INSERT INTO $TABLE AS c (lease_group, subscription, partition, position) " +
+            "VALUES (?, ?, ?, ?) ON CONFLICT (lease_group, subscription, partition) " +
             "DO UPDATE SET position = excluded.position WHERE c.position < excluded.position"
 
         /** The attempts of a batch that a deadlock makes the victim of: the first and two more. */
@@ -214,17 +214,17 @@ class PostgresCheckpointStore(
          * it is.
          */
         val ADD = """
-            INSERT INTO $TABLE (subscription_group, subscription, partition, position)
-            SELECT g.subscription_group, v.subscription, v.partition, v.position
+            INSERT INTO $TABLE (lease_group, subscription, partition, position)
+            SELECT g.lease_group, v.subscription, v.partition, v.position
             FROM unnest(?::text[], ?::integer[], ?::bigint[]) AS v(subscription, partition, position),
-                (SELECT ?::text AS subscription_group) AS g
+                (SELECT ?::text AS lease_group) AS g
             WHERE NOT EXISTS (
                 SELECT 1 FROM $TABLE AS c
-                WHERE c.subscription_group = g.subscription_group AND c.subscription = v.subscription
+                WHERE c.lease_group = g.lease_group AND c.subscription = v.subscription
                     AND c.partition = v.partition
             )
             ORDER BY v.subscription, v.partition
-            ON CONFLICT (subscription_group, subscription, partition) DO NOTHING
+            ON CONFLICT (lease_group, subscription, partition) DO NOTHING
         """.trimIndent()
 
         /**
@@ -234,7 +234,7 @@ class PostgresCheckpointStore(
         val MOVE = """
             UPDATE $TABLE AS c SET position = v.position
             FROM unnest(?::text[], ?::integer[], ?::bigint[]) AS v(subscription, partition, position)
-            WHERE c.subscription_group = ? AND c.subscription = v.subscription AND c.partition = v.partition
+            WHERE c.lease_group = ? AND c.subscription = v.subscription AND c.partition = v.partition
                 AND c.position < v.position
         """.trimIndent()
     }

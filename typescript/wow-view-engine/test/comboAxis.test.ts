@@ -157,13 +157,13 @@ describe('metricMeasure: what a metric is a quantity of', () => {
     });
     const column = (
       alias: string,
-      fn: AnalysisColumnView['fn'],
+      fn: AnalysisColumnView['function'],
       numberFormat?: AnalysisColumnView['numberFormat'],
     ): AnalysisColumnView => ({
       alias,
       label: alias,
       role: 'metric',
-      fn,
+      function: fn,
       numberFormat,
     });
     expect(

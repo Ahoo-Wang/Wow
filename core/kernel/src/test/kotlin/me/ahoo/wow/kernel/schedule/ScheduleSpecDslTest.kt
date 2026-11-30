@@ -151,7 +151,7 @@ class ScheduleSpecDslTest {
     @Test
     fun `a tick handed over directly reaches its job's handlers`() {
         scheduleSpec(handlers) {
-            whenTick(ScheduleTick("acme", "invoice", slot = 3, skipped = 1, due = 42)) {
+            whenTick(ScheduleTick("acme", "invoice", slot = 3, due = 42, skipped = 1)) {
                 expectCommands(IssueInvoices("acme", 3, 1))
                 expectDeterministic()
             }

@@ -17,7 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * An event of another context's published stream that the subscriber has no class for: its
- * type [name] (`context.aggregate.Event`), the [revision] of its schema and its [payload] as JSON text.
+ * type [name] (`context.aggregate.Event`), the [revision] of its schema and its [body] as JSON text.
  *
  * A handler of another context's stream (`@OnEvent(aggregates = ["ctx.agg"])`) gets each published event as the
  * class of that context's api module when the api is on its class path and the event's revision is the one its
@@ -26,7 +26,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: the runtime builds it, a test with [of].
  */
-class PublishedEvent @InternalWowApi constructor(val name: String, val revision: Int, val payload: String) {
+class PublishedEvent @InternalWowApi constructor(val name: String, val revision: Int, val body: String) {
     init {
         require(name.isNotBlank()) { "An event needs a name." }
         require(revision >= 1) { "An event revision starts at 1." }
@@ -37,13 +37,13 @@ class PublishedEvent @InternalWowApi constructor(val name: String, val revision:
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "PublishedEvent(name=$name, revision=$revision, payload=$payload)"
+    override fun toString(): String = "PublishedEvent(name=$name, revision=$revision, body=$body)"
 
-    private fun valueFields(): List<Any?> = listOf(name, revision, payload)
+    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** A PublishedEvent of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(name: String, revision: Int, payload: String): PublishedEvent = PublishedEvent(name, revision, payload)
+        fun of(name: String, revision: Int, body: String): PublishedEvent = PublishedEvent(name, revision, body)
     }
 }

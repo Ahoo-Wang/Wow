@@ -21,7 +21,7 @@ import {
   useSurfaceDisplay,
   useViewMessages,
   zhCN,
-  type CellField,
+  type DisplayField,
   type CellSurface,
 } from '../src/ui/index.js';
 
@@ -65,7 +65,7 @@ function Read({
   surface = 'detail',
 }: {
   value: unknown;
-  field: CellField;
+  field: DisplayField;
   surface?: CellSurface;
 }) {
   const messages = useViewMessages();
@@ -77,7 +77,7 @@ function Read({
   );
 }
 
-function read(value: unknown, field: CellField, surface?: CellSurface) {
+function read(value: unknown, field: DisplayField, surface?: CellSurface) {
   render(
     <ViewSurface messages={zhCN} locale="zh-CN">
       <Read value={value} field={field} surface={surface} />

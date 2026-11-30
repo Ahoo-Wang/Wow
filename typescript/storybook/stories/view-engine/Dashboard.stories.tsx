@@ -319,7 +319,7 @@ function RoutedHost({
         instanceId={savedDashboard.id}
         interaction="interactive"
         withTitle
-        filterModes={{ state: 'locked' }}
+        filterModes={{ filters: { state: 'locked' } }}
         pageValues={{ values: { state: IN_PLAY } }}
         {...reader}
       />

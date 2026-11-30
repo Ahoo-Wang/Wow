@@ -172,7 +172,7 @@ export interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
-    fn?: MetricFunction;
+    function?: MetricFunction;
     interval?: number;
     kind?: string;
     label: string;
@@ -1230,10 +1230,10 @@ export interface DecimalNumeric {
 export const DEFAULT_RUNTIME_LIMITS: Readonly<RuntimeLimits>;
 
 // @public
-export function defaultAnalysisConfig(definition: DataViewDefinition, limits?: RuntimeLimits): AnalysisViewConfig;
+export function defaultAnalysisConfig(definition: DataViewDefinition, limits?: Partial<RuntimeLimits>): AnalysisViewConfig;
 
 // @public
-export function defaultRecordConfig(definition: DataViewDefinition, limits?: RuntimeLimits): RecordViewConfig;
+export function defaultRecordConfig(definition: DataViewDefinition, limits?: Partial<RuntimeLimits>): RecordViewConfig;
 
 // @public
 export function defaultRuntimeEnvironment(overrides?: Partial<RuntimeEnvironment>): RuntimeEnvironment;
@@ -2141,7 +2141,7 @@ export interface MapSpec {
 export const MAX_VIEW_CONFIG_BYTES: number;
 
 // @public
-export const MAX_VIEW_TITLE_LENGTH = 120;
+export const MAX_VIEW_TITLE_LENGTH: number;
 
 // @public
 export interface MemorySnapshot {
@@ -3147,7 +3147,7 @@ export interface SummaryCell {
     // (undocumented)
     field: string;
     // (undocumented)
-    fn: SummaryFunction;
+    function: SummaryFunction;
     // (undocumented)
     label: string;
     // (undocumented)

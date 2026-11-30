@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The compiled views on a ClickHouse server (decision D259 7.2b-2): a wide table over a Wow table that merges its
- * rows, an analyst's table and a platform dimension creates as one view per version, reads each row's latest
+ * rows, an analyst's table and a shared dimension creates as one view per version, reads each row's latest
  * state, keeps the left join's empty side `NULL`, reads values inside the JSON state, and applies its filters.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -220,7 +220,7 @@ class DatasetViewIntegrationTest {
 
         fun analyst(table: String, columns: List<SourceColumn>, tenant: String? = null): SourceState = SourceState().apply {
             onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, table, "u", "MergeTree", columns))
-            onSourcing(SourceRevised(tenant, platform = tenant == null))
+            onSourcing(SourceRevised(tenant, tenantless = tenant == null))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)
         }

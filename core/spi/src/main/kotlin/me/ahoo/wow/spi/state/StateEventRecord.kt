@@ -25,12 +25,12 @@ import me.ahoo.wow.spi.log.Transport
 import tools.jackson.databind.JsonNode
 
 /**
- * One event of a [StateEventRecord]: its type [name] (`context.aggregate.Event`) and the [payload] as a JSON tree,
+ * One event of a [StateEventRecord]: its type [name] (`context.aggregate.Event`) and the [body] as a JSON tree,
  * both of the current [revision] of its schema: a stored event of an older revision is upgraded before it is
  * published, and one stored under a former name is published under the current one.
  *
- * A sink makes one from the payload's JSON text, the codec's own, which it holds already ([ofText]): the tree is then
- * parsed on its first read, once, and a writer of the record writes the text as it is ([payloadText]).
+ * A sink makes one from the body's JSON text, the codec's own, which it holds already ([ofText]): the tree is then
+ * parsed on its first read, once, and a writer of the record writes the text as it is ([bodyText]).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -39,15 +39,15 @@ class StateEventPayload private constructor(
     val name: String,
     val revision: Int,
     @Volatile private var tree: JsonNode?,
-    /** The payload as the JSON text it was made from; null when it was made from a tree. */
-    @property:InternalWowApi val payloadText: String?,
+    /** The body as the JSON text it was made from; null when it was made from a tree. */
+    @property:InternalWowApi val bodyText: String?,
 ) {
     @InternalWowApi
-    constructor(name: String, revision: Int, payload: JsonNode) : this(name, revision, payload, null)
+    constructor(name: String, revision: Int, body: JsonNode) : this(name, revision, body, null)
 
-    /** The payload as a JSON tree, numbers exact: the one it was made from, or its text parsed on first read, once. */
-    val payload: JsonNode
-        get() = tree ?: synchronized(this) { tree ?: WowJson.mapper.readTree(payloadText).also { tree = it } }
+    /** The body as a JSON tree, numbers exact: the one it was made from, or its text parsed on first read, once. */
+    val body: JsonNode
+        get() = tree ?: synchronized(this) { tree ?: WowJson.mapper.readTree(bodyText).also { tree = it } }
 
     init {
         require(name.isNotBlank()) { "An event needs a name." }
@@ -59,19 +59,19 @@ class StateEventPayload private constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision, payload=$payload)"
+    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision, body=$body)"
 
-    private fun valueFields(): List<Any?> = listOf(name, revision, payload)
+    private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
     companion object {
         /** A StateEventPayload of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(name: String, revision: Int, payload: JsonNode): StateEventPayload =
-            StateEventPayload(name, revision, payload)
+        fun of(name: String, revision: Int, body: JsonNode): StateEventPayload =
+            StateEventPayload(name, revision, body)
 
         /**
-         * A StateEventPayload of the payload's JSON [text], the codec's own: a writer of the record writes it as it is,
-         * and [payload] parses it on its first read.
+         * A StateEventPayload of the body's JSON [text], the codec's own: a writer of the record writes it as it is,
+         * and [body] parses it on its first read.
          */
         @InternalWowApi
         @JvmStatic

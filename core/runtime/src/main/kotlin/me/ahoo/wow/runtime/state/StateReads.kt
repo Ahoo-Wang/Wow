@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.state
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import tools.jackson.databind.JsonNode
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -181,6 +183,10 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode)
  * folds the log as it reads it and at most [maxReplay] streams of it: a read that needs more is refused with
  * [StateReplayLimitException].
  *
+ * A snapshot's declared access attributes, which a read is admitted on, are what its state derives now under the
+ * model, as a replayed state's are, when the kernel reads it back as it would to source a command; any other keeps
+ * those it stored.
+ *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
@@ -216,7 +222,7 @@ class KernelStateReads(
         val deadline = TimeSource.Monotonic.markNow() + minVersionWait
         var snapshot = reads.snapshots.load(ref)
         while (true) {
-            snapshot?.takeIf { it.version >= minVersion }?.let { return it.view() }
+            snapshot?.takeIf { it.version >= minVersion }?.let { return it.view(reads.kernel, model) }
             val caughtUp = gate.replay(ref) {
                 bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
             }
@@ -240,7 +246,7 @@ class KernelStateReads(
     private suspend fun latest(ref: AggregateRef, gate: ReplayGate, maxReplay: Int): Snapshot<JsonNode>? {
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
-        reads.snapshots.load(ref)?.let { return it.view() }
+        reads.snapshots.load(ref)?.let { return it.view(reads.kernel, model) }
         return gate.replay(ref) {
             bounded { reads.kernel.stateAt(model, ref, Instant.MAX, maxReplay = maxReplay) }
         }?.view(ref, reads.kernel, model, null)
@@ -324,19 +330,59 @@ class KernelStateReads(
         @Suppress("UNCHECKED_CAST") // The kernel takes the model and its state together; nothing here names the type.
         private fun AggregateModel<*>.erased(): AggregateModel<Any> = this as AggregateModel<Any>
 
-        private fun SnapshotRecord.view(): Snapshot<JsonNode> = Snapshot.of(
-            ref = ref,
-            version = version,
-            scope = scope,
-            access = access,
-            deleted = deleted,
-            operator = operator,
-            firstEventTime = firstEventTime,
-            lastEventTime = lastEventTime,
-            state = WowJson.mapper.readTree(state),
-            firstOperator = firstOperator,
-            schedules = schedules,
-        )
+        /**
+         * This snapshot as the latest state of [model]'s aggregate: its state as stored. Its declared access attributes,
+         * which a read is admitted on, are what that state derives now under [model] (#7471), as a replayed state's
+         * are, when the kernel reads the snapshot back as it does to source a command ([Kernel.snapshotState]: the
+         * model's state revision and schema, and the text's round trip); owner and space are the snapshot's scope. Any
+         * other snapshot keeps the attributes it stored, as its queries read them: of another state revision or
+         * schema, a newer release's among them, whose model wrote them, or one that does not decode. A model that
+         * declares none decodes nothing.
+         */
+        private fun SnapshotRecord.view(kernel: Kernel, model: AggregateModel<Any>): Snapshot<JsonNode> {
+            val derived = if (model.accessAttributes.isEmpty()) null else derivedAccess(kernel, model)
+            return Snapshot.of(
+                ref = ref,
+                version = version,
+                scope = scope,
+                access = derived ?: access,
+                deleted = deleted,
+                operator = operator,
+                firstEventTime = firstEventTime,
+                lastEventTime = lastEventTime,
+                state = WowJson.mapper.readTree(state),
+                firstOperator = firstOperator,
+                schedules = schedules,
+            )
+        }
+
+        /**
+         * The declared access attributes the state of this snapshot, a snapshot of [model], derives now, in their stored
+         * form; null when the kernel does not read it back ([Kernel.snapshotState]), or when the derivation throws on
+         * it, which a read then answers on the stored ones, as before: logged once per type, by the failure's class.
+         */
+        // An access derivation is the model's code, which may throw whatever it does on the state it is given.
+        @Suppress("TooGenericExceptionCaught")
+        private fun SnapshotRecord.derivedAccess(kernel: Kernel, model: AggregateModel<Any>): Map<String, Any?>? {
+            val restored = kernel.snapshotState(model, this) ?: return null
+            return try {
+                kernel.accessOf(model, restored.state)
+            } catch (failure: RuntimeException) {
+                if (failedDerivations.add(model.type)) {
+                    logger.warn {
+                        "The access attributes of ${model.type} could not be derived from a snapshot's state " +
+                            "(${failure.javaClass.name}): its state reads are admitted on the attributes the snapshot " +
+                            "stored."
+                    }
+                }
+                null
+            }
+        }
+
+        /** The types whose derivation threw on a snapshot's state, each logged once. */
+        private val failedDerivations: MutableSet<AggregateType> = ConcurrentHashMap.newKeySet()
+
+        private val logger = KotlinLogging.logger {}
 
         /**
          * This replayed state of [ref] as a snapshot of it: the time and operator of its last commit are its stream's,

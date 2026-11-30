@@ -23,7 +23,7 @@ import {
   useSurfaceDisplay,
   useViewMessages,
   zhCN,
-  type CellField,
+  type DisplayField,
   type CellSurface,
 } from '../src/ui/index.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
@@ -44,7 +44,7 @@ const SHANGHAI = 'Asia/Shanghai';
 const clock = (iso: string) => ({ now: () => new Date(iso) });
 const IN_2026 = clock('2026-10-01T00:00:00Z');
 
-const field: CellField = { kind: 'datetime' };
+const field: DisplayField = { kind: 'datetime' };
 
 describe('tableTime', () => {
   const zh = { locale: 'zh-CN', timeZone: SHANGHAI, clock: IN_2026 };
@@ -61,7 +61,7 @@ describe('tableTime', () => {
   });
 
   it('keeps the seconds where the column asks for them', () => {
-    const seconds: CellField = { ...field, timePrecision: 'second' };
+    const seconds: DisplayField = { ...field, timePrecision: 'second' };
     expect(tableTime(AT, seconds, zh)).toBe('09-17 21:19:08');
     expect(tableTime(AT, seconds, en)).toMatch(/^Sep 17, 9:19:08\sPM$/);
   });
@@ -92,7 +92,7 @@ function Read({
 }: {
   value: unknown;
   surface: CellSurface;
-  of: CellField;
+  of: DisplayField;
 }) {
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
@@ -103,7 +103,7 @@ function Read({
   );
 }
 
-function read(surface: CellSurface, of: CellField = field) {
+function read(surface: CellSurface, of: DisplayField = field) {
   render(
     <ViewSurface
       messages={zhCN}

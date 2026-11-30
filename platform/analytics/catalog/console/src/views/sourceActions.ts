@@ -36,7 +36,7 @@ export const SOURCE_ACTION_WORDS = {
     markReviewedConfirm: "Mark {count} sources reviewed?",
     "markReviewedConfirm-one": "Mark {count} source reviewed?",
     markReviewedBody:
-      "Datasets may then read it. Its tenant column (or that it is a platform dimension) is declared and its string columns reviewed.",
+      "Datasets may then read it. Its tenant column (or that it is a shared dimension) is declared and its string columns reviewed.",
     approve: "Approve for datasets",
     approveConfirm: "Approve {count} sources for the datasets?",
     "approveConfirm-one": "Approve {count} source for the datasets?",
@@ -65,7 +65,7 @@ export const SOURCE_ACTION_WORDS = {
     markReviewedConfirm: "将 {count} 个数据源标记为已审查？",
     "markReviewedConfirm-one": "将 {count} 个数据源标记为已审查？",
     markReviewedBody:
-      "此后数据集可读取它。须已声明租户列（或为平台维度），且字符串列均已审查。",
+      "此后数据集可读取它。须已声明租户列（或为共享维度），且字符串列均已审查。",
     approve: "审批供数据集使用",
     approveConfirm: "审批 {count} 个数据源供数据集使用？",
     "approveConfirm-one": "审批 {count} 个数据源供数据集使用？",

@@ -17,15 +17,12 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import me.ahoo.wow.models.common.NameCapable
 import me.ahoo.wow.models.tree.TreeCoded.Companion.isDirectChild
 
-/** What separates the levels of a tree code: `l1-l2-l3` is the node `l3` under `l1-l2`. */
-const val DEPARTMENT_CODE_DELIMITER = "-"
-
 /** The code of the (virtual) root of a tree: its first level's nodes are its direct children. */
 const val ROOT_CODE = ""
 
 /**
  * A node of a tree, named by its [code]: the codes of its ancestors and its own, joined by
- * [DEPARTMENT_CODE_DELIMITER]. Its [level] is the number of codes, 0 for the root.
+ * [CODE_DELIMITER]. Its [level] is the number of codes, 0 for the root.
  */
 interface TreeCoded {
     val code: String
@@ -37,6 +34,9 @@ interface TreeCoded {
         get() = code.nodeLevel()
 
     companion object {
+        /** What separates the levels of a tree code: `l1-l2-l3` is the node `l3` under `l1-l2`. */
+        const val CODE_DELIMITER: String = "-"
+
         /** Whether this code is the root's. */
         fun String.isRootNode(): Boolean = this == ROOT_CODE
 
@@ -45,14 +45,14 @@ interface TreeCoded {
             if (isRootNode()) {
                 ROOT_CODE
             } else {
-                split(DEPARTMENT_CODE_DELIMITER).dropLast(1).joinToString(DEPARTMENT_CODE_DELIMITER)
+                split(CODE_DELIMITER).dropLast(1).joinToString(CODE_DELIMITER)
             }
 
         /** The level of this code: 0 for the root. */
-        fun String.nodeLevel(): Int = if (isRootNode()) 0 else split(DEPARTMENT_CODE_DELIMITER).size
+        fun String.nodeLevel(): Int = if (isRootNode()) 0 else split(CODE_DELIMITER).size
 
         /** What the codes of this code's descendants start with. */
-        fun String.childCodePrefix(): String = if (isRootNode()) ROOT_CODE else "$this$DEPARTMENT_CODE_DELIMITER"
+        fun String.childCodePrefix(): String = if (isRootNode()) ROOT_CODE else "$this$CODE_DELIMITER"
 
         /** The code of this code's child whose own code is [childCode]. */
         fun String.treeCode(childCode: String): String = "${childCodePrefix()}$childCode"

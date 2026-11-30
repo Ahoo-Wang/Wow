@@ -284,7 +284,7 @@ export function CustomerPage({ id, name }: { id: string; name: string }) {
       <EmbeddedDashboard
         instanceId="customer-board"
         interaction="interactive"
-        filterModes={{ customer: 'locked' }}
+        filterModes={{ filters: { customer: 'locked' } }}
         pageValues={{ values: { customer: { items: [{ id, label: name }] } } }}
         onNavigate={go}
       />
@@ -294,7 +294,7 @@ export function CustomerPage({ id, name }: { id: string; name: string }) {
 ```
 
 - **How far a reader may go is one explicit tier**, `interaction`: `static` by default, the result alone; `interactive` adds sorting, pages, a board's filters, follow-ups and "Open in the workbench". Further switches opt in within the tier: `withTitle`, `withSearch`, `withExport`, `detail`, `expandable` and more.
-- **A board's filters each take a mode** (`filterModes`): `adjustable`, the reader's; `locked`, shown but fixed; `hidden`, not shown but still applied. Locked and hidden values are the page's and never travel through the address.
+- **A board's filters each take a mode** (`filterModes.filters`, by name, and the time grouping's in `filterModes.grouping`): `adjustable`, the reader's; `locked`, shown but fixed; `hidden`, not shown but still applied. Locked and hidden values are the page's and never travel through the address.
 - **Every way off an embed** goes through its `onNavigate`, or else the `ViewHost`'s `router` or `navigate`; with none of them, those ways do not exist.
 
 **Locking is not a security boundary.** A locked condition is put together in the browser and sent with the query; anyone can edit the script or call the API directly. Tenancy, ownership and permissions are enforced by the Wow service, as [Read models](../../concepts/read-models#who-sees-what) describes.

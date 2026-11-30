@@ -19,6 +19,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
 import me.ahoo.wow.clickhouse.sink.CatalogFixtures
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -30,7 +32,11 @@ import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSource.Masked
 import me.ahoo.wow.query.dataset.QueryDatasetSource.Opaque
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.store.StoreResources
 import org.junit.jupiter.api.Test
@@ -106,6 +112,66 @@ class ClickHouseDatasetSourcesTest {
     }
 
     @Test
+    fun `each table of the Sink should hold one aggregate's rows, by their id and tenant columns, as the Sink writes them`() {
+        val tables = listOf("crm_member_state_flat", "crm_member_state", "crm_member_state_events", "crm_member_events")
+        tables.forEach { table ->
+            val source = checkNotNull(sources.sourceOf(over(table)))
+            source.aggregate.assert().describedAs(table).isEqualTo(AggregateType("crm", "member"))
+            source.id.assert().describedAs(table).isEqualTo("aggregate_id")
+            source.tenant.assert().describedAs(table).isEqualTo("tenant_id")
+            source.declaresAccess.assert().describedAs(table).isFalse()
+        }
+        // An aggregate whose Manifest declares access attributes says so, whichever node hosts it.
+        val declaring = CatalogFixtures.MANIFEST.copyWith(
+            contexts = CatalogFixtures.MANIFEST.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map {
+                        if (it.name != "member") it else it.copyWith(access = listOf(REGION))
+                    },
+                )
+            },
+        )
+        tables.forEach { table ->
+            checkNotNull(ClickHouseDatasetSources(declaring, DATABASE).sourceOf(over(table))).declaresAccess.assert()
+                .describedAs(table).isTrue()
+        }
+        // The columns each of them has, as the Sink makes them.
+        val sinkColumns = listOf(
+            ClickHouseSinkSchema.BASE_COLUMNS,
+            ClickHouseSinkSchema.EVENT_COLUMNS,
+            ClickHouseSinkSchema.FLAT_SYSTEM_COLUMNS,
+        )
+        sinkColumns.forEach { columns -> columns.map { it.name }.assert().contains("aggregate_id", "tenant_id") }
+    }
+
+    @Test
+    fun `the Sink's materialized views should read as the tables they fill`() {
+        val stateView = checkNotNull(sources.sourceOf(over("crm_member_state_mv")))
+        stateView.description.assert()
+            .isEqualTo("crm_db.crm_member_state_mv, the ClickHouse Sink's table of crm.member")
+        stateView.columns.assert().isEqualTo(columnsOf("crm_member_state"))
+        stateView.aggregate.assert().isEqualTo(AggregateType("crm", "member"))
+        stateView.tenant.assert().isEqualTo("tenant_id")
+        columnsOf("crm_member_events_mv").assert().isEqualTo(columnsOf("crm_member_events"))
+    }
+
+    @Test
+    fun `an engine over the Sink's tables should refuse a dataset file one of them contradicts`() {
+        val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
+            tenantless()
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "crm_member_state_flat"))
+            listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+        val datasets = QueryDatasets(listOf(tenantless))
+        assertThrows<IllegalArgumentException> {
+            QueryEngine.Builder(CatalogFixtures.MANIFEST).datasets(datasets, InMemoryDatasetStorage(sources = sources))
+                .build()
+        }.message.assert()
+            .contains("declares itself tenantless, but reads crm_db.crm_member_state_flat, the ClickHouse Sink's table")
+    }
+
+    @Test
     fun `a table the Sink does not write, or of another database, should be unknown`() {
         sources.sourceOf(over("crm_member_orders")).assert().isNull()
         sources.sourceOf(over("other_db.crm_member_state_flat")).assert().isNull()
@@ -145,6 +211,8 @@ class ClickHouseDatasetSourcesTest {
     }
 
     private companion object {
+        val REGION = AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING)
+
         const val DATABASE = "crm_db"
         val PHONE = Masked.of("state.phone", DISPLAY, QueryMask.Keep.of(prefix = 3, suffix = 4))
     }

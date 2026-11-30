@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events`
     `operator_acted_elsewhere` Bool,
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state`
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
     `tenant_id` String CODEC(ZSTD(1)),
     `aggregate_id` String,
     `version` UInt32 CODEC(Delta, ZSTD(1)),
-    `sequence` UInt32,
+    `event_index` UInt32,
     `event_name` LowCardinality(String),
     `event_revision` UInt32,
     `body` String CODEC(ZSTD(1)),
@@ -192,19 +192,19 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)
-ORDER BY (tenant_id, aggregate_id, version, sequence)
+ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` TO `default`.`shop_order_state` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, state_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
 FROM `default`.`shop_order_state_events`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` TO `default`.`shop_order_events` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(sequence) AS sequence, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop_order_state_events`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence)
+ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` AS
@@ -219,7 +219,7 @@ The sorting key is a row's identity: a row with the same key as an earlier one r
 | --- | --- | --- | --- |
 | `_state_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version)` |
 | `_state` | `ReplacingMergeTree(version)`: the highest version of a key stays | none | `(tenant_id, aggregate_id)` |
-| `_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version, sequence)` |
+| `_events` | `ReplacingMergeTree` | the month of `commit_time` | `(tenant_id, aggregate_id, version, event_index)` |
 | `wow_catalog` | `ReplacingMergeTree(written_at)` | none | `(database, table, fingerprint)` |
 
 An imported history keeps its original commit times, so its commits land in the months they were made, and one insert of the sink may span many of them: its inserts set `max_partitions_per_insert_block = 0`, so a batch is never refused for the number of months it touches.
@@ -241,10 +241,10 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `headers` | The request facts the command carried; `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
 | `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
-| `state`, `state_fingerprint` | The state after the commit as JSON text, and the fingerprint of its schema; empty for an aggregate that publishes no state |
+| `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of its schema; empty for an aggregate that publishes no state |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads decimals from |
 
-**`_events`**, one row per event: `sequence` (the event's place in its commit, from 1), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
+**`_events`**, one row per event: `event_index` (the event's place in its commit, from 1), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
 
 **The computed columns of `_state`.** After its stored columns, `_state` has columns ClickHouse computes from them when a row is inserted (`MATERIALIZED`): no insert sets them, and `SELECT *` leaves them out, so name them. Each one's comment keeps a fingerprint of its type and expression (`wow:<fingerprint>`). They are:
 
@@ -350,7 +350,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events_local` ON CLUSTER 
     `operator_acted_elsewhere` Bool,
     `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
@@ -380,7 +380,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_local` ON CLUSTER '{clust
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
     `state` String CODEC(ZSTD(1)),
-    `state_fingerprint` String CODEC(ZSTD(1)),
+    `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
@@ -405,7 +405,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{clus
     `tenant_id` String CODEC(ZSTD(1)),
     `aggregate_id` String,
     `version` UInt32 CODEC(Delta, ZSTD(1)),
-    `sequence` UInt32,
+    `event_index` UInt32,
     `event_name` LowCardinality(String),
     `event_revision` UInt32,
     `body` String CODEC(ZSTD(1)),
@@ -420,7 +420,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{clus
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
-ORDER BY (tenant_id, aggregate_id, version, sequence)
+ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
@@ -443,14 +443,14 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, state_fingerprint, state_numbers
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
 FROM `default`.`shop_order_state_events_local`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_events_local` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(sequence) AS sequence, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop_order_state_events_local`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS sequence)
+ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` ON CLUSTER '{cluster}' AS
@@ -508,4 +508,4 @@ The sink is a subscription with checkpoints of its own, so the warehouse is neve
 2. Raise `wow.clickhouse.sink.generation` by one, 1 by default.
 3. Roll the nodes.
 
-The sink then runs as new subscriptions, `wow.clickhouse-sink-g<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert. Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away: a read with `FINAL`, as the flat views read, counts each commit and event once at once, while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.
+The sink then runs as new subscriptions, `wow.clickhouse-sink@<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert. Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away: a read with `FINAL`, as the flat views read, counts each commit and event once at once, while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.

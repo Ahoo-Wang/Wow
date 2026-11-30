@@ -49,7 +49,9 @@ import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE_TABLE
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.stateRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -352,13 +354,13 @@ class SourceSpec {
             drafted()
             val tight = FieldSensitivity("state", SensitivityLevel.CONFIDENTIAL)
             givenCommands(ReviewSourceSensitivity(listOf(tight)))
-            whenCommand(ReviseSource(platform = true)) { expectState { platform.assert().isTrue() } }
+            whenCommand(ReviseSource(tenantless = true)) { expectState { tenantless.assert().isTrue() } }
             catalog.rows += stateRow(sensitive = listOf(PHONE), table = table)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
                 expectEventTypes(WowEnrichmentAdopted::class)
                 expectState {
                     kind.assert().isEqualTo(SourceKind.WOW)
-                    platform.assert().isFalse()
+                    tenantless.assert().isFalse()
                     sensitivityOf("state").assert().isEqualTo(tight)
                     pending.assert().isEmpty()
                 }
@@ -367,23 +369,23 @@ class SourceSpec {
     }
 
     @Test
-    fun `a platform dimension should declare no scope column, and be reviewed without a tenant`() = spec(ORDERS_ID) {
+    fun `a shared dimension should declare no scope column, and be reviewed without a tenant`() = spec(ORDERS_ID) {
         drafted()
         whenCommand(ReviseSource()) {
-            expectRejected(SourceRejections.INVALID) { message.assert().contains("platform dimension") }
+            expectRejected(SourceRejections.INVALID) { message.assert().contains("tenantless shared dimension") }
         }
-        whenCommand(ReviseSource("tenant", platform = true)) {
+        whenCommand(ReviseSource("tenant", tenantless = true)) {
             expectRejected(SourceRejections.INVALID) { message.assert().contains("no tenant, owner or space") }
         }
-        whenCommand(ReviseSource(ownerColumn = "owner", platform = true)) { expectRejected(SourceRejections.INVALID) }
-        whenCommand(ReviseSource(platform = true)) {
-            expectEvents(SourceRevised(platform = true))
+        whenCommand(ReviseSource(ownerColumn = "owner", tenantless = true)) { expectRejected(SourceRejections.INVALID) }
+        whenCommand(ReviseSource(tenantless = true)) {
+            expectEvents(SourceRevised(tenantless = true))
             expectState {
-                platform.assert().isTrue()
+                tenantless.assert().isTrue()
                 tenantColumn.assert().isNull()
             }
         }
-        whenCommand(ReviseSource(platform = true)) { expectUnchanged() }
+        whenCommand(ReviseSource(tenantless = true)) { expectUnchanged() }
         val reviewed = listOf("tenant", "owner", "phone", "member_id").map { FieldSensitivity(it) }
         givenCommands(ReviewSourceSensitivity(reviewed))
         whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
@@ -395,7 +397,47 @@ class SourceSpec {
         }
         whenCommand(ReviseSource("owner")) {
             expectEvents(SourceRevised("owner", reopened = true))
-            expectState { platform.assert().isFalse() }
+            expectState { tenantless.assert().isFalse() }
+        }
+    }
+
+    @Test
+    fun `an analyst's reviewed table that loses its tenant column should go back to its draft`() = spec(ORDERS_ID) {
+        drafted()
+        givenCommands(ReviseSource("tenant"))
+        val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
+        givenCommands(ReviewSourceSensitivity(all))
+        givenCommands(MarkSourceReviewed)
+        val untenanted = ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns.filter { it.name != "tenant" })
+        catalog.put(untenanted)
+        whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+            expectEvents(SourceTableChanged("uuid-orders", "MergeTree", untenanted.columns, reopened = true))
+            expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
+        }
+        whenCommand(MarkSourceReviewed) {
+            expectRejected(SourceRejections.INCOMPLETE) { message.assert().contains("no tenant column") }
+        }
+    }
+
+    @OptIn(WowSpi::class) // a revision as the log holds it
+    @Test
+    fun `a revision recorded with the former platform key reads as a source with no tenant column declared`() {
+        fun revised(key: String) =
+            EventRecord.of("analytics-catalog.source.SourceRevised", 1, """{"references":[],"$key":true}""")
+        spec(ORDERS_ID) {
+            drafted()
+            givenRecords(revised("tenantless"))
+            whenCommand(ReviseSource(tenantless = true)) { expectUnchanged() }
+        }
+        // Renamed in place before 10.0.0 GA, with no upgrade: the earlier key is not read, so the source is no shared
+        // dimension and declares no tenant column either.
+        spec(ORDERS_ID) {
+            drafted()
+            givenRecords(revised("platform"))
+            whenCommand(MarkSourceReviewed) {
+                expectRejected(SourceRejections.INCOMPLETE) { message.assert().contains("no tenant column") }
+                expectState { tenantless.assert().isFalse() }
+            }
         }
     }
 

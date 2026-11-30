@@ -541,7 +541,7 @@ describe('validateDashboard bindings', () => {
     });
 
     expect(codes(validate(config))).toEqual([
-      'dashboard.binding.global-unknown',
+      'dashboard.binding.dashboard-field-unknown',
       'dashboard.binding.panel-unknown',
     ]);
   });
@@ -559,7 +559,7 @@ describe('validateDashboard bindings', () => {
     });
 
     expect(codes(validate(config))).toEqual([
-      'dashboard.binding.global-duplicate',
+      'dashboard.binding.dashboard-field-duplicate',
     ]);
   });
 

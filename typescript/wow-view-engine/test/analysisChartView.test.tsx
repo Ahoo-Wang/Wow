@@ -389,7 +389,7 @@ describe('AnalysisChart', () => {
         alias: 'orders',
         label: 'Amount',
         role: 'metric',
-        fn: AggregationFunction.SUM,
+        function: AggregationFunction.SUM,
         numberFormat: { style: 'currency', currency: 'CNY' },
       },
     ];
@@ -451,13 +451,13 @@ describe('AnalysisChart', () => {
         alias: 'amount',
         label: '金额',
         role: 'metric',
-        fn: AggregationFunction.SUM,
+        function: AggregationFunction.SUM,
       },
       {
         alias: 'orders',
         label: '订单',
         role: 'metric',
-        fn: AggregationMetricType.COUNT,
+        function: AggregationMetricType.COUNT,
       },
     ];
     const { container } = render(
@@ -802,7 +802,7 @@ describe('AnalysisChart', () => {
         alias: 'amount',
         label: 'Amount',
         role: 'metric',
-        fn: AggregationFunction.SUM,
+        function: AggregationFunction.SUM,
         numberFormat: { style: 'currency', currency: 'CNY' },
       },
     ];

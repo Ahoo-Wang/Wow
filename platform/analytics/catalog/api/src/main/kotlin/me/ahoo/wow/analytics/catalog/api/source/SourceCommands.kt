@@ -31,9 +31,10 @@ data class DraftSource(val database: String, val table: String)
 /**
  * Declares an analyst's source's scope and references: the [tenantColumn] every row's tenant is in, the optional
  * [ownerColumn] and [spaceColumn], and the columns that refer to an aggregate the catalog knows ([references]). A
- * table every tenant shares, such as currencies or regions, is instead a [platform] dimension, without a tenant
- * column (-2): a dataset joins it without a tenant key once an approver marks it reviewed. A
- * reviewed source goes back to its draft.
+ * table without a tenant column, such as currencies or regions, is instead a [tenantless] shared dimension (-2):
+ * once an approver marks it reviewed, any tenant's dataset joins it without a tenant key, and that join is what the
+ * tenants share. A dataset whose subject it is has no tenant column either, and is served as the default tenant's.
+ * A reviewed source goes back to its draft.
  */
 @Summary("Revise an analyst's source")
 data class ReviseSource(
@@ -41,7 +42,7 @@ data class ReviseSource(
     val ownerColumn: String? = null,
     val spaceColumn: String? = null,
     val references: List<SourceReference> = emptyList(),
-    val platform: Boolean = false,
+    val tenantless: Boolean = false,
 )
 
 /**

@@ -152,9 +152,9 @@ class DatasetPublicationWatcherTest {
         }
 
     @Test
-    fun `a platform dataset without identity should be served without a tenant`() {
+    fun `a tenantless dataset without identity should be served without a tenant`() {
         val artifact = artifact("regions", 1).copy(
-            scope = DatasetScope(platform = true),
+            scope = DatasetScope(tenantless = true),
             identity = null,
             eventTime = "month",
             title = null,

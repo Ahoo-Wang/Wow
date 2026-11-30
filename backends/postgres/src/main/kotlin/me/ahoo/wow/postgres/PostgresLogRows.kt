@@ -138,7 +138,7 @@ internal class PostgresLogRows(private val context: String) {
                 array.addObject()
                     .put("name", event.name)
                     .put("revision", event.revision)
-                    .set(BODY, json.readTree(event.payload))
+                    .set(BODY, json.readTree(event.body))
             }
             return json.writeValueAsString(array)
         }
@@ -157,7 +157,7 @@ internal class PostgresLogRows(private val context: String) {
                     EventRecord(
                         name = event.get("name").asString(),
                         revision = event.get("revision").asInt(),
-                        payload = json.writeValueAsString(event.get(BODY)),
+                        body = json.writeValueAsString(event.get(BODY)),
                     ),
                 )
             }

@@ -29,6 +29,7 @@ import type { ChartData, ChartSpec } from '../src/index.js';
 import { AnalysisChart, ViewSurface } from '../src/ui/index.js';
 import { useChartImageSlot } from '../src/ui/analysis/imageExport.js';
 import {
+  ChartImageTarget,
   chartImageSvg,
   IMAGE_MIN_WIDTH,
   type CaptureChart,
@@ -79,13 +80,14 @@ function Harness() {
     captured = image.capture;
   }, [image.capture]);
   return (
-    <AnalysisChart
-      data={data}
-      spec={spec}
-      columns={columns}
-      onPick={() => undefined}
-      image={image.slot}
-    />
+    <ChartImageTarget.Provider value={image.slot}>
+      <AnalysisChart
+        data={data}
+        spec={spec}
+        columns={columns}
+        onPick={() => undefined}
+      />
+    </ChartImageTarget.Provider>
   );
 }
 

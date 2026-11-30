@@ -53,7 +53,7 @@ export function CardSummaries({ rows }: { rows: readonly SummaryRow[] }) {
           </span>
           {row.cells.map(cell => (
             <span
-              key={`${cell.field}-${cell.fn}`}
+              key={`${cell.field}-${cell.function}`}
               className="fve:flex fve:items-baseline fve:gap-1 fve:text-sm fve:font-medium"
             >
               {/* The field's name first: under a column the heading says

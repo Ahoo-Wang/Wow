@@ -180,7 +180,7 @@ internal class ElasticsearchStoreProvider : StoreProvider {
         val SINK_GENERATION = ProviderOption.int(
             "sink.generation",
             "the generation of the event search sink that writes into the store, 1 by default: raised, the sink " +
-                "starts again as wow.elasticsearch-sink-g<generation>.<aggregate>, a new subscription, and writes " +
+                "starts again as wow.elasticsearch-sink@<generation>.<aggregate>, a new subscription, and writes " +
                 "every aggregate it writes into the store again from the beginning of the log, once its events " +
                 "indices (<name>--1) were deleted. Only raise it: a lower one resumes that generation's checkpoints.",
             1,

@@ -57,6 +57,8 @@ class AccessPolicies private constructor(
     private val aggregates: Map<AggregateType, AggregateManifest>,
     /** The refusal of each aggregate that declares access attributes without a policy, given where it is read. */
     private val refusedAtRead: Map<AggregateType, String> = emptyMap(),
+    /** The aggregates of the Manifest another node hosts that a policy this node holds names. */
+    private val elsewhere: Set<AggregateType> = emptySet(),
 ) {
     /** The aggregates with a policy of their own. */
     val governed: Set<AggregateType>
@@ -92,6 +94,14 @@ class AccessPolicies private constructor(
 
     /** Whether the node has [type]: one of the Manifest's aggregates. */
     fun has(type: AggregateType): Boolean = type in aggregates
+
+    /**
+     * Whether [type] is read through an access policy where it is hosted, as far as this node can tell: one it
+     * [governs], or an aggregate of the Manifest another node hosts that a policy this node holds names
+     * (`accessPolicy(aggregate = …)`). A policy of a state no aggregate of this node has, naming none, names no
+     * aggregate here.
+     */
+    fun hasPolicy(type: AggregateType): Boolean = governs(type) || type in elsewhere
 
     /**
      * Whether [attribute] is one [type] has, as a policy of it may compare it: [AccessAttribute.SPACE] of every
@@ -143,15 +153,23 @@ class AccessPolicies private constructor(
                 context.aggregates.map { AggregateType(context.name, it.name) to it }
             }.toMap()
             val declaring = aggregates.mapValues { (_, aggregate) -> aggregate.access.map { it.name } }
+            // A node of some of the service's contexts leaves out the policies of the others' aggregates (not
+            // strict); those naming their aggregate still say it is read through one where it is hosted.
+            val known = manifest.contexts.flatMapTo(HashSet()) { context ->
+                context.aggregates.map { AggregateType(context.name, it.name) }
+            }
+            val elsewhere = policies.mapNotNullTo(HashSet()) { policy ->
+                policy.aggregate?.takeIf { it in known && it !in aggregates }
+            }
             if (missingAtRead == null) {
                 val byType = resolveAccessPolicies(policies, aggregates.keys, aggregatesOf, declaring, strict)
-                return AccessPolicies(byType, aggregates)
+                return AccessPolicies(byType, aggregates, elsewhere = elsewhere)
             }
             // The policies' own refusals stay at build; a missing policy is the read's.
             val byType = resolveAccessPolicies(policies, aggregates.keys, aggregatesOf, emptyMap(), strict)
             val refused = declaring.filter { (type, names) -> names.isNotEmpty() && type !in byType }
                 .mapValues { (type, names) -> "${ungovernedAccess(type, names)}; $missingAtRead" }
-            return AccessPolicies(byType, aggregates, refused)
+            return AccessPolicies(byType, aggregates, refused, elsewhere)
         }
 
         private fun AccessAttributeManifest.matches(attribute: AccessAttribute<*, *>): Boolean =

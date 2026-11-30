@@ -187,7 +187,7 @@ class PublishedSinksTest {
             eventually { topics.messages("dev.wow.shop.order.state").size == 1 }
             val order = records("dev.wow.shop.order.state").single()
             order.state!!.state.assert().isEqualTo(WowJson.mapper.readTree("""{"items":"***"}"""))
-            order.events.single().payload["items"].asString().assert().isEqualTo("***")
+            order.events.single().body["items"].asString().assert().isEqualTo("***")
             // Every sensitive value, DISPLAY ones too: no stream is declared revealing.
             masks.asked.assert().contains(
                 "state shop.order revealsDisplay=false",

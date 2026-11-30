@@ -63,10 +63,10 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
             "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
         }
         if (record.revision == type.revision) {
-            return mapper.readValue(record.payload, type.type)
+            return mapper.readValue(record.body, type.type)
         }
         // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
-        var payload = mapper.readTree(record.payload)
+        var payload = mapper.readTree(record.body)
         for (revision in record.revision until type.revision) {
             payload = type.upgrades.getValue(revision).upgrade(payload)
         }
@@ -89,7 +89,7 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         if (record.revision > type.revision || record.revision == type.revision && record.name == type.name) {
             return record
         }
-        var payload = mapper.readTree(record.payload)
+        var payload = mapper.readTree(record.body)
         for (revision in record.revision until type.revision) {
             payload = type.upgrades.getValue(revision).upgrade(payload)
         }

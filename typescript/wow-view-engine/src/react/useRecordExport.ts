@@ -59,7 +59,7 @@ export interface RecordExportExtents {
  * known.
  */
 export interface RecordExportProgress {
-  scope: RecordExportExtent;
+  extent: RecordExportExtent;
   /** Rows in hand so far. */
   fetched: number;
   /** How many there are in all, where the source says. */
@@ -68,7 +68,7 @@ export interface RecordExportProgress {
 
 /** What one finished export produced, until the next run or `reset()`. */
 export interface RecordExportOutcome {
-  scope: RecordExportExtent;
+  extent: RecordExportExtent;
   /** Rows the file holds. */
   rows: number;
   /** The ceiling stopped the fetch short of everything that matched. */
@@ -82,8 +82,8 @@ export interface RecordExportOutcome {
  * its outcome.
  */
 export interface RecordExportController {
-  scopes: RecordExportExtents;
-  /** The scope being exported, or `null` while nothing runs. */
+  extents: RecordExportExtents;
+  /** The extent being exported, or `null` while nothing runs. */
   running: RecordExportExtent | null;
   progress: RecordExportProgress | null;
   /** The export that finished, so the window can report what it produced. */
@@ -102,7 +102,7 @@ export interface RecordExportController {
    * than worked out again when the rows are in hand: the name holds a day,
    * and the export may outlive one (D14).
    */
-  run(scope: RecordExportExtent, fileName: string): void;
+  run(extent: RecordExportExtent, fileName: string): void;
   /** Stops the run in flight. */
   cancel(): void;
   /** Forgets the last outcome or failure; it does not stop a run. */
@@ -135,7 +135,7 @@ export interface RecordExportOptions {
    */
   deliver(
     rows: readonly RecordData[],
-    scope: RecordExportExtent,
+    extent: RecordExportExtent,
     fileName: string,
   ): void | Promise<void>;
 }
@@ -177,7 +177,7 @@ export function useRecordExport(
   const [state, setState] = useState<ExportState>(IDLE);
   // Whether an export is in flight, readable between renders: `run` refuses
   // a second one without waiting for a render, which a double click on the
-  // window's button would otherwise get — the picked scope fetches nothing,
+  // window's button would otherwise get — the picked extent fetches nothing,
   // so `live` below is empty for it and cannot be the gate.
   const busy = useRef(false);
   // The fetch in flight, so `cancel` and leaving reach it.
@@ -207,7 +207,7 @@ export function useRecordExport(
     paging?.mode === 'paged' && paging.exact !== false
       ? (paging.total ?? null)
       : null;
-  const scopes: RecordExportExtents = {
+  const extents: RecordExportExtents = {
     ...(table.selection.length > 0 ? { selected: table.selection.length } : {}),
     all: counted,
   };
@@ -238,7 +238,7 @@ export function useRecordExport(
       fileName: string,
     ): Promise<void> => {
       try {
-        await delivery.current(rows, outcome.scope, fileName);
+        await delivery.current(rows, outcome.extent, fileName);
         settleFor(ticket, { ...IDLE, outcome });
       } catch (caught) {
         // The rows were in hand; the file could not be made or handed over.
@@ -268,7 +268,7 @@ export function useRecordExport(
         ...IDLE,
         running: 'all',
         progress: {
-          scope: 'all',
+          extent: 'all',
           fetched: 0,
           ...(total === null ? {} : { total }),
         },
@@ -281,7 +281,7 @@ export function useRecordExport(
             setState(current => ({
               ...current,
               progress: {
-                scope: 'all',
+                extent: 'all',
                 fetched,
                 ...(reported === undefined ? {} : { total: reported }),
               },
@@ -292,7 +292,7 @@ export function useRecordExport(
           ticket,
           result.rows,
           {
-            scope: 'all',
+            extent: 'all',
             rows: result.rows.length,
             capped: result.capped,
             ...(total === null ? {} : { total }),
@@ -316,22 +316,22 @@ export function useRecordExport(
   );
 
   const run = useCallback(
-    (scope: RecordExportExtent, fileName: string) => {
+    (extent: RecordExportExtent, fileName: string) => {
       if (!runtime || busy.current) return;
       busy.current = true;
       // Every run takes its ticket, the picked rows' too: whatever it ends
       // with is said only while it is the run the window is about.
       void runs.run(RUN, ticket => {
-        if (scope === 'all')
+        if (extent === 'all')
           return fetchAll(ticket, runtime, counted, fileName);
         const picked = table.selectedRows;
         // Nothing is fetched for this one — the rows are the result on
         // screen — so `running` is set only for as long as delivery takes.
-        settle({ ...IDLE, running: scope });
+        settle({ ...IDLE, running: extent });
         return hand(
           ticket,
           picked.map(row => row.data),
-          { scope, rows: picked.length, capped: false },
+          { extent, rows: picked.length, capped: false },
           fileName,
         );
       });
@@ -353,5 +353,5 @@ export function useRecordExport(
     if (!busy.current) settle(IDLE);
   }, [settle]);
 
-  return { scopes, ...state, run, cancel, reset };
+  return { extents, ...state, run, cancel, reset };
 }

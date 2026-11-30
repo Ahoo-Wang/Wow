@@ -91,15 +91,16 @@ export function ChooseStep({
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
   const fieldId = useId();
-  const { scopes } = control;
-  const count = scope === 'selected' ? (scopes.selected ?? 0) : scopes.all;
-  const overLimit = scope === 'all' && scopes.all !== null && scopes.all > max;
+  const { extents } = control;
+  const count = scope === 'selected' ? (extents.selected ?? 0) : extents.all;
+  const overLimit =
+    scope === 'all' && extents.all !== null && extents.all > max;
 
   return (
     <>
       {/* No radio at all with nothing selected: one choice is not a choice,
           and the count below still says what the file will hold (D4). */}
-      {scopes.selected !== undefined && (
+      {extents.selected !== undefined && (
         /* The question the two radios answer is on screen rather than only
            in an `aria-label`: a group named by an attribute is named for
            screen readers alone, and everyone else reads two options with
@@ -121,13 +122,13 @@ export function ChooseStep({
               id={`${fieldId}-selected`}
               value="selected"
               label={messages.label('label.export.selected', {
-                count: scopes.selected,
+                count: extents.selected,
               })}
             />
             <ScopeChoice
               id={`${fieldId}-all`}
               value="all"
-              label={allLabel(scopes.all, messages)}
+              label={allLabel(extents.all, messages)}
             />
           </RadioGroup>
         </FieldSet>

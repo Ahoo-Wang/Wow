@@ -116,13 +116,13 @@ class MixedStoresTest {
         eventually { hosts.flatMap { it.ledgerbook() }.containsAll(listOf("vault:v-1@2", "ledger:l-1@2")) }
         eventually {
             pgCount(
-                "SELECT count(*) FROM wow_checkpoint WHERE subscription_group = 'bank-service/treasury' " +
+                "SELECT count(*) FROM wow_checkpoint WHERE lease_group = 'bank-service/treasury' " +
                     "AND subscription = '$LEDGERBOOK' AND position > 0",
             ) > 0 &&
                 mongoCount(
                     "wow_checkpoint",
                     Filters.and(
-                        Filters.eq("subscription_group", "bank-service/treasury#mongo"),
+                        Filters.eq("lease_group", "bank-service/treasury#mongo"),
                         Filters.eq("subscription", LEDGERBOOK),
                         Filters.gt("position", 0L),
                     ),

@@ -273,7 +273,7 @@ class ProcessorSpecTest {
             expectHandledBy("onQuote")
             expectCommand(Cancel("declined"), to = order)
         }
-        publishedEvent("pay.payment.Declined", mapOf("why" to "card")).payload.assert().isEqualTo("""{"why":"card"}""")
+        publishedEvent("pay.payment.Declined", mapOf("why" to "card")).body.assert().isEqualTo("""{"why":"card"}""")
     }
 
     @Test

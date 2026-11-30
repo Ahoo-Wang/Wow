@@ -211,8 +211,8 @@ config.refresh.missing
 config.refresh.not-an-integer
 config.refresh.too-long
 config.refresh.too-short
-dashboard.binding.global-duplicate
-dashboard.binding.global-unknown
+dashboard.binding.dashboard-field-duplicate
+dashboard.binding.dashboard-field-unknown
 dashboard.binding.kind-mismatch
 dashboard.binding.missing
 dashboard.binding.panel-unknown
@@ -2184,7 +2184,7 @@ view.list.failed.unsupported
 view.list.reserved-id
 view.open.failed
 view.open.failed.forbidden
-view.open.failed.not_found
+view.open.failed.not-found
 view.open.failed.unavailable
 view.open.failed.unavailable.server
 view.open.failed.unsupported
@@ -2215,8 +2215,8 @@ view.write.forbidden
 view.write.in-flight
 view.write.invalid
 view.write.not-a-conflict
+view.write.not-found
 view.write.not-pending
-view.write.not_found
 view.write.storage
 view.write.unavailable
 view.write.unavailable.server

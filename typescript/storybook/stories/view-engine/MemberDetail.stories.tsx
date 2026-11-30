@@ -152,7 +152,7 @@ function MemberDetail({ memberId }: { memberId: string }) {
                       interaction="interactive"
                       withExport
                       expandable
-                      filterModes={{ buyer: 'locked' }}
+                      filterModes={{ filters: { buyer: 'locked' } }}
                       pageValues={page}
                       {...reader}
                       {...HOST_LANGUAGE}
@@ -175,7 +175,7 @@ const description = `**业务场景 · 会员详情页**
 宿主自己的会员详情页，嵌一块「会员概览」仪表盘（\`EmbeddedDashboard\`，可交互一档）。
 
 - **数据源**：${FIXTURE}；时钟钉在 2026-09-22 上午 10 点。这一页是今年买得最多的黑卡会员。
-- **筛选**：「买家」由页面锁定成这一位（\`filterModes: { buyer: 'locked' }\` + \`pageValues\`）——读作他的名字、带一把锁、没有控件，读者改不了，也不进宿主的地址；「下单时间」归读者，默认今年。
+- **筛选**：「买家」由页面锁定成这一位（\`filterModes: { filters: { buyer: 'locked' } }\` + \`pageValues\`）——读作他的名字、带一把锁、没有控件，读者改不了，也不进宿主的地址；「下单时间」归读者，默认今年。
 - **面板**：这段时间的实付与订单数、每月实付、他的订单（可导出）、他的售后。「⋯ → 在工作台中打开」进宿主的订单工作台，锁定的买家成了那边拿不掉的作用域。
 - **注意**：锁定不是安全边界——条件是在浏览器里拼进查询的，租户、归属与权限必须由 Wow 后端强制。`;
 

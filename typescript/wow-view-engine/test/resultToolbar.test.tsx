@@ -79,7 +79,7 @@ function exportController(
   overrides: Partial<RecordExportController> = {},
 ): RecordExportController {
   return {
-    scopes: { all: 42 },
+    extents: { all: 42 },
     running: null,
     progress: null,
     outcome: null,
@@ -647,7 +647,7 @@ describe('ResultToolbar export', () => {
         table={tableController({ selection: ['o-1', 'o-2'] })}
         fields={FIELDS}
         runtime={runtime}
-        exporter={exportOffer({ scopes: { selected: 2, all: 42 }, run })}
+        exporter={exportOffer({ extents: { selected: 2, all: 42 }, run })}
       />,
     );
 
@@ -681,7 +681,7 @@ describe('ResultToolbar export', () => {
         table={tableController({ selection: ['o-1', 'o-2'] })}
         fields={FIELDS}
         runtime={runtime}
-        exporter={exportOffer({ scopes: { selected: 2, all: 42 }, run })}
+        exporter={exportOffer({ extents: { selected: 2, all: 42 }, run })}
       />,
     );
 
@@ -704,7 +704,7 @@ describe('ResultToolbar export', () => {
         table={tableController()}
         fields={FIELDS}
         runtime={runtime}
-        exporter={exportOffer({ scopes: { all: null } })}
+        exporter={exportOffer({ extents: { all: null } })}
       />,
     );
 
@@ -722,7 +722,7 @@ describe('ResultToolbar export', () => {
         table={tableController()}
         fields={FIELDS}
         runtime={runtime}
-        exporter={exportOffer({ scopes: { all: 42000 } })}
+        exporter={exportOffer({ extents: { all: 42000 } })}
       />,
     );
 
@@ -755,7 +755,7 @@ describe('ResultToolbar export', () => {
         table={tableController()}
         fields={FIELDS}
         runtime={windowed}
-        exporter={exportOffer({ scopes: { all: 42000 } }, windowed)}
+        exporter={exportOffer({ extents: { all: 42000 } }, windowed)}
       />,
     );
 
@@ -777,7 +777,7 @@ describe('ResultToolbar export', () => {
         runtime={runtime}
         exporter={exportOffer({
           running: 'all',
-          progress: { scope: 'all', fetched: 200, total: 900 },
+          progress: { extent: 'all', fetched: 200, total: 900 },
           cancel,
         })}
       />,
@@ -806,7 +806,7 @@ describe('ResultToolbar export', () => {
         runtime={runtime}
         exporter={exportOffer({
           running: 'all',
-          progress: { scope: 'all', fetched: 200 },
+          progress: { extent: 'all', fetched: 200 },
         })}
       />,
     );
@@ -831,7 +831,7 @@ describe('ResultToolbar export', () => {
         fields={FIELDS}
         runtime={runtime}
         exporter={exportOffer({
-          outcome: { scope: 'all', rows: 10000, capped: true, total: 42000 },
+          outcome: { extent: 'all', rows: 10000, capped: true, total: 42000 },
         })}
       />,
     );

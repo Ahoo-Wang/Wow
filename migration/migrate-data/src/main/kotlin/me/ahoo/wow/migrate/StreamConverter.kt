@@ -273,7 +273,7 @@ internal class StreamConverter(
     }
 
     private fun field(event: EventRecord, name: String): String? =
-        WowJson.mapper.readTree(event.payload).get(name)?.takeIf { it.isString }?.stringValue()?.ifBlank { null }
+        WowJson.mapper.readTree(event.body).get(name)?.takeIf { it.isString }?.stringValue()?.ifBlank { null }
 }
 
 /** The field of 9.x's tags event that holds the tags: `ResourceTagsApplied.tags`. */

@@ -118,7 +118,7 @@ internal class StreamReverter(
     private fun revisionOf(aggregate: NineXAggregate, name: String): String =
         revisionsOf(aggregate, name).maxOrNull() ?: NineXStream.DEFAULT_REVISION
 
-    private fun bodyOf(event: EventRecord, mapping: EventMapping) = WowJson.mapper.readTree(event.payload).let { body ->
+    private fun bodyOf(event: EventRecord, mapping: EventMapping) = WowJson.mapper.readTree(event.body).let { body ->
         if (mapping.fields.isEmpty() || body !is ObjectNode) {
             body
         } else {
@@ -135,7 +135,7 @@ internal class StreamReverter(
         val names = mapping.fields.entries.associate { (from, to) -> to to from }
         val body = WowJson.mapper.createObjectNode()
         val tags = WowJson.mapper.createObjectNode()
-        WowJson.mapper.readTree(event.payload).properties().forEach { (name, value) ->
+        WowJson.mapper.readTree(event.body).properties().forEach { (name, value) ->
             val key = keys[name]
             if (key == null) {
                 body.set(names[name] ?: name, value)

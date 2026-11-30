@@ -174,6 +174,19 @@ These were exported for the default UI's own use, and the default UI still uses 
 | root: `CARTESIAN_MISSING`, `DERIVED_KINDS`, `REFERENCE_STATISTICS`, `FIELD_METRIC_TYPES`, `DURATION_COMPARISONS`, `DASHBOARD_GRID_COLUMNS` | not exported. The types are written out as their literals: `CartesianMissing`, `DerivedKind`, `ReferenceStatistic`, `FieldMetricType`, `ComparisonOperatorName`; `DashboardViewConfig.columns` is the literal `24` |
 | root: `havingRows` | not exported: `AnalysisEditorController.having` is the rows (`HavingRow[] \| null`) |
 
+### The view engine's last renames (V10 pre-release)
+
+| Before | After |
+| --- | --- |
+| issue codes `dashboard.binding.global-duplicate`, `dashboard.binding.global-unknown` | `dashboard.binding.dashboard-field-duplicate`, `dashboard.binding.dashboard-field-unknown` |
+| a store's `NOT_FOUND` in a code: `view.open.failed.not_found`, `view.write.not_found`, … | `not-found`: `view.open.failed.not-found`, `view.write.not-found`, … |
+| `RecordExportController.scopes`; `progress.scope`, `outcome.scope` | `extents`; `progress.extent`, `outcome.extent` |
+| `SummaryCell.fn`, `AnalysisColumnView.fn` | `function` |
+| `AdmitFinding.definition` | `definitionId` |
+| `<EmbeddedDashboard filterModes={{ customer: 'locked' }} groupingMode="locked">` | `filterModes={{ filters: { customer: 'locked' }, grouping: 'locked' }}`, as `DashboardGrid`'s |
+| `MarkdownPanelProps.headingLevel: number`; `defaultRecordConfig` / `defaultAnalysisConfig` `limits: RuntimeLimits` | `PanelHeadingLevel` (2 to 6); `Partial<RuntimeLimits>` |
+| `/ui`: `WorkbenchShell`, `NewAnalysisDialog`, `NewAnalysis`, `FinalFocus`, `ChartImageSlot`, `AnalysisChartProps.image`, `CellField` | not exported; `CellField` is `DisplayField` |
+
 ## Behaviour that changes without a type error
 
 - **Error codes:** every code changed: framework codes are `wow.*` (`wow.aggregate.not-found`, `wow.command.busy`, …), a domain rejection is `<context>.<aggregate>.<code>`. Grep the application for every 9.x code string and map each.

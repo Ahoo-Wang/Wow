@@ -17,9 +17,9 @@ import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Rejection
-import me.ahoo.wow.models.tree.DEPARTMENT_CODE_DELIMITER
 import me.ahoo.wow.models.tree.Flat
 import me.ahoo.wow.models.tree.TreeCoded
+import me.ahoo.wow.models.tree.TreeCoded.Companion.CODE_DELIMITER
 import me.ahoo.wow.models.tree.TreeCoded.Companion.childCodePrefix
 import me.ahoo.wow.models.tree.TreeCoded.Companion.isDirectChild
 import me.ahoo.wow.models.tree.TreeCoded.Companion.isRootNode
@@ -55,11 +55,11 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
 ) {
     /**
      * The new node's own code, the last segment of its tree code: by default a new global id of the decision
-     * ([DecideScope.ids]) without [DEPARTMENT_CODE_DELIMITER], which separates the segments. It must be neither empty
+     * ([DecideScope.ids]) without [CODE_DELIMITER], which separates the segments. It must be neither empty
      * nor hold the delimiter.
      */
     protected open fun generateCode(scope: DecideScope): String =
-        scope.ids.next().replace(DEPARTMENT_CODE_DELIMITER, "")
+        scope.ids.next().replace(CODE_DELIMITER, "")
 
     /** The deepest level a node may have; the first level is 1. */
     protected abstract fun maxLevel(): Int
@@ -108,8 +108,8 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
             )
         }
         val own = generateCode(scope)
-        check(own.isNotEmpty() && DEPARTMENT_CODE_DELIMITER !in own) {
-            "generateCode() gave [$own]: a node's own code is not empty and holds no '$DEPARTMENT_CODE_DELIMITER'."
+        check(own.isNotEmpty() && CODE_DELIMITER !in own) {
+            "generateCode() gave [$own]: a node's own code is not empty and holds no '$CODE_DELIMITER'."
         }
         val sortId = state.children.filter { parentCode.isDirectChild(it.code) }.maxOfOrNull { it.sortId + 1 } ?: 0
         val event = command.toEvent(code = parentCode.treeCode(own), sortId = sortId)

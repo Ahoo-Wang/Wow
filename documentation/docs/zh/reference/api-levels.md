@@ -252,7 +252,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.of` | fun | `wow-runtime` |
 | `me.ahoo.wow.runtime.wait.SubscriptionDirectory` | interface | `wow-runtime` |
 | `me.ahoo.wow.query.QueryScope` | class | `wow-query` |
-| `me.ahoo.wow.query.QueryEntry` | class | `wow-query` |
 | `me.ahoo.wow.query.QueryCaller` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.AdmittedQuery` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.QueryAdmission` | class | `wow-query` |
@@ -286,7 +285,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.filter.predicateField` | fun | `wow-query` |
 | `me.ahoo.wow.query.filter.QueryContext` | class | `wow-query` |
 | `me.ahoo.wow.query.filter.QueryFilter` | interface | `wow-query` |
-| `me.ahoo.wow.query.filter.QueryType` | class | `wow-query` |
 | `me.ahoo.wow.query.index.QueryIndexPlan` | class | `wow-query` |
 | `me.ahoo.wow.query.index.QueryIndexDeclaration` | class | `wow-query` |
 | `me.ahoo.wow.query.memory.InMemoryQueryStorage` | class | `wow-query` |

@@ -199,7 +199,7 @@ class SagaSiblingHandlersTest {
     /** Each event of bob's cart, as its name and payload, in the cart's version order. */
     private suspend fun cartEvents(): List<String> =
         backends.opened.getValue(SHOP).log.read(CART.ref(TENANT, "bob")).toList().flatMap { stream ->
-            stream.events.map { event -> "${event.name.substringAfterLast('.')} ${event.payload}" }
+            stream.events.map { event -> "${event.name.substringAfterLast('.')} ${event.body}" }
         }
 
     private suspend fun ServiceNode.execute(aggregate: String, command: String, body: String, id: String) {

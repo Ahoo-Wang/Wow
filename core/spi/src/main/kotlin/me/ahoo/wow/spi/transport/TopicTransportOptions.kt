@@ -57,7 +57,7 @@ object TopicTransportOptions {
 
     /** How often the node reads the partitions of its topics again. */
     @JvmField
-    val PARTITION_REFRESH: ProviderOption.Defaulted<kotlin.time.Duration> = ProviderOption.duration(
+    val PARTITION_REFRESH_INTERVAL: ProviderOption.Defaulted<kotlin.time.Duration> = ProviderOption.duration(
         "topics.partition-refresh-interval",
         "how often the node looks for partitions added to the topics it reads; new partitions are read within about " +
             "twice this.",
@@ -66,7 +66,7 @@ object TopicTransportOptions {
 
     /** Every setting a topic transport has. */
     @JvmField
-    val ALL: List<ProviderOption<*>> = listOf(TOPIC_PREFIX, COMMAND_INTAKE, DDL, PARTITION_REFRESH)
+    val ALL: List<ProviderOption<*>> = listOf(TOPIC_PREFIX, COMMAND_INTAKE, DDL, PARTITION_REFRESH_INTERVAL)
 
     /** The options of [provider]: these settings, then its own. */
     @JvmStatic

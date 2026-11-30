@@ -65,11 +65,11 @@ class ClickHouseSinkIntegrationTest {
         current.getString("state").assert().isEqualTo(SinkFixtures.stateOf(2, total = "99.90"))
 
         val event = row(
-            "SELECT id, sequence, event_name, event_revision, body, causation_id FROM $database.shop_order_events " +
-                "WHERE aggregate_id = 'order-1' AND version = 1 ORDER BY sequence LIMIT 1",
+            "SELECT id, event_index, event_name, event_revision, body, causation_id FROM $database.shop_order_events " +
+                "WHERE aggregate_id = 'order-1' AND version = 1 ORDER BY event_index LIMIT 1",
         )
         event.getString("id").assert().isEqualTo("shop.order/tenant-1/order-1@1")
-        event.getLong("sequence").assert().isEqualTo(1)
+        event.getLong("event_index").assert().isEqualTo(1)
         event.getString("event_name").assert().isEqualTo("order_placed")
         event.getLong("event_revision").assert().isEqualTo(1)
         event.getString("body").assert().isEqualTo("""{"total":12.30,"lines":[{"price":0.10}]}""")

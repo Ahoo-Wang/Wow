@@ -78,7 +78,6 @@ private fun FilterExpression.and(other: FilterExpression): FilterExpression =
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@WowSpi
 enum class QueryEntry {
     /** Stated by the HTTP edge for every query route; HTTP budgets and gates apply. */
     HTTP,
