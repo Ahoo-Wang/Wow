@@ -275,6 +275,11 @@ class KernelStateReadsTest {
         addItems(6, from = 4)
         (runCatching { counted.caughtUp(cart) }.exceptionOrNull() as StateReplayLimitException).limit
             .assert().isEqualTo(2)
+        // A snapshot whose log holds none of its streams: the replay under the gate reaches no state.
+        val unlogged = cart.type.ref("t", "c-2")
+        snapshots.save(EventCodec().snapshotOf(cartModel, unlogged, Cart(), 2, Scope.NONE, 1L, 2000L))
+        counted.caughtUp(unlogged).assert().isNull()
+        gated.get().assert().isEqualTo(3)
         counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert().isNull()
         counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert().isNull()
         StateReads.NONE.caughtUp(cart).assert().isNull()
