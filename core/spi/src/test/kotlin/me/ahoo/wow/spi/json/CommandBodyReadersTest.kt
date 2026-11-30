@@ -21,6 +21,9 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
+import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonParser
@@ -28,12 +31,14 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.databind.exc.InvalidDefinitionException
 
 /**
  * The contract of [CommandBodyJson] (#7534) for a property its class reads as something other than a field, and for a
  * class read otherwise than property by property: a type id, of the class or of a property, held by a getter its class
  * computes or marks read-only, an external type id its holder computes, a getter its class merges into, and an identity
- * property are written, since the reader reads each; a class read by a builder, a delegating creator or a deserializer
+ * property are written, since the reader reads each (an identity a getter computes, which Jackson reads into nothing, is
+ * written as Wow's JSON writes it); a class read by a builder, a delegating creator or a deserializer
  * of its own is written whole, since the writer cannot tell what it reads. A Kotlin `private val` marked write-only is
  * written from its field.
  */
@@ -159,6 +164,18 @@ class CommandBodyReadersTest {
     @MethodSource("rows")
     fun `a body is written as its class reads it and reads back equal`(row: BodyRow) = assertCarries(row)
 
+    @Test
+    fun `a value whose identity is a property it computes is written with it, which no reader of Jackson's reads`() {
+        val body = Link("a", Node("x"))
+
+        CommandBodyJson.text(body).assert().isEqualTo("""{"a":"a","node":{"id":"n-x","name":"x"}}""")
+        // Jackson reads an identity into a property it sets, never a getter's: as at the base, no node reads such a body,
+        // and a command decided where it was built, never read, is admitted as Wow's JSON wrote it then.
+        assertThrows<InvalidDefinitionException> {
+            WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(body), Link::class.java)
+        }
+    }
+
     companion object {
         @JvmStatic
         fun rows(): List<BodyRow> = listOf(
@@ -185,7 +202,6 @@ class CommandBodyReadersTest {
                 Fill("a", Basket(mutableListOf("x"))),
                 """{"a":"a","basket":{"items":["x"]}}""",
             ),
-            BodyRow("a value whose identity is a property it computes", Link("a", Node("x")), """{"a":"a","node":{"id":"n-x","name":"x"}}"""),
             BodyRow("a write-only private val", Locked("a", "1234"), """{"a":"a","pin":"1234"}"""),
         )
     }

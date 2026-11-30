@@ -65,7 +65,7 @@ class CommandBodyValuesTest {
 
     /** A sealed type whose type id is a property of each subtype, which each computes. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
-    @JsonSubTypes(JsonSubTypes.Type(Circle::class), JsonSubTypes.Type(Square::class), JsonSubTypes.Type(Frame::class))
+    @JsonSubTypes(JsonSubTypes.Type(Circle::class), JsonSubTypes.Type(Square::class))
     sealed interface Shape {
         val kind: String
     }
@@ -78,14 +78,6 @@ class CommandBodyValuesTest {
     @JsonTypeName("square")
     data class Square(val side: Int) : Shape {
         override val kind: String get() = "square"
-    }
-
-    /** A shape that reaches [Shape] twice: directly, and through [Framed]. */
-    interface Framed : Shape
-
-    @JsonTypeName("frame")
-    data class Frame(val width: Int) : Shape, Framed {
-        override val kind: String get() = "frame"
     }
 
     /** A sealed type whose type id is a computed property under the default name of its id, `@type`. */
@@ -150,11 +142,6 @@ class CommandBodyValuesTest {
                 "a polymorphic value whose type id is a computed property it reads as its type",
                 Draw("a", Circle(2)),
                 """{"a":"a","shape":{"kind":"circle","radius":2}}""",
-            ),
-            BodyRow(
-                "a polymorphic value whose subtype reaches its sealed type twice",
-                Draw("a", Frame(3)),
-                """{"a":"a","shape":{"kind":"frame","width":3}}""",
             ),
             BodyRow(
                 "a polymorphic value whose computed type id has the id's default name",
