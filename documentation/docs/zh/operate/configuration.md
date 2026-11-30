@@ -42,7 +42,7 @@ wow:
 
 ## 键会被检查 {#keys-are-checked}
 
-Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地保留默认值。宿主在启动时，按它随后绑定的方式，绑定类路径上配置元数据里的每个 `wow.*` 键和提供者声明的每个选项；`wow` 之下这次绑定没有读到的键都会阻止启动，无论键的根怎样书写：Spring 把 `Wow.cluster.forward-timeout` 读作 `wow.cluster.forward-timeout`，所以 `Wow.cluster.forward-timout` 和 `wow.cluster.forward-timout` 一样会被拒绝；Spring 读到 `wow` 之外的键（`wowza.region`）不受检查：
+Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地保留默认值。宿主在启动时，按它随后绑定的方式，绑定类路径上配置元数据里的每个 `wow.*` 键和提供者声明的每个选项；`wow` 之下这次绑定没有读到的键都会阻止启动，无论键的根怎样书写：Spring 把 `Wow.cluster.forward-timeout` 读作 `wow.cluster.forward-timeout`，所以 `Wow.cluster.forward-timout` 和 `wow.cluster.forward-timout` 一样会被拒绝。Spring 读到 `wow` 之外的键（`wowza.region`）不受检查，根本身拼错的键（`wwo.cluster.forward-timeout`）也不受检查：Spring 不把它读作 Wow 的键，检查也无法把它和其他库的键区分开。在 `wow` 之下：
 
 - 未知的键会阻止启动，并指明它；它所属的模块不在类路径上时给出那个模块；消息还指向迁移指南的配置页，那里列出更早版本的键对应的现在的键。
 - 一个按单值读取的键之下的键是未知的。`wow.kafka.bootstrap-servers` 是一个逗号分隔的字符串，所以 `wow.kafka.bootstrap-servers[0]` 会被拒绝，而不是让 Kafka 处于未配置状态。
