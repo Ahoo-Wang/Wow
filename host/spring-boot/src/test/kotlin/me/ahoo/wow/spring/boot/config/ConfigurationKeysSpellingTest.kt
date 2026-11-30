@@ -27,7 +27,8 @@ import java.time.Duration
 /**
  * Which keys the configuration key check looks at (#7637): every key Spring reads under `wow`, however its root is
  * written, and every variable Spring reads under one of Wow's groups, in any case; a key Spring reads outside `wow`, or
- * a variable outside Wow's groups, is left alone in any spelling.
+ * a variable outside Wow's groups, is left alone in any spelling. A name written with dots among the variables is a
+ * key.
  */
 class ConfigurationKeysSpellingTest {
     private val keys = ConfigurationKeys.of(javaClass.classLoader)
@@ -79,8 +80,6 @@ class ConfigurationKeysSpellingTest {
                 "Wow_Bench_Mongo_Cache_Gb" to "4",
                 "wowza_anything" to "x",
                 "WOWZA_ANYTHING" to "x",
-                // A dotted variable outside Wow's groups, as WOW_BENCH_PG_PRELOAD is.
-                "wow.bench.pg-preload" to "pg_stat_statements",
             ),
             mapOf(
                 "wowza.region" to "eu",
@@ -91,6 +90,24 @@ class ConfigurationKeysSpellingTest {
         )
         keys.refused(environment).assert().isEmpty()
         keys.check(environment)
+    }
+
+    @Test
+    fun `a name written with dots among the variables is a key, checked whatever its group, and told as a key`() {
+        // Written with underscores, in any case, a variable outside Wow's groups is left alone.
+        val variables = environment(mapOf("WOW_BENCH_PG_PRELOAD" to "x", "wow_bench_pg_preload" to "x"))
+        keys.refused(variables).assert().isEmpty()
+        // Written with dots, it is a property key put in the environment: refused when nothing reads it.
+        val dotted = environment(mapOf("wow.bench.pg-preload" to "x"))
+        keys.unknown(dotted).assert().containsExactly("wow.bench.pg-preload")
+        refusal(dotted).assert().doesNotContain(ConfigurationKeys.VARIABLES, ConfigurationKeys.ENTRIES)
+        // A dotted key that writes a dashed entry without its dash is told the entry, not a variable.
+        val second = environment(
+            mapOf("wow.stores.mainstore.type" to "memory"),
+            mapOf("wow.stores.main-store.type" to "postgres"),
+        )
+        keys.refused(second).assert().containsExactly("wow.stores.mainstore.type")
+        refusal(second).assert().contains("write the entry as wow.stores.main-store")
     }
 
     @Test
