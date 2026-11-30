@@ -544,10 +544,12 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             val valueType = member.kotlinType?.valueClass() ?: valuesOf(TYPES.resolve(member.javaType)).type
             val wrapped = valueType.sensitiveValueType(within + this)
             val stated = declared ?: own ?: return wrapped
-            check(wrapped == null || stated.level >= wrapped.level) {
-                "@Sensitive on ${if (declared != null) name else "$member"} loosens the value type it wraps, " +
-                    "${valueType.name}, from ${wrapped?.level} to ${stated.level}: a value type may tighten the " +
-                    "sensitivity of the one it wraps, never loosen it."
+            if (wrapped != null) {
+                check(stated.level >= wrapped.level) {
+                    "@Sensitive on ${if (declared != null) name else "$member"} loosens the value type it wraps, " +
+                        "${valueType.name}, from ${wrapped.level} to ${stated.level}: a value type may tighten the " +
+                        "sensitivity of the one it wraps, never loosen it."
+                }
             }
             return stated
         }

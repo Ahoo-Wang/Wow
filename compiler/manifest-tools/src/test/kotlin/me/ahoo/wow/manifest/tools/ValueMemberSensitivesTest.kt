@@ -73,6 +73,25 @@ class ValueMemberSensitivesTest {
 
     data class ValuedIbans(val iban: ValuedIban)
 
+    /** An interface whose `@JsonValue` getter has a body: a class implementing it declares no getter of its own. */
+    interface DefaultValued {
+        @get:JsonValue
+        @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val value: String
+            get() = "c-default"
+    }
+
+    class DefaultIban : DefaultValued
+
+    data class DefaultIbans(val iban: DefaultIban)
+
+    /** A value class whose property has no getter: sensitive by its class. */
+    @JvmInline
+    @Sensitive(SensitivityLevel.DISPLAY)
+    value class PrivateCode(private val raw: String)
+
+    data class PrivateCodes(val code: PrivateCode)
+
     @JvmInline
     value class Phone(val value: String)
 
@@ -95,6 +114,17 @@ class ValueMemberSensitivesTest {
 
     data class InheritedPhone(override val phone: Phone) : SensitiveModel<Phone>
 
+    /** A superclass's private property of the same name, which a property does not override. */
+    abstract class PrivateBase {
+        // Declared only to be found by its name and not taken as overridden.
+        @Suppress("UnusedPrivateProperty")
+        @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        private val phone: String
+            get() = ""
+    }
+
+    data class PublicPhone(val phone: Phone) : PrivateBase()
+
     class StrayIban(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) private val raw: String) {
         @JsonValue
         fun text(): String = raw
@@ -103,6 +133,13 @@ class ValueMemberSensitivesTest {
     data class StrayIbans(val iban: StrayIban)
 
     data class JavaStrayIbans(val iban: JavaStrayIban)
+
+    class MetaStrayIban(@field:Secret private val raw: String) {
+        @JsonValue
+        fun text(): String = raw
+    }
+
+    data class MetaStrayIbans(val iban: MetaStrayIban)
 
     @JvmInline
     @Sensitive(SensitivityLevel.CONFIDENTIAL)
@@ -113,7 +150,11 @@ class ValueMemberSensitivesTest {
 
     data class WrappedCodes(val code: Wrapper<Code>)
 
-    data class WrappedTexts(val text: Wrapper<String>)
+    data class WrappedTexts(val text: Wrapper<String>, val any: Wrapper<*>, val anything: Map<String, *>)
+
+    data class JavaHeldCodes(val code: JavaHolders.Holder<Code>)
+
+    data class JavaPhantomCodes(val code: JavaHolders.Phantom<Code>)
 
     data class TextBox<T>(@field:QueryText val items: List<T>)
 
@@ -124,6 +165,10 @@ class ValueMemberSensitivesTest {
         ValuedIban::class.java,
         StrayIban::class.java,
         JavaStrayIban::class.java,
+        DefaultIban::class.java,
+        MetaStrayIban::class.java,
+        JavaHolders.Holder::class.java,
+        JavaHolders.Phantom::class.java,
     ).associate { it.name to """{"type":"string"}""" }
 
     private fun complete(fragment: Manifest): Manifest = SchemaIntrospector(javaClass.classLoader, overrides)
@@ -157,6 +202,13 @@ class ValueMemberSensitivesTest {
     fun `a type should be sensitive by the @JsonValue getter of an interface it implements, as Jackson writes it`() {
         StateJson.mapper.writeValueAsString(ValuedIban("c-1")).assert().isEqualTo("\"c-1\"")
         propertiesOf(ValuedIbans::class.java)["iban"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
+        StateJson.mapper.writeValueAsString(DefaultIban()).assert().isEqualTo("\"c-default\"")
+        propertiesOf(DefaultIbans::class.java)["iban"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
+    }
+
+    @Test
+    fun `a value class whose property has no getter should be sensitive by its class`() {
+        propertiesOf(PrivateCodes::class.java)["code"]!!["x-wow-sensitive"].assert().isEqualTo(level("display"))
     }
 
     @Test
@@ -165,6 +217,7 @@ class ValueMemberSensitivesTest {
         propertiesOf(BasePhone::class.java)["phone"]!!["x-wow-sensitive"].assert().isEqualTo(level("display"))
         propertiesOf(InheritedPhone::class.java)["phone"]!!["x-wow-sensitive"].assert()
             .isEqualTo(level("confidential"))
+        propertiesOf(PublicPhone::class.java)["phone"]!!.containsKey("x-wow-sensitive").assert().isFalse()
     }
 
     @Test
@@ -173,13 +226,20 @@ class ValueMemberSensitivesTest {
             .contains("@Sensitive on ${StrayIban::class.java.name}.raw", "${StrayIban::class.java.name}.text()")
         val javaIban = JavaStrayIban::class.java.name
         refusal(JavaStrayIbans::class.java).assert().contains("@Sensitive on $javaIban.value:", "$javaIban.value()")
+        refusal(MetaStrayIbans::class.java).assert().contains("@Sensitive on ${MetaStrayIban::class.java.name}.raw")
     }
 
     @Test
     fun `a generic value class holding a sensitive type through its type parameter should fail the generation`() {
         refusal(WrappedCodes::class.java).assert()
             .contains("${WrappedCodes::class.java.name}.code holds", Wrapper::class.java.name, Code::class.java.name)
-        propertiesOf(WrappedTexts::class.java)["text"]!!.containsKey("x-wow-sensitive").assert().isFalse()
+        refusal(JavaHeldCodes::class.java).assert()
+            .contains("${JavaHeldCodes::class.java.name}.code holds", JavaHolders.Holder::class.java.name)
+        listOf("text", "any", "anything").forEach { name ->
+            propertiesOf(WrappedTexts::class.java)[name]!!.containsKey("x-wow-sensitive").assert().describedAs(name)
+                .isFalse()
+        }
+        propertiesOf(JavaPhantomCodes::class.java)["code"]!!.containsKey("x-wow-sensitive").assert().isFalse()
     }
 
     @Test
