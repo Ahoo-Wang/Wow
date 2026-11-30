@@ -17,6 +17,10 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.StateJson
@@ -71,6 +75,23 @@ class UnwrappedMembersTest {
     private fun schemaOf(type: Class<*>): Map<String, Any?> =
         defOf(SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type)), type)
 
+    /**
+     * The schema of [type] as a service route's request, which Wow's JSON reads: a state, an event or a command of an
+     * unwrapped member with a prefix around one of its type's own stops the generation (#7439, [NestedUnwrapping]),
+     * since Jackson writes it otherwise than it reads it, and a request body is described as it is read.
+     */
+    private fun requestSchemaOf(type: Class<*>): Map<String, Any?> {
+        val route = ServiceRouteManifest(
+            name = "move",
+            route = RouteManifest("POST", "/shop/moves"),
+            request = mapOf("\$ref" to schemaRef(type.name)),
+        )
+        val fragment = stateFragment(PrefixedHome::class.java).let { manifest ->
+            manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = listOf(route)) })
+        }
+        return defOf(SchemaIntrospector(javaClass.classLoader).complete(fragment), type)
+    }
+
     /** What Wow's JSON writes of [value]: its properties' names, and those it writes whatever their values. */
     private fun written(value: Any): Set<String> =
         StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(value)).propertyNames().toSet()
@@ -115,7 +136,7 @@ class UnwrappedMembersTest {
 
     @Test
     fun `an unwrapped type's own unwrapped member is required with both prefixes, as Wow's JSON reads it`() {
-        val schema = schemaOf(NestedPrefixes::class.java)
+        val schema = requestSchemaOf(NestedPrefixes::class.java)
         val value = NestedPrefixes("s", UnwrappedOffice("3", UnwrappedHome("Main St", "100")))
         val names = mapOf(
             "sku" to "s",
@@ -133,7 +154,7 @@ class UnwrappedMembersTest {
 
     @Test
     fun `a part that lists no properties or requires nothing keeps what it lists`() {
-        val schema = schemaOf(UnwrappedLayers::class.java)
+        val schema = requestSchemaOf(UnwrappedLayers::class.java)
         declared(schema).assert()
             .containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip", "a_x_note", "o_street")
         required(schema).assert().containsExactlyInAnyOrder("sku", "a_x_street", "a_x_zip")
