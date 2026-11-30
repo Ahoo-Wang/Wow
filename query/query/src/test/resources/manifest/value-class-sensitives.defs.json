@@ -1,4 +1,8 @@
 {
+  "me.ahoo.wow.manifest.tools.JavaIban" : {
+    "type" : "string",
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaIban"
+  },
   "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Box(me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code)" : {
     "type" : "object",
     "properties" : {
@@ -179,6 +183,172 @@
         "required" : [ "card", "fieldCard", "iban", "wrapped" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Cards"
       },
+      "containers" : {
+        "type" : "object",
+        "properties" : {
+          "book" : {
+            "type" : "object",
+            "properties" : {
+              "entries" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
+                },
+                "x-wow-sensitive" : {
+                  "level" : "confidential"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              }
+            },
+            "required" : [ "entries" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$PhoneBook"
+          },
+          "byName" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
+            },
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          },
+          "codes" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
+            },
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          },
+          "generic" : {
+            "type" : "object",
+            "properties" : {
+              "phone" : {
+                "type" : "string",
+                "x-wow-sensitive" : {
+                  "level" : "display"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              }
+            },
+            "required" : [ "phone" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$GenericPhone"
+          },
+          "java" : {
+            "type" : "object",
+            "properties" : {
+              "array" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
+                },
+                "x-wow-sensitive" : {
+                  "level" : "confidential"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              },
+              "byName" : {
+                "type" : "object",
+                "additionalProperties" : {
+                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
+                },
+                "x-wow-sensitive" : {
+                  "level" : "confidential"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              },
+              "list" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
+                },
+                "x-wow-sensitive" : {
+                  "level" : "confidential"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              },
+              "maybe" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
+                } ],
+                "x-wow-sensitive" : {
+                  "level" : "confidential"
+                },
+                "x-wow-mask" : {
+                  "keepPrefix" : 0,
+                  "keepSuffix" : 0
+                }
+              }
+            },
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaIbans"
+          },
+          "nested" : {
+            "type" : "array",
+            "items" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Code"
+              }
+            },
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          },
+          "numberCard" : {
+            "type" : "string",
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          },
+          "token" : {
+            "type" : "string",
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Token",
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          }
+        },
+        "required" : [ "book", "byName", "codes", "generic", "java", "nested", "numberCard", "token" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Containers"
+      },
       "getters" : {
         "type" : "object",
         "properties" : {
@@ -231,7 +401,7 @@
         "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$ModelState"
       }
     },
-    "required" : [ "base", "boxes", "cards", "getters", "model" ],
+    "required" : [ "base", "boxes", "cards", "containers", "getters", "model" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$ValueClassShapes"
   }
 }

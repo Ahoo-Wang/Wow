@@ -25,7 +25,10 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 
 /**
- * The shapes in which a value class or a type parameter hid a `@Sensitive` value from the generator (#7503), as
+ * The shapes in which a value class or a type parameter hid a `@Sensitive` value from the generator (#7503), and the
+ * containers and declarations a value type reaches beyond a property of its own type (a container member, a map's
+ * values, nested lists, a Java state's containers, an inherited or generic member's getter, a bean implementing
+ * `Iterable`), as
  * `manifest-tools` now describes them (`ValueClassSensitivesTest`, whose snapshots [ManifestFixtures.VALUE_CLASS_DEFS]
  * and [ManifestFixtures.VALUE_CLASS_SAMPLES] copy), are masked on every path, as a plain property is: a state read (and
  * so a snapshot query, the history, a trace), the writer's masks of the published stream and of the state view cache,
@@ -83,6 +86,10 @@ class ValueClassMasksTest {
             checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = false))(sample()),
             revealsDisplay = false,
         )
+        assertMasked(
+            checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = true))(sample()),
+            revealsDisplay = true,
+        )
     }
 
     @Test
@@ -105,9 +112,24 @@ class ValueClassMasksTest {
             "state.boxes.nullable.one",
             "state.boxes.sequence",
             "state.boxes.maybe",
+            "state.containers.codes",
+            "state.containers.byName.{key}",
+            "state.containers.nested",
+            "state.containers.numberCard",
+            "state.containers.generic.phone",
+            "state.containers.book.entries",
+            "state.containers.java.list",
+            "state.containers.java.array",
+            "state.containers.java.byName.{key}",
+            "state.containers.java.maybe",
+            "state.containers.token",
         )
-        schema.displayFields.assert()
-            .containsExactlyInAnyOrder("state.getters.field", "state.base.phone", "state.cards.fieldCard")
+        schema.displayFields.assert().containsExactlyInAnyOrder(
+            "state.getters.field",
+            "state.base.phone",
+            "state.cards.fieldCard",
+            "state.containers.generic.phone",
+        )
     }
 
     private companion object {
@@ -126,10 +148,25 @@ class ValueClassMasksTest {
             "/boxes/nullable/items/0",
             "/boxes/sequence/0",
             "/boxes/maybe",
+            "/containers/codes/0",
+            "/containers/byName/k",
+            "/containers/nested/0/0",
+            "/containers/numberCard",
+            "/containers/book/entries/0",
+            "/containers/java/list/0",
+            "/containers/java/array/0",
+            "/containers/java/byName/k",
+            "/containers/java/maybe",
+            "/containers/token",
         )
 
         /** Each DISPLAY value of the sample and its mask; null for a full one. */
-        val DISPLAY = mapOf("/getters/field" to "d-1******5678", "/base/phone" to null, "/cards/fieldCard" to null)
+        val DISPLAY = mapOf(
+            "/getters/field" to "d-1******5678",
+            "/base/phone" to null,
+            "/cards/fieldCard" to null,
+            "/containers/generic/phone" to null,
+        )
 
         /** The values nothing marks, and the nulls of marked ones, answered as stored. */
         val PLAIN = listOf("/getters/described", "/model/name", "/boxes/nullable/items/1", "/boxes/nullable/one")

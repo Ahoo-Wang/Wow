@@ -125,6 +125,41 @@ class ValueClassSensitivesTest {
 
     data class RepeatedState(val value: Repeated)
 
+    /** A value class written as a list of a sensitive one. */
+    @JvmInline
+    value class Codes(val items: List<Code>)
+
+    interface HasNumber {
+        @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val number: String
+    }
+
+    /** Sensitive by the interface getter its property overrides. */
+    @JvmInline
+    value class NumberCard(override val number: String) : HasNumber
+
+    interface Model<T> {
+        val phone: T
+    }
+
+    /** An override of a generic member, sensitive by its own getter. */
+    data class GenericPhone(@get:Sensitive(SensitivityLevel.DISPLAY) override val phone: Phone) : Model<Phone>
+
+    /** A bean that implements `Iterable`: Jackson writes it by its property, which alone is marked. */
+    class PhoneBook(val entries: List<Code>) : Iterable<Code> by entries
+
+    /** A sensitive value in the containers and declarations a value type reaches beyond a property of its own type. */
+    data class Containers(
+        val codes: Codes,
+        val byName: Map<String, Code>,
+        val nested: List<List<Code>>,
+        val numberCard: NumberCard,
+        val generic: GenericPhone,
+        val book: PhoneBook,
+        val java: JavaIbans,
+        val token: Token,
+    )
+
     /** Every shape above in one state, whose `$defs` and sample the query module masks (`value-class-sensitives.*`). */
     data class ValueClassShapes(
         val getters: GetterPhones,
@@ -132,6 +167,7 @@ class ValueClassSensitivesTest {
         val base: BaseState,
         val cards: Cards,
         val boxes: Boxes,
+        val containers: Containers,
     )
 
     private val mapper = jacksonObjectMapper()
@@ -284,6 +320,21 @@ class ValueClassSensitivesTest {
                 nullable = Box(listOf(Code("c-nullable-item"), null), null),
                 sequence = sequenceOf(Code("c-sequence")),
                 maybe = Optional.of(Code("c-maybe")),
+            ),
+            containers = Containers(
+                codes = Codes(listOf(Code("c-codes"))),
+                byName = mapOf("k" to Code("c-by-name")),
+                nested = listOf(listOf(Code("c-nested"))),
+                numberCard = NumberCard("c-number-card"),
+                generic = GenericPhone(Phone("d-generic")),
+                book = PhoneBook(listOf(Code("c-book"))),
+                java = JavaIbans().apply {
+                    list = listOf(JavaIban("c-java-list"))
+                    array = arrayOf(JavaIban("c-java-array"))
+                    byName = mapOf("k" to JavaIban("c-java-map"))
+                    maybe = Optional.of(JavaIban("c-java-maybe"))
+                },
+                token = Token("c-token"),
             ),
         )
     }

@@ -33,6 +33,29 @@
       },
       "sequence" : [ "c-sequence" ],
       "maybe" : "c-maybe"
+    },
+    "containers" : {
+      "codes" : [ "c-codes" ],
+      "byName" : {
+        "k" : "c-by-name"
+      },
+      "nested" : [ [ "c-nested" ] ],
+      "numberCard" : "c-number-card",
+      "generic" : {
+        "phone" : "d-generic"
+      },
+      "book" : {
+        "entries" : [ "c-book" ]
+      },
+      "java" : {
+        "array" : [ "c-java-array" ],
+        "byName" : {
+          "k" : "c-java-map"
+        },
+        "list" : [ "c-java-list" ],
+        "maybe" : "c-java-maybe"
+      },
+      "token" : "c-token"
     }
   }
 }
