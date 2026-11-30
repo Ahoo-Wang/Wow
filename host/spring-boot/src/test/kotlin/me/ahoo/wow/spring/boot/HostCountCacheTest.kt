@@ -142,7 +142,7 @@ class HostCountCacheTest {
             sources = listOf(HostTestApp::class.java, MemorySnapshotQueries::class.java),
         ).use { host ->
             val options = host.context.getBean(QueryCountCache::class.java).options
-            options.maxEntries.assert().isEqualTo(5)
+            options.capacity.assert().isEqualTo(5)
             options.ttl.assert().isEqualTo(Duration.ofSeconds(2).toKotlinDuration())
         }
         startHost(

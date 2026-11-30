@@ -97,10 +97,10 @@ class KeyRulesTest {
 
     @Test
     fun `a cache's bound should be its capacity and an entry's life its ttl, and their former names be unknown`() {
-        wow("wow.shared-states.ttl" to "5m").sharedStates.options().maxAge.assert().isEqualTo(5.minutes)
+        wow("wow.shared-states.ttl" to "5m").sharedStates.options().ttl.assert().isEqualTo(5.minutes)
         Binder(MapConfigurationPropertySource(mapOf("wow.query.count-cache.capacity" to "5")))
             .bind(QueryProperties.PREFIX, QueryProperties::class.java).get()
-            .countCache.options().maxEntries.assert().isEqualTo(5)
+            .countCache.options().capacity.assert().isEqualTo(5)
         val environment = StandardEnvironment().apply {
             propertySources.addFirst(
                 MapPropertySource(

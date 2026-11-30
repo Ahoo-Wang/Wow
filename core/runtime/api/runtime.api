@@ -689,14 +689,14 @@ public final class me/ahoo/wow/runtime/state/SharedStateOptions {
 	public synthetic fun <init> (IJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCapacity ()I
-	public final fun getMaxAge-UwyO8pc ()J
 	public final fun getMaxBytes ()J
+	public final fun getTtl-UwyO8pc ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/runtime/state/SharedStateOptions$Companion {
-	public final fun getDEFAULT_MAX_AGE-UwyO8pc ()J
+	public final fun getDEFAULT_TTL-UwyO8pc ()J
 }
 
 public final class me/ahoo/wow/runtime/subscription/BackpressureOptions {

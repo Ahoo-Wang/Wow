@@ -38,7 +38,7 @@ fun interface SnapshotWriteCheckpoint {
 }
 
 /**
- * The bounds of a [QueryCountCache]: at most [maxEntries] counts, the least recently used evicted first, each served
+ * The bounds of a [QueryCountCache]: at most [capacity] counts, the least recently used evicted first, each served
  * for at most [ttl] after it was counted, however long its checkpoint holds. The [ttl] bounds what the checkpoint
  * cannot see: a snapshot written but not yet checkpointed (on another node, up to the checkpoint interval), or
  * written outside the snapshot subscription. [pagedTotals] lets it serve the totals of paged queries too, off by
@@ -49,12 +49,12 @@ fun interface SnapshotWriteCheckpoint {
  * to Wow.
  */
 class QueryCountCacheOptions @InternalWowApi constructor(
-    val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    val capacity: Int = DEFAULT_CAPACITY,
     val ttl: Duration = DEFAULT_TTL,
     val pagedTotals: Boolean = false,
 ) {
     init {
-        require(maxEntries > 0) { "maxEntries must be positive." }
+        require(capacity > 0) { "capacity must be positive." }
         require(ttl.isPositive()) { "ttl must be positive." }
     }
 
@@ -63,12 +63,12 @@ class QueryCountCacheOptions @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "QueryCountCacheOptions(maxEntries=$maxEntries, ttl=$ttl, pagedTotals=$pagedTotals)"
+    override fun toString(): String = "QueryCountCacheOptions(capacity=$capacity, ttl=$ttl, pagedTotals=$pagedTotals)"
 
-    private fun valueFields(): List<Any?> = listOf(maxEntries, ttl, pagedTotals)
+    private fun valueFields(): List<Any?> = listOf(capacity, ttl, pagedTotals)
 
     companion object {
-        const val DEFAULT_MAX_ENTRIES: Int = 10_000
+        const val DEFAULT_CAPACITY: Int = 10_000
 
         val DEFAULT_TTL: Duration = 30.seconds
     }
@@ -98,7 +98,7 @@ class QueryCountCache(
     private val ticker: () -> Long = System::nanoTime,
 ) {
     private val entries = object : LinkedHashMap<Key, Entry>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>): Boolean = size > options.maxEntries
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>): Boolean = size > options.capacity
     }
     private val ttlNanos = options.ttl.inWholeNanoseconds
 

@@ -248,7 +248,7 @@ class QueryProperties {
         var pagedTotals: Boolean = false
 
         /** The most counts the cache holds. */
-        var capacity: Int = QueryCountCacheOptions.DEFAULT_MAX_ENTRIES
+        var capacity: Int = QueryCountCacheOptions.DEFAULT_CAPACITY
 
         /**
          * How long a count is cached at most; another node's write can make a cached count lag the rows by up to it.

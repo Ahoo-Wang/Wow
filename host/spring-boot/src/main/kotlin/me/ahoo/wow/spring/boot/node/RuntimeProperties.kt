@@ -173,7 +173,7 @@ class SharedStatesProperties {
     var capacity: Int = SharedStateOptions.DEFAULT_CAPACITY
 
     /** How long a shared state is kept at most. */
-    var ttl: Duration = SharedStateOptions.DEFAULT_MAX_AGE.toJavaDuration()
+    var ttl: Duration = SharedStateOptions.DEFAULT_TTL.toJavaDuration()
 
     /** The most serialized state a context's views hold, counting two bytes a character (`64MB`). */
     var maxBytes: DataSize = DataSize.ofBytes(SharedStateOptions.DEFAULT_MAX_BYTES)

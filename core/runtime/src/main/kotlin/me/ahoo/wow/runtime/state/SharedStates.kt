@@ -69,19 +69,19 @@ class SerializedState(
 /**
  * The bounds of a context's [SharedStates]: at most [capacity] views, holding at most [maxBytes] of serialized state
  * (a few aggregates with states of hundreds of kilobytes would otherwise take gigabytes within the
- * count), none older than [maxAge]. The host configures them (`wow.shared-states.*`).
+ * count), none older than [ttl]. The host configures them (`wow.shared-states.*`).
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
 class SharedStateOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
-    val maxAge: Duration = DEFAULT_MAX_AGE,
+    val ttl: Duration = DEFAULT_TTL,
     val maxBytes: Long = DEFAULT_MAX_BYTES,
 ) {
     init {
         require(capacity >= 1) { "The shared states hold at least one view." }
-        require(maxAge.isPositive()) { "The maximum age of a shared state is positive." }
+        require(ttl.isPositive()) { "A shared state is kept for a positive time." }
         require(maxBytes >= 1) { "The shared states hold at least one byte." }
     }
 
@@ -90,13 +90,13 @@ class SharedStateOptions @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "SharedStateOptions(capacity=$capacity, maxAge=$maxAge, maxBytes=$maxBytes)"
+    override fun toString(): String = "SharedStateOptions(capacity=$capacity, ttl=$ttl, maxBytes=$maxBytes)"
 
-    private fun valueFields(): List<Any?> = listOf(capacity, maxAge, maxBytes)
+    private fun valueFields(): List<Any?> = listOf(capacity, ttl, maxBytes)
 
     companion object {
         const val DEFAULT_CAPACITY: Int = 4_096
-        val DEFAULT_MAX_AGE: Duration = 1.minutes
+        val DEFAULT_TTL: Duration = 1.minutes
 
         /** 64 MiB of serialized state per context: 4096 views of 16 KiB. */
         const val DEFAULT_MAX_BYTES: Long = 64L * 1024 * 1024
@@ -122,7 +122,7 @@ class SharedStateOptions @InternalWowApi constructor(
  *   gets it. [floor] gives the latest one before a version, which a reader behind it evolves with the log's tail.
  * - **Eviction**: a reader [pass]es an aggregate's version once it is done with it. A view is evicted once every
  *   reader of its type passed a later version of its aggregate, so the latest view each reader handled stays as the
- *   base of its next entry; and in any case once it is older than [SharedStateOptions.maxAge] or the views exceed
+ *   base of its next entry; and in any case once it is older than [SharedStateOptions.ttl] or the views exceed
  *   [SharedStateOptions.capacity] or [SharedStateOptions.maxBytes], oldest first: a reader that runs elsewhere
  *   (another node owns the partition) or is parked never holds views for long. A view missing for any reason costs
  *   its reader a rebuild, never a wrong state. The bounds are kept by the writes, at each [put] on a view's stripe:
@@ -456,7 +456,7 @@ class SharedStates(
 
         /** Called under the lock, from [put] alone: evicts the views older than the maximum age, oldest first. */
         private fun expire() {
-            while (order.isNotEmpty() && order.values.first().recorded.elapsedNow() > options.maxAge) {
+            while (order.isNotEmpty() && order.values.first().recorded.elapsedNow() > options.ttl) {
                 evictEldest()
             }
         }
