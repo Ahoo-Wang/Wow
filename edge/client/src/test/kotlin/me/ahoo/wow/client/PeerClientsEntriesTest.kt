@@ -37,14 +37,17 @@ class PeerClientsEntriesTest {
     fun `an entry that is a known context without its dashes or dots is refused, naming the context`() {
         // Described by its Manifest: a peer's context, or this service's own, without its dash or its dot; or of the
         // jar's contract, whose refusal then names what was meant.
-        val misses: List<() -> PeerClients> = listOf(
-            { peers(mapOf("eshopordering" to service), setOf("shop"), setOf("eshop-ordering"), setOf("eshopordering")) },
-            { peers(mapOf("eshopordering" to service), setOf("eshop-ordering"), emptySet(), setOf("eshopordering")) },
-            { peers(mapOf("eshopordering" to service), setOf("shop"), setOf("eshop-ordering"), emptySet()) },
-            { peers(mapOf("eshoppayment" to service), setOf("shop"), setOf("eshop.payment"), setOf("eshoppayment")) },
+        val ordering = mapOf("eshopordering" to service)
+        val misses: List<Triple<Map<String, PeerMode>, Pair<Set<String>, Set<String>>, Set<String>>> = listOf(
+            Triple(ordering, setOf("shop") to setOf("eshop-ordering"), setOf("eshopordering")),
+            Triple(ordering, setOf("eshop-ordering") to emptySet(), setOf("eshopordering")),
+            Triple(ordering, setOf("shop") to setOf("eshop-ordering"), emptySet()),
+            Triple(mapOf("eshoppayment" to service), setOf("shop") to setOf("eshop.payment"), setOf("eshoppayment")),
         )
-        misses.forEach { build ->
-            val failure = assertThrows<WowConfigurationException> { build() }
+        misses.forEach { (entries, contexts, described) ->
+            val failure = assertThrows<WowConfigurationException> {
+                peers(entries, contexts.first, contexts.second, described)
+            }
             failure.key.assert().startsWith("wow.peers.")
             failure.message.assert().contains("without its dashes or dots")
         }

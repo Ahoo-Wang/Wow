@@ -113,7 +113,8 @@ class CallPermitsTest {
         } finally {
             logger.detachAppender(lines)
         }
-        lines.list.filter { it.level == Level.WARN && it.formattedMessage.contains("basketservice") }.assert().hasSize(1)
+        lines.list.filter { it.level == Level.WARN && it.formattedMessage.contains("basketservice") }
+            .assert().hasSize(1)
         // A service so named takes its entry; a service with an entry of its own beside it takes its own, as two
         // services really named so do; a service whose name differs otherwise is not narrowed.
         permits.allows(Caller(subject = "service:basketservice", service = true), "Checkout").assert().isTrue()

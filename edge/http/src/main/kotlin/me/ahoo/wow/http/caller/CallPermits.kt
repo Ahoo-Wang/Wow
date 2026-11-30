@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.http.caller
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
+import java.util.concurrent.ConcurrentHashMap
+
 /**
  * The commands each service may call on the internal port's call routes, by service
  * name: `wow.callers.<service>.commands`, command names or patterns.
@@ -36,6 +39,12 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * by `context.aggregate.model` (`ordering.order.snapshot`, `ordering.order.events`, and
  * `ordering.order.state` for the state reads) or a dataset's `context.dataset`, `*` standing for any characters. A
  * service without entries reads every model the node serves; with entries, only those they match.
+ *
+ * A service without entries of its own, while there are entries under its name without its dashes or dots, is refused
+ * every call and read, and warned of once: an environment variable cannot write a dash or a dot, so
+ * `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` writes `orderingservice`'s entries, which would otherwise leave
+ * `ordering-service` calling every domain command (#7515). Two services really named so give the second its own
+ * entries.
  */
 @InternalWowApi
 class CallPermits @JvmOverloads constructor(
@@ -52,12 +61,40 @@ class CallPermits @JvmOverloads constructor(
         patterns.map { regexOf(it.trim()) }
     }
 
+    /** The services with entries, of commands or of reads. */
+    private val named: Set<String> = entries.keys + this.reads.keys
+
+    /** The services refused for entries under their names written without dashes or dots, each warned of once. */
+    private val misnamedServices: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Why [service] may not [act] at all, when it has no entries of its own and there are entries under its name
+     * without its dashes or dots, as an environment variable writes it; null otherwise.
+     */
+    private fun misnamed(service: String?, act: String): String? {
+        if (service == null || service in named) {
+            return null
+        }
+        val written = service.filterNot { it == '-' || it == '.' }
+        if (written == service || written !in named) {
+            return null
+        }
+        val reason = "Service $service has no entries in wow.callers, while $written, its name without its dashes or " +
+            "dots as an environment variable writes it, has: write the entries as wow.callers.$service in the " +
+            "configuration."
+        if (misnamedServices.add(service)) {
+            logger.warn { "$reason Until then every call and read of $service is refused." }
+        }
+        return "Service $service may not $act. $reason"
+    }
+
     /**
      * Why [caller], a service, may not read [model] (`context.aggregate.model` or a dataset's `context.dataset`), or
      * null when it may.
      */
     fun readRefusal(caller: Caller, model: String): String? {
         val service = serviceOf(caller)
+        misnamed(service, "read $model")?.let { return it }
         val entries = service?.let { reads[it] }.orEmpty()
         return if (entries.isEmpty() || entries.any { it.matches(model) }) {
             null
@@ -73,6 +110,7 @@ class CallPermits @JvmOverloads constructor(
         val service = serviceOf(caller)
         val entries = service?.let { entries[it] } ?: NONE
         val qualified = "$context.$aggregate.$command"
+        misnamed(service, "call $qualified")?.let { return it }
         return if (command.startsWith(SYSTEM_PREFIX)) {
             if (entries.system.any { it.matches(command) || it.matches(qualified) }) {
                 null
@@ -96,6 +134,8 @@ class CallPermits @JvmOverloads constructor(
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         /** The code of a call to a command the calling service may not call: answered 403. */
         const val COMMAND_FORBIDDEN: String = FrameworkCodes.CALL_COMMAND_FORBIDDEN
 

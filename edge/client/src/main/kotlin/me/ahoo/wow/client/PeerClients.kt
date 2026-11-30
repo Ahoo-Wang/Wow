@@ -73,6 +73,22 @@ class PeerClients(
     val described: Set<String> = emptySet(),
 ) {
     init {
+        // An environment variable cannot write a dash or a dot: WOW_PEERS_ESHOPORDERING_URL gives the entry
+        // eshopordering, which is the context eshop-ordering misspelt, not a peer of its own (#7515).
+        val known = local + contracts
+        modes.keys.forEach { entry ->
+            val context = known.firstOrNull { it != entry && it.filterNot { char -> char == '-' || char == '.' } == entry }
+            configCheck(
+                context == null,
+                "wow.peers.$entry",
+                entry,
+                "Write the entry as wow.peers.$context in the configuration; an environment variable then overrides its " +
+                    "settings with the name's dashes as underscores.",
+            ) {
+                "wow.peers lists $entry, which is the context $context without its dashes or dots, as an environment " +
+                    "variable writes it."
+            }
+        }
         val unknown = modes.keys.filterNot { it in described || it in contracts && it !in local }
         configCheck(
             unknown.isEmpty(),

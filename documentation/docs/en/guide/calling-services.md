@@ -77,6 +77,8 @@ peers:
     url: http://127.0.0.1:9093
 ```
 
+A peer's entry keeps the dashes of its context's name. An environment variable cannot write a dash or a dot, so `WOW_PEERS_ESHOPORDERING_URL` lists `eshopordering`, and the node refuses to start, naming `eshop-ordering`. Set the entry in a YAML file or `SPRING_APPLICATION_JSON` (the chart's `settings`); a variable then overrides it with the name's dashes as underscores (`WOW_PEERS_ESHOP_ORDERING_URL`). An entry for a context that neither this service nor a contract on the class path names, listed with `contract: manifest`, is taken as written.
+
 Without a `url`, the client finds the peer's nodes by DNS (`wow.peer.discovery: dns`, the default): it looks up the SRV records `wow.peer.dns.name-template` names after the peer's service, `_internal._tcp.{service}-cluster.{namespace}.svc`, the headless Service of its internal port on Kubernetes, `{service}` being the service its contract on the class path names, which its domain module declares (`wow { service }`); a contract that names none leaves the peer to its `url`. `{namespace}` is the node's own namespace, `wow.peer.dns.namespace` (the Wow chart sets it from the pod's `metadata.namespace`), else its service account's; a peer that runs in another namespace is placed there by its service's name:
 
 ```yaml
