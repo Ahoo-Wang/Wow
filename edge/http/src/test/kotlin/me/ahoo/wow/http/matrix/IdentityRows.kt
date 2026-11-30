@@ -1,0 +1,127 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.matrix
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
+import me.ahoo.wow.http.matrix.EntryAnswer.Refused
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * The rows of a fixed tenant, of who the caller is and of the request facts, with the answer the rule gives each, by
+ * hand (`CallerAdmission.admit` and `factsOf`, `Caller.reservedSubjectRefusal`, `Caller.toOperator`).
+ */
+object IdentityRows {
+    /** `alice` sending to the cart fixed to the tenant `warehouse`: it lands there, recorded as hers. */
+    val FIXED_WITHOUT_TARGET = EntryCase(
+        "fixed-tenant-without-target",
+        caller = "alice",
+        scope = null,
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "alice", space = null, "alice", "acme", actedElsewhere = false),
+    )
+
+    /** `admin` naming the tenant `other` for the cart fixed to `warehouse`: malformed, as a target names another. */
+    val FIXED_OTHER_TENANT = EntryCase(
+        "fixed-tenant-other-target",
+        caller = "admin",
+        scope = "tenant=\"other\"",
+        fixedTenant = "warehouse",
+        expected = Refused(
+            FrameworkCodes.COMMAND_MALFORMED,
+            "The tenant of shop.cart is fixed to warehouse; the request names other.",
+        ),
+        outside = mapOf(
+            EntryColumn.TEST_DSL_AGGREGATE_SPEC to Outside(
+                "an aggregate specification of a type fixed to a tenant is in that tenant, and refuses another as it " +
+                    "starts: it cannot send this case",
+            ) { case, _ ->
+                val refused = assertThrows<IllegalArgumentException> { aggregateSpecOf(case) }
+                refused.message.assert().contains("is fixed to tenant warehouse")
+            },
+        ),
+    )
+
+    /** The anonymous caller: the default tenant, no scope, no operator recorded (it has no subject). */
+    val ANONYMOUS = EntryCase(
+        "anonymous",
+        caller = "anonymous",
+        scope = null,
+        expected = Admitted("(0)", owner = null, space = null, null, null, actedElsewhere = false),
+    )
+
+    /** A caller whose subject takes the reserved prefix `service:` without being a service identity: refused. */
+    val RESERVED_SUBJECT = EntryCase(
+        "reserved-subject",
+        caller = "impostor",
+        scope = null,
+        expected = Refused(
+            FrameworkCodes.AUTH_FORBIDDEN,
+            "The caller's subject service:billing starts with service:, which the framework reserves for its own " +
+                "(a service identity, or a component of its own): a caller of a request may not take it.",
+        ),
+    )
+
+    /**
+     * The service identity `billing` of acme: in its tenant, no scope, recorded as itself. The public port takes no
+     * service identity (Authenticator: one is taken on the internal port alone), so its entries refuse it.
+     */
+    val SERVICE_IDENTITY = EntryCase(
+        "service-identity",
+        caller = "billing",
+        scope = null,
+        expected = Admitted("acme", owner = null, space = null, "service:billing", "acme", actedElsewhere = false),
+        outside = listOf(
+            EntryColumn.COMMAND_ROUTE,
+            EntryColumn.SERVICE_ROUTE,
+            EntryColumn.SERVICE_ROUTE_OF_CALLER,
+            EntryColumn.KOTLIN_CLIENT_USER,
+        ).associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
+    )
+
+    /** `carol` calling from the application `console`: the command records it as the fact `app_id`. */
+    val APP_FACT = EntryCase(
+        "app-fact",
+        caller = "carol",
+        scope = null,
+        expected = Admitted(
+            "acme",
+            owner = "carol",
+            space = null,
+            "carol",
+            "acme",
+            actedElsewhere = false,
+            facts = mapOf("app_id" to "console"),
+        ),
+    )
+
+    val ALL: List<EntryCase> =
+        listOf(FIXED_WITHOUT_TARGET, FIXED_OTHER_TENANT, ANONYMOUS, RESERVED_SUBJECT, SERVICE_IDENTITY, APP_FACT)
+}
+
+/** The public port's refusal of a service identity a resolver gives, which its entries still answer. */
+private val PUBLIC_PORT_TAKES_NO_SERVICE = Outside(
+    "a service identity is taken on the internal port alone: the public port refuses one a resolver gives " +
+        "(Authenticator)",
+) { case, column ->
+    answer(case, column).assert().isEqualTo(
+        Refused(
+            FrameworkCodes.AUTH_FORBIDDEN,
+            "The caller resolved for this request is a service identity (service:billing), which is taken on the " +
+                "internal port alone: a client of this port is an ordinary caller, with its roles " +
+                "(Caller.of(subject = ..., roles = ...)).",
+        ),
+    )
+}

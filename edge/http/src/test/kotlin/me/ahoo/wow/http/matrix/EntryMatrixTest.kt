@@ -13,9 +13,7 @@
 
 package me.ahoo.wow.http.matrix
 
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.runtime.matrix.Cell
-import me.ahoo.wow.runtime.matrix.KnownDifference
 import me.ahoo.wow.runtime.matrix.Matrix
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
@@ -24,17 +22,22 @@ import org.junit.jupiter.api.TestFactory
 /**
  * One request through every entry records the same operator, lands in the same place and is refused alike (#7610):
  * each row a case with the answer the rule gives it, each column an entry, each cell asserting the row's answer. A
- * cell that answers otherwise on `main` is listed in [KNOWN] with the issue that holds it, and asserts it still does.
+ * cell that answers otherwise on `main` is listed in [KnownDifferences] with the issue that holds it, and asserts it
+ * still does.
  */
 class EntryMatrixTest {
     private val matrix = Matrix(
-        rows = TargetRows.ALL,
+        rows = TargetRows.ALL + ReservedRows.ALL + PlatformRows.ALL + IdentityRows.ALL,
         columns = EntryColumn.entries,
-        known = KNOWN,
+        known = KnownDifferences.ALL,
         rule = { row, column, answer ->
             if (answer != row.expected) throw AssertionError("$row × $column: expected ${row.expected}, was $answer")
         },
-        answer = { row, column -> Cell.Answered(answer(row, column)) },
+        answer = { row, column ->
+            row.outside[column]?.let { outside ->
+                Cell.OutOfContract(outside.reason) { outside.holder(row, column) }
+            } ?: Cell.Answered(answer(row, column))
+        },
     )
 
     @TestFactory
@@ -43,21 +46,4 @@ class EntryMatrixTest {
 
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
-
-    companion object {
-        /** A service route admits its call by the read side's target rule, whose refusal says "read" (#7630). */
-        private val READ_REFUSAL =
-            EntryAnswer.Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope.")
-
-        /** The cells that answer otherwise on `main`, each with the issue that holds it. */
-        val KNOWN: List<KnownDifference<EntryAnswer>> = listOf(
-            KnownDifference(TargetRows.ELSEWHERE_WITHOUT_REACH.key, EntryColumn.SERVICE_ROUTE.key, 7630, READ_REFUSAL),
-            KnownDifference(
-                TargetRows.ELSEWHERE_WITHOUT_REACH.key,
-                EntryColumn.SERVICE_ROUTE_OF_CALLER.key,
-                7630,
-                READ_REFUSAL,
-            ),
-        )
-    }
 }

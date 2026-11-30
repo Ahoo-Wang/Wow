@@ -1,0 +1,133 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.matrix
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.client.CommandRejectedException
+import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.UserCredential
+import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.http.AddItem
+import me.ahoo.wow.http.CONTEXT
+import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.http.callRoutes
+import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.cartModel
+import me.ahoo.wow.http.internal.InternalServer
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.test.aggregateSpec
+import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** The service a service-mode client calls as, which the internal port resolves in [TENANT]. */
+private const val SERVICE = "matrix"
+
+/**
+ * The Kotlin client sending [case]'s command to the node over HTTP, in user mode ([user]: the case's caller as the
+ * credential it forwards, the target as `Wow-Scope`) or in service mode (on the internal port as [SERVICE], the
+ * case's caller asserted as the call's root in `Wow-Call`), the node's Manifest as the contract it sends by.
+ */
+fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
+    val node = matrixNode(case.tenants)
+    InternalServer(node.routes).use { public ->
+        InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
+            val client = WowClient.builder()
+                .endpoints(
+                    EndpointResolver.of(
+                        mapOf(CONTEXT to URI.create("http://${public.address}")),
+                        mapOf(CONTEXT to URI.create("http://${internal.address}")),
+                    ),
+                )
+                .apply {
+                    if (user) user(UserCredential { mapOf(MatrixCallers.HEADER to case.caller) }) else service(SERVICE)
+                }
+                .contracts(listOf(contractOf(node.manifest)))
+                .build()
+            val request = CommandRequest.builder(AddItem("apple")).aggregateId(CART).type(cartModel.type)
+                .let { builder -> case.target?.let { builder.targetScope(it) } ?: builder }.build()
+            return try {
+                runBlocking { client.commands.of(case.sender).wait(request) }
+                EntryAnswer.admitted(node.commands.single())
+            } catch (rejected: CommandRejectedException) {
+                EntryAnswer.Refused(rejected.code, rejected.error.message)
+            } catch (refused: WowProblemException) {
+                // As the client words a peer's problem: "<what> was answered HTTP <status> <code>: <detail>".
+                val message = refused.message.orEmpty()
+                val marker = "${refused.code}: "
+                if (marker !in message) {
+                    throw AssertionError(
+                        "The client no longer words a peer's problem as \"... $marker<detail>\"",
+                        refused,
+                    )
+                }
+                EntryAnswer.Refused(refused.code, message.substringAfter(marker))
+            }
+        }
+    }
+}
+
+/** [manifest] as a peer's api jar carries it: the cart's `AddItem` named by its class, as the compiler names it. */
+private fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
+    CONTEXT,
+    manifest.copyWith(
+        contexts = manifest.contexts.map { context ->
+            context.copyWith(
+                aggregates = context.aggregates.map { aggregate ->
+                    aggregate.copyWith(
+                        commands = aggregate.commands.map {
+                            val schema = Manifest.schemaRef(AddItem::class.java.name)
+                            if (it.name == "AddItem") it.copyWith(schema = schema) else it
+                        },
+                    )
+                },
+            )
+        },
+    ),
+)
+
+/** The DSL's refusal of a command, as `AggregateSpec` words it: the gateway's code and message, then advice. */
+private val SPEC_REFUSAL = Regex(
+    "^The gateway refuses \\S+ from (?:this caller|an anonymous caller, as a request without one is), " +
+        "([a-z0-9.-]+): (.*?) A specification sends only what admission takes",
+)
+
+/**
+ * The test DSL's aggregate specification sending [case]'s command as its caller, the target's tenant as the
+ * specification's and its scope as `whenCommand`'s, which admits it by the kernel's rule (`CallerAdmission.admit`):
+ * the cart model records the command it decides, so the answer is what the specification admitted.
+ */
+fun aggregateSpecOf(case: EntryCase): EntryAnswer {
+    val recorded = CopyOnWriteArrayList<Command<*>>()
+    val target = case.target
+    return try {
+        aggregateSpec(
+            cartModel(recorded),
+            id = CART,
+            caller = case.sender,
+            fixedTenant = case.fixedTenant,
+            tenantId = target?.tenantId ?: case.fixedTenant ?: case.sender.tenantId,
+        ) {
+            whenCommand(AddItem("apple"), scope = target?.scope) {}
+        }
+        EntryAnswer.admitted(recorded.single())
+    } catch (refused: IllegalArgumentException) {
+        val answer = SPEC_REFUSAL.find(refused.message.orEmpty()) ?: throw refused
+        EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2])
+    }
+}
