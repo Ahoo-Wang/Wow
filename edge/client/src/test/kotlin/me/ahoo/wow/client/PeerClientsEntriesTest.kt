@@ -19,49 +19,92 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The entries of `wow.peers` against the contexts the service knows, its own and its peer contracts' (#7515): an
- * environment variable cannot write a dash or a dot, so `WOW_PEERS_ESHOPORDERING_URL` gives the entry
- * `eshopordering`, which is the context `eshop-ordering` misspelt, not a peer of its own.
+ * The entries of `wow.peers` against the contexts the service knows of: its own, its peer contracts' and those described
+ * by their Manifest (#7515). Spring's binding compares an entry's name by its letters, in any case, and its digits, and
+ * an environment variable writes no dash or dot: `WOW_PEERS_ESHOPORDERING_URL` gives the entry `eshopordering`, which
+ * is the context `eshop-ordering` misspelt.
  */
 class PeerClientsEntriesTest {
     private val service = PeerMode.SERVICE
 
     private fun peers(
-        entries: Map<String, PeerMode>,
-        local: Set<String>,
-        contracts: Set<String>,
-        described: Set<String>,
-    ) = PeerClients(entries, local, contracts, lazy { error("") }, lazy { error("") }, service, "shop", described)
+        entries: Set<String>,
+        local: Set<String> = setOf("shop"),
+        contracts: Set<String> = emptySet(),
+        described: Set<String> = emptySet(),
+    ) = PeerClients(
+        entries.associateWith { service },
+        local,
+        contracts,
+        lazy { error("") },
+        lazy { error("") },
+        service,
+        "shop",
+        described,
+    )
+
+    private fun refused(
+        entries: Set<String>,
+        local: Set<String> = setOf("shop"),
+        contracts: Set<String> = emptySet(),
+        described: Set<String> = emptySet(),
+    ) = assertThrows<WowConfigurationException> { peers(entries, local, contracts, described) }
 
     @Test
-    fun `an entry that is a known context without its dashes or dots is refused, naming the context`() {
-        // Described by its Manifest: a peer's context, or this service's own, without its dash or its dot; or of the
-        // jar's contract, whose refusal then names what was meant.
-        val ordering = mapOf("eshopordering" to service)
-        val misses: List<Triple<Map<String, PeerMode>, Pair<Set<String>, Set<String>>, Set<String>>> = listOf(
-            Triple(ordering, setOf("shop") to setOf("eshop-ordering"), setOf("eshopordering")),
-            Triple(ordering, setOf("eshop-ordering") to emptySet(), setOf("eshopordering")),
-            Triple(ordering, setOf("shop") to setOf("eshop-ordering"), emptySet()),
-            Triple(mapOf("eshoppayment" to service), setOf("shop") to setOf("eshop.payment"), setOf("eshoppayment")),
-        )
-        misses.forEach { (entries, contexts, described) ->
-            val failure = assertThrows<WowConfigurationException> {
-                peers(entries, contexts.first, contexts.second, described)
-            }
-            failure.key.assert().startsWith("wow.peers.")
-            failure.message.assert().contains("without its dashes or dots")
+    fun `an entry that is a known context as Spring's binding compares names is refused, naming the context`() {
+        // Either way round, and in each spelling a file or a variable gives.
+        listOf(
+            "eshopordering" to "eshop-ordering",
+            "eshop-ordering" to "eshopordering",
+            "eshop_ordering" to "eshop-ordering",
+            "EshopOrdering" to "eshop-ordering",
+            "eshoppayment" to "eshop.payment",
+        ).forEach { (entry, context) ->
+            val failure = refused(setOf(entry), contracts = setOf(context))
+            failure.key.assert().isEqualTo("wow.peers")
+            failure.value.assert().isEqualTo(entry)
+            failure.reason.assert().contains("$entry is $context")
+            failure.fix.assert().contains("wow.peers.$context", "application's file", "every dash of the key")
+                .doesNotContain("name's dashes")
         }
-        assertThrows<WowConfigurationException> {
-            peers(mapOf("eshopordering" to service), setOf("shop"), setOf("eshop-ordering"), setOf("eshopordering"))
-        }.message.assert().contains("eshopordering", "eshop-ordering", "wow.peers.eshop-ordering")
+        // A context described by its Manifest is one too.
+        refused(setOf("eshopordering", "eshop-ordering"), described = setOf("eshop-ordering")).reason.assert()
+            .contains("eshopordering is eshop-ordering")
     }
 
     @Test
-    fun `an entry for a context nothing here names, by its Manifest, is left as it is`() {
+    fun `every entry is listed in one refusal, with the context each misses`() {
+        val failure = refused(
+            setOf("eshopordering", "eshoppayment", "orders"),
+            contracts = setOf("eshop-ordering", "eshop-payment"),
+        )
+        failure.key.assert().isEqualTo("wow.peers")
+        failure.value.assert().isEqualTo("eshopordering, eshoppayment, orders")
+        failure.reason.assert().contains("eshopordering is eshop-ordering", "eshoppayment is eshop-payment")
+    }
+
+    @Test
+    fun `an entry that misses a context of this service is told to go, not to be written as that context`() {
+        // The host leaves this service's own contexts out of the peers: such an entry would be dropped.
+        val failure = refused(setOf("eshopordering"), local = setOf("eshop-ordering"))
+        failure.reason.assert().contains("eshopordering is eshop-ordering", "a context of this service")
+        failure.fix.assert().contains("Remove eshopordering").doesNotContain("wow.peers.eshop-ordering")
+    }
+
+    @Test
+    fun `an entry that is itself a known or described context is taken as written`() {
+        // Two contexts so named on the class path: each is a peer of its own.
+        peers(setOf("eshopordering"), contracts = setOf("eshop-ordering", "eshopordering")).contexts.assert()
+            .containsExactly("eshopordering")
+        peers(setOf("eshop-ordering", "eshopordering"), contracts = setOf("eshop-ordering", "eshopordering"))
+            .contexts.assert().containsExactlyInAnyOrder("eshop-ordering", "eshopordering")
+        // Described by its Manifest: the entry states a context of its own, beside a contract or one of this service.
+        peers(setOf("eshopordering"), contracts = setOf("eshop-ordering"), described = setOf("eshopordering"))
+            .described.assert().containsExactly("eshopordering")
+        peers(setOf("eshopordering"), local = setOf("eshop-ordering"), described = setOf("eshopordering"))
+            .described.assert().containsExactly("eshopordering")
         // The analytics catalog reads the Manifests of the contexts its datasets refer to so.
-        peers(mapOf("orders" to service), setOf("catalog"), setOf("eshop-ordering"), setOf("orders"))
+        peers(setOf("orders"), local = setOf("catalog"), contracts = setOf("eshop-ordering"), described = setOf("orders"))
             .described.assert().containsExactly("orders")
-        peers(mapOf("eshop-ordering" to service), setOf("shop"), setOf("eshop-ordering"), emptySet())
-            .described.assert().isEmpty()
     }
 }

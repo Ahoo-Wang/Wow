@@ -91,40 +91,92 @@ class CallPermitsTest {
         CallPermits.serviceOf(principal).assert().isEqualTo("basket-principal")
     }
 
-    /**
-     * An environment variable cannot write a dash or a dot: `WOW_CALLERS_BASKETSERVICE_COMMANDS_0` gives the entry
-     * `basketservice`, and `basket-service`, with no entry of its own, would call every domain command (#7515).
-     */
-    @Test
-    fun `a service without an entry, whose name without its dashes or dots has one, is refused every call`() {
-        val permits = CallPermits(
-            mapOf("basketservice" to listOf("Checkout")),
-            mapOf("basketservice" to listOf("shop.cart.snapshot")),
-        )
+    private fun service(name: String) = Caller(subject = "service:$name", service = true)
+
+    /** The WARN lines [CallPermits] logs while [block] runs. */
+    private fun warnings(block: () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(CallPermits::class.java.name) as Logger
         val lines = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(lines)
         try {
-            permits.refusal(basket, "shop", "cart", "AddItem").assert().isNotNull()
-                .contains("basket-service", "basketservice", "wow.callers.basket-service")
-            permits.refusal(basket, "shop", "cart", "Checkout").assert().isNotNull()
-            permits.readRefusal(basket, "shop.cart.snapshot").assert().isNotNull()
-                .contains("basket-service", "basketservice")
+            block()
         } finally {
             logger.detachAppender(lines)
         }
-        lines.list.filter { it.level == Level.WARN && it.formattedMessage.contains("basketservice") }
-            .assert().hasSize(1)
-        // A service so named takes its entry; a service with an entry of its own beside it takes its own, as two
-        // services really named so do; a service whose name differs otherwise is not narrowed.
-        permits.allows(Caller(subject = "service:basketservice", service = true), "Checkout").assert().isTrue()
+        return lines.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    /**
+     * Spring's binding compares an entry's name by its letters, in any case, and its digits, and an environment
+     * variable writes no dash or dot: `WOW_CALLERS_BASKETSERVICE_COMMANDS_0` gives the entry `basketservice`, and
+     * `basket-service`, with no entry of its own, would call every domain command (#7515).
+     */
+    @Test
+    fun `a service without an entry, whose name has one as Spring's binding compares names, is refused every call`() {
+        val permits = CallPermits(
+            mapOf("basketservice" to listOf("Checkout", "wow.lifecycle.DeleteAggregate")),
+            mapOf("basketservice" to listOf("shop.cart.snapshot")),
+        )
+        val warned = warnings {
+            permits.refusal(basket, "shop", "cart", "AddItem").assert().isNotNull()
+                .contains("Service basket-service may not call shop.cart.AddItem", "basketservice")
+                .contains("wow.callers.basket-service")
+            permits.refusal(basket, "shop", "cart", "Checkout").assert().isNotNull()
+            // A system command the other entry lists is refused as the rest, saying why.
+            permits.refusal(basket, "shop", "cart", Lifecycle.DELETE_AGGREGATE).assert().isNotNull()
+                .contains("basketservice")
+            permits.readRefusal(basket, "shop.cart.snapshot").assert().isNotNull()
+                .contains("Service basket-service may not read shop.cart.snapshot", "basketservice")
+        }
+        warned.assert().hasSize(1)
+        warned.single().assert().contains("basket-service", "basketservice", "Until then")
+        // Each spelling a file or a variable gives, either way round.
+        listOf("Basket-Service", "basketService", "basket_service", "basket.service", "BASKET-SERVICE").forEach { name ->
+            permits.allows(service(name), "AddItem").assert().describedAs(name).isFalse()
+        }
+        CallPermits(mapOf("basket-service" to listOf("Checkout"))).allows(service("basketservice"), "AddItem")
+            .assert().isFalse()
+        // A service so named takes its entry; a service whose name differs otherwise is not narrowed.
+        permits.allows(service("basketservice"), "Checkout").assert().isTrue()
+        permits.allows(service("ordering-service"), "AddItem").assert().isTrue()
+        permits.allows(service("basket-services"), "AddItem").assert().isTrue()
+    }
+
+    @Test
+    fun `an entry of reads alone is an entry, the other spelling's and the service's own`() {
+        CallPermits(emptyMap(), mapOf("basketservice" to listOf("shop.cart.snapshot"))).allows(basket, "AddItem")
+            .assert().isFalse()
+        val own = CallPermits(
+            mapOf("basketservice" to listOf("Checkout")),
+            mapOf("basket-service" to listOf("shop.cart.snapshot")),
+        )
+        own.allows(basket, "AddItem").assert().isTrue()
+        own.readRefusal(basket, "shop.cart.snapshot").assert().isNull()
+        own.readRefusal(basket, "shop.cart.events").assert().isNotNull()
+    }
+
+    @Test
+    fun `a service with an entry of its own takes its own, an empty one included, as two services really named so do`() {
         val both = CallPermits(mapOf("basketservice" to listOf("Checkout"), "basket-service" to listOf("AddItem")))
         both.allows(basket, "AddItem").assert().isTrue()
         both.allows(basket, "Checkout").assert().isFalse()
-        permits.allows(Caller(subject = "service:ordering-service", service = true), "AddItem").assert().isTrue()
-        // A dot is lost as a dash is.
-        CallPermits(mapOf("shopbasket" to listOf("Checkout")))
-            .allows(Caller(subject = "service:shop.basket", service = true), "AddItem").assert().isFalse()
+        both.allows(service("basketservice"), "Checkout").assert().isTrue()
+        both.allows(service("basketservice"), "AddItem").assert().isFalse()
+        val empty = CallPermits(mapOf("basketservice" to listOf("Checkout"), "basket-service" to emptyList()))
+        empty.allows(basket, "AddItem").assert().isTrue()
+        empty.readRefusal(basket, "shop.cart.snapshot").assert().isNull()
+    }
+
+    @Test
+    fun `the refusal names every entry so spelt, and each is warned of once, whatever names call`() {
+        val permits = CallPermits(mapOf("basketservice" to listOf("Checkout"), "Basket_Service" to listOf("AddItem")))
+        val warned = warnings {
+            listOf("basket-service", "basket.service", "Basket-Service", "basket-service").forEach { name ->
+                permits.refusal(service(name), "shop", "cart", "AddItem").assert().describedAs(name).isNotNull()
+                    .contains("basketservice", "Basket_Service")
+            }
+        }
+        warned.assert().hasSize(1)
     }
 
     @Test

@@ -382,6 +382,17 @@ class ServiceCallRoutesTest {
     }
 
     @Test
+    fun `a service whose name has entries only as Spring's binding compares names should be refused its calls`() {
+        // Basket_Service is basket-service to Spring's binding: the caller has no entry of its own (#7515).
+        val misnamed = permitted(CallPermits(mapOf("Basket_Service" to listOf("AddItem"))))
+        val answer = misnamed.call("POST", "/shop/cart/cart-1/add-item")
+        answer.assertCommandForbidden()
+        answer.body!!["detail"].asString().assert()
+            .contains("Service basket-service may not call shop.cart.AddItem", "Basket_Service", "wow.callers")
+        node.commands.assert().isEmpty()
+    }
+
+    @Test
     fun `a call header should carry the root command and the wait`() {
         val wait = WaitContext("w-1", Origin("basket", "n-1", "127.0.0.1:9191"), listOf(Hop.committed(CONTEXT)), 9L)
         val call = CallContext("c-1", TENANT, Scope("alice", "s-1"), root, Operator("alice", TENANT, true), wait)
