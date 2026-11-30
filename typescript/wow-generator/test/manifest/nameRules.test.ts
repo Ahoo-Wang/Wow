@@ -123,6 +123,25 @@ describe('a Manifest holding a name the compiler refuses', () => {
     ).toContain('The command "shop.Tick" of the context shop is not a name');
   });
 
+  it('is refused naming a command that takes a name the framework reserves and is no system command, as the Manifest merger refuses it', () => {
+    // `ManifestMerger`: "command … takes a name the framework reserves
+    // (wow.*)". Such a command reached the aggregate's client, which sends
+    // it as `shop.cart.wow.shop.Pay` (#7513).
+    const pay = { name: 'wow.shop.Pay', schema: 'x' };
+    expect(
+      refusal(
+        shop({ aggregates: [{ name: 'cart', state: STATE, commands: [pay] }] }),
+      ),
+    ).toBe(
+      'The command "wow.shop.Pay" of the aggregate cart of the context shop takes a name the framework reserves (wow.*), which only a system command may. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.',
+    );
+    for (const command of [pay, { ...pay, system: false }]) {
+      expect(refusal(shop({ commands: [command] }))).toContain(
+        'The command "wow.shop.Pay" of the context shop takes a name the framework reserves (wow.*)',
+      );
+    }
+  });
+
   it("is refused naming a subscription whose processor's or handler's part is no name", () => {
     for (const name of ['Saga.', '.onPaid', 'Saga.on paid', '...', '']) {
       expect(refusal(shop({ subscriptions: [{ name }] })), name).toContain(
@@ -156,7 +175,11 @@ describe('a Manifest holding a name the compiler refuses', () => {
               state: STATE,
               commands: [
                 { name: 'PlaceOrder', schema: 'x' },
-                { name: 'wow.lifecycle.DeleteAggregate', schema: 'x' },
+                {
+                  name: 'wow.lifecycle.DeleteAggregate',
+                  schema: 'x',
+                  system: true,
+                },
               ],
               events: [
                 { name: 'OrderPlaced', schema: 'x' },
@@ -164,7 +187,9 @@ describe('a Manifest holding a name the compiler refuses', () => {
               ],
             },
           ],
-          commands: [{ name: 'wow.schedule.EnableJob', schema: 'x' }],
+          commands: [
+            { name: 'wow.schedule.EnableJob', schema: 'x', system: true },
+          ],
           subscriptions: [{ name: 'OrderSaga.onPlaced' }],
           errors: [{ code: 'shop.order-item.404', status: 404 }],
         }),
