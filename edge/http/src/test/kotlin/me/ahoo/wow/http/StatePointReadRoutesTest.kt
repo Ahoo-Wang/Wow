@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
@@ -80,30 +81,24 @@ class StatePointReadRoutesTest {
         val node = HttpNode()
         node.history(LONG)
         node.snapshot(10)
-        // From the snapshot, the state at the last version is more than the bound away: refused before any read.
-        val (tooFar, unread) = node.reading { get("/shop/cart/c-1/state?version=$LONG") }
-        tooFar.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "version")
-        tooFar.body!!["detail"].asString().assert().contains("$MAX_REPLAY")
-        unread.assert().isZero()
-        val (traced, untraced) = node.reading { get("/shop/cart/c-1/state/trace?from=$LONG") }
-        traced.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "from")
-        untraced.assert().isZero()
-        // As of a time, the log is folded as it is read and refused at the bound: the snapshot's own stream, the
-        // bound's streams and the one past it, never the rest.
-        val (late, read) = node.reading { get("/shop/cart/c-1/state?at=1970-12-31T00:00:00Z") }
-        late.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "at")
-        read.assert().isEqualTo(MAX_REPLAY + 2)
-        // Within the bound, the state is replayed from the snapshot, and its last stream read once more for the
-        // time and operator of its commit (decision D348 ⑦); its first commit's are the snapshot's.
-        val (within, replayed) = node.reading { get("/shop/cart/c-1/state?version=5000") }
-        within.status.assert().isEqualTo(200)
-        within.body!!["state"]["items"].asInt().assert().isEqualTo(5000)
-        within.body!!["version"].asInt().assert().isEqualTo(5000)
-        replayed.assert().isEqualTo(5000 - 10 + 1 + 1)
-        // A caller who may not see the cart reads nothing of its log.
-        val (refused, none) = node.reading { get("/shop/cart/c-1/state?version=5000", user = "bob") }
-        refused.assertNotFound()
-        none.assert().isZero()
+        // A read of the history checks its caller on the aggregate at its log's head (#7645): from a snapshot more
+        // than the bound behind, its one catch-up stops at the bound (the snapshot's own stream, the bound's streams
+        // and the one past it), and the read is refused, on the parameter that asks for the history, to a caller who
+        // may see the snapshot, and not found for one who may not, never told how far the log runs.
+        listOf(
+            "state?version=$LONG" to "version",
+            "state/trace?from=$LONG" to "from",
+            "state?at=1970-12-31T00:00:00Z" to "at",
+            "state?version=5000" to "version",
+        ).forEach { (path, parameter) ->
+            val (tooFar, read) = node.reading { get("/shop/cart/c-1/$path") }
+            tooFar.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, parameter)
+            tooFar.body!!["detail"].asString().assert().contains("$MAX_REPLAY")
+            read.assert().describedAs(path).isEqualTo(MAX_REPLAY + 2)
+            val (refused, readRefused) = node.reading { get("/shop/cart/c-1/$path", user = "bob") }
+            refused.assertNotFound()
+            readRefused.assert().describedAs(path).isEqualTo(MAX_REPLAY + 2)
+        }
         // For a minimum version past the snapshot, its one catch-up stops at the bound as a time's replay does, and it
         // is not found, never told how far the log runs.
         val (hidden, uncaught) = node.reading { get("/shop/cart/c-1/state?minVersion=$LONG", user = "bob") }
@@ -111,6 +106,33 @@ class StatePointReadRoutesTest {
         uncaught.assert().isEqualTo(MAX_REPLAY + 2)
         // A caller who may see the cart is told the catch-up is too long, on the parameter that asks for it.
         node.get("/shop/cart/c-1/state?minVersion=$LONG").assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "minVersion")
+
+        // Once the snapshot is at the log's head, each read of the history catches it up by its own stream alone.
+        node.snapshot(LONG)
+        // Before the snapshot, a state more than the bound from version 1 is refused before any of it is read.
+        val (tooFar, unread) = node.reading { get("/shop/cart/c-1/state?version=${LONG - 1}") }
+        tooFar.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "version")
+        unread.assert().isEqualTo(CAUGHT_UP)
+        val (traced, untraced) = node.reading { get("/shop/cart/c-1/state/trace?from=${LONG - 1}") }
+        traced.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "from")
+        untraced.assert().isEqualTo(CAUGHT_UP)
+        // As of a time before the snapshot, the log is folded from version 1 as it is read and refused at the bound:
+        // the bound's streams and the one past it, never the rest.
+        val before = Instant.ofEpochMilli(1000L * (LONG - 1))
+        val (late, read) = node.reading { get("/shop/cart/c-1/state?at=$before") }
+        late.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "at")
+        read.assert().isEqualTo(CAUGHT_UP + MAX_REPLAY + 1)
+        // Within the bound, the state is replayed from version 1, and its last stream read once more for the time
+        // and operator of its commit (decision D348 ⑦); its first commit's are the snapshot's.
+        val (within, replayed) = node.reading { get("/shop/cart/c-1/state?version=5000") }
+        within.status.assert().isEqualTo(200)
+        within.body!!["state"]["items"].asInt().assert().isEqualTo(5000)
+        within.body!!["version"].asInt().assert().isEqualTo(5000)
+        replayed.assert().isEqualTo(CAUGHT_UP + 5000 + 1)
+        // A caller who may not see the cart reads nothing of its history.
+        val (refused, none) = node.reading { get("/shop/cart/c-1/state?version=5000", user = "bob") }
+        refused.assertNotFound()
+        none.assert().isEqualTo(CAUGHT_UP)
     }
 
     @Test
@@ -143,28 +165,30 @@ class StatePointReadRoutesTest {
     }
 
     @Test
-    fun `a caller who may not see the state is refused on its snapshot, before any of its log is read`() {
+    fun `a caller who may not see the state is refused on its snapshot, or on it caught up for its history`() {
         val node = HttpNode()
         node.history(3)
         node.snapshot(3)
         listOf(
-            "/shop/cart/c-1/state",
-            "/shop/cart/c-1/state?version=1",
-            "/shop/cart/c-1/state?at=1970-01-01T00:00:02Z",
+            "/shop/cart/c-1/state" to 0,
             // A version the snapshot has reached: nothing to catch up (one past it costs one catch-up, at most).
-            "/shop/cart/c-1/state?minVersion=3",
-            "/shop/cart/c-1/state/trace",
-            "/shop/cart/c-1/state/trace?from=2",
-        ).forEach { path ->
+            "/shop/cart/c-1/state?minVersion=3" to 0,
+            // A read of the history checks the caller on the snapshot caught up with the log (#7645): at the log's
+            // head, its own stream, read once more for the time and operator of its commit, and none of the history.
+            "/shop/cart/c-1/state?version=1" to CAUGHT_UP,
+            "/shop/cart/c-1/state?at=1970-01-01T00:00:02Z" to CAUGHT_UP,
+            "/shop/cart/c-1/state/trace" to CAUGHT_UP,
+            "/shop/cart/c-1/state/trace?from=2" to CAUGHT_UP,
+        ).forEach { (path, streams) ->
             val (answer, read) = node.reading { get(path, user = "bob") }
             answer.assertNotFound()
-            read.assert().describedAs(path).isZero()
+            read.assert().describedAs(path).isEqualTo(streams)
             // A reader in a space the cart is not in is told the same.
             val (inSpace, readInSpace) = node.reading {
                 get(path, headers = mapOf("X-Spaces" to "home", WowHeaders.SPACE to "home"))
             }
             inSpace.assertNotFound()
-            readInSpace.assert().describedAs(path).isZero()
+            readInSpace.assert().describedAs(path).isEqualTo(streams)
         }
         // A cart that does not exist is answered alike, and no log is replayed for a version of it.
         val (missing, read) = node.reading { get("/shop/cart/c-2/state?version=1") }
@@ -213,7 +237,8 @@ class StatePointReadRoutesTest {
         node.get("/shop/cart/c-1/state").status.assert().isEqualTo(200)
         held.complete(Unit)
         first.await().status.assert().isEqualTo(200)
-        gated.assert().containsExactly(ref)
+        // The first read's two replays: its catch-up with the log's head (#7645), then the version's.
+        gated.assert().containsExactly(ref, ref)
     }
 
     @Test
@@ -336,5 +361,11 @@ class StatePointReadRoutesTest {
         /** More commits than a state read replays by default, past the snapshot of version 10. */
         const val LONG = 10_050
         const val MAX_REPLAY = KernelStateReads.DEFAULT_MAX_REPLAY
+
+        /**
+         * The streams a read of the history reads to catch a snapshot at its log's head up: its own, read once more
+         * for the time and operator of its commit.
+         */
+        const val CAUGHT_UP = 2
     }
 }

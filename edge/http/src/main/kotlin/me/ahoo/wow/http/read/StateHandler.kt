@@ -87,13 +87,14 @@ import java.time.format.DateTimeParseException
  *   next page starts after the last commit's version.
  *
  * A read that replays the log (a state at a version or a time, a trace, the latest state before the first snapshot or
- * with snapshots off, the catch-up of a minimum version) runs under the replay gate of [reads], the query bulkhead of
- * the aggregate's log store (429 `wow.query.busy` when it is full), and replays a bounded number of commits: a state
- * further away is 400 `wow.query.invalid` with the violation `REPLAY_TOO_LONG` on the parameter that asks for it.
- * Before it replays anything else, the caller is checked on the aggregate's latest state, as a read of it would be: a
- * caller who may not see it makes the log be read no further than that state, which is the log replayed only before
- * the aggregate's first snapshot or with its snapshots off, and, for a `?minVersion=` read of a snapshot below that
- * version, one bounded catch-up of it that does not wait (above).
+ * with snapshots off, the catch-up of a minimum version or of a history read) runs under the replay gate of [reads],
+ * the query bulkhead of the aggregate's log store (429 `wow.query.busy` when it is full), and replays a bounded number
+ * of commits: a state further away is 400 `wow.query.invalid` with the violation `REPLAY_TOO_LONG` on the parameter
+ * that asks for it. Before it replays anything else, the caller is checked: a read of the latest state on that state,
+ * which is the log replayed only before the aggregate's first snapshot or with its snapshots off, and, for a
+ * `?minVersion=` read of a snapshot below that version, one bounded catch-up of it that does not wait (above); a read
+ * of the history on the aggregate at its log's head (below), one bounded catch-up of its snapshot. A caller who may not
+ * see the aggregate makes the log be read no further.
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
  * the ones `Wow-Scope` names for a caller that may act across scopes (403 `wow.auth.forbidden` for another), unless
@@ -103,8 +104,12 @@ import java.time.format.DateTimeParseException
  * caller's owner is not checked for an aggregate of its tenant, as [ownerships] say, and neither is checked for one
  * an access policy of its own governs, whose policy decides them), and one the
  * snapshot queries of its type hide from the caller (its access policy, the application's query policies). A state
- * at a version or a time, and a trace, are the aggregate's history, which is read as the aggregate is now: the
- * caller is checked on its latest state alone, whatever the history recorded. Only the audit learns why. Every state,
+ * at a version or a time, and a trace, are the aggregate's history, which is read as the aggregate is now, by the read
+ * facade's one rule of a history read ([ReadFacade.current]): the caller is checked on the aggregate at its log's head,
+ * its latest state caught up with the log once, without waiting, whatever a lagging snapshot shows and whatever the
+ * history recorded; a catch-up longer than the bound is 404 for a caller the latest state hides, and 400
+ * `REPLAY_TOO_LONG` for one it shows. No version after that head is answered: a trace ends at it, a version after it
+ * is 404, and a time after it reads the state at it. Only the audit learns why. Every state,
  * and every event of a trace, is masked as the snapshot queries mask a state, for every caller alike:
  * both through the [ReadFacade] of `:query`, the one read path of every entry, which observes and
  * audits each read as a query of type `STATE` or `TRACE`. A deleted aggregate's state is read as
@@ -139,13 +144,16 @@ internal class StateHandler(
             facade.observed(type, what, reader.caller) {
                 val asked = asked(request, type)
                 replaying(asked.parameter) {
-                    if (what != StateRead.LATEST) {
-                        // The caller is checked on the latest state before the log is replayed: the state's history
-                        // is read by its current one.
-                        reader.visible { reads.latest(reader.ref) }
-                        reader.history { asked.read(reads, reader.ref) }
-                    } else {
-                        asked.minVersion?.let { reader.reached(it) } ?: reader.visible { asked.read(reads, reader.ref) }
+                    when {
+                        what != StateRead.LATEST -> {
+                            // The caller is checked on the aggregate at its log's head before its history is
+                            // replayed: the history is read as the aggregate is now, and no further than that head.
+                            val (head, _) = reader.current(asked.parameter)
+                            reader.history { asked.history(reads, reader.ref, head.version) }
+                        }
+
+                        asked.minVersion != null -> reader.reached(asked.minVersion)
+                        else -> reader.visible { reads.latest(reader.ref) }
                     }
                 }
             }
@@ -170,17 +178,19 @@ internal class StateHandler(
                 val from = request.number(WowPaths.FROM, min = 1) ?: 1
                 val to = request.number(WowPaths.TO, min = from) ?: Int.MAX_VALUE
                 val limit = request.number(WowPaths.LIMIT, min = 1, max = MAX_TRACE_LIMIT) ?: DEFAULT_TRACE_LIMIT
-                val (latest, commits) = replaying(WowPaths.FROM) {
-                    // The caller is checked on the latest state before the log is replayed: the history is read by it.
-                    val (latest, _) = reader.visible { reads.latest(ref) }
-                    latest to reads.trace(ref, from, to, limit)
+                val (head, commits) = replaying(WowPaths.FROM) {
+                    // The caller is checked on the aggregate at its log's head before its log is replayed: the history
+                    // is read as the aggregate is now, and no further than that head.
+                    val (head, _) = reader.current(WowPaths.FROM)
+                    val last = minOf(to, head.version)
+                    head to if (from > last) emptyList() else reads.trace(ref, from, last, limit)
                 }
                 if (commits.isEmpty()) {
                     throw StateNotFoundException(ref, Reason.MISSING, "No commit of $ref from version $from.")
                 }
                 commits.map { commit ->
                     commit.copy(
-                        state = facade.history(reader.caller, commit.committed(ref, latest)),
+                        state = facade.history(reader.caller, commit.committed(ref, head)),
                         events = commit.events.map {
                             it.copy(body = observed.event(type, it.name, it.revision, it.body))
                         }
@@ -240,7 +250,16 @@ internal class StateHandler(
             }
 
         /**
-         * The state [load] reads of the history of one [visible] to [caller], masked as its latest state is:
+         * The aggregate at its log's head as [caller] sees it, by the read facade's rule of a read of its history
+         * ([ReadFacade.current]); a catch-up longer than the state reads replay is the request asking too much on
+         * [parameter].
+         */
+        suspend fun current(parameter: String): Pair<Snapshot<JsonNode>, JsonNode> =
+            facade.current(caller, ref, CommittedStateReads(parameter) { reads }) { checkScope(it.scope) }
+                .let { it.view to it.state }
+
+        /**
+         * The state [load] reads of the history of one [current] to [caller], masked as its latest state is:
          * [StateNotFoundException] when there is none.
          */
         suspend fun history(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> {
@@ -277,10 +296,14 @@ internal class StateHandler(
                 else -> ""
             }
 
-        suspend fun read(reads: StateReads, ref: AggregateRef): Snapshot<JsonNode>? = when {
-            version != null -> reads.at(ref, version)
-            at != null -> reads.at(ref, at)
-            else -> reads.latest(ref)
+        /**
+         * The state of [ref]'s history asked for, no later than the version [head] its caller was checked on: a version
+         * past it was not committed then, and a time past it reads the state at [head].
+         */
+        suspend fun history(reads: StateReads, ref: AggregateRef, head: Int): Snapshot<JsonNode>? {
+            if (version != null) return if (version > head) null else reads.at(ref, version)
+            val instant = checkNotNull(at) { "A read of the history asks for a version or a time." }
+            return reads.at(ref, instant)?.let { if (it.version > head) reads.at(ref, head) else it }
         }
     }
 

@@ -27,13 +27,17 @@ import tools.jackson.databind.JsonNode
 
 /**
  * The node's state reads, which [reads] gives when asked, as the [CommittedStates] the read facade reads a minimum
- * version from ([ReadFacade.reached]): the public port's state read and the node's in-process `QueryApi` read through
- * this one bridge, so both answer a read of a minimum version alike. A catch-up longer than the state reads replay is
- * the request asking too much on `minVersion` ([InvalidStateReadException], `replay-too-long`); the latest state,
- * which the in-process `QueryApi` also reads without a minimum version, is read as [StateReads.latest] reads it.
+ * version from ([ReadFacade.reached]), and the aggregate at its log's head a read of its history is admitted on
+ * ([ReadFacade.current]): the public port's state reads and the node's in-process `QueryApi` read through this one
+ * bridge, so each entry answers them alike. A catch-up longer than the state reads replay is the request asking too
+ * much on its [parameter], `minVersion` by default ([InvalidStateReadException], `replay-too-long`); the latest
+ * state, which the in-process `QueryApi` also reads without a minimum version, is read as [StateReads.latest] reads it.
  */
 @InternalWowApi
-class CommittedStateReads(private val reads: () -> StateReads) : CommittedStates {
+class CommittedStateReads(
+    private val parameter: String = WowPaths.MIN_VERSION,
+    private val reads: () -> StateReads,
+) : CommittedStates {
     override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? = reads().latest(ref)
 
     override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
@@ -41,15 +45,15 @@ class CommittedStateReads(private val reads: () -> StateReads) : CommittedStates
 
     override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = bounded { reads().caughtUp(ref) }
 
-    /** [read]'s state; a replay past the state reads' bound is the request's `minVersion` asking too much. */
+    /** [read]'s state; a replay past the state reads' bound is the request's [parameter] asking too much. */
     private inline fun bounded(read: () -> Snapshot<JsonNode>?): Snapshot<JsonNode>? = try {
         read()
     } catch (tooLong: StateReplayLimitException) {
         throw InvalidStateReadException(
-            "Catching the state up to the version asked for replays more than ${tooLong.limit} commits of its log: " +
-                "a state read replays at most ${tooLong.limit}.",
+            "Catching the state up with its log replays more than ${tooLong.limit} commits of it: a state read " +
+                "replays at most ${tooLong.limit}.",
             QueryErrorCodes.REPLAY_TOO_LONG,
-            WowPaths.MIN_VERSION,
+            parameter,
         )
     }
 }

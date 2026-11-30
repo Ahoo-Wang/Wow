@@ -69,12 +69,16 @@ class StateVisibilityRoutesTest {
 
         node.http.streamsRead.set(0)
         node.http.get("/shop/cart/c-two/state", user, tenantLevel).assertNotFound()
-        node.http.get("/shop/cart/c-two/state?version=1", user, tenantLevel).assertNotFound()
-        node.http.get("/shop/cart/c-two/state?at=2100-01-01T00:00:00Z", user, tenantLevel).assertNotFound()
-        node.http.get("/shop/cart/c-two/state/trace", user, tenantLevel).assertNotFound()
         node.http.get("/shop/cart/c-two/state?minVersion=1", user, tenantLevel).assertNotFound()
         // The policies refuse the caller on the snapshot, before the log is replayed (review R4-Q, Q-1).
         node.http.streamsRead.get().assert().isZero()
+        node.http.get("/shop/cart/c-two/state?version=1", user, tenantLevel).assertNotFound()
+        node.http.get("/shop/cart/c-two/state?at=2100-01-01T00:00:00Z", user, tenantLevel).assertNotFound()
+        node.http.get("/shop/cart/c-two/state/trace", user, tenantLevel).assertNotFound()
+        // A read of its history refuses the caller on the snapshot caught up with the log (#7645), before any of the
+        // history is replayed: at the log's head, the catch-up reads the snapshot's own stream, once more for the
+        // time and operator of its commit.
+        node.http.streamsRead.get().assert().isEqualTo(3 * 2)
         // The caller the policy lets through reads it.
         node.http.get("/shop/cart/c-two/state", "admin", tenantLevel).status.assert().isEqualTo(200)
         node.http.get("/shop/cart/c-two/state/trace", "admin", tenantLevel).status.assert().isEqualTo(200)
