@@ -69,6 +69,6 @@ The Manifest is the contract clients and other services rely on, so its changes 
 - **Additive**, such as a new command, a new optional field, or an event that is removed while its name stays retired: allowed, once the baseline records it.
 - **Breaking**, such as removing a command or an event, adding a required field, or removing or retyping an event's field, whatever its revision: the build fails while the service's major is the baseline's line. The service's next major records the break and its new line in the baseline; so does a pre-release of a major's first version, such as `10.0.0-beta.1`, whose line is still open.
 
-A new revision exempts only the service's own storage. Once an event or a state has outside readers, through event queries, snapshot queries or a published stream, removing or retyping one of its fields is still breaking.
+A new revision exempts only the service's own storage. Once an event or a state has outside readers, through event queries, snapshot queries or a published stream, removing or retyping one of its fields is still breaking. So is renaming an event: `@Alias` keeps the service's own history readable under the old name, while its readers know the event by that name alone.
 
 Binary compatibility of the Kotlin API is a different matter, checked by the ABI dumps. The wire contract is held by the Manifest check.
