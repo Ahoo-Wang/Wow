@@ -18,23 +18,27 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
+import java.lang.reflect.Type
 import kotlin.reflect.KProperty
+import kotlin.reflect.KType
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
-import kotlin.reflect.jvm.jvmErasure
 
 /**
  * The member a value type is written by, as Jackson writes it, one value: a Kotlin value class's property, or a
- * `@JsonValue` field or method. Its field and its getter, wherever Kotlin puts an annotation of the property, and the
- * class of its values: a value class's own, which the JVM erases.
+ * `@JsonValue` field or method. Its field and its getter, wherever Kotlin puts an annotation of the property, and its
+ * type, which may be a container (`List<Code>`): its Kotlin type, which keeps a value class the JVM erases, and its JVM
+ * type with its generics.
  */
 internal class ValueMember private constructor(
     private val owner: Class<*>,
     private val name: String,
     elements: List<AnnotatedElement>,
-    /** The class of the member's values: a value class's own, which the JVM erases. */
-    val type: Class<*>,
+    /** The member's Kotlin type; null for a member of a Java class or a function. */
+    val kotlinType: KType?,
+    /** The member's JVM type, with its generics. */
+    val javaType: Type,
 ) {
     private val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
 
@@ -62,12 +66,14 @@ internal class ValueMember private constructor(
         private fun valueClassMember(type: Class<*>): ValueMember? {
             if (!type.isValueClass()) return null
             // A value class has one backing field: the property it wraps.
-            val property = type.kotlin.declaredMemberProperties.first { it.javaField != null }
+            val (property, field) = type.kotlin.declaredMemberProperties
+                .firstNotNullOf { property -> property.javaField?.let { property to it } }
             return ValueMember(
                 type,
                 property.name,
-                listOfNotNull(property.javaField, property.javaGetter),
-                property.returnType.jvmErasure.java,
+                listOfNotNull(field, property.javaGetter),
+                property.returnType,
+                field.genericType,
             )
         }
 
@@ -87,7 +93,8 @@ internal class ValueMember private constructor(
                     owner,
                     property?.name ?: written.name,
                     listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter).distinct(),
-                    property?.returnType?.jvmErasure?.java ?: method?.returnType ?: (written as Field).type,
+                    property?.returnType,
+                    method?.genericReturnType ?: (written as Field).genericType,
                 )
             }
             return null

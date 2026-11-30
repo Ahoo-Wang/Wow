@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
+import com.fasterxml.classmate.TypeResolver
 import com.fasterxml.jackson.annotation.JsonValue
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
@@ -76,7 +77,7 @@ import kotlin.reflect.KType
  * - a property has at most one semantic type, and `@QueryTemporal` declares a unit or a pattern, not both;
  * - `@Sensitive` is declared at most once per property (directly or through an annotation class), only on a `String`
  *   property or one of a sensitive value type, never loosens its value type's level, and a class carrying it is a
- *   Kotlin value class or has a `@JsonValue` member;
+ *   Kotlin value class or has a `@JsonValue` member, which never loosens the level of the value type it wraps;
  * - a mask keeps no negative count, a custom strategy keeps none and is a Kotlin `object` or a public class with a
  *   public no-argument constructor;
  * - `@QueryText` marks a `String` property or a list or array of them, never a map, a field of a semantic type or a
@@ -383,6 +384,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         /** The containers Jackson writes as their elements, beside a map's values and an array's items. */
         val CONTAINERS: List<Class<*>> = listOf(Iterable::class.java, Sequence::class.java, Optional::class.java)
 
+        /** Resolves a value member's JVM type, which no generation context resolves where the value type is used. */
+        val TYPES = TypeResolver()
+
         /** What a property takes from the members it overrides when it declares none of the kind (`@Sensitive` and `@QueryIndex` aside). */
         val INHERITED = listOf(
             InheritedKind("@QueryAlias", listOf(QueryAlias::class.java)),
@@ -450,12 +454,14 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         /**
          * The `@Sensitive` of this class when it is a sensitive value type, one Jackson writes as one value: declared
          * on the class, on the member it is written by ([ValueMember]: a value class's property, a `@JsonValue`
-         * member), or held by that member's own value type (a value class wrapping a sensitive one). A class carrying
-         * it must serialize as a string: a Kotlin value class or a type with a `@JsonValue` member; and a class and its
-         * member that both declare one declare the same.
+         * member), or held by that member's own value type, through its containers as a property's ([valueType]): a
+         * value class wrapping a sensitive one, or a list of them. A class carrying it must serialize as a string: a
+         * Kotlin value class or a type with a `@JsonValue` member; a class and its member that both declare one declare
+         * the same; and what they declare may tighten the level of the value type they wrap, never loosen it. A class
+         * reached again through its own member ([within]: a `@JsonValue` member listing its own kind) adds nothing.
          */
-        fun Class<*>.sensitiveValueType(): Sensitive? {
-            if (isPrimitive || PLATFORM_PACKAGES.any { name.startsWith(it) }) return null
+        fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): Sensitive? {
+            if (isPrimitive || PLATFORM_PACKAGES.any { name.startsWith(it) } || this in within) return null
             val declared = getAnnotation(Sensitive::class.java)
             check(declared == null || isValueClass() || hasJsonValue()) {
                 "@Sensitive on $name: only a value type, a Kotlin value class or a class with a @JsonValue member, " +
@@ -469,7 +475,15 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                         "$member, ${SensitiveRule.of(own, "$member").declaration()}, disagree: declare it once, on $name."
                 }
             }
-            return declared ?: own ?: member.type.sensitiveValueType()
+            val valueType = member.kotlinType?.valueClass() ?: valueClassOf(TYPES.resolve(member.javaType))
+            val wrapped = valueType.sensitiveValueType(within + this)
+            val stated = declared ?: own ?: return wrapped
+            check(wrapped == null || stated.level >= wrapped.level) {
+                "@Sensitive on ${if (declared != null) name else "$member"} loosens the value type it wraps, " +
+                    "${valueType.name}, from ${wrapped?.level} to ${stated.level}: a value type may tighten the " +
+                    "sensitivity of the one it wraps, never loosen it."
+            }
+            return stated
         }
 
         fun Class<*>.hasJsonValue(): Boolean = generateSequence(this) { it.superclass }.any { type ->
