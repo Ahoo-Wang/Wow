@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.MongoCommandException
 import com.mongodb.ServerAddress
 import com.mongodb.client.MongoCollection
+import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +36,12 @@ import org.junit.jupiter.api.assertThrows
  */
 class MongoLogWalkGrantTest {
     private val walks = mockk<MongoCollection<Document>>()
-    private val access = MongoLogAccess(Dispatchers.Unconfined, mockk(), mockk(), walks, 1)
+    private val orders = mockk<MongoCollection<Document>>()
+    private val collections = mockk<MongoLogCollections> {
+        every { unensuredLogOf("order") } returns orders
+        every { logNameOf("order") } returns "wow_log__shop__order"
+    }
+    private val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(), walks, 1)
 
     private fun failure(code: Int, message: String) = MongoCommandException(
         BsonDocument("ok", BsonInt32(0)).append("code", BsonInt32(code)).append("errmsg", BsonString(message)),
@@ -60,6 +66,21 @@ class MongoLogWalkGrantTest {
             .isSameAs(timedOut)
         // No type to verify: no update, which the mock would refuse.
         access.verifyWalkGrant("shop", emptyList())
+    }
+
+    @Test
+    fun `an Unauthorized update of a walked type's log collection is refused naming the collection (#7474)`() {
+        every { walks.updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(0, 0, null)
+        every { orders.updateOne(any<Bson>(), any<Bson>()) } throws failure(UNAUTHORIZED, "not authorized")
+        assertThrows<IllegalStateException> { access.verifyWalkGrant("shop", listOf("order")) }.message!!
+            .assert()
+            .startsWith("This store's account may not update the log collection wow_log__shop__order")
+            .contains("where the access walk of shop.order and the subscription wow.access stamp its streams")
+            .endsWith("update on wow_log__shop__order, as on every log collection of the context.")
+        val timedOut = failure(MAX_TIME_EXPIRED, "operation exceeded time limit")
+        every { orders.updateOne(any<Bson>(), any<Bson>()) } throws timedOut
+        assertThrows<MongoCommandException> { access.verifyWalkGrant("shop", listOf("order")) }.assert()
+            .isSameAs(timedOut)
     }
 
     private companion object {
