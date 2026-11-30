@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
@@ -27,10 +28,15 @@ import me.ahoo.wow.spi.json.WowJson
  *
  * | Table | Paths |
  * | --- | --- |
- * | `_state_events` | `state.<path>`, each event's `events.body.<path>` |
+ * | `_state_events` | `state.<path>`, each event's `events.body.<path>`, a schedule's `events.body.command` |
  * | `_state` | `state.<path>` |
- * | `_events` | each event's `body.<path>` |
+ * | `_events` | each event's `body.<path>`, a schedule's `body.command` |
  * | `_state_flat` | the flat column of a top-level property |
+ *
+ * A schedule's event, `wow.schedule.ScheduleSet`, holds the body of the command it will send (`command`), which any
+ * decision of any aggregate may schedule, a command of another context's included: no schema this node has bounds it,
+ * so it is marked whole, `confidential`, in every aggregate's tables that hold events, whatever its commands are
+ * ([SCHEDULED_COMMAND]).
  *
  * A path goes through an object's properties (`.name`), a map's values (`.{key}`) and an array's items (no segment,
  * as a query path does), a tuple's positions (`prefixItems`, a `WRAPPER_ARRAY` type id's `[id, value]`) among them; a
@@ -42,6 +48,16 @@ internal object CatalogEntries {
     const val STATE: String = "state"
     const val EVENTS: String = "events"
     const val STATE_FLAT: String = "state_flat"
+
+    /** A schedule's command, marked whole: what any scheduled command, of any context, may hold. */
+    private val SCHEDULED_COMMAND = listOf(
+        Mark(
+            path = "command",
+            level = WireNames.of(SensitivityLevel.CONFIDENTIAL),
+            event = Schedules.SCHEDULE_SET,
+            revision = 1,
+        ),
+    )
 
     private const val TENANT_COLUMN = "tenant_id"
     private const val OWNER_COLUMN = "owner_id"
@@ -56,7 +72,7 @@ internal object CatalogEntries {
     ): List<CatalogEntry> {
         val marks = SchemaMarks(manifest.defs, schema.type.context)
         val state = marks.of(aggregate.state.schema, STATE, event = "", revision = 0)
-        val events = aggregate.events.map { marks.of(it.schema, "", it.name, it.revision) }
+        val events = aggregate.events.map { marks.of(it.schema, "", it.name, it.revision) } + listOf(SCHEDULED_COMMAND)
         fun withPrefix(prefix: String): List<Mark> = events.flatten().map {
             it.copy(path = if (it.path.isEmpty()) prefix else "$prefix.${it.path}")
         }

@@ -58,10 +58,11 @@ outline: deep
 | --- | --- |
 | `<ctx>_<agg>_state_flat` | 状态属性带 `@Sensitive` 的每个扁平列，按状态的方式脱敏 |
 | `<ctx>_<agg>_state` | 同样的扁平列；以及 `state`、`state_numbers` 列，即含有受保护值的文档 |
-| `<ctx>_<agg>_state_events`、`<ctx>_<agg>_events` | `state`、`state_numbers`、`events` 和 `payload` 列，即含有受保护值的文档 |
+| `<ctx>_<agg>_state_events`、`<ctx>_<agg>_events` | `state`、`state_numbers`、`events` 和 `body` 列，即含有受保护值的文档 |
 
 - **声明只能收紧。** 字段可以声明 `sensitive`：级别更高，或者脱敏后保留的部分更少，就按声明脱敏。比来源更松的声明（级别更低，或保留得更多）会被拒绝，节点不会启动；错误信息指明状态里的路径。服务自己的数据集没有审批人，所以放宽保护就是修改状态上的 `@Sensitive`，随代码评审。需要降低保护的数据集应放在[分析目录](../data/datasets#sources)里。
 - **不读文档列。** 字段只能整列脱敏，不能只遮其中一个值，所以读取含有受保护值的文档列的数据集会被拒绝。请从这个值自己的列读它，即 `_state_flat` 里的那一列。
+- **每个聚合的事件里都可能有调度的命令。** 调度事件（`wow.schedule.ScheduleSet`）完整地持有它将发送的命令，而任何决策都可以调度任何命令，包括其他上下文的命令，因此没有哪个 schema 能限定它持有什么。所以 `_state_events` 的 `events` 文档和 `_events` 的 `body` 文档始终持有受保护的值（`confidential`），读取其中任一列的数据集都会被拒绝，无论该聚合的状态和事件持有什么。
 - **不是状态的表要声明 `"lineage": "none"`。** 运营方自己的视图、关联的结果、别的服务的表或非 Wow 服务的表里有什么，Wow 无从得知。基于这类表的数据集要声明 `"lineage": "none"`，这是作者的断言：这张表里没有状态标为 `@Sensitive` 的值；这样的数据集只按它声明的 `sensitive` 脱敏。没有这一声明时，数据集以不可用状态提供：它的查询答 `409 wow.query.dataset-unavailable`，节点启动时在日志里写明原因。
 
 ## 有访问策略的聚合的行 {#rows-of-an-aggregate-with-an-access-policy}

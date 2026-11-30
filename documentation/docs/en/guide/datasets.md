@@ -58,10 +58,11 @@ A dataset's columns are protected as their source is, whether the dataset declar
 | --- | --- |
 | `<ctx>_<agg>_state_flat` | Each flat column whose state property is `@Sensitive`, masked as the state masks it |
 | `<ctx>_<agg>_state` | The same flat columns. The `state` and `state_numbers` columns, documents holding the protected values |
-| `<ctx>_<agg>_state_events`, `<ctx>_<agg>_events` | The `state`, `state_numbers`, `events` and `payload` columns, documents holding the protected values |
+| `<ctx>_<agg>_state_events`, `<ctx>_<agg>_events` | The `state`, `state_numbers`, `events` and `body` columns, documents holding the protected values |
 
 - **A declaration only tightens.** A field may declare `sensitive`: at a higher level, or with a mask that keeps less of the value, it is masked as declared. A declaration looser than its source, a lower level or a mask that keeps more, is refused, and the node does not start; the message names the state's path. A service's dataset has no approver, so loosening a protection is a change to the state's `@Sensitive`, reviewed with the code. A dataset that must lower one belongs in the [analytics catalog](../data/datasets#sources).
 - **A document column is not read.** A field masks a column whole, never one value inside it, so a dataset that reads a document column holding a protected value is refused. Read the value from its own column, as `_state_flat` holds it.
+- **A schedule's command is in every aggregate's events.** A schedule's event (`wow.schedule.ScheduleSet`) holds the command it will send, whole, and any decision may schedule any command, one of another context's included, so no schema bounds what it holds. The `events` document of `_state_events` and the `body` document of `_events` therefore always hold a protected value, `confidential`, and a dataset that reads either is refused, whatever the aggregate's state and events hold.
 - **A table of no state needs `"lineage": "none"`.** Wow cannot tell what an operator's own view, a join's result, another service's table or a table of no Wow service holds. A dataset over one states `"lineage": "none"`, its author's assertion that the table holds no value a state marks `@Sensitive`, and is masked only where it declares `sensitive`. Without it the dataset is served unavailable: its queries are answered `409 wow.query.dataset-unavailable`, and the node logs why when it starts.
 
 ## Rows of an aggregate with an access policy
