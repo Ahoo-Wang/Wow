@@ -55,19 +55,21 @@ interface StateReads {
     suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>?
 
     /**
-     * The latest state of [ref] at version [minVersion] or later (read your writes): its snapshot
-     * when it has reached [minVersion], else its log replayed from the snapshot to its head, as [at] a version is; and
-     * while the log too is below [minVersion] (the command has not committed yet), read again until a bounded wait
-     * runs out. It answers the state it read last: one below [minVersion] when the wait ran out, which the entry
-     * checks its caller on before it says so; null when no commit of [ref] is known.
+     * The latest state of [ref] at version [minVersion] or later (read your writes): its snapshot when it has reached
+     * [minVersion], else its log replayed to its head as [caughtUp] replays it, and from version 1 without a snapshot;
+     * and while the log too is below [minVersion] (the command has not committed yet), read again until a bounded wait
+     * runs out. It answers the state it read last: one below [minVersion] when the wait ran out, which the entry checks
+     * its caller on before it says so; null when no commit of [ref] is known.
      */
     suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>?
 
     /**
-     * The latest state of [ref] caught up with its log once, without waiting: its snapshot, and the log replayed from
-     * it to its head under the node's [ReplayGate], at most as many streams as [at] a version replays (past them it
-     * throws [StateReplayLimitException]); null when [ref] has no snapshot to catch up from (its latest state is then
-     * its log already, [latest]) or no commit of it is known.
+     * The latest state of [ref] caught up with its log once, without waiting: the log replayed to its head under the
+     * node's [ReplayGate], from its snapshot when the snapshot fits the model and from version 1 when it does not (of
+     * another state revision or schema, not decodable, or past the log), at most as many streams as [at] a version
+     * replays (past them it throws [StateReplayLimitException]). Null when [ref] has no snapshot to catch up from (its
+     * latest state is then its log already, [latest]), when its log holds none of its streams, or when no commit of it
+     * is known.
      */
     suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>?
 
@@ -247,7 +249,10 @@ class KernelStateReads(
         return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model, snapshot)
     }
 
-    /** [ref]'s state at its log's head, replayed from [snapshot] (from version 1 without one) under [gate]. */
+    /**
+     * [ref]'s state at its log's head, replayed under [gate] from [snapshot] when it fits [model], else from version 1;
+     * null when the log holds none of [ref]'s streams.
+     */
     private suspend fun caughtUp(
         reads: ContextReads,
         model: AggregateModel<Any>,

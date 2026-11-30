@@ -323,12 +323,13 @@ inline fun <reified G : Any> RowQueries<*>.aggregate(query: AggregationQuery): F
     aggregate(query, G::class.java)
 
 /**
- * A state read that asked for at least [minVersion] of [ref] (read your writes) while the
- * aggregate stayed at [version] (0 when it has no commit) through the read's wait: the command whose version was asked
- * for has not committed yet. The HTTP state route answers it `409`
- * [me.ahoo.wow.api.result.FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED] with the version, and `Retry-After`, and the
- * HTTP client reads that problem back as this exception. It is not a [me.ahoo.wow.api.problem.WowProblemException]:
- * it carries the [ref] and both versions, which a reader acts on, and each boundary maps it to the problem once.
+ * A state read that asked for at least [minVersion] of [ref] (read your writes) while the aggregate stayed at
+ * [version], a state the reader may see, through the read's wait: the command whose version was asked for has not
+ * committed yet. An aggregate with no commit, or one the reader may not see, is not found instead. The HTTP state
+ * route answers it `409` [me.ahoo.wow.api.result.FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED] with the version, and
+ * `Retry-After`, and the HTTP client reads that problem back as this exception. It is not a
+ * [me.ahoo.wow.api.problem.WowProblemException]: it carries the [ref] and both versions, which a reader acts on, and
+ * each boundary maps it to the problem once.
  */
 class MinVersionNotReachedException(val ref: AggregateRef, val minVersion: Int, val version: Int) :
     RuntimeException("$ref is at version $version, not yet at $minVersion.")
