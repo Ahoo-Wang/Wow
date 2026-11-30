@@ -78,7 +78,8 @@ class MemoryQueries @InternalWowApi constructor(
     private val storage = InMemoryQueryStorage()
     private val committed = ConcurrentHashMap<AggregateRef, Snapshot<JsonNode>>()
     private val stateTypes = ConcurrentHashMap(stateTypes)
-    private val states = CommittedStates { ref -> committed[ref] }
+    // A read masks the tree it is handed: each one gets its own copy, and the stored state stays whole.
+    private val states = CommittedStates { ref -> committed[ref]?.let(::copyOf) }
 
     private val engine: QueryEngine by lazy {
         QueryEngine.Builder(manifest)
@@ -188,6 +189,20 @@ class MemoryQueries @InternalWowApi constructor(
     override fun tenant(tenantId: String): SubscriptionQueries = api().tenant(tenantId)
 
     override fun toString(): String = "MemoryQueries(${stateTypes.keys})"
+
+    private fun copyOf(stored: Snapshot<JsonNode>): Snapshot<JsonNode> = Snapshot.of(
+        stored.ref,
+        stored.version,
+        stored.scope,
+        stored.access,
+        stored.deleted,
+        stored.operator,
+        stored.firstEventTime,
+        stored.lastEventTime,
+        stored.state.deepCopy(),
+        stored.firstOperator,
+        stored.schedules,
+    )
 
     companion object {
         private const val NO_FINGERPRINT = "memory"
