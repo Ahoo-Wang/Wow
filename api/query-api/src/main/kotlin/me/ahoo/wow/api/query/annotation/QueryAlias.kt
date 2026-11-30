@@ -22,6 +22,11 @@ package me.ahoo.wow.api.query.annotation
  * descriptor lists the aliases under the canonical field. A field kept only for old callers is marked
  * with Kotlin's deprecation annotation instead.
  *
+ * An alias names one field, and it holds wherever its class is held: the class that declares it is held at one place
+ * of a state, of an aggregate's events (two events may hold it under one name) and of a command, and never below a
+ * map's values. The build refuses an alias on a class held at two places of one of them, or under a map, naming the
+ * places.
+ *
  * An alias is a query's input alone. The stored snapshots, a query's answers and the published stream carry the
  * field's own name, so renaming a state field still breaks whoever reads that JSON, and the Manifest's compatibility
  * check reports the rename as breaking, alias or not.
