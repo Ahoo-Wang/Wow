@@ -113,6 +113,36 @@ class ConfigurationKeysSpellingTest {
     }
 
     @Test
+    fun `a value at wow itself, written as a key in any source, is refused naming its source`() {
+        val note = "a value where settings go: set the keys under wow, as the configuration reference lists them"
+        // Alone, and beside a variable the bean reads under it: nothing reads the value at wow itself (#7663).
+        keys.refused(environment(files = mapOf("wow" to "x"))).assert().containsExactly("wow")
+        val beside = environment(mapOf("WOW_CLUSTER_FORWARDTIMEOUT" to "7s"), mapOf("Wow" to "x"))
+        keys.refused(beside).assert().containsExactly("Wow")
+        refusal(beside).assert().contains("Wow (from application.yaml: $note)")
+        // A system property and the command line.
+        val property = environment().apply {
+            propertySources.addFirst(
+                PropertiesPropertySource(
+                    StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME,
+                    Properties().apply { setProperty("wow", "x") },
+                ),
+            )
+        }
+        refusal(property).assert().contains("wow (from systemProperties: $note)")
+        val commandLine = environment().apply { propertySources.addFirst(SimpleCommandLinePropertySource("--wow=x")) }
+        refusal(commandLine).assert().contains("wow (from commandLineArgs: $note)")
+        val json = environment().apply {
+            propertySources.addFirst(MapPropertySource("json", mapOf("spring.application.json" to """{"wow":"x"}""")))
+            SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(this, SpringApplication())
+        }
+        refusal(json).assert().contains("wow (from spring.application.json: $note)")
+        // An empty value there hides nothing, and the variable WOW may be another tool's: both left alone.
+        keys.refused(environment(files = mapOf("wow" to ""))).assert().isEmpty()
+        keys.refused(environment(mapOf("WOW" to "x", "wow" to "x"))).assert().isEmpty()
+    }
+
+    @Test
     fun `a key outside wow, or a variable outside Wow's groups, is left alone in any spelling`() {
         val environment = environment(
             mapOf(
