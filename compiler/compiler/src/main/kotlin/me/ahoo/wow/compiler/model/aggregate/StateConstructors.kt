@@ -27,7 +27,8 @@ internal object StateConstructors {
      * parameters all have default values: the aggregate's identity lives in its ref and stream, so the state is built
      * without arguments, and a defaulted `String` keeps its default. Allowed alternatives, for a domain that cannot
      * work without the id: `(id: String)`, built with `ref.id`, and `(id: String, tenantId: String)`, built with
-     * `ref.id, ref.tenantId`, each with a parameter that has no default.
+     * `ref.id, ref.tenantId`, with no default: the id and the tenant id are passed by position, so a constructor of
+     * two `String`s that defaults one is refused, which would take the tenant id in a parameter of another meaning.
      */
     fun stateArguments(state: KSClassDeclaration, problems: MutableList<String>): List<String> {
         // The primary constructor when it is one of these forms, as before; else any other the generated model can call
@@ -44,6 +45,7 @@ internal object StateConstructors {
         val strings = parameters.all { it.type.resolve().declaration.qualifiedName?.asString() == STRING }
         return when {
             parameters.all { it.hasDefault } -> emptyList()
+            parameters.any { it.hasDefault } -> null
             parameters.size == 1 && strings -> listOf("ref.id")
             parameters.size == 2 && strings -> listOf("ref.id", "ref.tenantId")
             else -> null
@@ -51,9 +53,15 @@ internal object StateConstructors {
     }
 
     private fun stateConstructorProblem(state: KSClassDeclaration, problems: MutableList<String>): List<String> {
+        // The primary constructor the generated model can call, as written, which is none of the forms.
+        val primary = state.primaryConstructor?.takeUnless { it.isPrivate() || it.isKotlinProtected() }
+        val written = primary?.parameters?.joinToString(prefix = "; its constructor is (", postfix = ")") {
+            "${it.name?.asString()}: ${it.type}" + if (it.hasDefault) " = …" else ""
+        }.orEmpty()
         problems += "the state ${state.simpleName.asString()} needs a constructor () (recommended: the aggregate's " +
-            "id is in its ref), or one whose parameters all have default values; (id: String) and " +
-            "(id: String, tenantId: String) are allowed when the domain needs the id"
+            "id is in its ref), or one whose parameters all have default values; (id: String) and (id: String, " +
+            "tenantId: String), with no default, are allowed when the domain needs the id, which they receive by " +
+            "position$written"
         return emptyList()
     }
 }

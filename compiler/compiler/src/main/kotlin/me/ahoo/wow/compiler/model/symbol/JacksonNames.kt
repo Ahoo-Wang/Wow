@@ -88,6 +88,17 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
 internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
     sites.mapNotNull { it.argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE) }.any { it }
 
+/** Whether this property is `@JsonProperty(access = WRITE_ONLY)`: on itself, its getter or its parameter. */
+internal fun KSPropertyDeclaration.jsonWriteOnly(problems: MutableList<String>): Boolean =
+    jsonWriteOnlyAt(jacksonHolders(), problems)
+
+/** Whether a `@JsonProperty(access = WRITE_ONLY)` at one of [sites], a member's: Jackson reads it, never writes it. */
+internal fun jsonWriteOnlyAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
+    sites.mapNotNull { it.argumentsOf(JsonProperty::class, problems)?.enumName(ACCESS) }
+        .any { it == JsonProperty.Access.WRITE_ONLY.name }
+
+private const val ACCESS = "access"
+
 /** The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of. */
 internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<String>): Set<String> =
     argumentsOf(JsonIgnoreProperties::class, problems)?.strings(AnnotationArguments.VALUE).orEmpty().toSet()

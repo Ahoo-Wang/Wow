@@ -303,7 +303,9 @@ class StateConstructorTest {
             ),
         )
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        // A constructor the model cannot call is not named as the one written: its visibility is what to change.
         result.messages.assert().contains("the state CounterState needs a constructor ()")
+            .doesNotContain("its constructor is")
         // A Kotlin protected constructor is out of the generated model's reach too.
         val (_, guarded) = compileModel(
             "generate",
@@ -318,5 +320,6 @@ class StateConstructorTest {
         )
         guarded.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         guarded.messages.assert().contains("the state CounterState needs a constructor ()")
+            .doesNotContain("its constructor is")
     }
 }
