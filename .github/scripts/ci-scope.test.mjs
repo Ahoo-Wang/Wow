@@ -863,6 +863,16 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([eshopBaseline]), ['wow-generator']);
   assert.ok(scopes([eshopBaseline]).sdk);
   assert.ok(scopes([eshopBaseline]).jvm);
+  // What manifest-tools' schema writer wrote, whose shapes and keywords
+  // wow-generator's tests read, reruns wow-generator and the JVM jobs.
+  for (const writer of [
+    'compiler/manifest-tools/src/test/resources/writer-shapes/keywords.json',
+    'compiler/manifest-tools/src/test/resources/query-keywords/sealed-state.defs.json',
+  ]) {
+    assert.deepEqual(unitPackages([writer]), ['wow-generator'], writer);
+    assert.ok(scopes([writer]).sdk, writer);
+    assert.ok(scopes([writer]).jvm, writer);
+  }
   // Whatever else turns the sdk scope on reruns them all.
   for (const path of [
     '.github/workflows/ci.yml',

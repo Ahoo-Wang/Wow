@@ -112,10 +112,11 @@ function emptyBody(
 
 /**
  * Whether `{}` is a value of `schema` as a caller sends it: it requires no
- * property and is an object, through its `$ref`s, every part of an `allOf` admits it, and so
- * does some alternative of an `anyOf` or a `oneOf`. A sealed body, `anyOf`
- * of subtypes that each require their discriminant, admits none. A
- * definition already on the path admits it, as far as it is concerned.
+ * property and is an object, through its `$ref`s and what is written beside
+ * them, every part of an `allOf` admits it, and so does some alternative of
+ * an `anyOf` or a `oneOf`. A sealed body, `anyOf` of subtypes that each
+ * require their discriminant, admits none. A definition already on the path
+ * admits it, as far as it is concerned.
  */
 function admitsEmpty(
   types: SchemaTypes,
@@ -126,8 +127,15 @@ function admitsEmpty(
     typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
   if (key !== undefined) {
     const target = types.schemaOf(key);
-    if (target === undefined || seen.has(key)) return true;
-    return admitsEmpty(types, target, new Set([...seen, key]));
+    if (
+      target !== undefined &&
+      !seen.has(key) &&
+      !admitsEmpty(types, target, new Set([...seen, key]))
+    ) {
+      return false;
+    }
+    // A subtype's discriminator is written beside the reference to its class.
+    return admitsEmpty(types, { ...schema, $ref: undefined }, seen);
   }
   const kinds = typesOf(schema);
   if (kinds.length > 0 && !kinds.includes('object')) return false;

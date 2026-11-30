@@ -187,7 +187,11 @@ export class TextNumbers {
     if (!isObject(schema)) return undefined;
     if (typeof schema.$ref === 'string') {
       const key = schemaKey(schema.$ref);
-      return key === undefined ? undefined : this.shapeOf(key);
+      // What is written beside a reference holds of its value too.
+      return all([
+        key === undefined ? undefined : this.shapeOf(key),
+        this.shape({ ...schema, $ref: undefined }, where),
+      ]);
     }
     const parts: (Shape | undefined)[] = [];
     const types = typesOf(schema);
@@ -209,7 +213,7 @@ export class TextNumbers {
       }
     }
     const each = all([
-      this.shape(schema.items, `${where}.*`),
+      this.items(schema, where),
       this.shape(schema.additionalProperties, `${where}.*`),
     ]);
     if (each !== undefined) members['*'] = each;
@@ -224,6 +228,32 @@ export class TextNumbers {
       parts.push(...schema.allOf.map(part => this.shape(part, where)));
     }
     return all(parts);
+  }
+
+  /**
+   * The shape of every item of an array: of its `prefixItems` in their places
+   * and its `items` after them, which one mark holds (`'*'`), so they may not
+   * read a number differently.
+   *
+   * @throws GeneratorError of kind `specification` where two places read a number differently
+   */
+  private items(schema: JsonSchema, where: string): Shape | undefined {
+    const places = [
+      ...(Array.isArray(schema.prefixItems) ? schema.prefixItems : []),
+      schema.items,
+    ].map(item => this.shape(item, `${where}.*`));
+    try {
+      return places.reduce<Shape | undefined>(
+        (left, right) => this.merge(left, right, ''),
+        undefined,
+      );
+    } catch (error) {
+      if (!(error instanceof Disagreement)) throw error;
+      throw new GeneratorError(
+        'specification',
+        `The items of ${where} disagree at ${error.path || 'their root'}: ${error.detail}. An array's items share one mark, so its places (prefixItems) must read a number alike.`,
+      );
+    }
   }
 
   /** The shape of the type `key`: a reference while it is still being read. */
@@ -312,19 +342,23 @@ export class TextNumbers {
     return constantOf(this.properties(alternative, new Set())[name]);
   }
 
-  /** The properties of an object schema, through its references and `allOf` parts. */
+  /**
+   * The properties of an object schema, through its reference, its `allOf`
+   * parts and the properties beside them: a recursive subtype's discriminator
+   * is written beside the reference to its class.
+   */
   private properties(
     schema: unknown,
     seen: Set<string>,
   ): Record<string, unknown> {
     if (!isObject(schema)) return {};
-    if (typeof schema.$ref === 'string') {
-      const key = schemaKey(schema.$ref);
-      if (key === undefined || seen.has(key)) return {};
-      return this.properties(this.defs[key], new Set([...seen, key]));
-    }
+    const key =
+      typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
     return Object.assign(
       {},
+      key === undefined || seen.has(key)
+        ? {}
+        : this.properties(this.defs[key], new Set([...seen, key])),
       ...(Array.isArray(schema.allOf) ? schema.allOf : []).map(part =>
         this.properties(part, seen),
       ),

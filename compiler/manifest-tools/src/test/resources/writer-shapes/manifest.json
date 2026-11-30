@@ -1,0 +1,178 @@
+{
+  "format" : 1,
+  "contexts" : [ {
+    "name" : "shapes",
+    "aggregates" : [ {
+      "name" : "board",
+      "state" : {
+        "schema" : "#/$defs/me.ahoo.wow.manifest.tools.WriterShapes",
+        "fingerprint" : "c080fe8c0d4b4b09"
+      },
+      "snapshot" : {
+        "enabled" : true
+      },
+      "commands" : [ {
+        "name" : "MoveHome",
+        "aliases" : [ ],
+        "schema" : "#/$defs/me.ahoo.wow.manifest.tools.MoveHome",
+        "creation" : "none",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/shapes/board/{id}/move-home"
+        } ]
+      } ],
+      "events" : [ ],
+      "queries" : [ ]
+    } ],
+    "subscriptions" : [ ],
+    "published" : [ ],
+    "errors" : [ ]
+  } ],
+  "errors" : [ ],
+  "$defs" : {
+    "me.ahoo.wow.manifest.tools.MoveHome" : {
+      "type" : "object",
+      "properties" : {
+        "sku" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "sku" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.MoveHome",
+      "allOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "home_street" : {
+            "type" : "string"
+          },
+          "home_zip" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "home_street", "home_zip" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapedHome"
+      } ]
+    },
+    "me.ahoo.wow.manifest.tools.ShapeTree" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+      }, {
+        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ShapeTree$Node-2"
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapeTree"
+    },
+    "me.ahoo.wow.manifest.tools.ShapeTree$Leaf" : {
+      "allOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "size" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "size" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+      }, {
+        "type" : "object",
+        "properties" : {
+          "type" : {
+            "const" : "leaf"
+          }
+        },
+        "required" : [ "type" ]
+      } ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+    },
+    "me.ahoo.wow.manifest.tools.ShapeTree$Node-1" : {
+      "type" : "object",
+      "properties" : {
+        "children" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ShapeTree"
+          }
+        },
+        "size" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "children", "size" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapeTree$Node"
+    },
+    "me.ahoo.wow.manifest.tools.ShapeTree$Node-2" : {
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapeTree$Node",
+      "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ShapeTree$Node-1",
+      "type" : "object",
+      "properties" : {
+        "type" : {
+          "const" : "node"
+        }
+      },
+      "required" : [ "type" ]
+    },
+    "me.ahoo.wow.manifest.tools.WriterShapes" : {
+      "type" : "object",
+      "properties" : {
+        "payment" : {
+          "anyOf" : [ {
+            "type" : "array",
+            "prefixItems" : [ {
+              "type" : "string",
+              "const" : "ShapePayment$Card"
+            }, {
+              "type" : "object",
+              "properties" : {
+                "amountMinor" : {
+                  "type" : "integer",
+                  "format" : "int64"
+                }
+              },
+              "required" : [ "amountMinor" ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+            } ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+          }, {
+            "type" : "array",
+            "prefixItems" : [ {
+              "type" : "string",
+              "const" : "ShapePayment$Cash"
+            }, {
+              "type" : "object",
+              "properties" : {
+                "note" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "note" ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+            } ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapePayment"
+        },
+        "sku" : {
+          "type" : "string"
+        },
+        "tree" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ShapeTree"
+        }
+      },
+      "required" : [ "payment", "sku", "tree" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.WriterShapes",
+      "allOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "home_street" : {
+            "type" : "string"
+          },
+          "home_zip" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "home_street", "home_zip" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ShapedHome"
+      } ]
+    }
+  }
+}

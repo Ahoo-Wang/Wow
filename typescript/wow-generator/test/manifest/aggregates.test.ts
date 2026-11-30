@@ -79,6 +79,19 @@ describe("whether a command's body is defaulted to {}", () => {
     ).toBe(true);
   });
 
+  it('reads what is written beside a reference: a recursive subtype requires its discriminator', () => {
+    const body = (beside: Record<string, unknown>) => ({
+      'a.Body': { anyOf: [{ ...ref('a.Node'), ...beside }] },
+      'a.Node': object(),
+    });
+    expect(
+      defaulted(
+        body({ properties: { type: { const: 'node' } }, required: ['type'] }),
+      ),
+    ).toBe(false);
+    expect(defaulted(body({ title: 'A node' }))).toBe(true);
+  });
+
   it('never admits it for an alternative that is no object, or a constant', () => {
     expect(
       defaulted({

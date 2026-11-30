@@ -233,21 +233,22 @@ export class SchemaTypes {
     return 'unknown';
   }
 
-  /** The type text of a schema, at `position`. */
+  /**
+   * The type text of a schema, at `position`: what each of its keywords says
+   * of a value at once, its reference, its own keywords beside it (a
+   * subtype's discriminator beside the reference to its class, a class's own
+   * properties beside the `allOf` parts of its unwrapped members), every part
+   * of an `allOf` and one alternative of each union.
+   */
   type(schema: unknown, where: string, position: Position = 'output'): string {
     if (schema === true || schema === undefined) return 'unknown';
     if (schema === false) return 'never';
     if (!isObject(schema)) return 'unknown';
-    if (typeof schema.$ref === 'string') {
-      const key = schemaKey(schema.$ref);
-      return key === undefined ? 'unknown' : this.refType(key, where, position);
-    }
-    if ('const' in schema) return literal(schema.const);
-    if (Array.isArray(schema.enum)) {
-      return schema.enum.length === 0
-        ? 'never'
-        : join(schema.enum.map(literal), ' | ');
-    }
+    const key =
+      typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
+    const reference =
+      key === undefined ? [] : [this.refType(key, where, position)];
+    const compositions: string[] = [];
     for (const [member, separator] of [
       ['oneOf', ' | '],
       ['anyOf', ' | '],
@@ -255,17 +256,61 @@ export class SchemaTypes {
     ] as const) {
       const options = schema[member];
       if (Array.isArray(options) && options.length > 0) {
-        return join(
-          options.map(option => this.type(option, where, position)),
-          separator,
+        compositions.push(
+          join(
+            options.map(option => this.type(option, where, position)),
+            separator,
+          ),
         );
       }
+    }
+    const own = this.ownType(
+      schema,
+      where,
+      position,
+      schema.$ref !== undefined || compositions.length > 0,
+    );
+    // The reference first, then the keywords beside it, then the compositions.
+    const parts = [
+      ...reference,
+      ...(own === undefined ? [] : [own]),
+      ...compositions,
+    ].filter(part => part !== 'unknown');
+    return parts.length === 0 ? 'unknown' : join(parts, ' & ');
+  }
+
+  /**
+   * The type a schema's own keywords give, its reference and compositions
+   * aside: its constant, its enumeration, its types or its properties;
+   * undefined when they give none. `type: object` alone, `beside` a
+   * reference or a composition, says nothing they do not.
+   */
+  private ownType(
+    schema: JsonSchema,
+    where: string,
+    position: Position,
+    beside: boolean,
+  ): string | undefined {
+    if ('const' in schema) return literal(schema.const);
+    if (Array.isArray(schema.enum)) {
+      return schema.enum.length === 0
+        ? 'never'
+        : join(schema.enum.map(literal), ' | ');
     }
     const types = typesOf(schema);
     if (types.length === 0) {
       return isObject(schema.properties)
         ? this.objectType(schema, where, position)
-        : 'unknown';
+        : undefined;
+    }
+    if (
+      beside &&
+      types.length === 1 &&
+      types[0] === 'object' &&
+      !isObject(schema.properties) &&
+      schema.additionalProperties === undefined
+    ) {
+      return undefined;
     }
     return join(
       types.map(type => this.primitive(type, schema, where, position)),
@@ -293,6 +338,9 @@ export class SchemaTypes {
       case 'null':
         return 'null';
       case 'array': {
+        if (Array.isArray(schema.prefixItems)) {
+          return this.tuple(schema.prefixItems, schema, where, position);
+        }
         const item =
           schema.items === undefined
             ? 'unknown'
@@ -304,6 +352,29 @@ export class SchemaTypes {
       default:
         return 'unknown';
     }
+  }
+
+  /**
+   * A tuple: an item of each of `positions` (`prefixItems`) in its place,
+   * then as many more as the array holds of its `items`, of any value where
+   * it has no `items` and none where its `items` is `false`, as JSON Schema
+   * reads them. A `WRAPPER_ARRAY` type id and its value are one.
+   */
+  private tuple(
+    positions: readonly unknown[],
+    schema: JsonSchema,
+    where: string,
+    position: Position,
+  ): string {
+    const items = positions.map(item => this.type(item, where, position));
+    if (schema.items !== false) {
+      const rest =
+        schema.items === undefined
+          ? 'unknown'
+          : this.type(schema.items, where, position);
+      items.push(`...${compound(rest) ? `(${rest})` : rest}[]`);
+    }
+    return `[${items.join(', ')}]`;
   }
 
   /** An inline object type. */
