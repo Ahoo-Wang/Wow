@@ -29,6 +29,7 @@ import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName.Form
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
+import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
 import org.springframework.core.ResolvableType
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
@@ -37,10 +38,13 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.util.ClassUtils
 
 /**
- * The `wow.*` keys of the environment that nothing reads: Spring binds what it knows and ignores the rest, so
- * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are the `wow.*` keys of the configuration
- * metadata on the class path ([METADATA], the host's and any module's; never Spring Boot's own), each with its type,
- * and the options the node's providers declare; whether a key or a variable is read is decided by binding (#7515):
+ * The keys of the environment under `wow` that nothing reads: Spring binds what it knows and ignores the rest, so
+ * `wow.cluster.forward-timout` would be a silent no-op. A key is under `wow` when Spring maps it there, however its root
+ * is written (`Wow.cluster.forward-timout`, the variable `wow_cluster_forwardtimout`; #7637), since the binder reads
+ * every such spelling; a key Spring maps elsewhere (`wowza.region`) is left alone. The keys that exist are the `wow.*`
+ * keys of the configuration metadata on the class path ([METADATA], the host's and any module's; never Spring Boot's
+ * own), each with its type, and the options the node's providers declare; whether a key or a variable is read is
+ * decided by binding (#7515):
  * the check binds each of them as its type over the environment, as the host does, and under each entry of
  * `wow.stores` the options the store providers declare ([BoundKeys]). A key of a property source is known when it
  * gives a name the binder read, asked as the binder asks for it (as written or relaxed: `laneCapacity` is
@@ -53,9 +57,9 @@ import org.springframework.util.ClassUtils
  * `@ConfigurationProperties` bean of the application that no metadata describes (its `owned` prefixes) is known in any
  * form: this check cannot tell its keys. Only property sources that list their names are read.
  *
- * Environment variables are checked when named for one of Wow's groups (`WOW_<GROUP>_…`, [ENV_PREFIX]: the first
- * element of a key or a [MODULES] prefix, in either of Spring's forms), so `WOW_BENCH_…` or a user's
- * `WOW_PG_PASSWORD` is left alone; so are the variables Kubernetes gives a pod for a Service named `wow-<group>`, told
+ * Environment variables are checked when Spring maps them under one of Wow's groups (`WOW_<GROUP>_…` in any case: the
+ * first element of a key or a [MODULES] prefix, in either of Spring's forms), so `WOW_BENCH_…` or a user's
+ * `wow_pg_password` is left alone; so are the variables Kubernetes gives a pod for a Service named `wow-<group>`, told
  * from settings by their names and values together ([ServiceLinks]), unless the binder reads one of them.
  *
  * [check] refuses the startup for every unknown key: a mistyped `wow.cosec.authorizer.enabled` would otherwise leave
@@ -76,7 +80,7 @@ class ConfigurationKeys(
         .map { it.chop(2) }
         .toSet() + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
 
-    /** The `wow.*` keys and `WOW_…` environment variables of [environment] nothing reads, in the order it lists them. */
+    /** The keys and variables of [environment] under `wow` that nothing reads, in the order it lists them. */
     fun unknown(environment: ConfigurableEnvironment): List<String> =
         refusals(environment).filter { it.kind == Kind.UNKNOWN }.map { it.key }
 
@@ -105,7 +109,7 @@ class ConfigurationKeys(
             return
         }
         val kinds = refusals.groupBy { it.kind }
-        val variables = kinds[Kind.UNKNOWN].orEmpty().filter { it.key.startsWith(ENV_PREFIX) }
+        val variables = kinds[Kind.UNKNOWN].orEmpty().filter { it.variable }
         val message = listOfNotNull(
             kinds[Kind.UNKNOWN]?.let { "Unknown Wow configuration keys: ${linesOf(it)}. Nothing reads them." },
             kinds[Kind.UNREADABLE]?.let { "Wow configuration values that cannot be read: ${linesOf(it)}." },
@@ -135,12 +139,16 @@ class ConfigurationKeys(
         MISREAD("Write each key read wrongly as its note says."),
     }
 
-    /** A key or variable refused, the [name] Spring gives it, why ([kind]), and a [note] on it. */
+    /**
+     * A key or variable refused, the [name] Spring gives it, why ([kind]), a [note] on it, and whether it is a
+     * [variable] of the environment's, however it is spelt.
+     */
     private class Refusal(
         val key: String,
         val name: ConfigurationPropertyName?,
         val note: String? = null,
         val kind: Kind = Kind.UNKNOWN,
+        val variable: Boolean = false,
     )
 
     private fun refusals(
@@ -152,14 +160,15 @@ class ConfigurationKeys(
         val refused = sources.flatMap { source ->
             val variables = source is SystemEnvironmentPropertySource
             val checked = source.propertyNames.filter { key ->
-                key.startsWith(ROOT) || variables && key.startsWith(ENV_PREFIX) && isGroupVariable(source, key)
+                val single = BoundKeys.single(source, key)
+                single.any { WOW.isAncestorOf(it) } && (!variables || isGroupVariable(single))
             }
             val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyMap()
             val unknown = checked.filterNot { key ->
                 key in links || bound.isRead(source, key) || isOwned(source, key)
             }.map { key ->
                 val name = BoundKeys.nameOf(source, key)
-                Refusal(key, name, name?.let { moduleOf(it.toString()) })
+                Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = variables)
             }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
@@ -204,8 +213,9 @@ class ConfigurationKeys(
         source: EnumerablePropertySource<*>,
         checked: List<String>,
         bound: BoundKeys
-    ): List<Refusal> =
-        bound.sameEntries.flatMap { (root, groups) ->
+    ): List<Refusal> {
+        val variable = source is SystemEnvironmentPropertySource
+        return bound.sameEntries.flatMap { (root, groups) ->
             checked.mapNotNull { key ->
                 val name = BoundKeys.nameOf(source, key)?.takeIf { root.isAncestorOf(it) } ?: return@mapNotNull null
                 val entry = name.getElement(root.numberOfElements, Form.ORIGINAL)
@@ -217,11 +227,12 @@ class ConfigurationKeys(
                         "Spring: keep one of them"
                     else ->
                         "makes $root.$entry beside $root.$kept: write " +
-                            writing(bound.nameRead(source, key) ?: name, root, kept, key)
+                            writing(bound.nameRead(source, key) ?: name, root, kept, variable)
                 }
                 Refusal(key, name, note, Kind.MISREAD)
             }
         }
+    }
 
     /**
      * The keys of [checked] whose value, taken from [source], the binder could not convert, each with the source's
@@ -266,17 +277,17 @@ class ConfigurationKeys(
     }
 
     /**
-     * How to write [key], whose [name] writes an entry of the map [root] other than [kept], to reach [kept]: a key as
-     * the entry, a variable in Spring's legacy form, every dash of the key an underscore, the entry's and the
+     * How to write a key whose [name] writes an entry of the map [root] other than [kept], to reach [kept]: a key as
+     * the entry, a [variable] in Spring's legacy form, every dash of the key an underscore, the entry's and the
      * setting's ([name] as the binder read it).
      */
     private fun writing(
         name: ConfigurationPropertyName,
         root: ConfigurationPropertyName,
         kept: String,
-        key: String
+        variable: Boolean,
     ): String {
-        if (!key.startsWith(ENV_PREFIX)) {
+        if (!variable) {
             return "the entry as $root.$kept"
         }
         val variable = (0 until name.numberOfElements).joinToString("_") { index ->
@@ -287,16 +298,14 @@ class ConfigurationKeys(
     }
 
     /**
-     * Whether [key] of [source], a variable, is named for one of Wow's [groups], in either of Spring's forms: under
-     * one, or one itself (`WOW_DDL`).
+     * Whether a variable, alone in [single], is named for one of Wow's [groups], in either of Spring's forms and in any
+     * case: under one, or one itself (`WOW_DDL`).
      */
-    private fun isGroupVariable(source: EnumerablePropertySource<*>, key: String): Boolean {
-        val single = BoundKeys.single(source, key)
-        return groups.any { group ->
+    private fun isGroupVariable(single: IterableConfigurationPropertySource): Boolean =
+        groups.any { group ->
             single.containsDescendantOf(group) == ConfigurationPropertyState.PRESENT ||
                 single.getConfigurationProperty(group) != null
         }
-    }
 
     /** Whether [key] of [source] is under an [owned] prefix, in any form Spring reads it. */
     private fun isOwned(source: EnumerablePropertySource<*>, key: String): Boolean {
@@ -342,7 +351,10 @@ class ConfigurationKeys(
         /** The migration guide's page of the configuration keys of earlier versions. */
         const val MIGRATION: String = "https://wow.ahoo.me/migrate/configuration"
 
-        /** The prefix of the environment variables checked: Spring maps `WOW_X_Y` to `wow.x.y`. */
+        /**
+         * The prefix of the variables Kubernetes gives for a Service named `wow-…` ([ServiceLinks]): Spring maps
+         * `WOW_X_Y` to `wow.x.y`.
+         */
         const val ENV_PREFIX: String = "WOW_"
 
         /** The metadata Spring Boot's tooling reads, in the host's jar and any module's. */
