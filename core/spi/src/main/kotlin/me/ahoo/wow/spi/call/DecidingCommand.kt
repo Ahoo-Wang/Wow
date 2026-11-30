@@ -84,8 +84,11 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     }
 
     private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State {
-        val sent = describe(call)
-        val earlier = describe(first)
+        // Classes of one simple name, which would read alike, are named in full.
+        val full = first.command.javaClass != call.command.javaClass &&
+            first.command.javaClass.simpleName == call.command.javaClass.simpleName
+        val sent = describe(call, full)
+        val earlier = describe(first, full)
         // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
         val hidden = if (sent == earlier && treeOf(first.command) != treeOf(call.command)) {
             " (the two differ in a write-only value, which is not shown)"
@@ -153,7 +156,7 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
         /** [body] as its target reads it ([CommandBodyJson]): a write-only value counts, a computed one does not. */
         private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
 
-        private fun describe(call: CommandRequest<*>): String {
+        private fun describe(call: CommandRequest<*>, fullName: Boolean): String {
             val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }
                 ?: call.aggregateId
                 ?: "its aggregate"
@@ -161,7 +164,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             // stays out of it.
             val body = WowJson.mapper.valueToTree<JsonNode>(call.command)
             val scope = call.targetScope?.let { " in the target scope $it" }.orEmpty()
-            return "${call.command.javaClass.simpleName} $body to $target$scope"
+            val name = if (fullName) call.command.javaClass.name else call.command.javaClass.simpleName
+            return "$name $body to $target$scope"
         }
     }
 }

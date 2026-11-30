@@ -146,7 +146,8 @@ class DecidingCommandTest {
             .exceptionOrNull()
 
         failure.assert().isInstanceOf(Misuse.State::class.java)
-        failure!!.message.assert().doesNotContain("write-only").contains(Note::class.java.name, Other.Note::class.java.name)
+        failure!!.message.assert().doesNotContain("write-only")
+            .contains(Note::class.java.name, Other.Note::class.java.name)
     }
 
     @Test
