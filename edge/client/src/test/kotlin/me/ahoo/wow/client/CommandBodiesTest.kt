@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.decide.Misuse
@@ -20,6 +21,14 @@ import org.junit.jupiter.api.Test
 
 /** The JSON body of a command whose body names its aggregate, sent to its route without an id. */
 class CommandBodiesTest {
+    /** A body with a write-only property and a computed getter (#7534, #7574). */
+    data class Restock(
+        val boxId: String? = null,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
+    ) {
+        val label: String get() = "box $boxId"
+    }
+
     private fun json(body: ByteArray) = ClientJson.mapper.readTree(body).toString()
 
     private fun body(body: Any, idProperty: String?, id: String?) =
@@ -42,5 +51,11 @@ class CommandBodiesTest {
             .hasMessageContaining("The body of mail.box.Restock names no aggregate: The body's boxId")
         assertThrownBy<Misuse.Argument> { CommandBodies.of("mail.box.Restock", listOf("b"), "boxId", "b") }
             .hasMessageContaining("The body of mail.box.Restock is no JSON object.")
+    }
+
+    @Test
+    fun `a body is written with what its class reads, a write-only property and no computed getter`() {
+        body(Restock("b", "1234"), null, null).assert().isEqualTo("""{"boxId":"b","pin":"1234"}""")
+        body(Restock(pin = "1234"), "boxId", "b").assert().isEqualTo("""{"boxId":"b","pin":"1234"}""")
     }
 }
