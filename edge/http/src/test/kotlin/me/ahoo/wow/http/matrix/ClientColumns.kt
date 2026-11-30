@@ -83,7 +83,7 @@ fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
 }
 
 /** [manifest] as a peer's api jar carries it: the cart's `AddItem` named by its class, as the compiler names it. */
-private fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
+fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
     CONTEXT,
     manifest.copyWith(
         contexts = manifest.contexts.map { context ->
