@@ -50,7 +50,8 @@ Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地�
 - 留空的键（文件里的 `wow.cluster.forward-timeout:`、`WOW_WAIT_MAXTIMEOUT=`、`wow.ddl: ${DDL:}`）算作已读取，使用它的默认值。
 - 设置映射中被写成空值的一项（`wow.callers` 之下的 `basket: {}`，或冒号后什么也没写的 `basket:`）会按默认设置绑定，Spring 随后不再从任何来源读取这一项之下的键：与它并存的 `WOW_CALLERS_BASKET_COMMANDS_0` 会被丢掉。这样的键会在 `Wow configuration keys under an entry given an empty value` 下阻止启动，指明这一项以及给它空值的属性源；这一项读取它之后，才会检查它的拼写。键能写出这一项的名字时，删除这个空值：其他来源在这一项之下给出的键随后会设置它。变量写不出含连字符、点或大写字母的名字（`ordering-service`）：删除空值后，`WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` 会生成另一项 `orderingservice`，而 `ordering-service` 没有它的列表。这样的项要保留，在应用的文件里给它一个自己的键来代替空值（`commands: []`），变量再以旧形式（`WOW_CALLERS_ORDERING_SERVICE_COMMANDS_0`）覆盖它。
 - 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`）会在 `Wow configuration groups given an empty value` 下阻止启动，并指明属性源。没有任何东西读取这样的值，而它可能让所有来源中这个分组的键都不被读取：Spring 把被写成空值的设置绑定为默认设置，与它并存的 `WOW_CLUSTER_FORWARDTIMEOUT` 因此被丢掉。删除它。
-- 在该写设置的位置写了单个值会阻止启动，无论其下有没有键：`WOW_PEERS_ORDERING=http://x` 与文件里的 `wow.peers.ordering.timeout` 并存时，Spring 会用 timeout 构建这个 peer，把这个值略过。以键的形式写在 `wow` 本身上的值也是如此，无论写在文件、系统属性、`SPRING_APPLICATION_JSON` 还是命令行中（`wow: x`），没有任何东西读取它；变量 `WOW` 不受检查。空的 `wow:` 或 `wow: {}` 不隐藏任何东西，会被接受。
+- 在该写设置的位置写了单个值会阻止启动，无论其下有没有键：`WOW_PEERS_ORDERING=http://x` 与文件里的 `wow.peers.ordering.timeout` 并存时，Spring 会用 timeout 构建这个 peer，把这个值略过。
+- `wow` 本身上的值（`wow: x`），只要任何来源以键的形式给出它（变量从不算在内，`WOW` 不受检查），就会在 `A value at wow itself, which nothing reads` 下阻止启动，并指明它的来源：Wow 的设置是它之下的键，所以删除这个值。空的 `wow:` 或 `wow: {}` 不隐藏任何东西，会被接受。
 
 键接受不了的值也会阻止启动。Spring Boot 在检查运行之前就绑定宿主的设置，无论是否延迟初始化，所以对 `wow.peers.ordering.timeout: soon`，日志里是 Spring Boot 自己的失败分析 `Failed to bind properties under 'wow.peers.ordering.timeout' to java.time.Duration`，给出属性、它的值和设置它的位置。检查之前没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值，由检查在 `Wow configuration values that cannot be read` 下拒绝：它指明键和设置它的属性源，并说明该键接受什么（它的类型、枚举的取值，或应写在其下的键），从不打印值，因为值可能是密钥。
 
