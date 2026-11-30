@@ -93,7 +93,9 @@ internal object QueryAliasPlaces {
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> =
         payloads(contexts).flatMap { payload ->
             val aliases = Aliases(payload.system, payload.placed)
-            payload.roots.forEach { root -> Walk(defs, aliases, root.where).walk(mapOf(REF to root.ref), root.path, root.shown) }
+            payload.roots.forEach { root ->
+                Walk(defs, aliases, root.where).walk(mapOf(REF to root.ref), root.path, root.shown)
+            }
             aliases.problems().map { "${payload.label}: $it" }
         }.distinct()
 
@@ -142,7 +144,9 @@ internal object QueryAliasPlaces {
                     events.map { Payload("$owner event ${it.name}", listOf(Root(it.schema, STATE, BODY)), placed = false) } +
                     aggregate.commands.map { command(owner, it.name, it.schema) }
             }
-    }.map { payload -> Payload(payload.label, payload.roots.filter { Manifest.isSchemaRef(it.ref) }, payload.system, payload.placed) }
+    }.map { payload ->
+        Payload(payload.label, payload.roots.filter { Manifest.isSchemaRef(it.ref) }, payload.system, payload.placed)
+    }
 
     private fun command(owner: String, name: String, schema: String) =
         Payload("$owner command $name", listOf(Root(schema, STATE, BODY)))
@@ -187,7 +191,9 @@ internal object QueryAliasPlaces {
         fun walk(node: Any?, path: String, shown: String) {
             val schema = node as? Map<*, *> ?: return
             aliases.field(path, shown)
-            (schema[QueryKeywords.ALIAS_KEYWORD] as? List<*>)?.forEach { aliases.met(it.toString(), path, shown, where) }
+            (schema[QueryKeywords.ALIAS_KEYWORD] as? List<*>)?.forEach { alias ->
+                aliases.met(alias.toString(), path, shown, where)
+            }
             (schema[REF] as? String)?.takeIf(Manifest::isSchemaRef)?.let(Manifest::schemaKey)?.let { key ->
                 // Below a recursive reference the reader reads nothing.
                 if (key !in walking) {

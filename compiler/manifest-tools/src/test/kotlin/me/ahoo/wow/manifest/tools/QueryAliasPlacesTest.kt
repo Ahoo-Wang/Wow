@@ -59,7 +59,10 @@ data class TakenNameState(@field:QueryAlias("state.name") val title: String, val
 data class OwnPathState(@field:QueryAlias("state.code") val code: String)
 
 /** An alias that is a system field of the snapshot model, and one of the operator's. */
-data class SystemNameState(@field:QueryAlias("tenantId") val owner: String, @field:QueryAlias("operator.id") val by: String)
+data class SystemNameState(
+    @field:QueryAlias("tenantId") val owner: String,
+    @field:QueryAlias("operator.id") val by: String,
+)
 
 /** An event whose alias is the path of another of its fields where a masked read reads the event's body. */
 data class Renamed(@field:QueryAlias("state.customer") val buyer: String, val customer: String)
