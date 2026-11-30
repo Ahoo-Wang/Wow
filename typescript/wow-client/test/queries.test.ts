@@ -64,8 +64,8 @@ describe('query clients', () => {
             tags: { '*': true },
             // A recursive type's lazy marks are followed.
             tree: () => ({ id: true }),
-            // A case only a value names: not known to be marked.
-            kind: textNumbersBy('type', { a: { v: true } }),
+            // A case only a value names: marked where any case marks it (#7615).
+            kind: textNumbersBy('type', { a: { v: true }, b: {} }),
           },
         },
       },
@@ -88,14 +88,13 @@ describe('query clients', () => {
         metrics: [aggregation.count('n')],
       }),
     );
-    expect(rows.map(row => [row.owner, row.sku, row.amount, row.node])).toEqual(
-      [
-        [keys[0], keys[0], keys[0], keys[0]],
-        [keys[1], keys[1], keys[1], keys[1]],
-      ],
-    );
+    expect(
+      rows.map(row => [row.owner, row.sku, row.amount, row.node, row.variant]),
+    ).toEqual([
+      [keys[0], keys[0], keys[0], keys[0], keys[0]],
+      [keys[1], keys[1], keys[1], keys[1], keys[1]],
+    ]);
     expect(typeof rows[0].plain).toBe('number');
-    expect(typeof rows[0].variant).toBe('number');
     expect(typeof rows[0].bucket).toBe('number');
     expect(rows[0].n).toBe(0);
   });
