@@ -59,7 +59,8 @@ import org.springframework.util.ClassUtils
  * Environment variables are checked when Spring maps them under one of Wow's groups (`WOW_<GROUP>_…` in any case: the
  * first element of a key or a [MODULES] prefix, in either of Spring's forms), so `WOW_BENCH_…` or a user's
  * `wow_pg_password` is left alone; so are the variables Kubernetes gives a pod for a Service named `wow-<group>`, told
- * from settings by their names and values together ([ServiceLinks]), unless the binder reads one of them.
+ * from settings by their names and values together ([ServiceLinks]), unless the binder reads one of them. A name of the
+ * environment's variables written with dots (`wow.bench.x`) is taken as a key, not a variable ([isVariable]).
  *
  * [check] refuses the startup for every unknown key: a mistyped `wow.cosec.authorizer.enabled` would otherwise leave
  * the authorizer that allows all in place, and a key of an earlier version would do nothing. It refuses two entries of a
@@ -174,7 +175,7 @@ class ConfigurationKeys(
             val variables = source is SystemEnvironmentPropertySource
             val checked = source.propertyNames.filter { key ->
                 val single = BoundKeys.single(source, key)
-                single.any { WOW.isAncestorOf(it) } && (!variables || isGroupVariable(single))
+                single.any { WOW.isAncestorOf(it) } && (!isVariable(source, key) || isGroupVariable(single))
             }
             val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyMap()
             val unknown = checked.filterNot { key ->
@@ -184,9 +185,9 @@ class ConfigurationKeys(
                 val emptied = name?.let(bound::emptiedAbove)
                 if (emptied != null) {
                     val note = "${emptied.name} is given an empty value in ${emptied.source}"
-                    Refusal(key, name, note, Kind.EMPTIED, variable = variables)
+                    Refusal(key, name, note, Kind.EMPTIED, variable = isVariable(source, key))
                 } else {
-                    Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = variables)
+                    Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = isVariable(source, key))
                 }
             }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
@@ -232,9 +233,8 @@ class ConfigurationKeys(
         source: EnumerablePropertySource<*>,
         checked: List<String>,
         bound: BoundKeys
-    ): List<Refusal> {
-        val asVariable = source is SystemEnvironmentPropertySource
-        return bound.sameEntries.flatMap { (root, groups) ->
+    ): List<Refusal> =
+        bound.sameEntries.flatMap { (root, groups) ->
             checked.mapNotNull { key ->
                 val name = BoundKeys.nameOf(source, key)?.takeIf { root.isAncestorOf(it) } ?: return@mapNotNull null
                 val entry = name.getElement(root.numberOfElements, Form.ORIGINAL)
@@ -246,12 +246,11 @@ class ConfigurationKeys(
                         "Spring: keep one of them"
                     else ->
                         "makes $root.$entry beside $root.$kept: write " +
-                            writing(bound.nameRead(source, key) ?: name, root, kept, asVariable)
+                            writing(bound.nameRead(source, key) ?: name, root, kept, isVariable(source, key))
                 }
                 Refusal(key, name, note, Kind.MISREAD)
             }
         }
-    }
 
     /**
      * The keys of [checked] whose value, taken from [source], the binder could not convert, each with the source's
@@ -315,6 +314,15 @@ class ConfigurationKeys(
         }
         return "the variable $variable, every dash of the key an underscore"
     }
+
+    /**
+     * Whether [key] of [source] is taken as an environment variable: a name of the environment's variables written
+     * without a dot, in any case (`WOW_CLUSTER_FORWARDTIMEOUT`, `wow_cluster_forwardtimeout`). One written with dots
+     * there (`wow.bench.x`) is a property key put in the environment, which no shell exports as a variable of its own:
+     * it is taken as a key, checked whatever its group and told as a key.
+     */
+    private fun isVariable(source: EnumerablePropertySource<*>, key: String): Boolean =
+        source is SystemEnvironmentPropertySource && '.' !in key
 
     /**
      * Whether a variable, alone in [single], is named for one of Wow's [groups], in either of Spring's forms and in any
