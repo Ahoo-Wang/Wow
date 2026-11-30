@@ -87,7 +87,7 @@ suspend fun categoryListings(call: RouteCall, categoryId: String, @RouteQuery li
 }
 ```
 
-- 处理函数看不到 HTTP 请求。`call.queries` 以调用方身份读取，所以路由只看得到调用方可见的（[查询快照](./queries)）；`call.commands` 以调用方身份发送（[调用其他服务](./calling-services)）。两者都在这次调用的租户与作用域中行事。`Wow-Scope` 指明另一个租户时，经 `call.queries` 读取租户固定为别的租户的类型，与查询路由一样被拒绝，答 `400 wow.query.malformed`，而不会在那个固定的租户里读取。
+- 处理函数看不到 HTTP 请求。`call.queries` 以调用方身份读取，所以路由只看得到调用方可见的（[查询快照](./queries)）；`call.commands` 以调用方身份发送（[调用其他服务](./calling-services)）。两者都在这次调用的租户与作用域中行事。`Wow-Scope` 指明另一个租户时，经 `call.queries` 读取租户固定为别的租户的类型，与查询路由一样被拒绝，答 `400 wow.query.malformed`，而不会在那个固定的租户里读取。这对服务自己的模型成立；对端的模型以不带目标的调用方读取，由对端自己的规则判定（[#7665](https://github.com/Ahoo-Wang/Wow/issues/7665)）。
 - 可以跨作用域行事的调用方，像在命令路由上一样，在 `Wow-Scope` 中指定另一个租户或作用域；服务保留的目标，任何调用方都可以指定。`call.caller` 仍是在它自己租户与作用域中的调用方，`call.tenantId` 与 `call.scope` 是这次调用所在之处。处理函数经 `call.commands` 在那里发送的命令，把调用方记录为它的操作人，带它自己的租户，且在别处行事（[谁是调用方](../concepts/identity#who-the-caller-is)）；它能否在那里行事、平台租户对其他租户调用方的拒绝以及授权器，都针对调用方本身来判定，对本服务接纳的命令而言。自己指定目标（`targetScope`）的请求，替换它指定的租户和作用域；它未指定的仍是这次调用的。目标只属于这个调用方：`call.commands.of(another)` 以那个调用方的身份，在它自己的租户与作用域中发送。
 - `call.caller` 说明谁在调用，而不是调用在哪里行事。拿到它的自有 `CommandClient` 或 `QueryApi`，即 `of(call.caller)`，在调用方自己的租户与作用域中行事，而不是在 `Wow-Scope` 的目标中：经 `call.commands` 发送，经 `call.queries` 读取。
 - 路径变量或查询参数读不成它的类型，或请求体读不成路由的请求，答以 `400 wow.route.malformed`，其 violation 指明那个参数（请求体为 `body`）。缺少必填查询参数也这样答复。
