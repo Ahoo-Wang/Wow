@@ -103,7 +103,9 @@ import kotlin.reflect.jvm.kotlinProperty
  *   command or a query holds them freely.
  * - A state, an event or a command that holds a `@Sensitive` value under a property name no query path can name (a
  *   nested class's `WRAPPER_OBJECT` type id, `Shape$Pin`) fails the generation, naming each path to one
- *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail.
+ *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail. So does one that holds a
+ *   recursive type whose values hold a `@Sensitive` value, naming the cycle: no path reaches a value below the
+ *   recursion, which a masked read would answer raw.
  * - A state, an event or a command with an unwrapped member of a prefix or a suffix whose type unwraps a member of its
  *   own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON writes the inner member's
  *   properties without the outer prefix and reads them with it.
@@ -145,6 +147,9 @@ internal class SchemaIntrospector(
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
         check(unmaskable.isEmpty()) { UnmaskableSensitives.problem(unmaskable) }
+        // Nor below a recursive reference, which no path reaches.
+        val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
+        check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->
