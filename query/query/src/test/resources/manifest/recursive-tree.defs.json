@@ -1,0 +1,25 @@
+{
+  "me.ahoo.wow.manifest.tools.PlainBranch" : {
+    "type" : "object",
+    "properties" : {
+      "children" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.PlainBranch"
+        }
+      },
+      "label" : {
+        "type" : "string"
+      },
+      "next" : {
+        "anyOf" : [ {
+          "type" : "null"
+        }, {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.PlainBranch"
+        } ]
+      }
+    },
+    "required" : [ "children", "label" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.PlainBranch"
+  }
+}

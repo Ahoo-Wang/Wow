@@ -31,7 +31,8 @@ private const val CLASS = "x-wow-class"
 
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
- * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque), `anyOf`
+ * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
+ * hold a sensitive one, which no mask path below it would reach), `anyOf`
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
  * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
  * `description`,
@@ -92,11 +93,23 @@ internal class ManifestSchemaReader(
         val key = Manifest.schemaKey(ref)
         val target = defs[key] as? Map<*, *>
             ?: throw QuerySchemaConflictException("Manifest schema [$key] is missing from \$defs, at [$field].")
-        if (key in resolving) {
-            // A recursive type is not expanded again; it cannot hide a sensitive value below the recursion.
-            return QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
-        }
+        if (key in resolving) return recursion(key, target, field)
         return read(target, field, resolving + key)
+    }
+
+    /**
+     * A recursive type's reference, [key] to [target] at [field], not expanded again: opaque, since no path reaches
+     * below it. So one whose values hold a sensitive value fails rather than answer that value raw (#7400); the build
+     * refuses such a type.
+     */
+    private fun recursion(key: String, target: Map<*, *>, field: String): QueryFieldDeclaration {
+        if (target.hasSensitiveValues(setOf(key))) {
+            throw QuerySchemaConflictException(
+                "Masked query schema holds a sensitive value below the recursive reference [$key] at [$field], " +
+                    "which no mask path reaches.",
+            )
+        }
+        return QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
     }
 
     /** What `type` (or, without it, `properties` / `items`) says, or `null` when the schema states no structure. */

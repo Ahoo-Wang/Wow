@@ -105,6 +105,17 @@ internal object ManifestFixtures {
     const val SEALED_STATE = "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest\$Canvas"
 
     /**
+     * The `$defs` of `RecursiveSensitivesTest`'s `PlainBranch`, a tree that refers to itself through a list and a
+     * nullable reference, of nothing sensitive (#7400): `manifest/recursive-tree.defs.json`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val RECURSIVE_DEFS: Map<String, Any?> by lazy {
+        val text = checkNotNull(javaClass.classLoader.getResource("manifest/recursive-tree.defs.json")).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+    const val RECURSIVE_STATE = "me.ahoo.wow.manifest.tools.PlainBranch"
+
+    /**
      * The `$defs` of `WrapperIncludesTest`'s `ArrayShapes`, a state of a sealed type Jackson writes as `[type id, value]`
      * (`include = WRAPPER_ARRAY`), one subclass of a `@Sensitive` property (#7401): `manifest/wrapper-array-state.defs.json`.
      */

@@ -25,6 +25,12 @@ import me.ahoo.wow.manifest.Manifest
  * pass the build and fail every masked read of its payload, and the published stream's mask. The build refuses it
  * here instead, naming the payload and the path ([problems]).
  *
+ * Nor does a path reach a value below a recursive reference: the reader leaves what is below one opaque, since its paths
+ * have no end, so a recursive type that holds a sensitive value would answer and publish it raw at every depth but the
+ * first (#7400). The build refuses one, a cycle of definitions through properties, items, tuple positions, map values,
+ * nullable references, `allOf`, `anyOf` and `oneOf` (a sealed type's alternatives) whose values hold a sensitive one,
+ * naming the payload, the cycle and the value ([recursions]); the reader fails rather than answer one it meets.
+ *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
  * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
  * property of such a name that holds nothing sensitive is left out of the queries and answered as stored.
@@ -52,6 +58,23 @@ internal object UnmaskableSensitives {
             "property such a name (@JsonProperty), or, for a type id of include = WRAPPER_OBJECT, give each subtype " +
             "one (@JsonTypeName) or write the type id as a property (include = PROPERTY)."
 
+    /**
+     * Where the payloads of [contexts] hold a recursive type that holds a sensitive value: each by its payload, the
+     * cycle of definitions, the path that closes it and a sensitive value its values hold.
+     */
+    fun recursions(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        payloads(contexts).forEach { payload ->
+            Cycles(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
+        }
+    }.distinct()
+
+    /** The failure of [recursions]: each place, and the two ways out. */
+    fun recursionProblem(problems: List<String>): String =
+        "Recursive types that hold a @Sensitive value, which no mask reaches below the recursion: " +
+            "${problems.joinToString("; ")}. Wow masks a value by its path, and no path reaches one below a recursive " +
+            "reference: hold the tree flat (its nodes in a list or a map keyed by id, each naming its parent), or keep " +
+            "the sensitive value out of the recursive type."
+
     /** A payload Wow masks: its [label] (`<context>.<aggregate> state`), the [root] of its paths, its schema's [ref]. */
     private data class Payload(val label: String, val root: String, val ref: String)
 
@@ -78,7 +101,7 @@ internal object UnmaskableSensitives {
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
                 if ((property as? Map<*, *>)?.get(WRITE_ONLY) == true) return@forEach
                 if (!QueryField.isPath("x.$name")) {
-                    if (holdsSensitive(property, emptySet())) found("$path[\"$name\"]")
+                    if (holdsSensitive(defs, property, emptySet())) found("$path[\"$name\"]")
                 } else {
                     walk(property, "$path.$name")
                 }
@@ -86,18 +109,69 @@ internal object UnmaskableSensitives {
             NESTED.forEach { walk(schema[it], path) }
             BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
         }
-
-        /** Whether [node], or any schema it holds or refers to, declares `x-wow-sensitive`. */
-        private fun holdsSensitive(node: Any?, seen: Set<String>): Boolean = when (node) {
-            is Map<*, *> ->
-                QueryKeywords.SENSITIVE_KEYWORD in node ||
-                    refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], seen + key) } == true ||
-                    node.values.any { holdsSensitive(it, seen) }
-            is List<*> -> node.any { holdsSensitive(it, seen) }
-            else -> false
-        }
-
-        private fun refKey(schema: Map<*, *>): String? =
-            (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
     }
+
+    /**
+     * A walk of one payload's schema through [defs] that keeps the definitions it is in: a reference to one of them
+     * closes a cycle, [found] with the first sensitive value the cycle's values hold, when they hold one. A definition
+     * walked to its end is not walked again.
+     */
+    private class Cycles(private val defs: Map<String, Any?>, private val found: (String) -> Unit) {
+        private val walking = ArrayList<String>()
+        private val walked = HashSet<String>()
+
+        fun walk(node: Any?, path: String) {
+            val schema = node as? Map<*, *> ?: return
+            refKey(schema)?.let { key ->
+                val start = walking.indexOf(key)
+                if (start >= 0) {
+                    sensitiveIn(defs, key)?.let { value ->
+                        val cycle = (walking.subList(start, walking.size) + key).joinToString(" -> ")
+                        found("$cycle, closed at $path, holding the @Sensitive value $value")
+                    }
+                } else if (key !in walked) {
+                    walking += key
+                    walk(defs[key], path)
+                    walking.removeAt(walking.lastIndex)
+                    walked += key
+                }
+            }
+            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
+                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true) walk(property, "$path.$name")
+            }
+            NESTED.forEach { walk(schema[it], path) }
+            BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+        }
+    }
+
+    /** Whether [node], or any schema it holds or refers to through [defs], declares `x-wow-sensitive`. */
+    private fun holdsSensitive(defs: Map<String, Any?>, node: Any?, seen: Set<String>): Boolean = when (node) {
+        is Map<*, *> ->
+            QueryKeywords.SENSITIVE_KEYWORD in node ||
+                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs, defs[key], seen + key) } == true ||
+                node.values.any { holdsSensitive(defs, it, seen) }
+        is List<*> -> node.any { holdsSensitive(defs, it, seen) }
+        else -> false
+    }
+
+    /**
+     * The first place the definition [key] of [defs], or one it refers to, marks `x-wow-sensitive`, by the definition
+     * and the property path in it (`a.Tree.secret`); null for none.
+     */
+    private fun sensitiveIn(defs: Map<String, Any?>, key: String): String? {
+        val seen = HashSet<String>()
+        fun find(node: Any?, place: String): String? = when (node) {
+            is Map<*, *> -> place.takeIf { QueryKeywords.SENSITIVE_KEYWORD in node }
+                ?: refKey(node)?.takeIf(seen::add)?.let { find(defs[it], it) }
+                ?: (node[PROPERTIES] as? Map<*, *>)?.firstNotNullOfOrNull { (name, child) -> find(child, "$place.$name") }
+                ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
+            is List<*> -> node.firstNotNullOfOrNull { find(it, place) }
+            else -> null
+        }
+        seen += key
+        return find(defs[key], key)
+    }
+
+    private fun refKey(schema: Map<*, *>): String? =
+        (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 }
