@@ -137,9 +137,8 @@ class AccessWalking(
     private val schemas: Map<AggregateType, String> =
         this.models.filterKeys { walksOf(it) != null }.mapValues { (_, model) -> AccessSchema.of(model) }
 
-    /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
-    private val members = "$group#access"
-    private val served: Set<String> = schemas.mapTo(LinkedHashSet()) { (type, schema) -> servedOf(type, schema) }
+    /** This node's membership in the context's walks, serving its schema of each type. */
+    private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address)
 
     /** The walk of each type as last read or claimed. */
     private val walked = ConcurrentHashMap<AggregateType, AccessWalk>()
@@ -243,9 +242,7 @@ class AccessWalking(
         loop?.cancel()
         loop = null
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
-        if (schemas.isNotEmpty()) {
-            leases.leave(members, node)
-        }
+        membership.leave()
     }
 
     /**
@@ -253,7 +250,7 @@ class AccessWalking(
      * left for the next run.
      */
     suspend fun maintain(): Boolean {
-        heartbeat()
+        membership.heartbeat()
         claims()
         skips?.refresh()
         val deadline = time.markNow() + options.interval
@@ -355,14 +352,7 @@ class AccessWalking(
      * Makes this node a member of the context's walks before it accepts commands, so a node of another schema reads
      * it among them ([claim]) before it appends; its runs keep it one.
      */
-    suspend fun enter() = heartbeat()
-
-    /** Keeps this node a member of the context's walks, serving its schema of each type. */
-    private suspend fun heartbeat() {
-        if (schemas.isNotEmpty()) {
-            leases.heartbeat(members, node, address(), options.memberTtl, served)
-        }
-    }
+    suspend fun enter() = membership.heartbeat()
 
     /**
      * Reads the walk of each type, claiming it for this node's schema as the class says. A walk of this node's schema
@@ -376,8 +366,8 @@ class AccessWalking(
 
         // Whether a member of the walks serves a type under another schema: the members read once a run, if at all.
         suspend fun mixed(type: AggregateType, schema: String): Boolean {
-            val groups = served ?: leases.members(members).flatMapTo(HashSet()) { it.groups }.also { served = it }
-            return groups.any { it.startsWith("${type.name}@") && it != servedOf(type, schema) }
+            val groups = served ?: membership.served().also { served = it }
+            return groups.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
         }
         schemas.forEach { (type, schema) ->
             val walk = walked[type]
@@ -422,7 +412,7 @@ class AccessWalking(
         absent.found(type)
         val recorded = walks.walk(type)
         // Another schema's walk stays while a node of it is left.
-        if (recorded != null && (recorded.schema == schema || hasMembers(type, recorded.schema))) {
+        if (recorded != null && (recorded.schema == schema || membership.has(type, recorded.schema))) {
             walked[type] = recorded
             return
         }
@@ -562,17 +552,12 @@ class AccessWalking(
             .take(MAX_CAUSES)
             .any { it is StorageBusyException }
 
-    private suspend fun hasMembers(type: AggregateType, schema: String): Boolean =
-        leases.members(members).any { servedOf(type, schema) in it.groups }
-
     private suspend fun headsOf(type: AggregateType): Map<Int, Long> {
         val log = checkNotNull(logOf(type))
         return log.heads((0 until log.partitions).toList()).mapValues { (_, head) -> head ?: 0L }
     }
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
-
-    private fun servedOf(type: AggregateType, schema: String): String = "${type.name}@${AccessSchema.hashOf(schema)}"
 
     private fun walkGroup(type: AggregateType): String = "$group#access-walk/${type.name}"
 
