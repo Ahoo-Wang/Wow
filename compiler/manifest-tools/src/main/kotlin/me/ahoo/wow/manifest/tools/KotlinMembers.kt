@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
+import java.lang.reflect.Method
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
@@ -39,6 +40,17 @@ internal object KotlinMembers {
             getter.declaringClass.takeIf { it.isKotlin() }?.kotlin?.memberProperties?.firstOrNull { it.javaGetter == getter }
         }
     }.getOrNull()
+
+    /**
+     * The getter of [member]'s property: a field's, found by its bean name (`getPhone`) or, where Kotlin mangles it,
+     * through Kotlin reflection (a property of a value class's type: `getPhone-eZjBDos`, which no bean name finds); a
+     * getter's own. Null for a field without a getter.
+     */
+    fun getterOf(member: MemberScope<*, *>): Method? = if (member is FieldScope) {
+        member.findGetter()?.rawMember ?: propertyOf(member)?.javaGetter
+    } else {
+        (member as MethodScope).rawMember
+    }
 
     /**
      * The name of [member]'s property as its source declares it: the field's, a computed Kotlin property's (`total`,

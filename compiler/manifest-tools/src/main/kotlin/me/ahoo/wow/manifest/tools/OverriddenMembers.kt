@@ -15,7 +15,6 @@ package me.ahoo.wow.manifest.tools
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
@@ -48,8 +47,7 @@ internal object OverriddenMembers {
      * when it has a non-private, non-static getter of the same name, which the field of that name in a class joins.
      */
     fun of(scope: MemberScope<*, *>): List<OverriddenMember> {
-        val getter = (if (scope is FieldScope) scope.findGetter()?.rawMember else (scope as MethodScope).rawMember)
-            ?: return emptyList()
+        val getter = KotlinMembers.getterOf(scope) ?: return emptyList()
         val field = (scope as? FieldScope)?.declaredName
         val name = KotlinMembers.nameOf(scope)
         return supertypes(scope.declaringType.erasedType).mapNotNull { type ->

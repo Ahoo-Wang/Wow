@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.jackson.annotation.JsonValue
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
@@ -35,6 +36,7 @@ import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
+import java.util.Optional
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -123,7 +125,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
     fun overrideMemberAttributes(attributes: ObjectNode, scope: MemberScope<*, *>) {
         if (scope.isFakeContainerItemScope) return
         val members: List<AnnotatedElement> = if (scope is FieldScope) {
-            listOfNotNull(scope.rawMember, scope.findGetter()?.rawMember)
+            listOfNotNull(scope.rawMember, KotlinMembers.getterOf(scope))
         } else {
             listOf((scope as MethodScope).rawMember)
         }
@@ -378,6 +380,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         )
         val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
 
+        /** The containers Jackson writes as their elements, beside a map's values and an array's items. */
+        val CONTAINERS: List<Class<*>> = listOf(Iterable::class.java, Sequence::class.java, Optional::class.java)
+
         /** What a property takes from the members it overrides when it declares none of the kind (`@Sensitive` and `@QueryIndex` aside). */
         val INHERITED = listOf(
             InheritedKind("@QueryAlias", listOf(QueryAlias::class.java)),
@@ -386,12 +391,32 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         )
 
         /**
-         * The class the property's values are declared with: its Kotlin classifier (a value class erases to its
-         * underlying type on the JVM; Kotlin reflection also types a Java field), unwrapped through maps,
-         * collections and arrays down to their values.
+         * The class the property's values are declared with, unwrapped through maps, collections, sequences, optionals
+         * and arrays down to their values: by its Kotlin type (a value class erases to its underlying type on the JVM),
+         * else by the JVM's generics as the generator resolved them where the type is used, for a Java field and for a
+         * type parameter (`items: List<T>` of a `Box<Code>`), which Kotlin's type leaves unresolved.
          */
-        fun MemberScope<*, *>.valueType(): Class<*> =
-            KotlinMembers.typeOf(this)?.valueClass() ?: (TypeArguments.nullableValue(type) ?: type).erasedType
+        fun MemberScope<*, *>.valueType(): Class<*> = KotlinMembers.typeOf(this)?.valueClass() ?: valueClassOf(type)
+
+        /**
+         * The class of [type]'s values, unwrapped as [valueClass] unwraps a Kotlin type; a nullable argument's own. A
+         * type that holds itself (`Path`, a `JsonNode`: each an `Iterable` of its own type) is its own values.
+         */
+        private fun valueClassOf(type: ResolvedType): Class<*> {
+            var current = TypeArguments.nullableValue(type) ?: type
+            val unwrapped = mutableSetOf<ResolvedType>()
+            while (unwrapped.add(current)) {
+                val container = CONTAINERS.firstOrNull { current.isInstanceOf(it) }
+                val contained = when {
+                    current.isArray -> current.arrayElementType
+                    current.isInstanceOf(Map::class.java) -> current.typeParametersFor(Map::class.java).lastOrNull()
+                    container != null -> current.typeParametersFor(container).singleOrNull()
+                    else -> null
+                } ?: return current.erasedType
+                current = TypeArguments.nullableValue(contained) ?: contained
+            }
+            return current.erasedType
+        }
 
         /**
          * Whether the property's values are a map's, at any depth of its collections; of a Java field, which Kotlin
@@ -407,13 +432,14 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             }
         }
 
+        /** The class of this type's values, through its containers; null when a type parameter stands in the way. */
         fun KType.valueClass(): Class<*>? {
             var current: KType = this
             while (true) {
                 val declared = (current.classifier as? KClass<*>)?.java ?: return null
                 val contained = when {
                     Map::class.java.isAssignableFrom(declared) -> current.arguments.lastOrNull()?.type
-                    Iterable::class.java.isAssignableFrom(declared) || declared.isArray ->
+                    CONTAINERS.any { it.isAssignableFrom(declared) } || declared.isArray ->
                         current.arguments.singleOrNull()?.type ?: return declared.componentType
                     else -> return declared
                 }
@@ -422,17 +448,28 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         }
 
         /**
-         * The `@Sensitive` of this class when it is a sensitive value type; a class carrying it must serialize as a
-         * string: a Kotlin value class or a type with a `@JsonValue` member.
+         * The `@Sensitive` of this class when it is a sensitive value type, one Jackson writes as one value: declared
+         * on the class, on the member it is written by ([ValueMember]: a value class's property, a `@JsonValue`
+         * member), or held by that member's own value type (a value class wrapping a sensitive one). A class carrying
+         * it must serialize as a string: a Kotlin value class or a type with a `@JsonValue` member; and a class and its
+         * member that both declare one declare the same.
          */
         fun Class<*>.sensitiveValueType(): Sensitive? {
             if (isPrimitive || PLATFORM_PACKAGES.any { name.startsWith(it) }) return null
-            val sensitive = getAnnotation(Sensitive::class.java) ?: return null
-            check(runCatching { kotlin.isValue }.getOrDefault(false) || hasJsonValue()) {
+            val declared = getAnnotation(Sensitive::class.java)
+            check(declared == null || isValueClass() || hasJsonValue()) {
                 "@Sensitive on $name: only a value type, a Kotlin value class or a class with a @JsonValue member, " +
                     "may carry it."
             }
-            return sensitive
+            val member = ValueMember.of(this) ?: return declared
+            val own = member.sensitive()
+            if (declared != null && own != null) {
+                check(own == declared) {
+                    "@Sensitive on $name, ${SensitiveRule.of(declared, name).declaration()}, and on its value " +
+                        "$member, ${SensitiveRule.of(own, "$member").declaration()}, disagree: declare it once, on $name."
+                }
+            }
+            return declared ?: own ?: member.type.sensitiveValueType()
         }
 
         fun Class<*>.hasJsonValue(): Boolean = generateSequence(this) { it.superclass }.any { type ->

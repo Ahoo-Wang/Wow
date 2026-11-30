@@ -15,7 +15,6 @@ package me.ahoo.wow.manifest.tools
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
@@ -132,7 +131,7 @@ internal object SchemaWords {
     private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> {
         if (member.isFakeContainerItemScope) return emptyList()
         val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
-        val getter = if (member is FieldScope) member.findGetter()?.rawMember else (member as MethodScope).rawMember
+        val getter = KotlinMembers.getterOf(member)
         return kotlinAnnotations(member) + field + getter?.annotations.orEmpty()
     }
 

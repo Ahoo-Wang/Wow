@@ -1,0 +1,38 @@
+{
+  "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$ValueClassShapes" : {
+    "getters" : {
+      "getter" : "c-getter",
+      "field" : "d-13812345678",
+      "described" : "plain-described"
+    },
+    "model" : {
+      "phone" : "c-model",
+      "name" : "plain-name"
+    },
+    "base" : {
+      "phone" : "d-base"
+    },
+    "cards" : {
+      "card" : "c-card",
+      "fieldCard" : "d-field-card",
+      "wrapped" : "c-wrapped",
+      "iban" : "c-iban"
+    },
+    "boxes" : {
+      "box" : {
+        "items" : [ "c-item" ],
+        "one" : "c-one"
+      },
+      "other" : {
+        "items" : [ ],
+        "one" : "c-other"
+      },
+      "nullable" : {
+        "items" : [ "c-nullable-item", null ],
+        "one" : null
+      },
+      "sequence" : [ "c-sequence" ],
+      "maybe" : "c-maybe"
+    }
+  }
+}
