@@ -52,6 +52,9 @@ class SensitiveSchemasTest {
             mapOf("allOf" to listOf(mapOf("type" to "object"), mapOf("additionalProperties" to string))),
             mapOf("allOf" to listOf(mapOf("type" to "null"), string)),
             mapOf("allOf" to listOf(string, mapOf("type" to "null"))),
+            mapOf("allOf" to listOf(emptyMap<String, Any?>(), string)),
+            mapOf("allOf" to listOf(string, emptyMap<String, Any?>())),
+            mapOf("items" to string),
         ).forEach { schema -> unmaskable(schema).assert().describedAs("$schema").isNull() }
     }
 
@@ -69,6 +72,8 @@ class SensitiveSchemasTest {
             mapOf("allOf" to listOf(string, mapOf("type" to "array", "items" to string))) to "values of no known type",
             mapOf("anyOf" to listOf(string, mapOf("type" to "number"))) to "alternatives of string values and number values",
             mapOf("type" to "array") to "an array of values of no known type",
+            mapOf("allOf" to listOf(mapOf("type" to "array", "items" to string), string)) to "values of no known type",
+            mapOf("allOf" to listOf(mapOf("additionalProperties" to string), string)) to "values of no known type",
             mapOf("type" to "null") to "nulls",
             mapOf("enum" to listOf(true, 1.5, null)) to "boolean or number or null values",
             ref("Missing") to "values of no known type",
