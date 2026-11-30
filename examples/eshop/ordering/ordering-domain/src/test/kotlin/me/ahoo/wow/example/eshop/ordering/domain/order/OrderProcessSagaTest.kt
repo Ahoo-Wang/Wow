@@ -80,6 +80,33 @@ class OrderProcessSagaTest {
     }
     // endregion
 
+    /**
+     * #7427: the stock's commands of one order come from one subscription, which takes the order's commits in version
+     * order, so a release or a commit never reaches a stock before the order's reservation.
+     */
+    @Test
+    fun `one handler should derive the order's stock steps, in the order of its commits`() = sagaSpec(handlers) {
+        val order = submitted()
+        val mug = stock.ref(order.ref.tenantId, "mug")
+        val cap = stock.ref(order.ref.tenantId, "cap")
+        whenEvent(OrderAwaitingValidation, by = AwaitStockValidation::class) {
+            expectHandledBy("onOrderAwaitingValidation")
+            expectCommands(mug to ReserveStock(ORDER, 5), cap to ReserveStock(ORDER, 1))
+        }
+        fork("cancelled") {
+            whenEvent(OrderCancelled("changed my mind"), by = CancelOrder::class) {
+                expectHandledBy("onOrderAwaitingValidation")
+                expectCommands(mug to ReleaseReservation(ORDER), cap to ReleaseReservation(ORDER))
+            }
+        }
+        fork("shipped") {
+            whenEvent(OrderShipped, by = ShipOrder::class) {
+                expectHandledBy("onOrderAwaitingValidation")
+                expectCommands(mug to CommitReservation(ORDER), cap to CommitReservation(ORDER))
+            }
+        }
+    }
+
     @Test
     fun `a cancelled order should release its reservations`() = sagaSpec(handlers) {
         val order = submitted()

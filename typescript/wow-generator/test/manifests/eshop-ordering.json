@@ -263,7 +263,11 @@
           "source": {
             "context": "eshop-ordering",
             "aggregates": ["order"],
-            "events": ["OrderAwaitingValidation"]
+            "events": [
+              "OrderAwaitingValidation",
+              "OrderCancelled",
+              "OrderShipped"
+            ]
           },
           "function": {
             "kind": "saga",
@@ -271,41 +275,11 @@
             "processor": "OrderProcessSaga",
             "name": "onOrderAwaitingValidation"
           },
-          "derives": ["eshop-inventory.stock.ReserveStock"],
-          "start": "end"
-        },
-        {
-          "name": "OrderProcessSaga.onOrderCancelled",
-          "kind": "saga",
-          "source": {
-            "context": "eshop-ordering",
-            "aggregates": ["order"],
-            "events": ["OrderCancelled"]
-          },
-          "function": {
-            "kind": "saga",
-            "context": "eshop-ordering",
-            "processor": "OrderProcessSaga",
-            "name": "onOrderCancelled"
-          },
-          "derives": ["eshop-inventory.stock.ReleaseReservation"],
-          "start": "end"
-        },
-        {
-          "name": "OrderProcessSaga.onOrderShipped",
-          "kind": "saga",
-          "source": {
-            "context": "eshop-ordering",
-            "aggregates": ["order"],
-            "events": ["OrderShipped"]
-          },
-          "function": {
-            "kind": "saga",
-            "context": "eshop-ordering",
-            "processor": "OrderProcessSaga",
-            "name": "onOrderShipped"
-          },
-          "derives": ["eshop-inventory.stock.CommitReservation"],
+          "derives": [
+            "eshop-inventory.stock.CommitReservation",
+            "eshop-inventory.stock.ReleaseReservation",
+            "eshop-inventory.stock.ReserveStock"
+          ],
           "start": "end"
         },
         {

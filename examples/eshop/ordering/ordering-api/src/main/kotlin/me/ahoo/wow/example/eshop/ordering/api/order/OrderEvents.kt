@@ -16,13 +16,20 @@ package me.ahoo.wow.example.eshop.ordering.api.order
 import me.ahoo.wow.api.annotation.Summary
 import java.math.BigDecimal
 
+/**
+ * An event of the order that moves its stock in the inventory: [OrderAwaitingValidation] reserves it,
+ * [OrderCancelled] releases it, [OrderShipped] commits it. The order process takes them in one handler, so that their
+ * commands reach the inventory in the order of the order's commits.
+ */
+sealed interface OrderStockStep
+
 @Summary("An order was submitted")
 data class OrderSubmitted(
     val items: List<OrderItem>,
 )
 
 @Summary("The order awaits its stock validation")
-data object OrderAwaitingValidation
+data object OrderAwaitingValidation : OrderStockStep
 
 @Summary("The inventory reserved one of the order's products")
 data class OrderStockItemConfirmed(
@@ -39,9 +46,9 @@ data class OrderPaid(
 )
 
 @Summary("The order was shipped")
-data object OrderShipped
+data object OrderShipped : OrderStockStep
 
 @Summary("The order was cancelled")
 data class OrderCancelled(
     val reason: String,
-)
+) : OrderStockStep

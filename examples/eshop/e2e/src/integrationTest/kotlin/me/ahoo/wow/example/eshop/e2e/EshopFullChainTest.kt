@@ -481,7 +481,9 @@ class EshopFullChainTest {
 
     private companion object {
         const val OK = 200
-        const val ORDER_PROCESS_HANDLERS = 4
+
+        /** The order process's subscriptions of the order's log: `onOrderSubmitted`, and its stock steps' handler. */
+        const val ORDER_PROCESS_HANDLERS = 2
         const val WAIT = "Wow-Wait"
         const val WAIT_TIMEOUT = "Wow-Wait-Timeout"
         const val SALES = "/wow/dataset/eshop-ordering/sales/query"
