@@ -26,7 +26,7 @@ public abstract class JavaToken {
     /** A token whose type id its read-only field holds. */
     public static final class Badge extends JavaToken {
         @JsonProperty(access = JsonProperty.Access.READ_ONLY)
-        private final String kind = "badge";
+        private String kind = "badge";
 
         private String label;
 
