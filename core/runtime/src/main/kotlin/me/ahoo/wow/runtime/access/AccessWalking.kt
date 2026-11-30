@@ -77,7 +77,8 @@ fun interface AccessSnapshots {
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
  *   heads when it was claimed. A node claims its own schema's when none is recorded, and in place of another schema's
  *   once no node of that one is left (each node is a member of `<group>#access`, serving `<aggregate>@<schema hash>`
- *   for its schema of each type): a rolling deployment that changes the schema starts the walk once the last node of
+ *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
+ *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of
  *   the old one stopped, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is
  *   not read again. A type whose log holds no store of its history yet ([AccessWalks.holds]) is not claimed, and its
  *   store is not created. The step that creates it records the walk completed for this node's schema, which the
@@ -137,9 +138,8 @@ class AccessWalking(
     private val schemas: Map<AggregateType, String> =
         this.models.filterKeys { walksOf(it) != null }.mapValues { (_, model) -> AccessSchema.of(model) }
 
-    /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
-    private val members = "$group#access"
-    private val served: Set<String> = schemas.mapTo(LinkedHashSet()) { (type, schema) -> servedOf(type, schema) }
+    /** This node's membership in the context's walks, serving its schema of each type. */
+    private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address)
 
     /** The walk of each type as last read or claimed. */
     private val walked = ConcurrentHashMap<AggregateType, AccessWalk>()
@@ -238,22 +238,23 @@ class AccessWalking(
         }
     }
 
-    /** Stops the runs, releases the walk leases this node holds and leaves its schema memberships. */
+    /**
+     * Stops the runs and the membership's heartbeats, releases the walk leases this node holds and leaves its schema
+     * memberships. A stop cut short before it leaves heartbeats no more, so the membership expires.
+     */
     suspend fun stop() {
         loop?.cancel()
         loop = null
+        membership.endHeartbeats()
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
-        if (schemas.isNotEmpty()) {
-            leases.leave(members, node)
-        }
+        membership.leave()
     }
 
     /**
-     * One run: memberships, claims, then the walks this node leads, for at most an interval; whether one of them is
-     * left for the next run.
+     * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for the
+     * next run.
      */
     suspend fun maintain(): Boolean {
-        heartbeat()
         claims()
         skips?.refresh()
         val deadline = time.markNow() + options.interval
@@ -353,15 +354,13 @@ class AccessWalking(
 
     /**
      * Makes this node a member of the context's walks before it accepts commands, so a node of another schema reads
-     * it among them ([claim]) before it appends; its runs keep it one.
+     * it among them ([claim]) before it appends, and keeps it one from now until [stop], heartbeated in [scope] at once
+     * and then every third of [AccessStampOptions.memberTtl], whatever a run takes: the node's assembly calls it once
+     * the node is ready to join, at its start or at its activation from standby.
      */
-    suspend fun enter() = heartbeat()
-
-    /** Keeps this node a member of the context's walks, serving its schema of each type. */
-    private suspend fun heartbeat() {
-        if (schemas.isNotEmpty()) {
-            leases.heartbeat(members, node, address(), options.memberTtl, served)
-        }
+    suspend fun enter(scope: CoroutineScope) {
+        membership.heartbeat()
+        membership.keep(scope, "access walk membership of $context")
     }
 
     /**
@@ -376,8 +375,8 @@ class AccessWalking(
 
         // Whether a member of the walks serves a type under another schema: the members read once a run, if at all.
         suspend fun mixed(type: AggregateType, schema: String): Boolean {
-            val groups = served ?: leases.members(members).flatMapTo(HashSet()) { it.groups }.also { served = it }
-            return groups.any { it.startsWith("${type.name}@") && it != servedOf(type, schema) }
+            val groups = served ?: membership.served().also { served = it }
+            return groups.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
         }
         schemas.forEach { (type, schema) ->
             val walk = walked[type]
@@ -422,7 +421,7 @@ class AccessWalking(
         absent.found(type)
         val recorded = walks.walk(type)
         // Another schema's walk stays while a node of it is left.
-        if (recorded != null && (recorded.schema == schema || hasMembers(type, recorded.schema))) {
+        if (recorded != null && (recorded.schema == schema || membership.has(type, recorded.schema))) {
             walked[type] = recorded
             return
         }
@@ -562,17 +561,12 @@ class AccessWalking(
             .take(MAX_CAUSES)
             .any { it is StorageBusyException }
 
-    private suspend fun hasMembers(type: AggregateType, schema: String): Boolean =
-        leases.members(members).any { servedOf(type, schema) in it.groups }
-
     private suspend fun headsOf(type: AggregateType): Map<Int, Long> {
         val log = checkNotNull(logOf(type))
         return log.heads((0 until log.partitions).toList()).mapValues { (_, head) -> head ?: 0L }
     }
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
-
-    private fun servedOf(type: AggregateType, schema: String): String = "${type.name}@${AccessSchema.hashOf(schema)}"
 
     private fun walkGroup(type: AggregateType): String = "$group#access-walk/${type.name}"
 

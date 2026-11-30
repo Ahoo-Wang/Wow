@@ -1,0 +1,159 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.access
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.Member
+import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * A node's membership in the access walks means that it is alive (#7452): it is heartbeated on a timer of its own from
+ * [AccessWalking.enter] until the node stops, so a node of another schema does not take the only node of the recorded
+ * schema for gone while that node sits inside one store call longer than the membership's TTL, and the walk of the new
+ * schema starts once the old node stopped, over heads that include what it committed.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // The lease store's clock is the test scheduler's virtual time.
+class AccessWalkMembershipTest : AccessWalkingFixtures() {
+    /** The defaults' interval and TTLs (5 s, 30 s, 30 s); pages of two, no pace. */
+    private val defaults = AccessStampOptions(walkBatch = 2, walkRate = 1_000_000)
+
+    /** The document of the fixtures, its department derived in upper case, at revision 2: another access schema. */
+    private val raised = aggregate<Document>("office", "document") {
+        initial { Document(it.id) }
+        decide<Move>(Creation.ALLOWED) { _, command -> Decision.events(Moved(command.department)) }
+        evolve<Moved> { department = it.department }
+        access(department) { it.department?.uppercase() }
+        accessRevision(2)
+    }
+
+    /** A lease store on the test's virtual time, so the memberships expire as the test's delays pass. */
+    private fun TestScope.leases(): LeaseStore = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+
+    /** [leases], whose heartbeats run [during] before they are written, counting them. */
+    private class HookedLeases(private val leases: LeaseStore) : LeaseStore by leases {
+        val heartbeats = AtomicInteger()
+        var during: suspend (Int) -> Unit = {}
+
+        override suspend fun heartbeat(
+            service: String,
+            node: String,
+            address: String,
+            ttl: Duration,
+            groups: Set<String>,
+        ): Member {
+            during(heartbeats.incrementAndGet())
+            return leases.heartbeat(service, node, address, ttl, groups)
+        }
+    }
+
+    private fun node(log: InMemoryEventLog, model: AggregateModel<*>, node: String, leases: LeaseStore) =
+        AccessWalking("office", "service/office", node, listOf(model), Kernel(log), { log }, leases, defaults)
+
+    private suspend fun LeaseStore.nodes() = members("service/office#access").map { it.node }
+
+    @Test
+    fun `the only node of the recorded schema keeps its walk through one store call longer than the membership's TTL`() =
+        runTest(timeout = 1.minutes) {
+            val leases = leases()
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2"), "sales", "legal")
+            val earlier = node(log, model, "n-1", leases)
+            earlier.enter(backgroundScope)
+            earlier.maintain()
+            val recorded = log.walk(type)!!
+            recorded.schema.assert().isEqualTo(AccessSchema.of(model))
+            val later = node(log, raised, "n-2", leases)
+            later.enter(backgroundScope)
+            later.maintain()
+            log.walk(type).assert().isEqualTo(recorded)
+
+            // n-1 sits inside one store call (a command's append, say) for 35 s; n-2 runs a round every interval.
+            repeat(7) {
+                delay(defaults.interval)
+                later.maintain()
+            }
+            // n-1 was a member throughout: its schema's walk stays.
+            log.walk(type).assert().isEqualTo(recorded)
+
+            // n-1's call returns: its command commits d-1's next stream with its own schema's attributes.
+            val ref = type.ref("tenant", "d-1")
+            Kernel(log).execute(model, Command("c-late", "r-late", ref, Move("hr"), scope = Scope("alice")))
+            // The deployment ends: n-1 stops, and n-2's next round claims the walk over heads that reach that stream.
+            earlier.stop()
+            later.maintain()
+            log.walk(type)!!.let {
+                it.schema.assert().isEqualTo(AccessSchema.of(raised))
+                it.completed.assert().isTrue()
+            }
+            history(log, "d-1").toSet().assert().containsExactly(access("HR"))
+            history(log, "d-2").toSet().assert().containsExactly(access("LEGAL"))
+            later.stop()
+        }
+
+    @Test
+    fun `a heartbeat that fails is logged, and the next one keeps the membership`() = runTest(timeout = 1.minutes) {
+        val leases = HookedLeases(leases())
+        val walking = node(InMemoryEventLog(), model, "n-1", leases)
+        // The enter's heartbeat passes; the timer's first one fails, its second one is written.
+        leases.during = { if (it == 2) error("The lease store is down.") }
+        walking.enter(backgroundScope)
+        delay(defaults.memberTtl + defaults.interval)
+        leases.heartbeats.get().assert().isGreaterThanOrEqualTo(4)
+        leases.nodes().assert().containsExactly("n-1")
+        walking.stop()
+        leases.nodes().assert().isEmpty()
+    }
+
+    @Test
+    fun `a stop ends a heartbeat under way before it leaves, so none is written after the leave`() =
+        runTest(timeout = 1.minutes) {
+            val leases = HookedLeases(leases())
+            val walking = node(InMemoryEventLog(), model, "n-1", leases)
+            // The timer's first heartbeat waits on a store that does not answer until the stop has left.
+            val answered = CompletableDeferred<Unit>()
+            val waiting = CompletableDeferred<Unit>()
+            leases.during = {
+                if (it == 2) {
+                    waiting.complete(Unit)
+                    answered.await()
+                }
+            }
+            walking.enter(backgroundScope)
+            waiting.await()
+            walking.stop()
+            answered.complete(Unit)
+            delay(defaults.memberTtl / 2)
+            leases.heartbeats.get().assert().isEqualTo(2)
+            leases.nodes().assert().isEmpty()
+        }
+}
