@@ -21,6 +21,7 @@ import com.github.victools.jsonschema.generator.MethodScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.TypeAttributeOverrideV2
 import com.github.victools.jsonschema.generator.TypeScope
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.MaskStrategy
 import me.ahoo.wow.api.query.annotation.QueryAlias
 import me.ahoo.wow.api.query.annotation.QueryDecimal
@@ -138,6 +139,13 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         val annotations = own + INHERITED.flatMap { kind -> inheritedAnnotations(kind, own, overridden, field) }
         writeSensitive(attributes, scope, own, overridden, field)
         val aliases = annotations.filterIsInstance<QueryAlias>().flatMap { it.value.asList() }.distinct()
+        aliases.forEach { alias ->
+            check(QueryField.isPath(alias)) {
+                "$field declares the alias [$alias], which is no query path: a @QueryAlias value is a full query path, " +
+                    "segments joined by dots, each a name (an optional `@`, then a letter or `_` followed by letters, " +
+                    "digits, `_` and `-`) or, after the first, an index of digits."
+            }
+        }
         if (aliases.isNotEmpty()) {
             attributes.putArray(QueryKeywords.ALIAS_KEYWORD).apply { aliases.forEach(::add) }
         }

@@ -413,7 +413,7 @@ class QueryKeywordsInheritanceTest {
         @get:QueryText
         val note: String
 
-        @get:QueryAlias("state.remark", "state.memo")
+        @get:QueryAlias("state.comment", "state.memo")
         val remark: String
 
         @get:QueryIndex(name = "by_title", with = ["lastEventTime"])
@@ -432,7 +432,7 @@ class QueryKeywordsInheritanceTest {
     fun `a state should inherit its text, aliases and property indexes too`() {
         property(SearchedState::class.java, "note")["x-wow-text"].assert().isEqualTo(emptyMap<String, Any>())
         property(SearchedState::class.java, "remark")["x-wow-alias"].assert()
-            .isEqualTo(listOf("state.remark", "state.memo"))
+            .isEqualTo(listOf("state.comment", "state.memo"))
         state(SearchedState::class.java)["x-wow-index"].assert().isEqualTo(
             listOf(
                 mapOf("name" to "by_status", "keys" to listOf("state.status")),
