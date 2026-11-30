@@ -138,18 +138,24 @@ class StateConstructorTest {
     }
 
     @Test
-    fun `a state that takes the id and defaults the tenant id is built with the ref's`() {
-        val (result, source) = generate(
-            """
-            class CounterState(val id: String, val tenantId: String = "none") {
-                var count = 0
-                fun onSourcing(event: Started) { count += event.by }
-                fun describe() = tenantId + "/" + id + "=" + count
-            }
-            """,
-        )
-        source.assert().contains("initial { ref -> sample.CounterState(ref.id, ref.tenantId) }")
-        result.run().assert().isEqualTo("t/c-1=3")
+    fun `a state of two String parameters that defaults one is a problem, as the tenant id goes by position`() {
+        // #7519: (id, nickname = "") would receive the tenant id in nickname.
+        listOf(
+            "(val id: String, val tenantId: String = \"none\")" to "(id: String, tenantId: String = …)",
+            "(val id: String, val nickname: String = \"\")" to "(id: String, nickname: String = …)",
+            "(val id: String = \"\", val tenantId: String)" to "(id: String = …, tenantId: String)",
+        ).forEach { (parameters, written) ->
+            val (_, result) = compileModel(
+                "generate",
+                ManifestFragmentFixtures.context,
+                counter("class CounterState$parameters {\n    fun onSourcing(event: Started) = Unit\n}"),
+            )
+            result.exitCode.assert().describedAs(parameters).isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+            result.messages.assert().contains(
+                "(id: String) and (id: String, tenantId: String), with no default, are allowed when the domain needs " +
+                    "the id, which they receive by position; its constructor is $written",
+            )
+        }
     }
 
     @Test
@@ -227,8 +233,9 @@ class StateConstructorTest {
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains(
             "the state CounterState needs a constructor () (recommended: the aggregate's id is in its ref), or one " +
-                "whose parameters all have default values; (id: String) and (id: String, tenantId: String) are " +
-                "allowed when the domain needs the id",
+                "whose parameters all have default values; (id: String) and (id: String, tenantId: String), with no " +
+                "default, are allowed when the domain needs the id, which they receive by position; its constructor " +
+                "is (count: Int)",
         )
     }
 
