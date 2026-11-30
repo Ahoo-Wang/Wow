@@ -87,8 +87,8 @@ class ScheduledCommandMasksTest {
                 "properties" to mapOf("note" to STRING, "pin" to WRITE_ONLY),
                 "additionalProperties" to true,
             ),
-            // A union: one subtype's pin is write-only, the other's an ordinary property.
-            "Payment" to mapOf("oneOf" to listOf(ref("CardPay"), ref("WalletPay"))),
+            // A union: one subtype's pin is write-only, the other's, listed first, an ordinary property.
+            "Payment" to mapOf("oneOf" to listOf(ref("WalletPay"), ref("CardPay"))),
             "CardPay" to mapOf("type" to "object", "properties" to mapOf("number" to STRING, "pin" to WRITE_ONLY)),
             "WalletPay" to mapOf("type" to "object", "properties" to mapOf("id" to STRING, "pin" to STRING)),
             // A recursive type: a write-only value at every level, below its reference from the second down.
