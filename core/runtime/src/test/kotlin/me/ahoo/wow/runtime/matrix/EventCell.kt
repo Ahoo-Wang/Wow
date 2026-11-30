@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.eachEvent
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -66,13 +67,20 @@ import java.util.concurrent.atomic.AtomicInteger
  *    writes it, its name and revision.
  * 2. **The publisher**, version P: the transport sink's [SinkSubscription] with P's model, as [PublishedSinks] builds
  *    it, turns the log's entry into the published record (upgrade, former names, retired events, masks) and writes it
- *    to the topic through its [TopicSink], encoded by the `EnvelopeCodec`. A publisher that cannot read a newer node's
- *    commit fails its entry, which its subscription retries and parks: a node of N+1 then publishes it and the stream's
- *    later commits, as the newer node that owns the partition does next.
+ *    to the topic through its [TopicSink], encoded by the `EnvelopeCodec`.
+ *    A publisher of N fails a commit of N+1 it cannot read before it writes anything, with the
+ *    [UnreadableEventException] its read of the state throws, naming the record, which its subscription retries and
+ *    parks the aggregate with; the row says on which commits ([EventVersions.unreadByN]), and any other failure, or a
+ *    publication of such a commit, fails the cell. Nothing resumes that publication but a retry of the parked entry: the
+ *    ledger's automatic one (the default `ParkedRetrySpec` runs the first three minutes after the failure) or an
+ *    operator's, run by the owner of the partition at the time. On a node of N it fails again; on a node of N+1, once
+ *    the upgrade moved the partition there, it publishes the commit and the stream's later ones. The cell stands for
+ *    that retry on a node of N+1: N+1's sink handles the same entry.
  * 3. **The consumer**, contract C: a [ServiceNode] whose [ContractDirectory] holds C's contract, with a typed handler of
  *    C's classes called as the generated bindings call it ([eachEvent]), reading the topic from its start: the
  *    envelope decoded, the peer's events decoded by its contract, a commit without one of the handler's type skipped,
- *    a revision the contract does not declare failed, the subscription's retries and parks.
+ *    a revision the contract does not declare failed, the subscription's retries and parks. Each event it receives is
+ *    compared, class and values, with the one its contract is promised for that commit ([EventVersions.promised]).
  *
  * Nothing sleeps: each stream ends with a sentinel the handler always takes, and one aggregate's commits are handled in
  * order, so once the sentinel was handled, or the aggregate parked, every commit before it was decided. A parked
@@ -93,9 +101,12 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
     /** What the typed handler received, with the aggregate each came from. */
     private val received = CopyOnWriteArrayList<Pair<AggregateRef, CartEvent>>()
 
-    /** One stream the producer committed: its aggregate, and each row event's commit with its published record. */
+    /** A commit of the row's event: its number, its writer, and what was published of it, as an answer names it. */
+    private class Committed(val n: Int, val writer: Version, val published: String)
+
+    /** One stream the producer committed: its aggregate, and each commit of the row's event. */
     private class Stream(val ref: AggregateRef) {
-        val commits = ArrayList<Pair<Int, String>>()
+        val commits = ArrayList<Committed>()
     }
 
     /** What the consumer made of one stream. */
@@ -104,7 +115,8 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
 
         data object Parked : Outcome
 
-        data class Lost(val commits: List<String>) : Outcome
+        /** The commits whose events the handler never received ([lost]), or received otherwise ([altered]). */
+        data class Broken(val lost: List<String>, val altered: List<String>) : Outcome
     }
 
     suspend fun answer(): EventAnswer = try {
@@ -125,33 +137,46 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
         for (commit in commits) {
             val n = commands.incrementAndGet()
             val written = producers.getValue(commit.writer).commit(stream.ref, Add(n)) ?: continue
-            val (record, by) = publish(written, commit, publisher)
+            val (record, by) = publish(written, commit, publisher, rowEvent = true)
             val events = record.events.joinToString { "${it.name}@${it.revision}" }.ifEmpty { "nothing" }
             if (by == commit.publisher) {
-                stream.commits += n to "$commit: $events"
+                stream.commits += Committed(n, commit.writer, "$commit: $events")
             } else {
                 publisher = by
-                stream.commits += n to "$commit, published by ${by.key}: $events"
+                stream.commits += Committed(n, commit.writer, "$commit, published by ${by.key}: $events")
             }
         }
         val last = commits.last()
-        publish(checkNotNull(producers.getValue(last.writer).commit(stream.ref, Mark(SENTINEL))), last, publisher)
+        val sentinel = checkNotNull(producers.getValue(last.writer).commit(stream.ref, Mark(SENTINEL)))
+        publish(sentinel, last, publisher, rowEvent = false)
         return stream
     }
 
     /**
      * Publishes [written] by [commit]'s publisher, unless [instead] took the stream over; the record and who
-     * published it. A publisher of N fails a commit of N+1 it cannot read, which a node of N+1 publishes instead.
+     * published it. A publisher of N fails a [rowEvent] commit of N+1 it cannot read ([EventVersions.unreadByN]) with
+     * that failure alone, and a node of N+1 publishes it, as the parked entry's retry on the partition's next owner
+     * does; any other failure, and a publication of a commit it cannot read, fails the cell.
      */
     private suspend fun publish(
         written: EventStreamRecord,
         commit: Commit,
         instead: Version?,
+        rowEvent: Boolean,
     ): Pair<StateEventRecord, Version> {
         val publisher = instead ?: commit.publisher
+        val unread = EventVersions.unreadByN(row)
+            .takeIf { rowEvent && publisher == Version.N && commit.writer == Version.N1 }
         val record = runCatching { producers.getValue(publisher).publish(written) }
-        if (record.isSuccess) return record.getOrThrow() to publisher
-        if (publisher != Version.N || commit.writer != Version.N1) throw record.exceptionOrNull()!!
+        if (unread == null) return record.getOrThrow() to publisher
+        val failure = record.exceptionOrNull() ?: throw AssertionError(
+            "${row.key} × ${column.key}: a publisher of n published $commit, which it cannot read: ${record.getOrNull()}",
+        )
+        val unreadable = failure as? UnreadableEventException
+        if (unreadable == null || EventVersions.Unread.of(unreadable) != unread) {
+            val message = "${row.key} × ${column.key}: a publisher of n failed $commit otherwise than $unread"
+            throw AssertionError(message, failure)
+        }
         return producers.getValue(Version.N1).publish(written) to Version.N1
     }
 
@@ -179,9 +204,12 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
     }
 
     private fun answerOf(outcomes: Collection<Outcome>, retried: List<Outcome>?): EventAnswer {
-        val lost = outcomes.filterIsInstance<Outcome.Lost>().flatMap { it.commits }
+        val broken = outcomes.filterIsInstance<Outcome.Broken>()
+        val lost = broken.flatMap { it.lost }
+        val altered = broken.flatMap { it.altered }
         return when {
             lost.isNotEmpty() -> EventAnswer.Lost(lost)
+            altered.isNotEmpty() -> EventAnswer.Altered(altered)
             retried == null -> EventAnswer.Delivered
             Outcome.Parked in retried -> EventAnswer.FailedVisibly(Retried.PARKED_AGAIN)
             else -> EventAnswer.FailedVisibly(Retried.DELIVERED)
@@ -190,17 +218,31 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
 
     /**
      * What [consumer], holding contract [version], made of [stream] once its sentinel was handled or the aggregate
-     * parked: delivered when the handler took each committed event its contract declares, once and in order.
+     * parked: delivered when the handler took, once and in order, each event its contract is promised for the stream's
+     * commits ([EventVersions.promised]), its class and its values.
      */
     private suspend fun outcomeOf(consumer: ServiceNode, stream: Stream, version: Version): Outcome {
         eventually { sentinelOf(stream.ref) || consumer.parked.get(SUBSCRIPTION, stream.ref) != null }
         if (consumer.parked.get(SUBSCRIPTION, stream.ref) != null) return Outcome.Parked
-        val expected = if (EventVersions.eventOf(row, version) == null) emptyList() else stream.commits.map { it.first }
-        val taken = received.filter { it.first == stream.ref && it.second !is CartEvent.Marked }.map { it.second.n }
-        if (taken == expected) return Outcome.Delivered
-        val missing = stream.commits.filter { it.first in expected && it.first !in taken }
-        if (missing.isEmpty()) throw AssertionError("$row × $column: ${stream.ref} took $taken, expected $expected")
-        return Outcome.Lost(missing.map { it.second })
+        val promised = stream.commits.mapNotNull { commit ->
+            EventVersions.promised(row, version, commit.writer, commit.n)?.let { commit to it }
+        }
+        val taken = received.filter { it.first == stream.ref && it.second !is CartEvent.Marked }.map { it.second }
+        if (taken == promised.map { it.second }) return Outcome.Delivered
+        val lost = ArrayList<String>()
+        val altered = ArrayList<String>()
+        promised.forEach { (commit, event) ->
+            val got = taken.filter { it.n == commit.n }
+            when {
+                got.isEmpty() -> lost += commit.published
+                got.size > 1 -> throw AssertionError("$row × $column: ${stream.ref} took $got for ${commit.published}")
+                got.single() != event -> altered += "${commit.published}: received ${got.single()}, promised $event"
+            }
+        }
+        if (lost.isEmpty() && altered.isEmpty()) {
+            throw AssertionError("$row × $column: ${stream.ref} took $taken, promised ${promised.map { it.second }}")
+        }
+        return Outcome.Broken(lost, altered)
     }
 
     private fun sentinelOf(ref: AggregateRef): Boolean =

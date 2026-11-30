@@ -33,7 +33,10 @@ enum class EventRow(override val key: String, val alias: String? = null) : Matri
     /** An optional value added, at the same revision. */
     OPTIONAL_PROPERTY("optional-property"),
 
-    /** A `@Sensitive` value added, at revision 2. */
+    /**
+     * A `@Sensitive` value added, at revision 2: a publisher of N never publishes it, N+1's masks it. The masks are
+     * the runtime's test masks; the query side's own are #7613's matrix.
+     */
     SENSITIVE_ADDED("sensitive-added"),
 
     /** Retired: N+1 lists it in `retiredEvents` and commits it no more. */
@@ -87,7 +90,10 @@ private val ROLLING: List<List<Commit>> =
 
 /** What a cell's consumer made of the committed events. */
 sealed interface EventAnswer {
-    /** Every committed event the consumer's contract declares reached its typed handler, each once, in order. */
+    /**
+     * Every committed event the consumer's contract declares reached its typed handler, each once, in order, each the
+     * class and the values that contract is promised for its commit.
+     */
     data object Delivered : EventAnswer
 
     /**
@@ -102,6 +108,12 @@ sealed interface EventAnswer {
      * not read it): the failure the matrix exists to find.
      */
     data class Lost(val commits: List<String>) : EventAnswer
+
+    /**
+     * Committed events the typed handler received otherwise than its contract is promised, as a wrong class or wrong
+     * values, each by its commit, what was received and what was promised (an upgrade that did not run reads so).
+     */
+    data class Altered(val commits: List<String>) : EventAnswer
 }
 
 /** What a retry of a parked entry did, once the consumer held contract N+1. */
