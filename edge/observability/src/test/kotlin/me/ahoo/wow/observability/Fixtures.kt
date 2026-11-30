@@ -51,18 +51,12 @@ import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
-import me.ahoo.wow.runtime.access.AccessStampOptions
-import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
-import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
-import me.ahoo.wow.runtime.subscription.RetryPolicy
-import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 const val SALES = "sales"
 const val STOCK = "stock"
@@ -228,31 +222,6 @@ class InMemoryBackends(private val partitions: Int = 2) : BackendFactory {
         )
     }
 }
-
-/**
- * Node options with short cluster and subscription timings, and access walks every 100 ms: at the default 5 s, a type
- * without a store as the node starts is skipped for a run and walked at the third, about 10 s in, which a test's wait
- * for the walk meets at its own 10 s bound (#6828, #6829).
- */
-fun fastNodeOptions(maxAttempts: Int = 3): ServiceNodeOptions = ServiceNodeOptions(
-    cluster = ClusterOptions(
-        leaseTtl = 1_500.milliseconds,
-        renewInterval = 300.milliseconds,
-        memberTtl = 1_500.milliseconds,
-        heartbeatInterval = 300.milliseconds,
-        reconcileInterval = 100.milliseconds,
-        routeRefreshInterval = 100.milliseconds,
-        forwardTimeout = 1.seconds,
-        drainTimeout = 5.seconds,
-    ),
-    subscription = SubscriptionOptions(
-        retry = RetryPolicy(maxAttempts = maxAttempts, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
-        checkpointInterval = 10.milliseconds,
-        stopTimeout = 2.seconds,
-        readRetry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
-    ),
-    access = AccessStampOptions(interval = 100.milliseconds),
-)
 
 /** Waits until [condition] holds, at most [timeout]. */
 suspend fun eventually(timeout: Duration = 10.seconds, condition: suspend () -> Boolean) {

@@ -62,6 +62,12 @@ enum class EntryColumn(override val key: String) : MatrixKey {
 
     /** The test DSL's aggregate specification, the caller and the target given to `whenCommand`. */
     TEST_DSL_AGGREGATE_SPEC("test-dsl-aggregate-spec"),
+
+    /**
+     * A command relayed through the command topic: sent through the gateway of a service that knows the cart from its
+     * contract, the target on the request, and decided by the cart's service from its intake.
+     */
+    COMMAND_TOPIC_RELAY("command-topic-relay"),
     ;
 
     override fun toString(): String = key
@@ -78,6 +84,7 @@ fun answer(case: EntryCase, column: EntryColumn): EntryAnswer =
         EntryColumn.KOTLIN_CLIENT_USER -> kotlinClient(case, user = true)
         EntryColumn.KOTLIN_CLIENT_SERVICE -> kotlinClient(case, user = false)
         EntryColumn.TEST_DSL_AGGREGATE_SPEC -> aggregateSpecOf(case)
+        EntryColumn.COMMAND_TOPIC_RELAY -> relayOf(case)
     }
 
 private fun overHttp(case: EntryCase, path: String, body: String?): EntryAnswer {

@@ -36,7 +36,7 @@ import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** The service a service-mode client calls as, which the internal port resolves in [TENANT]. */
-private const val SERVICE = "matrix"
+const val SERVICE = "matrix"
 
 /**
  * The Kotlin client sending [case]'s command to the node over HTTP, in user mode ([user]: the case's caller as the
@@ -67,23 +67,27 @@ fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
             } catch (rejected: CommandRejectedException) {
                 EntryAnswer.Refused(rejected.code, rejected.error.message)
             } catch (refused: WowProblemException) {
-                // As the client words a peer's problem: "<what> was answered HTTP <status> <code>: <detail>".
-                val message = refused.message.orEmpty()
-                val marker = "${refused.code}: "
-                if (marker !in message) {
-                    throw AssertionError(
-                        "The client no longer words a peer's problem as \"... $marker<detail>\"",
-                        refused,
-                    )
-                }
-                EntryAnswer.Refused(refused.code, message.substringAfter(marker))
+                EntryAnswer.Refused(refused.code, detailOf(refused))
             }
         }
     }
 }
 
+/**
+ * The detail of a peer's problem [refused], as the client words it: "<what> was answered HTTP <status> <code>:
+ * <detail>". A problem worded otherwise fails, naming the client's wording, rather than being read as a detail.
+ */
+fun detailOf(refused: WowProblemException): String {
+    val message = refused.message.orEmpty()
+    val marker = "${refused.code}: "
+    if (marker !in message) {
+        throw AssertionError("The client no longer words a peer's problem as \"... $marker<detail>\"", refused)
+    }
+    return message.substringAfter(marker)
+}
+
 /** [manifest] as a peer's api jar carries it: the cart's `AddItem` named by its class, as the compiler names it. */
-private fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
+fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
     CONTEXT,
     manifest.copyWith(
         contexts = manifest.contexts.map { context ->
