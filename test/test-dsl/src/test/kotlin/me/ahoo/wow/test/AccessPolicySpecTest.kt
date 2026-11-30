@@ -20,6 +20,7 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessAttributes
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
@@ -238,12 +239,27 @@ class AccessPolicySpecTest {
         }
 
     @Test
-    fun `a policy comparing an attribute the model does not declare fails, and one of another state is refused`() {
+    fun `a policy comparing an attribute the aggregate does not have fails, and one of another state is refused`() {
         val undeclared =
             accessPolicy<Document> { readWrite { caller -> DocumentAccess.UNDECLARED eq caller.claim("region") } }
         accessPolicySpec(model, undeclared) {
             whenCaller(Caller(attributes = mapOf("region" to listOf("eu")))) {
                 assertThrownBy<AssertionError> { expectNoRead() }.hasMessageContaining("[region]")
+            }
+        }
+        // A tenant's aggregate records no owner: its isNull() matches no aggregate on a node, as the kernel reads it.
+        val register = aggregate<Document>("office", "register") {
+            ownership(Ownership.TENANT)
+            initial { Document(it.id) }
+            access(DocumentAccess.DEPARTMENT) { it.department }
+        }
+        val owners = accessPolicy(Document::class.java, register.type) {
+            readWrite { caller -> anyOf(DocumentAccess.OWNER eq caller.subject, DocumentAccess.OWNER.isNull()) }
+        }
+        accessPolicySpec(register, owners) {
+            whenCaller(subject = "alice") {
+                assertThrownBy<AssertionError> { expectNoWrite() }
+                    .hasMessageContaining("[owner], which office.register does not have")
             }
         }
         val other = aggregate<String>("office", "note") { initial { it.id } }

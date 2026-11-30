@@ -20,6 +20,7 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
@@ -239,6 +240,42 @@ class KernelAccessPolicyTest {
             send(Write("sales"), carol, requestId = "closed").rejected().rejection.code.assert()
                 .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         }
+
+    @Test
+    fun `a comparison of an attribute the aggregate does not have denies, isNull included, as its queries read it`():
+        Unit = runTest {
+        val ledger = aggregate<Doc>("docs", "ledger") {
+            ownership(Ownership.TENANT)
+            initial { Doc(it.id) }
+            decide<Write>(Creation.ALLOWED) { _, body -> Decision.events(Written(body.department, body.level)) }
+            decide<Retitle> { _, body -> Decision.events(Retitled(body.title)) }
+            evolve<Written> { department = it.department }
+            evolve<Retitled> { title = it.title }
+            access(department) { it.department }
+        }
+        // A tenant's aggregate records no owner, and a ledger declares no region (#7477).
+        val region = AccessAttribute.single<Doc, String>("region", String::class.java)
+        val owner = AccessAttribute.OWNER
+        mapOf(
+            "the owner" to accessPolicy(Doc::class.java, ledger.type) {
+                readWrite { caller -> anyOf(owner eq caller.subject, owner.isNull()) }
+            },
+            "an undeclared attribute" to accessPolicy(Doc::class.java, ledger.type) { readWrite { region.isNull() } },
+            "its negation" to accessPolicy(Doc::class.java, ledger.type) { readWrite { not(region eq "eu") } },
+            "within all of" to accessPolicy(Doc::class.java, ledger.type) {
+                readWrite { allOf(department eq "sales", region.isNull()) }
+            },
+        ).forEach { (name, governing) ->
+            val kernel = Kernel(InMemoryEventLog(), EventCodec(), policies = { governing })
+            val target = ledger.type.ref("acme", "ledger-1")
+            kernel.execute(ledger, command(Write("sales"), alice, target)).rejected().rejection.code.assert()
+                .describedAs(name).isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+            kernel.execute(ledger, command(Write("sales"), Caller.ofService("books", "acme"), target)).committed()
+            // Neither changed nor read: the caller learns nothing of it, as its queries hide it.
+            kernel.execute(ledger, command(Retitle("x"), alice, target)).rejected().rejection.code.assert()
+                .describedAs(name).isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
+    }
 
     @Test
     fun `a batch member refused before deciding ends the batch`(): Unit = runTest {

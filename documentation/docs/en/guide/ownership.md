@@ -232,7 +232,7 @@ The node resolves its policies once, at startup, against the Manifest, and refus
 - a policy of a state several aggregates share, without naming the one it governs, or naming an aggregate whose state it is not;
 - two policies of one aggregate.
 
-A node that hosts only some of the service's contexts leaves out the policies of the aggregates other nodes host. A policy's references are typed by its state, so a comparison of another state's attribute does not compile; one its aggregate does not declare, of a policy built against another version of the state, matches nothing, and the node logs it.
+A node that hosts only some of the service's contexts leaves out the policies of the aggregates other nodes host. A policy's references are typed by its state, so a comparison of another state's attribute does not compile. A comparison of an attribute its aggregate does not have, one it does not declare (in a policy built against another version of the state) or the owner of a tenant's aggregate, which records none, holds for no aggregate, negated or not and `isNull()` included: its reads match nothing and its commands are refused, and the node logs it.
 
 ## Where a policy applies
 
@@ -291,7 +291,7 @@ fun `a caller reads and changes what the policy grants on the aggregate its even
     }
 ```
 
-The model is the one `aggregateSpec` takes, and the policy the bean function's. A check also fails when the policy compares an attribute the model does not declare. In an `aggregateSpec`, `expectAccess(mapOf(…))` checks the attributes a command leaves the aggregate with ([Test Domain Code](./testing#expect)).
+The model is the one `aggregateSpec` takes, and the policy the bean function's. A check also fails when the policy compares an attribute the aggregate does not have: one the model does not declare, or the owner of a tenant's aggregate. In an `aggregateSpec`, `expectAccess(mapOf(…))` checks the attributes a command leaves the aggregate with ([Test Domain Code](./testing#expect)).
 
 ## A fixed tenant
 

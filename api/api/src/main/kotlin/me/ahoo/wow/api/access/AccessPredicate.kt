@@ -99,7 +99,10 @@ sealed interface AccessPredicate {
      * attribute's value or null, a multiple one's values (a collection), or null when the aggregate has none of it.
      * An enum attribute's value is its constant, as the predicate holds it. A state holds every attribute its model
      * declares; a stored record stamped before an attribute was declared holds no key of it, which is no value but
-     * [Unknown], and a query's filter reads a comparison of it so.
+     * [Unknown], and a query's filter reads a comparison of it so. So is an attribute the aggregate does not have at
+     * all: one its model does not declare, or the owner of a tenant's aggregate. A null from [valueOf] holds
+     * [AccessOperator.IS_NULL], so a comparison of an attribute without a key is read as [Unknown] before it is asked,
+     * as the kernel reads it.
      */
     fun allows(valueOf: (AccessAttribute<*, *>) -> Any?): Boolean = holds(this, valueOf, negated = false)
 

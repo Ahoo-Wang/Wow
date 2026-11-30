@@ -232,7 +232,7 @@ private val documentAccess = accessPolicy<Document> {
 - 策略的状态由几个聚合共用，策略却没有指明它管辖哪一个，或者指明的聚合并不以它为状态；
 - 一个聚合有两个策略。
 
-只承载服务部分上下文的节点，略过由其他节点承载的聚合的策略。策略的引用按它的状态定类型，所以比较另一种状态的属性无法编译；比较其聚合没有声明的属性（按另一个版本的状态构建的策略）则什么也匹配不到，节点会记录日志。
+只承载服务部分上下文的节点，略过由其他节点承载的聚合的策略。策略的引用按它的状态定类型，所以比较另一种状态的属性无法编译。比较其聚合没有的属性，即它没有声明的属性（按另一个版本的状态构建的策略）或租户聚合的所有者（它不记录所有者），对任何聚合都不成立，无论是否取反，`isNull()` 也一样：读取什么也匹配不到，命令被拒绝，节点会记录日志。
 
 ## 策略在哪里生效 {#where-a-policy-applies}
 
@@ -291,7 +291,7 @@ fun `a caller reads and changes what the policy grants on the aggregate its even
     }
 ```
 
-模型就是 `aggregateSpec` 接收的那个，策略取自 Bean 函数。策略比较了模型没有声明的属性时，检查同样失败。在 `aggregateSpec` 中，`expectAccess(mapOf(…))` 检查命令之后聚合的属性（[测试领域代码](./testing#expect)）。
+模型就是 `aggregateSpec` 接收的那个，策略取自 Bean 函数。策略比较了聚合没有的属性（模型没有声明的属性，或租户聚合的所有者）时，检查同样失败。在 `aggregateSpec` 中，`expectAccess(mapOf(…))` 检查命令之后聚合的属性（[测试领域代码](./testing#expect)）。
 
 ## 固定的租户 {#a-fixed-tenant}
 
