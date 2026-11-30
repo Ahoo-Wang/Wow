@@ -54,9 +54,10 @@ import org.bson.conversions.Bson
  * stamps of a range of an aggregate's streams, a type's aggregates paged partition by partition, and each aggregate
  * type's walk, claimed and advanced in its registry document with majority writes and reads ([walks]).
  *
- * Claiming and advancing a walk needs `update` on the registry. A store whose account lacks it is refused at its start
- * ([verifyWalkGrant]), and a claim or an advance refused later, the grant taken away under a running node, fails naming
- * the registry, the grant and the type ([granted]).
+ * Claiming and advancing a walk needs `update` on the registry, and every stamp, the walk's and the follower's, needs
+ * `update` on the log collection of its type. A store whose account lacks either for a type its node walks is refused
+ * at its start ([verifyWalkGrant]), and a claim or an advance refused later, the grant taken away under a running node,
+ * fails naming the registry, the grant and the type ([granted]).
  */
 internal class MongoLogAccess(
     private val dispatcher: CoroutineDispatcher,
@@ -169,16 +170,26 @@ internal class MongoLogAccess(
     }
 
     /**
-     * Verifies, writing nothing, that this store's account may record the walks of [aggregates], the types of
-     * [context] the node walks: one update of the registry whose filter matches no document, which MongoDB authorizes
-     * as any update and refuses as `Unauthorized` when the account lacks `update` on the registry. Refused, it fails
-     * naming the registry, the grant and the types ([refusal]); a node that walks none of the context's types verifies
-     * nothing.
+     * Verifies, writing nothing, that this store's account may record and stamp the walks of [aggregates], the types of
+     * [context] the node walks: one update of the registry, then one of each type's log collection, each with a filter
+     * that matches no document, which MongoDB authorizes as any update and refuses as `Unauthorized` when the account
+     * lacks `update` there. An update that matches nothing creates no collection, so a type before its first append is
+     * checked too (#7474: the log collections went unchecked, so an account allowed only to append to them started and
+     * then could stamp no stream). Refused, it fails naming the collection, the grant and the types ([refusal],
+     * [logRefusal]); a node that walks none of the context's types verifies nothing.
      */
     fun verifyWalkGrant(context: String, aggregates: Collection<String>) {
-        if (aggregates.isNotEmpty()) {
-            granted(aggregates.map { AggregateType(context, it) }) {
-                walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
+        if (aggregates.isEmpty()) return
+        granted(aggregates.map { AggregateType(context, it) }) {
+            walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
+        }
+        aggregates.forEach { aggregate ->
+            try {
+                collections.unensuredLogOf(aggregate)
+                    .updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_VERSION, null))
+            } catch (failure: MongoException) {
+                if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
+                throw logRefusal(AggregateType(context, aggregate), collections.logNameOf(aggregate), failure)
             }
         }
     }
@@ -227,7 +238,10 @@ internal class MongoLogAccess(
     internal companion object {
         private const val WALK_SCHEMA = "$ACCESS_WALK.$SCHEMA"
 
-        /** The registry document [verifyWalkGrant]'s update names: no collection, marker or record has this id. */
+        /**
+         * The document [verifyWalkGrant]'s updates name: no collection, marker or record of the registry, and no
+         * entry of a log collection, has this id.
+         */
         private const val GRANT_PROBE = "#access-walk-grant"
 
         /** The refusal of an update of the walks of [types] the store's account is not granted. */
@@ -238,6 +252,17 @@ internal class MongoLogAccess(
                 "update on $REGISTRY.",
             cause,
         )
+
+        /** The refusal of the stamps of [type]'s streams in [collection], which the store's account may not update. */
+        fun logRefusal(type: AggregateType, collection: String, cause: MongoException): IllegalStateException =
+            IllegalStateException(
+                "This store's account may not update the log collection $collection (${cause.message}), where the " +
+                    "access walk of $type and the subscription wow.access stamp its streams with their aggregates' " +
+                    "access attributes: the streams written before a change of them would keep the attributes they " +
+                    "were written with. Grant the store's account update on $collection, as on every log collection " +
+                    "of the context.",
+                cause,
+            )
 
         /** Ends the partition of an [aggregates] cursor. */
         private const val CURSOR_PARTITION = "/"

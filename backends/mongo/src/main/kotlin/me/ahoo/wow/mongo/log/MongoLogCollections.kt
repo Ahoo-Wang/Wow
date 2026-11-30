@@ -127,6 +127,15 @@ internal class MongoLogCollections(
     /** The collection of [aggregate], created and registered when this log has not yet made sure it is. */
     fun of(aggregate: String): AggregateCollection = ensured.get(aggregate) { ensure(aggregate) }
 
+    /** The name of [aggregate]'s log collection, `wow_log__<context>__<aggregate>`. */
+    fun logNameOf(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
+
+    /**
+     * The log collection of [aggregate] as it is, neither created nor registered: what a check of the account's grant
+     * on it addresses before the collection's first append ([MongoLogAccess.verifyWalkGrant]).
+     */
+    fun unensuredLogOf(aggregate: String): MongoCollection<Document> = database.getCollection(logNameOf(aggregate))
+
     /**
      * The collection of [type] when it exists: one this log made sure of, or one the registry lists, read again when
      * this log does not know it; null before its first append. It creates nothing.

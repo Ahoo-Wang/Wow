@@ -51,8 +51,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * A standalone `mongod` with authorization on, as `MongoTimerRegistryGrantTest` runs; each test has a database and an
  * account of its own. A root `ddl: auto` log makes the context's `order` collection, records it and appends to it; the
- * account may read the database, write every collection that log made but the registry, and take its test's actions
- * on the registry.
+ * account may read the database, write every collection that log made but the registry and the log collections, and
+ * take its test's actions on the registry and on the log collections (#7474: every stamp updates a log collection).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoLogRegistryGrantTest {
@@ -151,6 +151,24 @@ class MongoLogRegistryGrantTest {
             val before = registry(database).find().toList()
             account.open(walking = true)
             registry(database).find().toList().assert().isEqualTo(before)
+            // The check of the log collections creates none: cart has had no append.
+            admin.getDatabase(database).listCollectionNames().toList().assert().doesNotContain(collectionOf(CART))
+        }
+
+    @Test
+    fun `an account that may only append to the log collections is refused at the start of a log whose node walks types`(): Unit =
+        withAccount(listOf("insert", "update", "find"), logActions = listOf("insert", "find")) { database, account ->
+            val before = registry(database).find().toList()
+            // #7474: every stamp updates the log collection of its type, which the check now covers.
+            assertThrownBy<IllegalStateException> { account.open(walking = true) }
+                .hasMessageContaining("This store's account may not update the log collection ${collectionOf(ORDER)}")
+                .hasMessageContaining("where the access walk of $CONTEXT.$ORDER and the subscription wow.access stamp")
+                .hasMessageContaining("Grant the store's account update on ${collectionOf(ORDER)}")
+            // It wrote nothing, and created no collection of the type its node has not appended to.
+            registry(database).find().toList().assert().isEqualTo(before)
+            admin.getDatabase(database).listCollectionNames().toList().assert().doesNotContain(collectionOf(CART))
+            // A log no node told what it walks appends as before.
+            account.append(ORDER, "o-2").assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
 
     @Test
@@ -165,16 +183,24 @@ class MongoLogRegistryGrantTest {
                 .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
         }
 
-    /** An account of a database of its own, taking [actions] on the registry: [block] gets the database's name. */
-    private fun withAccount(actions: List<String>, block: (database: String, account: Account) -> Unit) {
+    /**
+     * An account of a database of its own, taking [actions] on the registry and [logActions] on the context's log
+     * collections, the `cart` one its node walks before its first append included: [block] gets the database's name.
+     */
+    private fun withAccount(
+        actions: List<String>,
+        logActions: List<String> = WRITES,
+        block: (database: String, account: Account) -> Unit,
+    ) {
         val name = "wow_log_grant_${databases.incrementAndGet()}"
         runBlocking { log(admin, name, Ddl.AUTO).append(stream(ORDER, "o-1")) }
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
         val database = admin.getDatabase(name)
         val written = database.listCollectionNames().toList().filter { it != MongoEventLog.REGISTRY }
-        val privileges = written.map { collection ->
-            privilege(name, collection, listOf("find", "insert", "update", "remove"))
-        } + privilege(name, MongoEventLog.REGISTRY, actions)
+        val logs = listOf(collectionOf(ORDER), collectionOf(CART))
+        val privileges = (written - logs.toSet()).map { collection -> privilege(name, collection, WRITES) } +
+            logs.map { collection -> privilege(name, collection, logActions) } +
+            privilege(name, MongoEventLog.REGISTRY, actions)
         database.runCommand(
             Document("createRole", WRITER).append("privileges", privileges).append("roles", emptyList<Document>()),
         )
@@ -248,5 +274,6 @@ class MongoLogRegistryGrantTest {
         const val CART = "cart"
         const val PARTITIONS = 1
         const val UNAUTHORIZED = 13
+        val WRITES = listOf("find", "insert", "update", "remove")
     }
 }
