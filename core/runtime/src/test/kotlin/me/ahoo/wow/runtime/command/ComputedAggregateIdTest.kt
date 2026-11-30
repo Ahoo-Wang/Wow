@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -212,8 +213,10 @@ class ComputedAggregateIdTest {
         place("w-1-s-1").status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         val failed = place("o-2")
 
+        // The decide function's mistake (Misuse), which the result does not spell out: nothing is committed.
         failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-        failed.error!!.message.assert().contains("but its body names the aggregate w-1-s-1")
+        failed.error!!.message.assert().contains("committed nothing")
+        context.backends.log.read(ORDER.ref(TENANT, "o-2")).toList().assert().isEmpty()
     }
 
     private companion object {
