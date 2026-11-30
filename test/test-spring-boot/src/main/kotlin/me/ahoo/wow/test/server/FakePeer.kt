@@ -38,6 +38,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.json.WowJson
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -205,7 +206,9 @@ class FakePeer internal constructor(
         }
         val (tree, decoded) = read
         val aggregateId = request.pathVariables()[ID] ?: command.manifest.idProperty?.let { property ->
-            (tree as? ObjectNode)?.get(property)?.takeIf { it.isString }?.asString()
+            // The command read: its id stored or computed, which a body a node writes leaves out; else the body's.
+            decoded?.let { BodyAggregateIds.ofCommand(it, property) }
+                ?: (tree as? ObjectNode)?.get(property)?.takeIf { it.isString }?.asString()
         }
         val root = CallHeaders.parse(callHeader)
         val call = PeerCall(
