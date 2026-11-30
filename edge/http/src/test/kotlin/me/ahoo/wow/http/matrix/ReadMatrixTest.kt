@@ -52,14 +52,6 @@ class ReadMatrixTest {
 
         /** The cells that answer otherwise on `main`, each with the issue that holds it. */
         val KNOWN: List<KnownDifference<ReadAnswer>> = listOf(
-            // #7641: a service route admits its call by the read side's rule of no type, and its call.queries runs in
-            // process, where a fixed tenant narrows the read to itself instead of refusing the target's other tenant.
-            KnownDifference(
-                IdentityRows.FIXED_OTHER_TENANT.key,
-                ReadColumn.SERVICE_ROUTE_QUERIES.key,
-                7641,
-                ReadAnswer.Allowed("warehouse", null, null),
-            ),
             // #7642: the node's query API takes its caller as given, and nothing on the read side refuses a subject
             // the framework reserves, which the edge and the write side's admission refuse.
             KnownDifference(IdentityRows.RESERVED_SUBJECT.key, ReadColumn.IN_PROCESS.key, 7642, ACME),

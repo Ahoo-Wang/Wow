@@ -37,6 +37,7 @@ import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -141,6 +142,37 @@ class QueryEngineRecheckTest {
         engine.read(model, order, QueryCaller.of(alice, QueryEntry.HTTP))
         // In-process code is trusted by its entry.
         engine().read(model, order, QueryCaller(null, QueryEntry.IN_PROCESS, crossTenant = CrossTenant.ALL))
+    }
+
+    @ParameterizedTest
+    @EnumSource(Model::class)
+    fun `a target an in-process caller carries is held to a fixed tenant, as a query route's is (#7641)`(model: Model) {
+        val engine = engine()
+        val elsewhere = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = TargetScope.of("acme"))
+        assertThrows<QueryTargetException> { runBlocking { engine.read(model, ledger, elsewhere) } }.let {
+            it.errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+            it.message.assert().isEqualTo("The tenant of shop.ledger is fixed to platform; the request names acme.")
+        }
+        // A target naming the fixed tenant, or no tenant, reads in it; a type of the caller's tenant reads the target.
+        fun inProcess(target: TargetScope) = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = target)
+        runBlocking {
+            engine.read(model, ledger, inProcess(TargetScope.of("platform")))
+            engine.read(model, ledger, inProcess(TargetScope.of(scope = Scope("bob"))))
+            engine.read(model, order, elsewhere)
+        }
+    }
+
+    @Test
+    fun `a state read's caller is checked before the state is read`(): Unit = runBlocking {
+        val elsewhere = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = TargetScope.of("acme"))
+        val named = QueryCaller(alice, QueryEntry.HTTP, targetScope = TargetScope.of("other"))
+        listOf(elsewhere to QueryErrors.MALFORMED, named to QueryErrors.FORBIDDEN).forEach { (caller, code) ->
+            var read = false
+            assertThrows<QueryTargetException> {
+                runBlocking { engine().reads.observed(ledger, StateRead.LATEST, caller) { read = true } }
+            }.errorCode.assert().isEqualTo(code)
+            read.assert().isFalse()
+        }
     }
 
     @Test
