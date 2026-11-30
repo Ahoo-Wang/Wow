@@ -20,13 +20,13 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * The done blocks a log's tails take out of the counter's list ([MongoSequencer]): a listed block a tail read went
- * through, from before its first sequence (each of its sequences an entry or a final placeholder: a seal's inside a
- * listed block stops the read, so a half-sealed block is never read through, #7597), is done, but its node's next
- * reservation in the partition
- * takes it out in the update it makes anyway. So a tail takes it out only once it has been seen read through for
- * [grace]: by then a live node has reserved again (at load, within a second), and a block still listed is a stopped
- * node's, which leaves by time.
+ * The done blocks a log's tails take out of the counter's list ([MongoSequencer]). A listed block a tail's read went
+ * through (each of its sequences an entry or a final placeholder) is done, but its node's next reservation in the
+ * partition takes it out in the update it makes anyway. So a tail takes it out only once [grace] has passed since a
+ * read first went through it: by then a live node has reserved again (at load, within a second), and a block still
+ * listed is a stopped node's. And only once a read went through every sequence of it from before its first (#7597),
+ * which [due] asks of its caller: a tail that began inside or past a block read none of what lies behind it, where a
+ * seal's placeholder may still wait for its block to leave the list ([MongoTailReads.read]).
  *
  * Kept in memory, per partition, keyed by the block's node and first sequence: a block is marked by the first read
  * that went through it, and forgotten only once no longer listed (taken out by its node, or by another tail), so a
@@ -41,23 +41,31 @@ internal class DoneBlocks(
     private val seen = ConcurrentHashMap<Key, TimeMark>()
 
     /**
-     * Of [listed], [partition]'s blocks as the counter lists them, those to take out now: wholly after [after], where
-     * the read began, and at or below [through], the sequence it went through without a gap, so that the read went
-     * through every sequence of it (#7597: a tail that began past a block read none of it); and seen so for [grace].
+     * Of [listed], [partition]'s blocks as the counter lists them, those to take out now: wholly at or below
+     * [through], the sequence a read went through without a gap, for [grace] since a read first did; and read through
+     * from before their first sequence ([readThrough], asked only then). One that is not waits another grace.
      */
     fun due(
         partition: Int,
         listed: List<MongoSequencer.OpenBlock>,
-        after: Long,
         through: Long,
+        readThrough: (MongoSequencer.OpenBlock) -> Boolean,
     ): List<MongoSequencer.OpenBlock> {
         // Forgotten only once no longer listed: another tail of the partition, behind this one, keeps its sighting.
         val keys = listed.associateBy { Key(partition, it.node, it.from) }
         seen.keys.removeIf { it.partition == partition && it !in keys }
-        return keys.filter { (_, block) -> block.from > after && block.to <= through }
-            .filter { (key, _) -> seen.computeIfAbsent(key) { time.markNow() }.elapsedNow() >= grace }
-            .onEach { (key, _) -> seen.remove(key) }
-            .values.toList()
+        val due = ArrayList<MongoSequencer.OpenBlock>()
+        for ((key, block) in keys) {
+            if (block.to > through || seen.computeIfAbsent(key) { time.markNow() }.elapsedNow() < grace) continue
+            if (readThrough(block)) {
+                // Taken out: a read that still finds it listed (its pull lost) starts a new grace.
+                seen.remove(key)
+                due += block
+            } else {
+                seen[key] = time.markNow()
+            }
+        }
+        return due
     }
 
     companion object {
