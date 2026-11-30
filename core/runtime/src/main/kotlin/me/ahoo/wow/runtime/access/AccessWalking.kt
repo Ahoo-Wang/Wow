@@ -230,8 +230,8 @@ class AccessWalking(
     }
 
     /**
-     * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for the
-     * next run.
+     * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for this
+     * node to walk on at once, so that its next run comes without waiting an interval.
      */
     suspend fun maintain(): Boolean {
         claims()
@@ -420,9 +420,11 @@ class AccessWalking(
     }
 
     /**
-     * Walks [type] from [start] under its walk lease, a page at a time, until [deadline] or its last page; whether the
-     * walk is left for the next run. The lease is renewed within a page and while the pace waits ([WalkLease]): a
-     * renewal that answers nothing stops the run, which records nothing more, since another node may walk the type now.
+     * Walks [type] from [start] under its walk lease, a page at a time, until [deadline] or its last page; whether this
+     * node walks on at once in its next run: true when its deadline passed with the walk unfinished; false when the walk
+     * is completed, or another node holds the lease, or this node lost it. The lease is renewed within a page and while
+     * the pace waits ([WalkLease]): a renewal that answers nothing stops the run, which records nothing more, since
+     * another node may walk the type now; the walk's record, which [pending] and its gauge read, stays unfinished.
      */
     private suspend fun walk(type: AggregateType, start: AccessWalk, deadline: TimeMark): Boolean {
         val lease = walkGroup(type)
