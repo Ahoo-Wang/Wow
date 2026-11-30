@@ -36,9 +36,14 @@ import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.kernel.schedule.ScheduledSecrets
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * The kernel's side of the lifecycle commands and of the schedule system commands: their
@@ -47,7 +52,10 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
  *
  * `wow.schedule.SetSchedule` sets the schedule of its key on the aggregate it is sent to, which must exist and must decide the
  * command type it names: a name it does not know is rejected as [FrameworkCodes.COMMAND_UNHANDLED] when the
- * schedule is set, not found when it fires, which may be months later for a cron. `wow.schedule.CancelSchedule` cancels it, a
+ * schedule is set, not found when it fires, which may be months later for a cron. So the aggregate has the class of every
+ * command it stores a schedule of, and reads the command as its timer will: one that does not read as the class is
+ * rejected as [FrameworkCodes.COMMAND_MALFORMED], and one that holds a write-only value that is not null, which the log
+ * would hold for good, as [FrameworkCodes.COMMAND_INVALID] ([ScheduledSecrets]), both when the schedule is set. `wow.schedule.CancelSchedule` cancels it, a
  * no-op when the aggregate keeps no schedule of that key.
  */
 internal object KernelLifecycle {
@@ -66,17 +74,18 @@ internal object KernelLifecycle {
 
     /**
      * The kernel's decide function for the lifecycle or schedule command [commandType].
-     * [decides] tells whether the aggregate decides the command type of a name or an alias, which a schedule names.
+     * [classOf] gives the class of the command type the aggregate decides of a name or an alias, which a schedule
+     * names; null when it decides none.
      */
     fun <S : Any> decider(
         commandType: Class<*>,
-        decides: (String) -> Boolean,
+        classOf: (String) -> Class<*>?,
     ): DecideFunction<S> {
         require(commandType in SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE) {
             "${commandType.name} is not a lifecycle command."
         }
         return DecideFunction.Sync(Creation.NONE) { _, body ->
-            decide((this as MetadataScope).loaded, body, command.ref, decides)
+            decide((this as MetadataScope).loaded, body, command.ref, classOf)
         }
     }
 
@@ -96,6 +105,39 @@ internal object KernelLifecycle {
         name.startsWith("${Lifecycle.NAMESPACE}.") || name in SystemCommandGroups.DECIDED_BY_A_SYSTEM_MODEL ||
             name in SYSTEM_EVENTS
 
+    /**
+     * The schedule [body] sets on [ref], of a command of [commandClass], or why it is rejected: its rule cannot run, its
+     * command does not read as the class as its timer will read it ([STORED]), or holds a write-only value that is not
+     * null ([ScheduledSecrets]). Each is the sender's: nothing is stored.
+     */
+    private fun scheduled(body: SetSchedule, ref: AggregateRef, commandClass: Class<*>): Decision {
+        ScheduleSlots.problemOf(body.key, body.rule)?.let {
+            return Decision.Rejected(Rejection(FrameworkCodes.COMMAND_INVALID, it))
+        }
+        val command = try {
+            STORED.treeToValue(body.command, commandClass)
+        } catch (failure: JacksonException) {
+            return Decision.Rejected(
+                Rejection(
+                    FrameworkCodes.COMMAND_MALFORMED,
+                    "The command of the schedule ${body.key} is not a ${body.commandType}: ${failure.originalMessage}",
+                ),
+            )
+        }
+        ScheduledSecrets.problemOf(body.commandType, command)?.let {
+            return Decision.Rejected(Rejection(FrameworkCodes.COMMAND_INVALID, it))
+        }
+        return Decision.events(ScheduleSet(body.key, body.rule, ref, body.commandType, body.command))
+    }
+
+    /**
+     * How a stored schedule's command is read, as its timer reads it when it fires (the runtime's stored command): Wow's
+     * JSON, a property the command type no longer has dropped.
+     */
+    private val STORED: JsonMapper = WowJson.readerBuilder()
+        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        .build()
+
     /** The events of the groups of [SystemCommandGroups.DECIDED_BY_A_SYSTEM_MODEL], by their system names. */
     private val SYSTEM_EVENTS: Map<String, Class<*>> =
         Lifecycle.EVENTS + Schedules.EVENTS + ScheduleJobs.EVENTS + SnapshotRebuilds.EVENTS
@@ -105,26 +147,21 @@ internal object KernelLifecycle {
     /**
      * Decides lifecycle command [body] on the metadata of [loaded]. A command that would change nothing is a no-op;
      * one to a deleted aggregate never gets here unless it restores it. A `SetSchedule` whose command type the
-     * aggregate does not decide ([decides]) is rejected.
+     * aggregate does not decide ([classOf]) is rejected, and so is one whose command it cannot store ([scheduled]).
      */
     fun decide(
         loaded: CachedState,
         body: Any,
         ref: AggregateRef,
-        decides: (String) -> Boolean,
+        classOf: (String) -> Class<*>?,
     ): Decision = when (body) {
-        is SetSchedule -> if (decides(body.commandType)) {
-            ScheduleSlots.problemOf(body.key, body.rule)?.let {
-                Decision.Rejected(Rejection(FrameworkCodes.COMMAND_INVALID, it))
-            } ?: Decision.events(ScheduleSet(body.key, body.rule, ref, body.commandType, body.command))
-        } else {
-            Decision.Rejected(
+        is SetSchedule -> classOf(body.commandType)?.let { commandClass -> scheduled(body, ref, commandClass) }
+            ?: Decision.Rejected(
                 Rejection(
                     FrameworkCodes.COMMAND_UNHANDLED,
                     "${ref.type} has no command type ${body.commandType}, which the schedule ${body.key} would send.",
                 ),
             )
-        }
         is CancelSchedule -> changeOrNoOp(body.key !in loaded.schedules) { ScheduleCancelled(body.key) }
         is DeleteAggregate -> Decision.events(AggregateDeleted())
         is RestoreAggregate -> if (loaded.deleted) Decision.events(AggregateRestored()) else Decision.NoOp

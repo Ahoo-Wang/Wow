@@ -17,8 +17,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.schedule.ScheduledSecrets
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -113,17 +115,11 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
      * read back by its type then: the text [CommandBodyJson] writes, with what the command's class reads, read as a
      * tree, so its numbers are exactly as written. Every schedule, a decide function's and a processor's, goes through
      * it. A command written as anything but an object is refused, and so is one that holds a write-only value that is
-     * not null ([CommandBodyJson.writeOnlyPaths]): the event log would hold the value for good, and every Sink would
-     * copy it. Both are the code's mistakes ([me.ahoo.wow.api.decide.Misuse.Argument]), told when it schedules.
+     * not null ([ScheduledSecrets]): the event log would hold the value for good, and every Sink would copy it. Both are
+     * the code's mistakes ([Misuse.Argument]), told when it schedules.
      */
     fun commandBody(type: String, command: Any): ObjectNode {
-        val secrets = CommandBodyJson.writeOnlyPaths(command)
-        requireUse(secrets.isEmpty()) {
-            "$type is scheduled holding a write-only value at ${secrets.joinToString()}: a schedule stores its command " +
-                "in the event log for good, and every Sink copies it. Schedule a command that names the secret by a " +
-                "reference, or, if the value must travel, drop its write-only mark: it is then stored, and @Sensitive " +
-                "masks it where it is read."
-        }
+        ScheduledSecrets.problemOf(type, command)?.let { throw Misuse.Argument(it) }
         val body = mapper.readTree(CommandBodyJson.text(command))
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         requireUse(body is ObjectNode) {

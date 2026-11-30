@@ -391,10 +391,15 @@ class KernelScheduleTest {
         send(SetSchedule("ping", ScheduleRule.At(NOW + 9), "test.shipment.Notify", commandOf()))
             .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         send(CancelSchedule("ping")).assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
-        // A former name, a lifecycle command and a schedule system command are the aggregate's own.
-        val types = listOf("test.order.Abort", Lifecycle.DELETE_AGGREGATE, Schedules.CANCEL_SCHEDULE)
-        types.forEachIndexed { index, type ->
-            send(SetSchedule("ok-$index", ScheduleRule.At(NOW + 9), type, commandOf()))
+        // A former name, a lifecycle command and a schedule system command are the aggregate's own, each command read
+        // as its class when the schedule is set, as its timer will read it.
+        val commands = listOf(
+            "test.order.Abort" to commandOf("reason" to "aborted"),
+            Lifecycle.DELETE_AGGREGATE to commandOf(),
+            Schedules.CANCEL_SCHEDULE to commandOf("key" to "pay-timeout"),
+        )
+        commands.forEachIndexed { index, (type, command) ->
+            send(SetSchedule("ok-$index", ScheduleRule.At(NOW + 9), type, command))
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
     }

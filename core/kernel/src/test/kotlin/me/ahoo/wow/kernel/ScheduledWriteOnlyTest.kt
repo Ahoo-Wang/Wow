@@ -32,9 +32,9 @@ import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.id.IdGenerators
 import org.junit.jupiter.api.Test
-import kotlin.time.Duration.Companion.minutes
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * A schedule refuses a command that holds a write-only value that is not null: the event log would hold it for good,
