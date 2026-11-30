@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
@@ -27,9 +28,6 @@ private const val REF = "\$ref"
 /** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
 private const val PREFIX_ITEMS = "prefixItems"
 
-/** The class a value is written from, as `manifest-tools` writes it: an object of one closes it ([closes]). */
-private const val CLASS = "x-wow-class"
-
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
@@ -37,7 +35,9 @@ private const val CLASS = "x-wow-class"
  * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
  * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
  * `description`,
- * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], and the `x-wow-*` keywords
+ * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
+ * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
+ * and the `x-wow-*` keywords
  * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
  * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
  *
@@ -169,10 +169,13 @@ internal class ManifestSchemaReader(
             kind = DeclarationValue.Set(QueryValueKind.SCALAR),
             valueTypes = DeclarationValue.Set(types),
             nullable = DeclarationValue.Set(nullable),
-            semanticType = if (types == setOf(QueryValueType.STRING) && format in DATE_FORMATS) {
-                DeclarationValue.Set(Temporal.Date)
-            } else {
-                DeclarationValue.Unset
+            semanticType = when {
+                types != setOf(QueryValueType.STRING) -> DeclarationValue.Unset
+                format in DATE_FORMATS -> DeclarationValue.Set(Temporal.Date)
+                // A duration, and a time with its offset, are text that does not order as the values it writes.
+                format == DURATION_FORMAT || format == TIME_FORMAT && schema[CLASS_KEYWORD] != LOCAL_TIME ->
+                    DeclarationValue.Set(UnorderedText(format))
+                else -> DeclarationValue.Unset
             },
         )
     }
@@ -228,7 +231,8 @@ internal class ManifestSchemaReader(
      * of than its properties carry); a schema of neither, a free object, is open.
      */
     private fun Map<*, *>.closes(): Boolean =
-        (this[CLASS] is String || "properties" in this) && this["additionalProperties"].let { it == null || it == false }
+        (this[CLASS_KEYWORD] is String || "properties" in this) &&
+            this["additionalProperties"].let { it == null || it == false }
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
@@ -359,6 +363,15 @@ internal class ManifestSchemaReader(
             "boolean" to QueryValueType.BOOLEAN,
         )
         val DATE_FORMATS = setOf("date", "date-time")
+        const val DURATION_FORMAT = "duration"
+        const val TIME_FORMAT = "time"
+
+        /**
+         * The one class `format: time` holds that orders as its text: a time with no offset, its hour, minute and second
+         * at fixed widths. Its fraction varies in length, and it still orders: the fraction is left-aligned, and a text
+         * that is a prefix of another is the smaller value (`10:00:00.5` before `10:00:00.51`).
+         */
+        const val LOCAL_TIME = "java.time.LocalTime"
         val NULL_BRANCH = QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.NULL),
             nullable = DeclarationValue.Set(true),
