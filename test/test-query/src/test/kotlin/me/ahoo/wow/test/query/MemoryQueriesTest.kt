@@ -87,15 +87,18 @@ class MemoryQueriesTest {
     }
 
     @Test
-    fun `a caller acting in a target should read in it, as on a node`(): Unit = runBlocking {
-        val queries = memoryQueries {
-            snapshot(CART, "c-1", Cart(2), tenantId = "acme", owner = Scope("alice"))
-            snapshot(CART, "c-2", Cart(5), tenantId = "acme", owner = Scope("bob"))
+    fun `a caller acting in a target should read as that caller, the kit fixing no tenant to refuse it`(): Unit =
+        runBlocking {
+            // The target's one effect on a read is the rule of a fixed tenant, and the test kit's engine fixes none, so
+            // a target here changes no answer: the read is the caller's, as a node's in a target of no fixed tenant.
+            val queries = memoryQueries {
+                snapshot(CART, "c-1", Cart(2), tenantId = "acme", owner = Scope("alice"))
+                snapshot(CART, "c-2", Cart(5), tenantId = "acme", owner = Scope("bob"))
+            }
+            val ops = Caller.of(tenantId = "acme", scope = Scope("bob"), subject = "ops", crossScope = true)
+            queries.of(ops, TargetScope.of(scope = Scope("bob"))).snapshots<Cart>().list(listQuery { }).toList()
+                .map { it.ref.id }.assert().containsExactly("c-2")
         }
-        val ops = Caller.of(tenantId = "acme", scope = Scope("bob"), subject = "ops", crossScope = true)
-        queries.of(ops, TargetScope.of(scope = Scope("bob"))).snapshots<Cart>().list(listQuery { }).toList()
-            .map { it.ref.id }.assert().containsExactly("c-2")
-    }
 
     @Test
     fun `a state read that masks a value should leave the stored state whole for a reader that reveals it`(): Unit =

@@ -82,7 +82,8 @@ class QueryEngineRecheckTest {
         when (model) {
             Model.SNAPSHOT -> gateway(snapshots(type)).list(ListQuery(MatchAllFilter, limit = 10), caller).toList()
             Model.EVENTS -> gateway(events(type)).list(ListQuery(MatchAllFilter, limit = 10), caller).toList()
-            Model.STATE -> reads.admitted(caller, state(type))
+            // A state read checks its caller as it starts (ReadFacade.observed), before the state is read.
+            Model.STATE -> reads.observed(type, StateRead.LATEST, caller) { reads.admitted(caller, state(type)) }
         }
     }
 
@@ -129,7 +130,8 @@ class QueryEngineRecheckTest {
         val elsewhere = QueryCaller(operator, QueryEntry.HTTP, crossTenant = CrossTenant(setOf("acme")))
         refused(QueryErrors.MALFORMED) { engine(crossTenant = true).read(model, ledger, elsewhere) }
         val named = QueryCaller(operator, QueryEntry.HTTP, targetScope = TargetScope.of("acme"))
-        refused(QueryErrors.MALFORMED) { engine(crossTenant = true).read(model, ledger, named) }
+        assertThrows<QueryTargetException> { runBlocking { engine(crossTenant = true).read(model, ledger, named) } }
+            .message.assert().isEqualTo("The tenant of shop.ledger is fixed to platform; the request names acme.")
     }
 
     @ParameterizedTest

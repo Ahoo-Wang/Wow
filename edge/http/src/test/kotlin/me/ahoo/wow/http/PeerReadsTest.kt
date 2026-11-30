@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationMetric
@@ -284,6 +285,12 @@ class PeerReadsTest {
         // An end user's, anonymous or not: evaluated as that user.
         rootOf(Operator.of("alice", TENANT)).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), "alice"))
         rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
+        // A timer-fired command's own operator is a framework component's, read as a service; the caller it records
+        // names no subject (#7642), so a peer read as that recorded caller, whose root a service-mode client asserts
+        // with its operator, roots no operator and is read as the anonymous caller of the command's scope.
+        val fired = Command("c", "r", cartType.ref(TENANT, "c-1"), "body", operator = Operator.system("timer", TENANT))
+        rootOf(fired.operator).service.assert().isTrue()
+        rootOf(fired.recordedCaller.toOperator()).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
     }
 
     @Test
