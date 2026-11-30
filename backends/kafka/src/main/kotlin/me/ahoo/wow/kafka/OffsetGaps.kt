@@ -26,11 +26,12 @@ import java.util.concurrent.atomic.AtomicLong
  * and tells the node's observer of it ([ObservedEvent.OffsetGap]).
  *
  * It decides nothing else. A partition that ends before the offset, which retention never makes (it moves a partition's
- * start, not its end), and a record at a lower leader epoch than the one before it are another topic of the same name,
- * deleted and created again (or truncated, by an unclean leader election): nothing of the topic the read read is left
- * to go on from, so the read ends whatever the policy, counted and logged the same way ([OffsetGapException],
- * [RecreatedTopicException]), and its next read is placed through the incarnation guard, which refuses an offset of the
- * topic before (#7495).
+ * start, not its end), ends the read whatever the policy, counted and logged the same way ([OffsetGapException]): the
+ * topic was created again, or the partition truncated by an unclean leader election. A topic created again is read
+ * from its start once its subscriptions join it, its next read refused by the incarnation guard until then; a
+ * truncated partition keeps its topic id, so its read is placed again only once it holds the offset again, and what is
+ * written below the offset meanwhile is not read. A record at a lower leader epoch than the one before it is a topic
+ * created again, and ends the read the same way ([RecreatedTopicException]) (#7495).
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -111,8 +112,9 @@ internal class OffsetGaps(
         val gap = OffsetGapException(topic, partition, from, start, end)
         if (from > end) {
             logger.error(
-                "{} The read ends, whatever wow.kafka.offset-gap says: nothing of the topic it read is left to go on " +
-                    "from, and the topic it is now is read once its subscriptions join it.",
+                "{} The read ends, whatever wow.kafka.offset-gap says. A topic created again is read from its start " +
+                    "once its subscriptions join it; a truncated partition is read on only once it holds this offset " +
+                    "again, and what is written below it meanwhile is not read.",
                 gap.message,
             )
             throw gap
