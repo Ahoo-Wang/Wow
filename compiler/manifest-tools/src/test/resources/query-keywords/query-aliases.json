@@ -3,6 +3,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.OneAddressState" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.OneAddressState" : {
         "type" : "object",
@@ -31,6 +33,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.TwoAddressesState" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -62,6 +66,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedList" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedList" : {
         "type" : "object",
@@ -86,10 +92,51 @@
       }
     }
   },
+  "a class in two lists" : {
+    "model" : "state",
+    "roots" : [ "me.ahoo.wow.manifest.tools.AliasedListsTwice" ],
+    "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
+      "me.ahoo.wow.manifest.tools.AliasedListsTwice" : {
+        "type" : "object",
+        "properties" : {
+          "billing" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+            }
+          },
+          "shipping" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+            }
+          }
+        },
+        "required" : [ "billing", "shipping" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedListsTwice"
+      }
+    }
+  },
   "a nullable" : {
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedNullable" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedNullable" : {
         "type" : "object",
@@ -114,6 +161,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedNullableTwice" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -152,6 +201,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedSealedOneName" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -221,6 +272,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedSealedTwoNames" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -290,6 +343,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedValueClassTwice" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedValueClassTwice" : {
         "type" : "object",
@@ -321,6 +376,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedUnwrapped" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedUnwrapped" : {
         "type" : "object",
@@ -343,6 +400,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedUnwrappedTwice" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedUnwrappedTwice" : {
         "type" : "object",
@@ -375,6 +434,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWrapperArray" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedWrapperArray" : {
         "type" : "object",
@@ -417,6 +478,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWrapperArrayTwoNames" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -478,6 +541,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWrapperObject" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedWrapperObject" : {
         "type" : "object",
@@ -520,6 +585,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedBranch" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedBranch" : {
         "type" : "object",
@@ -544,6 +611,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AddressBookState" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AddressBookState" : {
         "type" : "object",
@@ -575,6 +644,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWriteOnly" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -611,6 +682,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedDotted" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -642,6 +715,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.TakenNameState" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.TakenNameState" : {
         "type" : "object",
@@ -663,6 +738,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.OwnPathState" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.OwnPathState" : {
         "type" : "object",
@@ -681,6 +758,8 @@
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.SystemNameState" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.SystemNameState" : {
         "type" : "object",
@@ -699,10 +778,32 @@
       }
     }
   },
+  "an access attribute's path" : {
+    "model" : "state",
+    "roots" : [ "me.ahoo.wow.manifest.tools.RegionAliasState" ],
+    "refused" : true,
+    "access" : [ "region" ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.RegionAliasState" : {
+        "type" : "object",
+        "properties" : {
+          "area" : {
+            "type" : "string",
+            "x-wow-alias" : [ "access.region" ]
+          }
+        },
+        "required" : [ "area" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.RegionAliasState"
+      }
+    }
+  },
   "two events under one name" : {
     "model" : "events",
     "roots" : [ "me.ahoo.wow.manifest.tools.Shipped", "me.ahoo.wow.manifest.tools.Reshipped" ],
     "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",
@@ -741,6 +842,158 @@
     "model" : "events",
     "roots" : [ "me.ahoo.wow.manifest.tools.Shipped", "me.ahoo.wow.manifest.tools.Billed" ],
     "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
+      "me.ahoo.wow.manifest.tools.Billed" : {
+        "type" : "object",
+        "properties" : {
+          "billing" : {
+            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+          }
+        },
+        "required" : [ "billing" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Billed"
+      },
+      "me.ahoo.wow.manifest.tools.Shipped" : {
+        "type" : "object",
+        "properties" : {
+          "shipping" : {
+            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+          }
+        },
+        "required" : [ "shipping" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Shipped"
+      }
+    }
+  },
+  "one event at two properties" : {
+    "model" : "events",
+    "roots" : [ "me.ahoo.wow.manifest.tools.Relocate" ],
+    "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
+      "me.ahoo.wow.manifest.tools.Relocate" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+          },
+          "to" : {
+            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+          }
+        },
+        "required" : [ "from", "to" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Relocate"
+      }
+    }
+  },
+  "an event's map" : {
+    "model" : "events",
+    "roots" : [ "me.ahoo.wow.manifest.tools.Booked" ],
+    "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
+      "me.ahoo.wow.manifest.tools.Booked" : {
+        "type" : "object",
+        "properties" : {
+          "addresses" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+            }
+          }
+        },
+        "required" : [ "addresses" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Booked"
+      }
+    }
+  },
+  "an events system field's path" : {
+    "model" : "events",
+    "roots" : [ "me.ahoo.wow.manifest.tools.Stamped" ],
+    "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.Stamped" : {
+        "type" : "object",
+        "properties" : {
+          "at" : {
+            "type" : "integer",
+            "format" : "int64",
+            "x-wow-alias" : [ "commitTime" ]
+          }
+        },
+        "required" : [ "at" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Stamped"
+      }
+    }
+  },
+  "another body field's path" : {
+    "model" : "events",
+    "roots" : [ "me.ahoo.wow.manifest.tools.Retitled" ],
+    "refused" : true,
+    "access" : [ ],
+    "aggregatePerRoot" : false,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.Retitled" : {
+        "type" : "object",
+        "properties" : {
+          "label" : {
+            "type" : "string"
+          },
+          "title" : {
+            "type" : "string",
+            "x-wow-alias" : [ "events.body.label" ]
+          }
+        },
+        "required" : [ "label", "title" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.Retitled"
+      }
+    }
+  },
+  "two aggregates' events under two names" : {
+    "model" : "events",
+    "roots" : [ "me.ahoo.wow.manifest.tools.Shipped", "me.ahoo.wow.manifest.tools.Billed" ],
+    "refused" : false,
+    "access" : [ ],
+    "aggregatePerRoot" : true,
     "defs" : {
       "me.ahoo.wow.manifest.tools.AliasedAddress" : {
         "type" : "object",

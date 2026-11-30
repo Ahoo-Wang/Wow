@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.QueryAlias
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -114,6 +115,15 @@ data class AliasedWriteOnly(
 /** A second place no query path names: a property whose JSON name holds a dot, which the reader leaves out. */
 data class AliasedDotted(@JsonProperty("old.box") val box: AliasedAddress, val shipping: AliasedAddress)
 
+/** The aliased class in two lists: two places, each at its list's path. */
+data class AliasedListsTwice(val shipping: List<AliasedAddress>, val billing: List<AliasedAddress>)
+
+/** An event property aliased as a system field of the events model. */
+data class Stamped(@field:QueryAlias("commitTime") val at: Long)
+
+/** An alias that is the path of an access attribute the aggregate declares. */
+data class RegionAliasState(@field:QueryAlias("access.region") val area: String)
+
 /**
  * The build and the reader agree on the aliases a query model refuses (#7577, as #6555 for the shapes): each shape's
  * `$defs`, as `manifest-tools` writes them, beside the build's verdict, are the snapshot
@@ -122,18 +132,32 @@ data class AliasedDotted(@JsonProperty("old.box") val box: AliasedAddress, val s
  * written as a context's command's, which no query model holds and the build does not check, so a shape the build
  * refuses as a state or as events still has the `$defs` the reader would meet. Regenerate the snapshot with
  * `./gradlew :manifest-tools:test --tests "*QueryAliasShapesTest" -Dwow-test.snapshot.update=true`, then copy it to
- * `query/query/src/test/resources/manifest/`.
+ * `query/query/src/test/resources/manifest/`. The system fields the build checks beside a model's payload are the
+ * snapshot `query-keywords/query-alias-system-fields.json`, which `:query` compares with its profiles.
  */
 class QueryAliasShapesTest {
-    /** A shape: the [model] that holds it ("state" or "events"), its [roots] by class, and whether the build refuses it. */
-    private class Shape(val model: String, val roots: List<Class<*>>, val refused: Boolean)
+    /**
+     * A shape: the [model] that holds it ("state" or "events"), its [roots] by class, whether the build refuses it, the
+     * [access] attributes its aggregate declares, and whether each root is the one event of an aggregate of its own.
+     */
+    private class Shape(
+        val model: String,
+        val roots: List<Class<*>>,
+        val refused: Boolean,
+        val access: List<String> = emptyList(),
+        val aggregatePerRoot: Boolean = false,
+    )
 
-    private fun state(root: Class<*>, refused: Boolean) = Shape(STATE, listOf(root), refused)
+    private fun state(root: Class<*>, refused: Boolean, access: List<String> = emptyList()) =
+        Shape(STATE, listOf(root), refused, access)
+
+    private fun events(vararg roots: Class<*>, refused: Boolean) = Shape(EVENTS, roots.toList(), refused)
 
     private val shapes: Map<String, Shape> = linkedMapOf(
         "one place" to state(OneAddressState::class.java, false),
         "two places" to state(TwoAddressesState::class.java, true),
         "a list" to state(AliasedList::class.java, false),
+        "a class in two lists" to state(AliasedListsTwice::class.java, true),
         "a nullable" to state(AliasedNullable::class.java, false),
         "a nullable at two places" to state(AliasedNullableTwice::class.java, true),
         "a sealed type's subtypes under one name" to state(AliasedSealedOneName::class.java, false),
@@ -151,27 +175,44 @@ class QueryAliasShapesTest {
         "another field's path" to state(TakenNameState::class.java, true),
         "its own path" to state(OwnPathState::class.java, true),
         "a system field's path" to state(SystemNameState::class.java, true),
-        "two events under one name" to Shape(EVENTS, listOf(Shipped::class.java, Reshipped::class.java), false),
-        "two events under two names" to Shape(EVENTS, listOf(Shipped::class.java, Billed::class.java), true),
+        "an access attribute's path" to state(RegionAliasState::class.java, true, access = listOf("region")),
+        "two events under one name" to events(Shipped::class.java, Reshipped::class.java, refused = false),
+        "two events under two names" to events(Shipped::class.java, Billed::class.java, refused = true),
+        "one event at two properties" to events(Relocate::class.java, refused = true),
+        "an event's map" to events(Booked::class.java, refused = true),
+        "an events system field's path" to events(Stamped::class.java, refused = true),
+        "another body field's path" to events(Retitled::class.java, refused = true),
+        "two aggregates' events under two names" to
+            Shape(EVENTS, listOf(Shipped::class.java, Billed::class.java), false, aggregatePerRoot = true),
     )
 
     private val mapper = jacksonObjectMapper()
 
     private fun introspector() = SchemaIntrospector(javaClass.classLoader, OVERRIDES)
 
-    /** The build's verdict on [shape]: whether generating it as a state, or as an aggregate's events, fails. */
+    private fun eventsAggregate(name: String, roots: List<Class<*>>, access: List<AccessAttributeManifest>) =
+        AggregateManifest(
+            name,
+            state = StateManifest(schemaRef(OneAddressState::class.java.name)),
+            events = roots.map { EventManifest(it.simpleName, schema = schemaRef(it.name)) },
+            access = access,
+        )
+
+    /** The build's verdict on [shape]: whether generating it as a state, or as aggregates' events, fails. */
     private fun refuses(shape: Shape): Boolean {
-        val aggregate = if (shape.model == STATE) {
-            AggregateManifest("plan", state = StateManifest(schemaRef(shape.roots.single().name)))
-        } else {
-            AggregateManifest(
-                "plan",
-                state = StateManifest(schemaRef(OneAddressState::class.java.name)),
-                events = shape.roots.map { EventManifest(it.simpleName, schema = schemaRef(it.name)) },
-            )
+        val access = shape.access.map { AccessAttributeManifest(it, AccessAttributeManifest.Type.STRING) }
+        val aggregates = when {
+            shape.model == STATE -> {
+                val state = StateManifest(schemaRef(shape.roots.single().name))
+                listOf(AggregateManifest("plan", state = state, access = access))
+            }
+            shape.aggregatePerRoot -> shape.roots.mapIndexed { index, root ->
+                eventsAggregate("plan$index", listOf(root), access)
+            }
+            else -> listOf(eventsAggregate("plan", shape.roots, access))
         }
         val failure = runCatching {
-            introspector().complete(Manifest(contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate)))))
+            introspector().complete(Manifest(contexts = listOf(ContextManifest("shop", aggregates = aggregates))))
         }.exceptionOrNull() ?: return false
         failure.message.orEmpty().assert().contains("Query aliases a query model would refuse")
         return true
@@ -197,14 +238,33 @@ class QueryAliasShapesTest {
                 "model" to shape.model,
                 "roots" to shape.roots.map { it.name },
                 "refused" to shape.refused,
+                "access" to shape.access,
+                "aggregatePerRoot" to shape.aggregatePerRoot,
                 "defs" to defsOf(shape),
             )
         }
+        matchSnapshot(SNAPSHOT, generated)
+    }
+
+    @Test
+    fun `the system fields the build checks are a snapshot the query module compares with its profiles`() {
+        val plan = eventsAggregate(
+            "plan",
+            listOf(Shipped::class.java),
+            listOf(AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING)),
+        )
+        val fields = QueryAliasPlaces.systemFields(listOf(ContextManifest("shop", aggregates = listOf(plan))))
+        fields.keys.assert().containsExactly("shop.plan state", "shop.plan events")
+        matchSnapshot(SYSTEM_SNAPSHOT, fields.mapValues { (_, names) -> names.sorted() })
+    }
+
+    /** Writes [generated] to [snapshot] when asked, and holds it equal to the snapshot. */
+    private fun matchSnapshot(snapshot: Path, generated: Any) {
         val text = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(generated) + "\n"
         if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
-            SNAPSHOT.toFile().writeText(text)
+            snapshot.toFile().writeText(text)
         }
-        mapper.readValue(text, Map::class.java).assert().isEqualTo(mapper.readValue(SNAPSHOT.toFile(), Map::class.java))
+        mapper.readValue(text, Map::class.java).assert().isEqualTo(mapper.readValue(snapshot.toFile(), Map::class.java))
     }
 
     @Test
@@ -218,6 +278,8 @@ class QueryAliasShapesTest {
         const val STATE = "state"
         const val EVENTS = "events"
         val SNAPSHOT: Path = Path.of("src", "test", "resources", "query-keywords", "query-aliases.json")
+        val SYSTEM_SNAPSHOT: Path =
+            Path.of("src", "test", "resources", "query-keywords", "query-alias-system-fields.json")
 
         /** The schema of [Town], as `wow { schemaOverrides }` declares a value class's. */
         val OVERRIDES = mapOf(Town::class.java.name to """{"type":"string"}""")
