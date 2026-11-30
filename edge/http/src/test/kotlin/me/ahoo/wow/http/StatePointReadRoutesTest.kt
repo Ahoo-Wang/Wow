@@ -143,7 +143,7 @@ class StatePointReadRoutesTest {
     }
 
     @Test
-    fun `a caller who may not see the state never makes its log be read`() {
+    fun `a caller who may not see the state is refused on its snapshot, before any of its log is read`() {
         val node = HttpNode()
         node.history(3)
         node.snapshot(3)
