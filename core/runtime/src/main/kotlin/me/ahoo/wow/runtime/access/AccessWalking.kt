@@ -23,7 +23,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
@@ -46,27 +45,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-
-/**
- * Rewrites the snapshot of an aggregate from its whole log ([EventStreamRecord]s from version 1), already replayed as
- * its state: the access walk's share of the snapshots, which carry the attributes of the state they hold.
- */
-@InternalWowApi
-fun interface AccessSnapshots {
-    suspend fun rewrite(ref: AggregateRef, streams: List<EventStreamRecord>, state: CachedState)
-
-    /**
-     * Runs [walk], a page of the walk over [type]'s aggregates, with the snapshots it rewrites through: one page of
-     * the stores' rebuilds, which read the tables' claims for the page, not for each aggregate. These by default.
-     */
-    suspend fun page(type: AggregateType, walk: suspend (AccessSnapshots) -> Unit) = walk(this)
-
-    @InternalWowApi
-    companion object {
-        /** No snapshots to rewrite. */
-        val NONE: AccessSnapshots = AccessSnapshots { _, _, _ -> }
-    }
-}
 
 /**
  * The access walks of one bounded context, on every node, every [AccessStampOptions.interval]: each aggregate type's
