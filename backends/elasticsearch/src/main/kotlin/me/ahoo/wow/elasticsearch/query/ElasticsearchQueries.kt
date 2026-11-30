@@ -43,8 +43,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The queries of an Elasticsearch store, its [StoreQueries] facet: its snapshot indices, each aggregate type's state
- * fields mapped from its state schema ([ElasticsearchStateMappings]) as the store's `ddl` says, and its events indices
- * ([ElasticsearchEventQueries]).
+ * fields mapped from its state schema and its access attributes by their declared kinds ([ElasticsearchStateMappings])
+ * as the store's `ddl` says, and its events indices ([ElasticsearchEventQueries]).
  */
 internal class ElasticsearchQueries(private val store: ElasticsearchStore) : StoreQueries {
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries =
@@ -83,9 +83,9 @@ internal class ElasticsearchPool(private val store: ElasticsearchStore) : StoreP
 
 /**
  * The snapshot queries of one Elasticsearch store: each aggregate type's backend over its snapshot index, and the
- * mapping of its state fields. Under `auto` an index's state fields are mapped as its schema is first loaded, and at
- * startup ([manageIndexes]), which also creates a missing index ([prepare]); under `validate` the missing ones are
- * reported; under `none` nothing is touched.
+ * mapping of its state fields and of its declared access attributes ([ElasticsearchPayload.Access]). Under `auto` an
+ * index's fields are mapped as its schema is first loaded, and at startup ([manageIndexes]), which also creates a
+ * missing index ([prepare]); under `validate` the missing ones are reported; under `none` nothing is touched.
  */
 internal class ElasticsearchSnapshotQueries(
     private val client: ElasticsearchAsyncClient,
@@ -109,6 +109,8 @@ internal class ElasticsearchSnapshotQueries(
             ElasticsearchPayload.Root(SnapshotFields.STATE),
             rewriteRate
         )
+    private val accessMappings =
+        ElasticsearchStateMappings(client, mappingResolver, ElasticsearchPayload.Access(SnapshotFields.ACCESS))
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = bindings.computeIfAbsent(key, ::bind)
@@ -124,7 +126,10 @@ internal class ElasticsearchSnapshotQueries(
                 }
             },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.SNAPSHOT) { logical ->
-                if (indexDdl.creates) stateMappings.manage(index, logical)
+                if (indexDdl.creates) {
+                    stateMappings.manage(index, logical)
+                    accessMappings.manage(index, logical)
+                }
             },
         )
     }
@@ -147,7 +152,14 @@ internal class ElasticsearchSnapshotQueries(
 
     // Elasticsearch maps the model's values rather than indexing keys: the plan's logical definition is what it reads.
     override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = runBlocking {
-        stateMappings.manage(names.snapshots(type.context, type.name), plan.logical, indexDdl.creates)
+        val index = names.snapshots(type.context, type.name)
+        val state = stateMappings.manage(index, plan.logical, indexDdl.creates)
+        val access = accessMappings.manage(index, plan.logical, indexDdl.creates)
+        QueryIndexReport(
+            created = state.created + access.created,
+            missing = state.missing + access.missing,
+            invalid = state.invalid + access.invalid,
+        )
     }
 
     /** The snapshot documents as snapshot records. */

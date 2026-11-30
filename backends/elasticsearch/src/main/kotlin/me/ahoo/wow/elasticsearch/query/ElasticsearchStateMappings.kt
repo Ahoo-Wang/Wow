@@ -41,7 +41,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The mapping of the fields of a payload whose index does not map it dynamically (a snapshot's `state`, an event's
  * `body`), from the payload's logical schema, the Manifest's: Elasticsearch indexes a field only once its index maps
- * it, so these are its query indexes.
+ * it, so these are its query indexes. The access attributes, which the index maps dynamically as it meets their
+ * values, are mapped so too, up front ([ElasticsearchPayload.Access]).
  *
  * Each value maps by its logical type: a string to a `keyword` (capped at [ElasticsearchSnapshotIndex.KEYWORD_LIMIT]),
  * with a `text` field for full-text search when its schema marks it as prose ([QueryValueSchema.text]), a date string
@@ -76,7 +77,7 @@ internal class ElasticsearchStateMappings(
         val payloadValue = payload.value(schema) ?: return QueryIndexReport.NONE
         val existing = mappingResolver.refresh(index)
         if (existing.provisional) return QueryIndexReport.NONE
-        val plan = Plan(existing, payload.mergesVariants)
+        val plan = Plan(existing, payload.mergesVariants, payload.keywordLimit)
         val properties = plan.properties(payload.path, payloadValue)
         if (plan.created.isEmpty() || !create) {
             if (plan.invalid.isEmpty() && plan.created.isEmpty()) managed[index] = schema
@@ -87,7 +88,7 @@ internal class ElasticsearchStateMappings(
             PutMappingRequest.of { it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping))) },
         ).awaitElasticsearch()
         mappingResolver.evict(index)
-        rewrite(index, plan.created)
+        if (payload.rewrites) rewrite(index, plan.created)
         managed[index] = schema
         return QueryIndexReport(created = plan.created, invalid = plan.invalid)
     }
@@ -118,7 +119,11 @@ internal class ElasticsearchStateMappings(
     }
 
     /** One walk of a payload's schema against an index's existing mapping. */
-    private class Plan(private val existing: ElasticsearchIndexMapping, private val mergesVariants: Boolean) {
+    private class Plan(
+        private val existing: ElasticsearchIndexMapping,
+        private val mergesVariants: Boolean,
+        private val keywordLimit: Int?,
+    ) {
         val created = mutableListOf<String>()
         val invalid = mutableListOf<String>()
 
@@ -206,9 +211,7 @@ internal class ElasticsearchStateMappings(
          * field as anything but `text` reports it.
          */
         private fun keywordLeaf(path: String, text: Boolean): ObjectNode? {
-            val mapped = existing.fields[path] ?: return keyword(text, ElasticsearchSnapshotIndex.KEYWORD_LIMIT).also {
-                created += path
-            }
+            val mapped = existing.fields[path] ?: return keyword(text, keywordLimit).also { created += path }
             if (mapped.kind != Property.Kind.Keyword) {
                 invalid += path
                 return null
@@ -296,12 +299,21 @@ internal interface ElasticsearchPayload {
     /** Whether the variants of a union payload (the events' bodies) map together, each field once. */
     val mergesVariants: Boolean
 
+    /** The `ignore_above` of the payload's strings, null for none: a longer string is kept unindexed. */
+    val keywordLimit: Int? get() = ElasticsearchSnapshotIndex.KEYWORD_LIMIT
+
+    /**
+     * Whether the documents written before a field was mapped may hold values of it, and are indexed again once it is
+     * ([ElasticsearchStateMappings.rewrite]): those of a payload the index does not map dynamically do.
+     */
+    val rewrites: Boolean get() = true
+
     fun value(schema: LogicalQuerySchema): QueryValueSchema?
 
     fun mapping(properties: ObjectNode): ObjectNode
 
     /** A payload at the root of each document: a snapshot's `state`. */
-    class Root(override val path: String) : ElasticsearchPayload {
+    open class Root(override val path: String) : ElasticsearchPayload {
         override val mergesVariants: Boolean get() = false
 
         override fun value(schema: LogicalQuerySchema): QueryValueSchema? = schema.root.properties[path]
@@ -309,6 +321,21 @@ internal interface ElasticsearchPayload {
         override fun mapping(properties: ObjectNode): ObjectNode = JsonNodeFactory.instance.objectNode().also { root ->
             root.putObject("properties").set(path, properties)
         }
+    }
+
+    /**
+     * The access attributes at the root of each document, `access`, as its model declares them, an event stream's
+     * built-in owner and space among them (#7475). The index maps `access` dynamically, so it maps an attribute only
+     * once a document holds a value of it: until then a comparison of the attribute binds no field, and a policy's
+     * filter that compares it refuses the whole query. Mapped up front by their declared kinds, as the dynamic
+     * templates map their values: a string a `keyword` none dropped as over-long (so an attribute's presence is exact),
+     * an integer a `long`, a boolean a `boolean`, a multiple attribute as its items. No document is indexed again: one
+     * that held a value of an attribute would have mapped it.
+     */
+    class Access(path: String) : Root(path) {
+        override val keywordLimit: Int? get() = null
+
+        override val rewrites: Boolean get() = false
     }
 
     /**

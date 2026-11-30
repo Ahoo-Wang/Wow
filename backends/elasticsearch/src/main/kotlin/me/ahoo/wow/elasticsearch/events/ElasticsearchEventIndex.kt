@@ -29,7 +29,9 @@ import java.io.StringReader
  *   dropped as over-long (no `ignore_above`), so an attribute's presence is exact, its integers a `long`, its booleans
  *   a `boolean`. Elasticsearch indexes nothing for an empty object or a null value, so [ACCESS_VERSION], an `integer`
  *   the Sink writes on every stream with attributes (the version they are of), tells a stamped stream from one that is
- *   not: the `events` model's presence of `access` reads it.
+ *   not: the `events` model's presence of `access` reads it. The query side maps the declared attributes and the
+ *   built-in owner and space so up front, those no stream holds a value of yet among them
+ *   ([me.ahoo.wow.elasticsearch.query.ElasticsearchPayload.Access]).
  * - `events` is `nested`, each event `{name: keyword, revision: integer, body}`, so a predicate matches one event and
  *   an aggregation expands them (`expand("events")`).
  * - The bodies are **not** mapped dynamically (`dynamic: false`): a body field is indexed only once the index maps it,

@@ -17,6 +17,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -105,7 +106,16 @@ class ElasticsearchPayloadTest {
         val state = ElasticsearchPayload.Root("state")
         state.path.assert().isEqualTo("state")
         state.mergesVariants.assert().isFalse()
+        state.keywordLimit.assert().isEqualTo(ElasticsearchSnapshotIndex.KEYWORD_LIMIT)
+        state.rewrites.assert().isTrue()
         state.mapping(properties).path("properties").path("state").path("marker").booleanValue().assert().isTrue()
+        // #7475: the access attributes, mapped as the dynamic templates map their values, with nothing to index again.
+        val access = ElasticsearchPayload.Access("access")
+        access.path.assert().isEqualTo("access")
+        access.mergesVariants.assert().isFalse()
+        access.keywordLimit.assert().isNull()
+        access.rewrites.assert().isFalse()
+        access.mapping(properties).path("properties").path("access").path("marker").booleanValue().assert().isTrue()
         val bodies = ElasticsearchPayload.EventBodies
         bodies.path.assert().isEqualTo("events.body")
         bodies.mergesVariants.assert().isTrue()

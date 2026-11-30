@@ -39,7 +39,7 @@ wow:
 | `wow.stores.<name>.query-client` | 第二个 `Rest5Client`，即查询专用的连接池 | 存储的 `client` |
 | `wow.stores.<name>.index-prefix` | 每个索引名的前缀：`shop_wow_snapshot__…`、`shop_wow_events__…` | 无 |
 | `wow.stores.<name>.refresh` | 快照写入何时变得可检索：`none`（在索引的刷新间隔内）、`wait-for`（写入返回时）或 `immediate` | `none` |
-| `wow.stores.<name>.ddl` | 是否创建索引，并为状态和事件的 body 字段建立映射 | `wow.ddl` |
+| `wow.stores.<name>.ddl` | 是否创建索引，并为状态和事件的 body 字段以及访问属性建立映射 | `wow.ddl` |
 | `wow.stores.<name>.reindex-requests-per-second` | 为后来映射的字段重新索引已有文档的速度（[见下文](#field-mapped-later)）；`0` 表示不限 | `1000` |
 | `wow.stores.<name>.operation-timeout` | 它的每个请求的调用方最多等待应答多久（[见下文](#a-server-that-stops-answering)） | `wow.elasticsearch.operation-timeout`，`30s` |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | 聚合快照所在的存储，命令从它加载状态，状态读取也读它；也可以是 Elasticsearch（[下文](#only-snapshot-store)） | `wow.snapshot.store`，否则为日志的存储 |
@@ -128,6 +128,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 ## 后来映射的字段 {#field-mapped-later}
 
 状态和事件 body 的字段在查询第一次加载聚合的 schema 时建立映射（`ddl: auto` 下），所以 schema 后来新增的字段，是在已经有文档的索引上建立映射的。这些文档会在后台由一个 `_update_by_query` 任务重新索引，任务保持每个文档原样，好让新字段也能找到它们。任务结束之前，按新字段过滤、排序或分组的查询会漏掉映射之前写入的文档：结果是不完整的。
+
+访问属性也以同样的方式、按声明的类型建立映射：字符串为 `keyword`，整数为 `long`，布尔为 `boolean`，多值属性按其值映射；事件检索索引还把内置的 owner 和 space 作为字符串映射。快照索引的访问属性在节点启动时也会建立映射。否则 Elasticsearch 要等到某个文档持有某属性的值才映射它，在那之前比较它的策略（还没有任何东西共享给任何人时的 `sharedWith contains`）会被拒绝，而不是得到应答。访问属性的映射不会重新索引任何文档：索引没有映射的属性，不会有文档持有它的值。`ddl: validate` 下，快照索引缺少某个声明属性的映射时，节点拒绝启动并点名它，与缺少状态字段时一样。事件检索索引只在 `ddl: auto` 下建立映射：在 `validate` 或 `none` 下要自己补上这些映射，否则比较一个还没有任何事件流持有其值的属性的策略会被拒绝。10.0 预发布版创建的索引随升级重建（[升级](./upgrades#stores-and-formats)）；保留下来的索引与任何索引一样，在下次启动时补上所缺的映射。
 
 任务以每秒 `reindex-requests-per-second` 个文档的速度运行，默认 1,000，切片数与索引的分片数相同。按默认值，一百万个文档约需 17 分钟，一千万个约需 3 小时。集群负载高时调低它；需要尽快用上新字段时调高，或设为 `0` 不限速。
 

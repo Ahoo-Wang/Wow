@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
@@ -49,8 +50,11 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.Ddl
@@ -68,11 +72,14 @@ class ElasticsearchSnapshotQueriesTest {
     private fun queries(ddl: Ddl = Ddl.AUTO) =
         ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, ddl)
 
-    private suspend fun schema(queries: ElasticsearchSnapshotQueries): QueryModelSchema {
+    private suspend fun schema(
+        queries: ElasticsearchSnapshotQueries,
+        declaration: QuerySchemaDeclaration = QueryBackendSpec.DECLARATION,
+    ): QueryModelSchema {
         val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
         return DefaultQueryModelSchemaProvider(
             context,
-            listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
+            listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
             queries.binding(type).storage,
         ).schema()
     }
@@ -247,6 +254,28 @@ class ElasticsearchSnapshotQueriesTest {
     }
 
     @Test
+    fun `startup maps the declared access attributes by their kinds, and validate reports those the index lacks`():
+        Unit = runBlocking {
+        // #7475: an index no snapshot of which holds a value of them, which dynamic mapping leaves unmapped.
+        store.createIndex(type.name)
+        val validating = queries(Ddl.VALIDATE)
+        validating.manageIndexes(type, QueryIndexPlan.of(schema(validating, ACCESS), emptyList())).missing
+            .assert().contains(*ACCESS_FIELDS)
+        val queries = queries()
+        queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), ACCESS), emptyList())).created
+            .assert().contains(*ACCESS_FIELDS)
+        val fields = ElasticsearchIndexMappingResolver(ElasticsearchFixture.client).refresh(index).fields
+        fields.getValue("access.department").kind.assert().isEqualTo(Property.Kind.Keyword)
+        // None dropped as over-long, as the dynamic template maps a value, so an attribute's presence is exact.
+        fields.getValue("access.department").ignoreAbove.assert().isNull()
+        fields.getValue("access.sharedWith").kind.assert().isEqualTo(Property.Kind.Keyword)
+        fields.getValue("access.pages").kind.assert().isEqualTo(Property.Kind.Long)
+        fields.getValue("access.published").kind.assert().isEqualTo(Property.Kind.Boolean)
+        queries.manageIndexes(type, QueryIndexPlan.of(schema(queries, ACCESS), emptyList()))
+            .assert().isEqualTo(QueryIndexReport.NONE)
+    }
+
+    @Test
     fun `a page reaches only as far as the index's result window`(): Unit = runBlocking {
         val queries = queries()
         queries.prepare(type)
@@ -262,5 +291,14 @@ class ElasticsearchSnapshotQueriesTest {
         const val REINDEX_ATTEMPTS = 50
         const val REINDEX_WAIT = 100L
         const val RADIX = 36
+
+        /** An access attribute of each kind, a multiple one among them, as the Manifest types them. */
+        val ACCESS: QuerySchemaDeclaration = querySchema {
+            field("access.department") { types(QueryValueType.STRING) }
+            field("access.sharedWith") { items { types(QueryValueType.STRING) } }
+            field("access.pages") { types(QueryValueType.INTEGER) }
+            field("access.published") { types(QueryValueType.BOOLEAN) }
+        }
+        val ACCESS_FIELDS = arrayOf("access.department", "access.sharedWith", "access.pages", "access.published")
     }
 }

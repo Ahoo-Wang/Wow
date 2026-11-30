@@ -165,11 +165,22 @@ abstract class AccessFilterSpec {
     )
 
     @TestFactory
-    fun `access filter matrix`(): List<DynamicTest> {
+    fun `access filter matrix`(): List<DynamicTest> = matrix(RECORDS)
+
+    /**
+     * The matrix over records none of which holds a value of an attribute but its department (#7475): each other one
+     * null, the empty set, or missing. A store that maps an attribute as it meets a value of it, as Elasticsearch maps
+     * `access`, has met none; each comparison is still answered as the kernel evaluates it, not refused.
+     */
+    @TestFactory
+    fun `access filter matrix over attributes no record holds a value of`(): List<DynamicTest> = matrix(UNHELD)
+
+    /** Stores [given] (a record not stamped stamped with none where the store keeps none) and runs [CASES] on it. */
+    private fun matrix(given: List<AccessRecord>): List<DynamicTest> {
         val records = if (keepsUnstamped) {
-            RECORDS
+            given
         } else {
-            RECORDS.map { if (it.stamped) it else AccessRecord(it.id, it.owner, it.space, it.values) }
+            given.map { if (it.stamped) it else AccessRecord(it.id, it.owner, it.space, it.values) }
         }
         val schema = runBlocking {
             store(type, records)
@@ -331,6 +342,30 @@ abstract class AccessFilterSpec {
             AccessRecord("d5", owner = "carol", space = "s2", stamped = false),
             // Written before every attribute but its department was declared: they are missing, the empty set too.
             AccessRecord("d6", owner = "bob", values = mapOf("department" to "hr")),
+        )
+
+        /** The documents of the matrix over attributes no record holds a value of: a department alone. */
+        val UNHELD = listOf(
+            AccessRecord(
+                "u1",
+                owner = "alice",
+                space = "s1",
+                values = mapOf(
+                    "department" to "sales",
+                    "org" to null,
+                    "level" to null,
+                    "pages" to null,
+                    "published" to null,
+                    "sharedWith" to emptySet<String>(),
+                ),
+            ),
+            AccessRecord(
+                "u2",
+                owner = "bob",
+                values = mapOf("department" to "hr", "org" to null, "sharedWith" to emptySet<String>()),
+            ),
+            AccessRecord("u3", space = "s2", values = mapOf("department" to "sales")),
+            AccessRecord("u4", owner = "carol", stamped = false),
         )
 
         private fun eq(attribute: AccessAttribute<*, *>, value: Any) = Comparison(
