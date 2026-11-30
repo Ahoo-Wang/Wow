@@ -185,7 +185,7 @@ internal class MongoTailReads(
      * before the block was reserved, its later batches reading the placeholder).
      */
     private fun unsealed(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>, reserved: Long): Set<Long> =
-        sealed.filterTo(HashSet()) { sequence -> sequence > reserved || blocks.any { sequence in it.from..it.to } }
+        sealed.filterTo(HashSet()) { sequence -> sequence > reserved || blocks.holding(sequence) != null }
 
     /**
      * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal not done

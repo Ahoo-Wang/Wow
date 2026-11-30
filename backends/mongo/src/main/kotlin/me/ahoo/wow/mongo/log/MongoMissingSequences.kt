@@ -106,7 +106,7 @@ internal class MongoMissingSequences(
         val counter = counters.find(Filters.eq(ID, partition)).first()
         val blocks = sequencer.openBlocks(counter)
         unheld(sequence, blocks)
-        val holder = blocks.firstOrNull { sequence in it.from..it.to }
+        val holder = blocks.holding(sequence)
         val resolution = if (sealing && holder != null) {
             MongoSequencer.Resolution.Seal(holder)
         } else {
@@ -164,7 +164,7 @@ internal class MongoMissingSequences(
      * checked that no stream is at that position (Operate › MongoDB).
      */
     private fun unheld(sequence: Long, blocks: List<MongoSequencer.OpenBlock>) {
-        if (blocks.any { sequence in it.from..it.to }) {
+        if (blocks.holding(sequence) != null) {
             unheld = 0
             return
         }

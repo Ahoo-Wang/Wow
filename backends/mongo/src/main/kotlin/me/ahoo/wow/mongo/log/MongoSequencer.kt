@@ -47,8 +47,9 @@ import kotlin.concurrent.withLock
  * with placeholders (a node that stopped, or a zombie, may still write it, and the placeholders take its sequences
  * first). A node whose block another node sealed meets a taken position on its next insert and drops the block
  * ([abandon]). A done block holds no sequence a tail waits at, but a seal's placeholder another node's seal left
- * there, not final while the block is listed ([MongoTailReads.read]): the tail then seals the block, which takes it off
- * the list. The collections a block names were registered when it was reserved.
+ * there, not final while the block is listed ([MongoTailReads.read]): the tail then seals the block before it asks the
+ * lane ([MongoMissingSequences]), which takes it off the list. The collections a block names were registered when it
+ * was reserved.
  *
  * A node that does not own a partition keeps no block of it open: an append run without the lease (`exact`) closes
  * the node's current block and reserves exactly the one sequence it writes, and a hand-off closes the current block's
@@ -131,12 +132,12 @@ internal class MongoSequencer(
 
     /**
      * What the tail waiting at [sequence] of [partition] does about it, given the counter's open [blocks]: nothing yet
-     * (an append of this node is in flight, or no block holds it), close this node's unallocated remainder, fill a
-     * sequence of this node again, or seal a block from [sequence] on: another node's, or one of this node that none of
-     * its lanes holds (a reservation that committed and whose reply was lost).
+     * (an append of this node is in flight, a done block of it, or no block holds it), close this node's unallocated
+     * remainder, fill a sequence of this node again, or seal the block that holds it: another node's, or one of this
+     * node that none of its lanes holds (a reservation that committed and whose reply was lost).
      */
     fun resolve(partition: Int, sequence: Long, blocks: List<OpenBlock>): Resolution {
-        val holder = blocks.firstOrNull { sequence in it.from..it.to } ?: return Resolution.Wait
+        val holder = blocks.holding(sequence) ?: return Resolution.Wait
         return if (holder.node == node) lanes[partition].resolve(sequence, holder) else Resolution.Seal(holder)
     }
 
@@ -297,14 +298,18 @@ internal class MongoSequencer(
 
         /**
          * Taken under the lane's lock, so no reservation of the lane is in flight: a block of [holder]'s that the lane
-         * does not hold, never known to it or done, is sealed. A done block it forgot when a reservation took it out
-         * after the counter was read is sealed in vain: each of its sequences is an entry or a placeholder already,
-         * and a read steps over any placeholder the seal adds inside a closed range. A done block still listed holds a
-         * sequence the tail waits at only when another node's seal of it stopped half done, its placeholders not final
-         * while the block is listed (#7597): the seal is done here, and takes it off the list.
+         * does not hold was never known to it. A done block it forgot when a reservation took it out after the
+         * counter was read is sealed in vain: each of its sequences is an entry or a placeholder already, and a read
+         * steps over any placeholder the seal adds inside a closed range. A done block it keeps waits: each sequence it
+         * gave is settled, so one the tail found missing was written after its read. A seal's placeholder another
+         * node's seal left in it is sealed by the tail before it asks ([MongoMissingSequences], #7597).
          */
         fun resolve(sequence: Long, holder: OpenBlock): Resolution = lock.withLock {
-            val block = block(sequence) ?: return Resolution.Seal(holder)
+            val block = block(sequence) ?: return if (finished.any { sequence in it.from..it.to }) {
+                Resolution.Wait
+            } else {
+                Resolution.Seal(holder)
+            }
             when {
                 sequence in block.unfilled -> Resolution.Fill(block.unfilled.getValue(sequence))
                 sequence < block.next -> Resolution.Wait
@@ -326,7 +331,7 @@ internal class MongoSequencer(
     /** A block's remainder that no sequence was allocated from: written as one range placeholder, it is final. */
     class Closing(val partition: Int, val from: Long, val to: Long, val collection: String)
 
-    /** An open block of the counter's list. */
+    /** An open block of the counter's list ([holding] finds the one that holds a sequence). */
     data class OpenBlock(val node: String, val from: Long, val to: Long, val collections: List<String>) {
         companion object {
             fun of(document: Document) = OpenBlock(
@@ -358,3 +363,7 @@ internal class MongoSequencer(
         const val COLLECTIONS = "collections"
     }
 }
+
+/** The block of the counter's list that holds [sequence], null for none: the blocks a counter lists never overlap. */
+internal fun List<MongoSequencer.OpenBlock>.holding(sequence: Long): MongoSequencer.OpenBlock? =
+    firstOrNull { sequence in it.from..it.to }
