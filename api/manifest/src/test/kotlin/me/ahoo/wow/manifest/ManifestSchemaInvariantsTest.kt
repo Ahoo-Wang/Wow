@@ -43,6 +43,18 @@ class ManifestSchemaInvariantsTest {
         problems.isEmpty().assert().describedAs("$name: schema $problems").isEqualTo(reads)
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unstated")
+    fun `the schema should accept what only the reader can refuse, as its description says`(
+        name: String,
+        tree: Map<String, Any?>,
+    ) {
+        val json = MAPPER.writeValueAsString(tree)
+        SCHEMA.validate(json, InputFormat.JSON).map { it.toString() }.assert().describedAs(name).isEmpty()
+        runCatching { ManifestTree.read(MAPPER.readValue<Map<String, Any?>>(json), ManifestTree.REFUSE) }
+            .isFailure.assert().describedAs(name).isTrue()
+    }
+
     companion object {
         private val MAPPER = jacksonObjectMapper()
         private val SCHEMA = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
@@ -80,6 +92,25 @@ class ManifestSchemaInvariantsTest {
 
         private fun example(name: String, tree: Map<String, Any?>, reads: Boolean) = Arguments.of(name, tree, reads)
 
+        private fun revision(value: Long) = mapOf("enabled" to true, "stateRevision" to value)
+
+        /** [tree] with its one context listed twice, or that context's one aggregate listed twice. */
+        @Suppress("UNCHECKED_CAST")
+        private fun repeated(tree: Map<String, Any?>, aggregate: Boolean): Map<String, Any?> {
+            val context = (tree.getValue("contexts") as List<*>).single() as Map<String, Any?>
+            if (!aggregate) return tree + ("contexts" to listOf(context, context))
+            val one = (context.getValue("aggregates") as List<*>).single()
+            return tree + ("contexts" to listOf(context + ("aggregates" to listOf(one, one))))
+        }
+
+        /** What the reader refuses that no JSON Schema of the format states: [ManifestSchema] says so. */
+        @JvmStatic
+        fun unstated(): List<Arguments> = listOf(
+            Arguments.of("two contexts of one name", repeated(manifest(), aggregate = false)),
+            Arguments.of("two aggregates of one name", repeated(manifest(), aggregate = true)),
+            Arguments.of("a requires marker the reader does not know", manifest() + ("requires" to listOf("x-unknown"))),
+        )
+
         private fun access(name: String) = listOf(mapOf("name" to name, "type" to "string"))
 
         @JvmStatic
@@ -88,6 +119,8 @@ class ManifestSchemaInvariantsTest {
             example("state revision 2", manifest(snapshot = mapOf("enabled" to true, "stateRevision" to 2)), true),
             example("state revision 0", manifest(snapshot = mapOf("enabled" to true, "stateRevision" to 0)), false),
             example("state revision -1", manifest(snapshot = mapOf("enabled" to true, "stateRevision" to -1)), false),
+            example("state revision at an Int's maximum", manifest(snapshot = revision(Int.MAX_VALUE.toLong())), true),
+            example("state revision past an Int", manifest(snapshot = revision(Int.MAX_VALUE + 1L)), false),
             example("a path variable required", manifest(parameter = parameter("path", required = true)), true),
             example("a path variable not required", manifest(parameter = parameter("path", required = false)), false),
             example("a query parameter not required", manifest(parameter = parameter("query", required = false)), true),
