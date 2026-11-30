@@ -143,7 +143,7 @@ data class OrderState(
 
 | 注解 | 声明 |
 | --- | --- |
-| `@QueryTemporal` | 一个以某种单位保存纪元时间的整数，或一个按某种格式化模式写成的字符串 |
+| `@QueryTemporal` | 一个以某种单位保存纪元时间的整数，或一个按某种格式化模式写成的字符串。这样的字符串按它的文本做范围比较和排序，所以只有从年开始按固定宽度写出各字段的模式（`yyyy-MM-dd HH:mm:ss`）可以；其他模式（`dd/MM/yyyy`、`HH:mm`）只能做等值比较，`Duration`、`Period` 或 `OffsetTime` 字段也一样，因为这样的文本顺序不是值的顺序 |
 | `@QueryDecimal`、`@QueryMoney` | 定点小数；某种货币的金额 |
 | `@QueryDuration` | 以某种单位计量的一段时长 |
 | `@QueryReference` | 另一个聚合的 ID |
