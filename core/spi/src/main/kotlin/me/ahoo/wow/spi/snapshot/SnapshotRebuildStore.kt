@@ -64,7 +64,8 @@ interface SnapshotRebuildStore {
      * A scan from the first (no [after]) lists every snapshot whose save, batch, rewrite or stale mark returned before
      * the call, and a page after [after] at least those of them that sort after it: the rebuild's scan after its final
      * mark rests on it, so a write that came before the mark is never hidden under a table marked rebuilt. A store whose
-     * searches see a write only later refreshes first (Elasticsearch at `refresh: none`).
+     * searches see a write only later refreshes first, whatever its own configuration: the writes may be another
+     * node's, configured otherwise (Elasticsearch, whatever `refresh` its writers use).
      */
     suspend fun pending(type: AggregateType, revision: Int, after: AggregateRef? = null, limit: Int): List<AggregateRef>
 

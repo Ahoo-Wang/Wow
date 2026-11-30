@@ -44,9 +44,12 @@ import java.util.concurrent.CompletableFuture
  * returned before it (#7431). The in-place rebuild's last scans, from the first, rest on it.
  */
 class ElasticsearchSnapshotPendingTest {
-    private fun store(context: String): SnapshotStore =
-        (ElasticsearchStoreProvider().open(ElasticsearchFixture.config(options = emptyMap())) as ElasticsearchStore)
+    /** A store over the container at [refresh], the store's default (`none`) when null. */
+    private fun store(context: String, refresh: String? = null): SnapshotStore {
+        val options = refresh?.let { mapOf(ElasticsearchStoreProvider.REFRESH.key to it) } ?: emptyMap()
+        return (ElasticsearchStoreProvider().open(ElasticsearchFixture.config(options = options)) as ElasticsearchStore)
             .snapshots(context)
+    }
 
     private fun snapshot(type: AggregateType, id: String, version: Int, revision: Int) = SnapshotRecord(
         ref = type.ref("tenant", id),
@@ -92,6 +95,20 @@ class ElasticsearchSnapshotPendingTest {
             store.save(snapshot(type, id, 5, 2)).assert().isFalse()
             rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
         }
+    }
+
+    @Test
+    fun `a scan from the first refreshes whatever the reader's refresh, for a writer at none`(): Unit = runBlocking {
+        val context = ElasticsearchFixture.newContext()
+        val type = AggregateType(context, "aggregate")
+        // A rolling upgrade that raised the revision and set wait-for with it: the old node writes at none.
+        val writer = store(context)
+        val claimant = store(context, refresh = "wait-for")
+        claimant.rebuilds!!.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+        claimant.save(snapshot(type, "w0", 2, 3)).assert().isTrue()
+        claimant.rebuilds!!.pending(type, 3, limit = 10).assert().isEmpty()
+        writer.rebuilds!!.rewrite(snapshot(type, "w0", 2, 2)).assert().isTrue()
+        claimant.rebuilds!!.pending(type, 3, limit = 10).map { it.id }.assert().containsExactly("w0")
     }
 
     @Test

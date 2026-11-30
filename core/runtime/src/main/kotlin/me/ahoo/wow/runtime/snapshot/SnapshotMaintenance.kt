@@ -67,7 +67,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   an operator to retry ([retry]) or skip; any other failure stops the run, which resumes where it stopped. Once it
  *   marks the table rebuilt, it scans it from the first again: a snapshot pending then that no ledger parks, written
  *   or marked stale before the mark, behind a scan that parked every one included, marks the table rebuilding again,
- *   and the run goes on; between the two marks a query may answer that the type is not rebuilding. A node of another
+ *   and the run goes on; a node whose round read the record between the two marks answers that the type is not
+ *   rebuilding until its next round. A node of another
  *   revision marks the table rebuilding on each run, so the stale marks its refused saves leave are rewritten.
  * - **Backfill**: a target that has not caught up with the log since it was first claimed is filled from the beginning
  *   of the log by the subscription its table's record names ([SnapshotTable.fill]), decided once by the claim that

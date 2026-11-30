@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -33,6 +38,8 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -40,7 +47,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 
@@ -129,8 +138,16 @@ class SnapshotFinalMarkTest {
         }
     }
 
-    /** The maintenance of [model] over [store], parking what it cannot rewrite unless [skips] is false. */
-    private fun maintenance(model: AggregateModel<Counter>, store: SnapshotStore, skips: Boolean = true) =
+    /**
+     * The maintenance of [model] over [store], parking what it cannot rewrite unless [skips] is false, a run at most
+     * [pages] pages of a snapshot.
+     */
+    private fun maintenance(
+        model: AggregateModel<Counter>,
+        store: SnapshotStore,
+        skips: Boolean = true,
+        pages: Int = 20,
+    ) =
         SnapshotMaintenance(
             CONTEXT,
             GROUP,
@@ -146,7 +163,7 @@ class SnapshotFinalMarkTest {
             SnapshotOptions(
                 maintenanceInterval = 1.hours,
                 rebuildPageSize = 1,
-                rebuildMaxPages = 20,
+                rebuildMaxPages = pages,
                 leaseTtl = 2.hours,
                 memberTtl = 2.hours,
             ),
@@ -273,6 +290,101 @@ class SnapshotFinalMarkTest {
             // Its check read a page and could not renew: what it had not read yet is the next run's to check.
             store.memory.table(type)!!.rebuilding.assert().isTrue()
             raised.rebuilding(type).assert().isTrue()
+        }
+
+    /** [ref] parked under `wow.snapshot.rewrite` in the ledger, as a node that could not rewrite it parks it. */
+    private suspend fun parkedElsewhere(ref: AggregateRef) {
+        val subscription = SubscriptionId(CONTEXT, MaintenanceSkips.SNAPSHOT_REWRITE)
+        ledger.park(ParkedAggregate(subscription, ref, 0, 1, "skipped", 1))
+    }
+
+    @Test
+    fun `a run that ends right after the mark again leaves the table rebuilding for the next run`(): Unit =
+        runBlocking {
+            val store = HookedStore()
+            val a = stored(store, "a", 1, revision = 1)
+            stored(store, "b", 2, revision = 1)
+            // Four pages: a, b, the end of the table, and the scan from the first whose check finds `a` again.
+            val raised = maintenance(model(2), store, skips = false, pages = 4)
+            raised.prepare()
+            store.rewrittenBackBeforeTheMark(a) {}
+            raised.maintain()
+            store.memory.table(type)!!.rebuilding.assert().isTrue()
+            store.memory.pending(type, 2, limit = 10).assert().containsExactly(a)
+        }
+
+    @Test
+    fun `a check that fails leaves the table rebuilding, as it was before the mark`(): Unit = runBlocking {
+        val store = HookedStore()
+        stored(store, "a", 1, revision = 1)
+        val raised = maintenance(model(2), store)
+        raised.prepare()
+        // The store fails the scan after the mark.
+        store.beforeRebuiltMark = {
+            store.beforePage = { after -> if (after == null) throw StorageUnavailableException("The store is down.") }
+        }
+        assertThrows<StorageUnavailableException> { runBlocking { raised.maintain() } }
+        store.memory.table(type)!!.rebuilding.assert().isTrue()
+    }
+
+    @Test
+    fun `a check cancelled leaves the table rebuilding, as it was before the mark`(): Unit = runBlocking {
+        val store = HookedStore()
+        stored(store, "a", 1, revision = 1)
+        val raised = maintenance(model(2), store)
+        raised.prepare()
+        val checking = CompletableDeferred<Unit>()
+        store.beforeRebuiltMark = {
+            store.beforePage = { after ->
+                if (after == null) {
+                    checking.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+        }
+        val run = launch(Dispatchers.Default) { raised.maintain() }
+        checking.await()
+        run.cancelAndJoin()
+        store.memory.table(type)!!.rebuilding.assert().isTrue()
+    }
+
+    @Test
+    fun `a snapshot this run rewrote, parked before and marked stale since, is no parked one for the check`(): Unit =
+        runBlocking {
+            val store = HookedStore()
+            val a = stored(store, "a", 1, revision = 1)
+            // `a` was parked by an earlier deployment; this one replays it, so its rewrite resolves the entry.
+            parkedElsewhere(a)
+            val raised = maintenance(model(2), store)
+            raised.prepare()
+            // After its rewrite, an older node's refused save marks it stale just before the mark.
+            store.beforeRebuiltMark = {
+                store.memory.markStale(a).assert().isTrue()
+                store.memory.mark(type, 2, rebuilding = true)
+            }
+            raised.maintain()
+            store.memory.pending(type, 2, limit = 10).assert().isEmpty()
+            store.memory.table(type)!!.rebuilding.assert().isFalse()
+        }
+
+    @Test
+    fun `a snapshot another node parked while this run went on is a parked one for the check`(): Unit =
+        runBlocking {
+            val store = HookedStore()
+            stored(store, "a", 1, revision = 1)
+            val p1 = stored(store, "p1", POISON, revision = 1)
+            val raised = maintenance(model(2, poisoned = true), store)
+            raised.prepare()
+            // Once this run read the ledger (at its rewrite of `a`), another node parks p1 before this one meets it.
+            store.beforePage = { after ->
+                if (after == type.ref("tenant", "a")) {
+                    store.beforePage = {}
+                    parkedElsewhere(p1)
+                }
+            }
+            raised.maintain()
+            store.memory.pending(type, 2, limit = 10).assert().containsExactly(p1)
+            store.memory.table(type)!!.rebuilding.assert().isFalse()
         }
 
     private companion object {
