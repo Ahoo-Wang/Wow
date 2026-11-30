@@ -143,7 +143,10 @@ class NewerSenderTopicTest {
                                     ),
                                 ),
                                 events = listOf(
-                                    EventManifest("ItemsAdded", schema = Manifest.schemaRef(ItemsAdded::class.java.name)),
+                                    EventManifest(
+                                        "ItemsAdded",
+                                        schema = Manifest.schemaRef(ItemsAdded::class.java.name),
+                                    ),
                                 ),
                             ),
                         ),
@@ -268,7 +271,10 @@ class NewerSenderTopicTest {
             sendAndRun(RequiredPinItems(listOf("apple"), "1234"), intake)
             fireAndRun(RequiredPinItems(listOf("pear"), "5678"), intake)
 
-            received.assert().containsExactly(RequiredPinItems(listOf("apple"), "1234"), RequiredPinItems(listOf("pear"), "5678"))
+            received.assert().containsExactly(
+                RequiredPinItems(listOf("apple"), "1234"),
+                RequiredPinItems(listOf("pear"), "5678"),
+            )
         }
 
     private companion object {

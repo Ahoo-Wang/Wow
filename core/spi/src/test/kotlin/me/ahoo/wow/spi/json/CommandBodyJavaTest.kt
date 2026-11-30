@@ -36,7 +36,11 @@ class CommandBodyJavaTest {
                 },
                 """{"sku":"s-1","quantity":2}""",
             ),
-            BodyRow("a Java record with a computed getter", JavaRecordBody("s-1", null), """{"sku":"s-1","note":null}"""),
+            BodyRow(
+                "a Java record with a computed getter",
+                JavaRecordBody("s-1", null),
+                """{"sku":"s-1","note":null}""",
+            ),
             BodyRow(
                 "a Java bean's property with a setter and no getter, given a value in code",
                 JavaSetterOnlyBody().apply {

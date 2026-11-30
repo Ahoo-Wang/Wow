@@ -62,7 +62,10 @@ class CommandBodyAccessTest {
         @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
     )
 
-    data class WriteOnlyRequired(val a: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
+    data class WriteOnlyRequired(
+        val a: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+    )
 
     data class ReadOnlyGetter(val a: String) {
         @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
@@ -116,7 +119,9 @@ class CommandBodyAccessTest {
 
     data class Shipping(val a: String, @get:JsonUnwrapped val address: Address)
 
-    data class Code @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(@get:JsonValue val value: String)
+    data class Code
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val value: String)
 
     data class Coded(val a: String, val code: Code)
 
@@ -162,7 +167,11 @@ class CommandBodyAccessTest {
                 """{"a":"a","pin":"1234"}""",
             ),
             BodyRow("a read-only computed getter", ReadOnlyGetter("a"), """{"a":"a"}"""),
-            BodyRow("a property in a field its class fills after building it", basket, """{"a":"a","items":["apple"]}"""),
+            BodyRow(
+                "a property in a field its class fills after building it",
+                basket,
+                """{"a":"a","items":["apple"]}""",
+            ),
             BodyRow("a property in a field with its initial value", Labelled("a"), """{"a":"a","label":"fixed"}"""),
             BodyRow("an any-setter's entries", extras, """{"a":"a","gift":true}"""),
             BodyRow(

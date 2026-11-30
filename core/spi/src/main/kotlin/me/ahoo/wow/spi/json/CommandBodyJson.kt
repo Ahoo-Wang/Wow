@@ -96,7 +96,9 @@ object CommandBodyJson {
             val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
                 ?.findIgnoredForDeserialization().orEmpty()
             val typeIds = typeIdsOf(description.beanClass)
-            return beanProperties.filterTo(ArrayList()) { it.name in typeIds || (it.name in read && it.name !in ignored) }
+            return beanProperties.filterTo(ArrayList()) { writer ->
+                writer.name in typeIds || (writer.name in read && writer.name !in ignored)
+            }
         }
 
         /** Whether the class reads the property: into a field, through a setter or as a constructor's parameter. */

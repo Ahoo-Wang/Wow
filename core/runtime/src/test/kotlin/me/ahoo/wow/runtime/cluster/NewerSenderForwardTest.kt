@@ -51,10 +51,16 @@ data class DoubledDeposit(val amount: Int = 1) {
 data class PrioritisedDeposit(val amount: Int = 1, val priority: Int = 0)
 
 /** A deposit of one release with a write-only property (#7574). */
-data class PinnedDeposit(val amount: Int = 1, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none")
+data class PinnedDeposit(
+    val amount: Int = 1,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
+)
 
 /** A deposit of one release with a write-only property that has no default (#7574). */
-data class RequiredPinDeposit(val amount: Int, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
+data class RequiredPinDeposit(
+    val amount: Int,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+)
 
 /**
  * #7534 in a forward between the nodes of one service during a rollout: node-1 runs release N+1, whose `Deposit` has a
@@ -143,7 +149,11 @@ class NewerSenderForwardTest : ClusterTestCase() {
             val (one, two) = ownedByNodeTwo()
             val id = idOwnedBy("node-2")
 
-            val settlement = one.coordinator.forward(newer<PrioritisedDeposit>(), commandOf(id, PrioritisedDeposit()), null)
+            val settlement = one.coordinator.forward(
+                newer<PrioritisedDeposit>(),
+                commandOf(id, PrioritisedDeposit()),
+                null,
+            )
 
             settlement.committed.assertRefused("priority")
             two.decided.assert().isEmpty()
@@ -193,7 +203,8 @@ class NewerSenderForwardTest : ClusterTestCase() {
             val received = CopyOnWriteArrayList<Any>()
             val model = newer<PinnedDeposit>(received)
             val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
-            val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
             val command = commandOf(id, PinnedDeposit(1, "1234"))
 
             val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
@@ -210,10 +221,14 @@ class NewerSenderForwardTest : ClusterTestCase() {
             val received = CopyOnWriteArrayList<Any>()
             val model = newer<RequiredPinDeposit>(received)
             val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
-            val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
             // The body as the admitting node's port read it from the client's request.
             val read = CommandBodies(ClusterCodec.mapper)
-                .decode(CommandBody.Bytes("""{"amount":1,"pin":"1234"}""".toByteArray()), RequiredPinDeposit::class.java)
+                .decode(
+                    CommandBody.Bytes("""{"amount":1,"pin":"1234"}""".toByteArray()),
+                    RequiredPinDeposit::class.java,
+                )
             val command = commandOf(id, (read as Decoded).value)
 
             val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }

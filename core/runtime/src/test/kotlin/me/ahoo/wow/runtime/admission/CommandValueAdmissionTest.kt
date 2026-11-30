@@ -54,9 +54,11 @@ class CommandValueAdmissionTest {
     data class Unknown(val x: Int = 0)
 
     /** A command whose JSON form cannot be written: its property throws. */
+    /** A command whose property, which its class reads into its field, fails to be written. */
     class Unwritable {
         @Suppress("unused")
-        val broken: String get() = error("No JSON here.")
+        val broken: String = ""
+            get() = error("No JSON here.")
     }
 
     class Cart

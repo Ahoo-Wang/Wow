@@ -21,6 +21,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import java.util.ServiceLoader
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -139,13 +140,17 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
                 first.targetScope == call.targetScope &&
                 (first.command == call.command || treeOf(first.command) == treeOf(call.command))
 
+        /** [body] as its target reads it ([CommandBodyJson]): a write-only value counts, a computed one does not. */
         private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
 
         private fun describe(call: CommandRequest<*>): String {
             val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }
                 ?: call.aggregateId
                 ?: "its aggregate"
-            return "${call.command.javaClass.simpleName} ${treeOf(call.command)} to $target"
+            // Wow's JSON, as every message writes a value: a write-only one, which a client sends and no read answers,
+            // stays out of it.
+            val body = WowJson.mapper.valueToTree<JsonNode>(call.command)
+            return "${call.command.javaClass.simpleName} $body to $target"
         }
     }
 }
