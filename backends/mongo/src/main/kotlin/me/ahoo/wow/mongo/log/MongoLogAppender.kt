@@ -507,7 +507,8 @@ internal class MongoLogAppender(
             try {
                 outcomeOf(failure, collection, stream, deadline)
             } catch (thrown: MongoException) {
-                placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
+                // The server refused the stream: no stream lands there late, so any listed collection may hold it.
+                placeholders.fillRefused(collection, partition, sequence, deadline)
                 throw thrown
             }
         } catch (
