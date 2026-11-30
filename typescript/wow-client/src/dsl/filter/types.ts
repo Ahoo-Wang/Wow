@@ -47,7 +47,7 @@ export type ComparableFilterLiteral = Exclude<FilterLiteral, null>;
  * `MATCH_NONE` matches nothing.
  */
 export type MatchFilter = {
-  op: FilterOperator.MATCH_ALL | FilterOperator.MATCH_NONE;
+  op: typeof FilterOperator.MATCH_ALL | typeof FilterOperator.MATCH_NONE;
 };
 
 /**
@@ -56,11 +56,11 @@ export type MatchFilter = {
  */
 export type MetadataValueFilter = {
   op:
-    | FilterOperator.ID
-    | FilterOperator.AGGREGATE_ID
-    | FilterOperator.TENANT_ID
-    | FilterOperator.OWNER_ID
-    | FilterOperator.SPACE_ID;
+    | typeof FilterOperator.ID
+    | typeof FilterOperator.AGGREGATE_ID
+    | typeof FilterOperator.TENANT_ID
+    | typeof FilterOperator.OWNER_ID
+    | typeof FilterOperator.SPACE_ID;
   value: string;
 };
 
@@ -68,7 +68,7 @@ export type MetadataValueFilter = {
  * Root-only filter on a non-empty set of record IDs or aggregate IDs.
  */
 export type MetadataValuesFilter = {
-  op: FilterOperator.IDS | FilterOperator.AGGREGATE_IDS;
+  op: typeof FilterOperator.IDS | typeof FilterOperator.AGGREGATE_IDS;
   values: string[];
 };
 
@@ -81,7 +81,10 @@ export type MetadataFilter = MetadataValueFilter | MetadataValuesFilter;
  * `AND`, `OR` or `NOR` over a non-empty list of filter expressions.
  */
 export type LogicalFilter<FIELDS extends string = string> = {
-  op: FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR;
+  op:
+    | typeof FilterOperator.AND
+    | typeof FilterOperator.OR
+    | typeof FilterOperator.NOR;
   operands: FilterExpression<FIELDS>[];
 };
 
@@ -90,7 +93,10 @@ export type LogicalFilter<FIELDS extends string = string> = {
  * `ELEMENT_MATCH` predicate.
  */
 export type ElementLogicalFilter<FIELDS extends string = string> = {
-  op: FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR;
+  op:
+    | typeof FilterOperator.AND
+    | typeof FilterOperator.OR
+    | typeof FilterOperator.NOR;
   operands: ElementFilterExpression<FIELDS>[];
 };
 
@@ -99,7 +105,7 @@ export type ElementLogicalFilter<FIELDS extends string = string> = {
  * or `IS_NOT_NULL`.
  */
 export type EqualityFilter<FIELDS extends string = string> = {
-  op: FilterOperator.EQ | FilterOperator.NE;
+  op: typeof FilterOperator.EQ | typeof FilterOperator.NE;
   field: QueryField<FIELDS>;
   value: EqualityFilterValue;
 };
@@ -109,10 +115,10 @@ export type EqualityFilter<FIELDS extends string = string> = {
  */
 export type ComparisonFilter<FIELDS extends string = string> = {
   op:
-    | FilterOperator.GT
-    | FilterOperator.GTE
-    | FilterOperator.LT
-    | FilterOperator.LTE;
+    | typeof FilterOperator.GT
+    | typeof FilterOperator.GTE
+    | typeof FilterOperator.LT
+    | typeof FilterOperator.LTE;
   field: QueryField<FIELDS>;
   value: ComparableFilterLiteral;
 };
@@ -123,9 +129,9 @@ export type ComparisonFilter<FIELDS extends string = string> = {
  */
 export type StringFilter<FIELDS extends string = string> = {
   op:
-    | FilterOperator.CONTAINS
-    | FilterOperator.STARTS_WITH
-    | FilterOperator.ENDS_WITH;
+    | typeof FilterOperator.CONTAINS
+    | typeof FilterOperator.STARTS_WITH
+    | typeof FilterOperator.ENDS_WITH;
   field: QueryField<FIELDS>;
   value: string;
   stringComparison?: StringComparison;
@@ -136,7 +142,10 @@ export type StringFilter<FIELDS extends string = string> = {
  * non-null scalars.
  */
 export type CollectionFilter<FIELDS extends string = string> = {
-  op: FilterOperator.IN | FilterOperator.NOT_IN | FilterOperator.CONTAINS_ALL;
+  op:
+    | typeof FilterOperator.IN
+    | typeof FilterOperator.NOT_IN
+    | typeof FilterOperator.CONTAINS_ALL;
   field: QueryField<FIELDS>;
   values: ComparableFilterLiteral[];
 };
@@ -145,7 +154,7 @@ export type CollectionFilter<FIELDS extends string = string> = {
  * Inclusive range on a field: `lowerBound <= field <= upperBound`.
  */
 export type BetweenFilter<FIELDS extends string = string> = {
-  op: FilterOperator.BETWEEN;
+  op: typeof FilterOperator.BETWEEN;
   field: QueryField<FIELDS>;
   lowerBound: ComparableFilterLiteral;
   upperBound: ComparableFilterLiteral;
@@ -157,13 +166,13 @@ export type BetweenFilter<FIELDS extends string = string> = {
  */
 export type FieldPresenceFilter<FIELDS extends string = string> = {
   op:
-    | FilterOperator.IS_EMPTY
-    | FilterOperator.IS_EMPTY_STRING
-    | FilterOperator.IS_NOT_EMPTY_STRING
-    | FilterOperator.IS_NULL
-    | FilterOperator.IS_NOT_NULL
-    | FilterOperator.EXISTS
-    | FilterOperator.NOT_EXISTS;
+    | typeof FilterOperator.IS_EMPTY
+    | typeof FilterOperator.IS_EMPTY_STRING
+    | typeof FilterOperator.IS_NOT_EMPTY_STRING
+    | typeof FilterOperator.IS_NULL
+    | typeof FilterOperator.IS_NOT_NULL
+    | typeof FilterOperator.EXISTS
+    | typeof FilterOperator.NOT_EXISTS;
   field: QueryField<FIELDS>;
 };
 
@@ -171,7 +180,7 @@ export type FieldPresenceFilter<FIELDS extends string = string> = {
  * Root-only filter on the deletion state of snapshots.
  */
 export type DeletionFilter = {
-  op: FilterOperator.DELETION;
+  op: typeof FilterOperator.DELETION;
   state: DeletionState;
 };
 
@@ -183,7 +192,7 @@ export type ElementMatchFilter<
   FIELDS extends string = string,
   ELEMENT_FIELDS extends string = string,
 > = {
-  op: FilterOperator.ELEMENT_MATCH;
+  op: typeof FilterOperator.ELEMENT_MATCH;
   field: QueryField<FIELDS>;
   predicate: ElementFilterExpression<ELEMENT_FIELDS>;
 };
@@ -195,7 +204,7 @@ export type ElementMatchFilter<
  * search must name its fields: see {@link ElementSearchFilter}.
  */
 export type SearchFilter<FIELDS extends string = string> = {
-  op: FilterOperator.SEARCH;
+  op: typeof FilterOperator.SEARCH;
   query: string;
   fields?: QueryField<FIELDS>[];
   /**
@@ -253,18 +262,18 @@ export interface RelativeTimeFilterOptions {
 export type CalendarFilter<FIELDS extends string = string> =
   RelativeTimeFilterOptions & {
     op:
-      | FilterOperator.TODAY
-      | FilterOperator.TOMORROW
-      | FilterOperator.THIS_WEEK
-      | FilterOperator.NEXT_WEEK
-      | FilterOperator.LAST_WEEK
-      | FilterOperator.THIS_MONTH
-      | FilterOperator.LAST_MONTH
-      | FilterOperator.YESTERDAY
-      | FilterOperator.NEXT_MONTH
-      | FilterOperator.LAST_YEAR
-      | FilterOperator.THIS_YEAR
-      | FilterOperator.NEXT_YEAR;
+      | typeof FilterOperator.TODAY
+      | typeof FilterOperator.TOMORROW
+      | typeof FilterOperator.THIS_WEEK
+      | typeof FilterOperator.NEXT_WEEK
+      | typeof FilterOperator.LAST_WEEK
+      | typeof FilterOperator.THIS_MONTH
+      | typeof FilterOperator.LAST_MONTH
+      | typeof FilterOperator.YESTERDAY
+      | typeof FilterOperator.NEXT_MONTH
+      | typeof FilterOperator.LAST_YEAR
+      | typeof FilterOperator.THIS_YEAR
+      | typeof FilterOperator.NEXT_YEAR;
     field: QueryField<FIELDS>;
   };
 
@@ -273,7 +282,7 @@ export type CalendarFilter<FIELDS extends string = string> =
  */
 export type BeforeTodayFilter<FIELDS extends string = string> =
   RelativeTimeFilterOptions & {
-    op: FilterOperator.BEFORE_TODAY;
+    op: typeof FilterOperator.BEFORE_TODAY;
     field: QueryField<FIELDS>;
     time: string;
   };
@@ -284,7 +293,7 @@ export type BeforeTodayFilter<FIELDS extends string = string> =
  */
 export type DaysFilter<FIELDS extends string = string> =
   RelativeTimeFilterOptions & {
-    op: FilterOperator.RECENT_DAYS | FilterOperator.EARLIER_DAYS;
+    op: typeof FilterOperator.RECENT_DAYS | typeof FilterOperator.EARLIER_DAYS;
     field: QueryField<FIELDS>;
     days: number;
   };
@@ -301,7 +310,7 @@ export type DaysFilter<FIELDS extends string = string> =
  */
 export type NowFilter<FIELDS extends string = string> =
   RelativeTimeFilterOptions & {
-    op: FilterOperator.BEFORE_NOW | FilterOperator.AFTER_NOW;
+    op: typeof FilterOperator.BEFORE_NOW | typeof FilterOperator.AFTER_NOW;
     field: QueryField<FIELDS>;
     offset: string;
   };
@@ -344,7 +353,7 @@ export type ElementFilterExpression<FIELDS extends string = string> =
  * @experimental
  */
 export type ExpressionFilter<FIELDS extends string = string> = {
-  op: FilterOperator.EXPRESSION;
+  op: typeof FilterOperator.EXPRESSION;
   /** The per-record value compared; it reads at least one field. */
   expression: AggregationExpression<FIELDS>;
   /** How the value compares with `value`. */

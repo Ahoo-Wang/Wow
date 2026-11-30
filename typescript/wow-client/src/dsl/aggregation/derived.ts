@@ -22,22 +22,30 @@ import { aggregationAlias } from './aliases.js';
  *
  * @experimental
  */
-export enum DerivedExpressionType {
+export const DerivedExpressionType = {
   /** The value of another metric of the row, by its alias. */
-  METRIC_REF = 'metric-ref',
+  METRIC_REF: 'metric-ref',
   /** A number. */
-  CONSTANT = 'constant',
+  CONSTANT: 'constant',
   /** Two operands and an {@link AggregationExpressionOperator}. */
-  BINARY = 'binary',
+  BINARY: 'binary',
   /** A window: the metric summed over a partition of the groups. */
-  TOTAL = 'total',
+  TOTAL: 'total',
   /** A window: the metric accumulated along an order, or its moving average. */
-  RUNNING = 'running',
+  RUNNING: 'running',
   /** A window: the metric of an earlier period along a date group. */
-  PREVIOUS = 'previous',
+  PREVIOUS: 'previous',
   /** A window: the dense rank of the metric within a partition. */
-  RANK = 'rank',
-}
+  RANK: 'rank',
+} as const;
+
+/**
+ * A {@link DerivedExpressionType} value.
+ *
+ * @experimental
+ */
+export type DerivedExpressionType =
+  (typeof DerivedExpressionType)[keyof typeof DerivedExpressionType];
 
 /**
  * The window functions of derived expressions, as a storage declares them in
@@ -45,22 +53,38 @@ export enum DerivedExpressionType {
  *
  * @experimental
  */
-export enum WindowFunction {
-  TOTAL = 'total',
-  RUNNING = 'running',
-  PREVIOUS = 'previous',
-  RANK = 'rank',
-}
+export const WindowFunction = {
+  TOTAL: 'total',
+  RUNNING: 'running',
+  PREVIOUS: 'previous',
+  RANK: 'rank',
+} as const;
+
+/**
+ * A {@link WindowFunction} value.
+ *
+ * @experimental
+ */
+export type WindowFunction =
+  (typeof WindowFunction)[keyof typeof WindowFunction];
 
 /**
  * What a `RUNNING` window computes over its frame.
  *
  * @experimental
  */
-export enum RunningFunction {
-  SUM = 'sum',
-  AVG = 'avg',
-}
+export const RunningFunction = {
+  SUM: 'sum',
+  AVG: 'avg',
+} as const;
+
+/**
+ * A {@link RunningFunction} value.
+ *
+ * @experimental
+ */
+export type RunningFunction =
+  (typeof RunningFunction)[keyof typeof RunningFunction];
 
 /**
  * A window over the groups of the aggregation. Wow computes it over every
@@ -73,14 +97,14 @@ export enum RunningFunction {
  */
 export type DerivedWindow =
   | {
-      type: DerivedExpressionType.TOTAL;
+      type: typeof DerivedExpressionType.TOTAL;
       /** A `COUNT` or `SUM` metric. */
       metric: string;
       /** The partition's group aliases; every group when absent. */
       within?: string[];
     }
   | {
-      type: DerivedExpressionType.RUNNING;
+      type: typeof DerivedExpressionType.RUNNING;
       /** A `COUNT` or `SUM` metric for `SUM`; any numeric metric for `AVG`. */
       metric: string;
       /** A group alias or a non-derived numeric metric, with its direction. */
@@ -92,7 +116,7 @@ export type DerivedWindow =
       function?: RunningFunction;
     }
   | {
-      type: DerivedExpressionType.PREVIOUS;
+      type: typeof DerivedExpressionType.PREVIOUS;
       metric: string;
       /** The alias of a `DATE_HISTOGRAM` group. */
       along: string;
@@ -102,7 +126,7 @@ export type DerivedWindow =
       period?: AggregationDateUnit;
     }
   | {
-      type: DerivedExpressionType.RANK;
+      type: typeof DerivedExpressionType.RANK;
       metric: string;
       within?: string[];
       /** `DESC` when absent. */
@@ -116,10 +140,10 @@ export type DerivedWindow =
  * @experimental
  */
 export type DerivedExpression =
-  | { type: DerivedExpressionType.METRIC_REF; metric: string }
-  | { type: DerivedExpressionType.CONSTANT; value: number }
+  | { type: typeof DerivedExpressionType.METRIC_REF; metric: string }
+  | { type: typeof DerivedExpressionType.CONSTANT; value: number }
   | {
-      type: DerivedExpressionType.BINARY;
+      type: typeof DerivedExpressionType.BINARY;
       operator: AggregationExpressionOperator;
       left: DerivedExpression;
       right: DerivedExpression;
@@ -133,7 +157,7 @@ export type DerivedExpression =
  * @experimental
  */
 export interface DerivedAggregationMetric {
-  type: AggregationMetricType.DERIVED;
+  type: typeof AggregationMetricType.DERIVED;
   /** The arithmetic over the other metrics. */
   expression: DerivedExpression;
   /** The name of the metric's column in the result rows. */

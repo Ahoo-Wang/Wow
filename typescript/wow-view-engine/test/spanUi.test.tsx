@@ -101,14 +101,14 @@ const DAILY_COLUMNS = [
     label: 'Day',
     role: 'group' as const,
     kind: 'datetime',
-    dateUnit: AggregationDateUnit.DAY as const,
+    dateUnit: AggregationDateUnit.DAY,
     timeZone: 'UTC',
   },
   {
     alias: 'orders',
     label: 'Orders',
     role: 'metric' as const,
-    fn: AggregationMetricType.COUNT as const,
+    fn: AggregationMetricType.COUNT,
   },
 ];
 

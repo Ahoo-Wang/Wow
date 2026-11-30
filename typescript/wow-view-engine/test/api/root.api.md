@@ -94,13 +94,13 @@ export function actions(list: readonly RecordAction[]): RecordActions;
 export type ActionTone = 'default' | 'danger';
 
 // @public
-export type AggregationDatePartName = `${AggregationDatePart}`;
+export type AggregationDatePartName = AggregationDatePart;
 
 // @public
-export type AggregationDateUnitName = `${AggregationDateUnit}`;
+export type AggregationDateUnitName = AggregationDateUnit;
 
 // @public
-export type AggregationExpressionOperatorName = `${AggregationExpressionOperator}`;
+export type AggregationExpressionOperatorName = AggregationExpressionOperator;
 
 // @public
 export interface AggregationFieldCapability {
@@ -126,10 +126,10 @@ export interface AggregationFieldCapability {
 }
 
 // @public
-export type AggregationFunctionName = `${AggregationFunction}`;
+export type AggregationFunctionName = AggregationFunction;
 
 // @public
-export type AggregationGroupTypeName = `${AggregationGroupType}`;
+export type AggregationGroupTypeName = AggregationGroupType;
 
 // @public
 export interface AnalysisCapability {
@@ -196,13 +196,13 @@ export interface AnalysisColumnView {
 
 // @public
 export type AnalysisDerivedExpression = {
-    type: `${DerivedExpressionType.METRIC_REF}`;
+    type: typeof DerivedExpressionType.METRIC_REF;
     metric: string;
 } | {
-    type: `${DerivedExpressionType.CONSTANT}`;
+    type: typeof DerivedExpressionType.CONSTANT;
     value: number;
 } | {
-    type: `${DerivedExpressionType.BINARY}`;
+    type: typeof DerivedExpressionType.BINARY;
     operator: AggregationExpressionOperatorName;
     left: AnalysisDerivedExpression;
     right: AnalysisDerivedExpression;
@@ -226,18 +226,18 @@ export interface AnalysisElementCapability {
 
 // @public
 export type AnalysisExpression = {
-    type: `${AggregationExpressionType.FIELD}`;
+    type: typeof AggregationExpressionType.FIELD;
     field: string;
 } | {
-    type: `${AggregationExpressionType.CONSTANT}`;
+    type: typeof AggregationExpressionType.CONSTANT;
     value: number;
 } | {
-    type: `${AggregationExpressionType.DATE_DIFF}`;
+    type: typeof AggregationExpressionType.DATE_DIFF;
     from: string;
     to: string;
     unit: DateDiffUnitName;
 } | {
-    type: `${AggregationExpressionType.BINARY}`;
+    type: typeof AggregationExpressionType.BINARY;
     operator: AggregationExpressionOperatorName;
     left: AnalysisExpression;
     right: AnalysisExpression;
@@ -245,30 +245,30 @@ export type AnalysisExpression = {
 
 // @public
 export type AnalysisGroup = AnalysisNamed & ({
-    type: `${AggregationGroupType.TERMS}`;
+    type: typeof AggregationGroupType.TERMS;
     field: string;
     alias: string;
     missingKey?: string;
 } | {
-    type: `${AggregationGroupType.HISTOGRAM}`;
+    type: typeof AggregationGroupType.HISTOGRAM;
     field: string;
     alias: string;
     interval: number;
 } | {
-    type: `${AggregationGroupType.HISTOGRAM}`;
+    type: typeof AggregationGroupType.HISTOGRAM;
     expression: AnalysisExpression;
     alias: string;
     interval: number;
     field?: undefined;
 } | {
-    type: `${AggregationGroupType.DATE_HISTOGRAM}`;
+    type: typeof AggregationGroupType.DATE_HISTOGRAM;
     field: string;
     alias: string;
     unit: AggregationDateUnitName;
     timeZone?: string;
     dense?: boolean;
 } | {
-    type: `${AggregationGroupType.DATE_PART}`;
+    type: typeof AggregationGroupType.DATE_PART;
     field: string;
     alias: string;
     part: AggregationDatePartName;
@@ -306,39 +306,39 @@ export interface AnalysisLimits {
 
 // @public
 export type AnalysisMetric = AnalysisNamed & ({
-    type: `${AggregationMetricType.COUNT}`;
+    type: typeof AggregationMetricType.COUNT;
     alias: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.NUMERIC}`;
+    type: typeof AggregationMetricType.NUMERIC;
     alias: string;
     function: AggregationFunctionName;
     expression: AnalysisExpression;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.ANY}`;
+    type: typeof AggregationMetricType.ANY;
     alias: string;
     field: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.FIRST}` | `${AggregationMetricType.LAST}`;
+    type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST;
     alias: string;
     field: string;
     orderBy?: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.DISTINCT_COUNT}`;
+    type: typeof AggregationMetricType.DISTINCT_COUNT;
     alias: string;
     expression: AnalysisExpression;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.PERCENTILE}`;
+    type: typeof AggregationMetricType.PERCENTILE;
     alias: string;
     expression: AnalysisExpression;
     percentile: number;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.DERIVED}`;
+    type: typeof AggregationMetricType.DERIVED;
     alias: string;
     expression: AnalysisDerivedExpression;
     format?: DerivedFormat;
@@ -1208,7 +1208,7 @@ export interface DataViewDefinition {
 }
 
 // @public
-export type DateDiffUnitName = `${DateDiffUnit}`;
+export type DateDiffUnitName = DateDiffUnit;
 
 // @public
 export interface DateTemporal {
@@ -1416,7 +1416,7 @@ export interface EpochTemporal {
 }
 
 // @public
-export type EpochTimeUnit = `${TimeUnit.MILLISECONDS | TimeUnit.SECONDS}`;
+export type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`;
 
 // @public
 export class ExportCancelledError extends Error {
@@ -1671,7 +1671,7 @@ export interface FilterGroup {
 }
 
 // @public
-export type FilterGroupOperator = `${FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR}`;
+export type FilterGroupOperator = `${typeof FilterOperator.AND | typeof FilterOperator.OR | typeof FilterOperator.NOR}`;
 
 // @public
 export interface FilterLeaf {
@@ -1689,7 +1689,7 @@ export type FilterMode = 'simple' | 'advanced';
 export type FilterNode = FilterGroup | FilterLeaf;
 
 // @public
-export type FilterOperatorName = `${FilterOperator}`;
+export type FilterOperatorName = FilterOperator;
 
 // @public
 export type FilterPath = number[];
@@ -1959,7 +1959,7 @@ export function hasResult(state: {
 
 // @public
 export type HavingOperator = Extract<AnalysisHavingExpression, {
-    type: `${HavingExpressionType.CONDITION}`;
+    type: typeof HavingExpressionType.CONDITION;
 }>['operator'];
 
 // @public
@@ -2250,7 +2250,7 @@ export interface MetricCondition {
 }
 
 // @public
-export type MetricFunction = AggregationFunctionName | `${AggregationMetricType.COUNT}` | `${AggregationMetricType.DISTINCT_COUNT}` | `${AggregationMetricType.PERCENTILE}` | `${AggregationMetricType.FIRST}` | `${AggregationMetricType.LAST}` | `${AggregationMetricType.ANY}` | `${AggregationMetricType.DERIVED}`;
+export type MetricFunction = AggregationFunctionName | typeof AggregationMetricType.COUNT | typeof AggregationMetricType.DISTINCT_COUNT | typeof AggregationMetricType.PERCENTILE | typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST | typeof AggregationMetricType.ANY | typeof AggregationMetricType.DERIVED;
 
 // @public
 export type MetricHeadline = 'last' | 'whole';
@@ -3092,7 +3092,7 @@ export interface ScatterSpec {
 }
 
 // @public
-export type SearchModeName = `${SearchMode}`;
+export type SearchModeName = SearchMode;
 
 // @public
 export function serializeCsv<C extends ExportColumn>(rows: readonly RecordData[], columns: readonly C[], format: ExportFormat<C>, options?: CsvOptions): string;
@@ -3119,7 +3119,7 @@ export type SizedPanel = DashboardPanel extends infer P ? P extends DashboardPan
 } : never : never;
 
 // @public
-export type SortDirectionName = `${SortDirection}`;
+export type SortDirectionName = SortDirection;
 
 // @public
 export interface SourceOptions {
@@ -3137,7 +3137,7 @@ export interface StoredDatasetWording {
 export type StoreOperation = 'list' | 'get' | 'create' | 'save' | 'rename' | 'delete' | 'changeAudience' | 'getPreferences' | 'setPreferences';
 
 // @public
-export type StringComparisonName = `${StringComparison}`;
+export type StringComparisonName = StringComparison;
 
 // @public
 export interface SummaryCell {
@@ -3157,7 +3157,7 @@ export interface SummaryCell {
 }
 
 // @public
-export type SummaryFunction = `${AggregationFunction.SUM | AggregationFunction.AVG | AggregationFunction.MIN | AggregationFunction.MAX | AggregationMetricType.COUNT}`;
+export type SummaryFunction = `${typeof AggregationFunction.SUM | typeof AggregationFunction.AVG | typeof AggregationFunction.MIN | typeof AggregationFunction.MAX | typeof AggregationMetricType.COUNT}`;
 
 // @public
 export interface SummaryRow {
@@ -3844,7 +3844,7 @@ export interface WaterfallStep {
 }
 
 // @public
-export type WindowFunctionName = `${WindowFunction}`;
+export type WindowFunctionName = WindowFunction;
 
 // @public
 export function withFieldKinds(registry: FieldKindRegistry, kinds: readonly FieldKind[]): FieldKindRegistry;

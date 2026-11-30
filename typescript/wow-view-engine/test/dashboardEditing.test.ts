@@ -261,9 +261,7 @@ describe('editing a board', () => {
     );
     const filter = {
       op: 'and' as const,
-      children: [
-        { field: 'region', operator: FilterOperator.EQ as const, value: 'EU' },
-      ],
+      children: [{ field: 'region', operator: FilterOperator.EQ, value: 'EU' }],
     };
 
     runtime.edit({ fixed: filter });

@@ -164,7 +164,7 @@ export function shipmentsConfig(
     ...(split
       ? [
           {
-            type: AggregationGroupType.TERMS as const,
+            type: AggregationGroupType.TERMS,
             field: 'warehouse',
             alias: 'warehouse',
           },

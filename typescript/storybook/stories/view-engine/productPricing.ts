@@ -128,12 +128,12 @@ const COLUMNS = [
  * the page as the quantity rises.
  */
 const BY_PRODUCT = [
-  { field: 'state.skuId.code', direction: SortDirection.ASC as const },
+  { field: 'state.skuId.code', direction: SortDirection.ASC },
   {
     field: 'state.deliveryTime.deliveryCycle.start',
-    direction: SortDirection.ASC as const,
+    direction: SortDirection.ASC,
   },
-  { field: 'state.minOrderQuantity', direction: SortDirection.ASC as const },
+  { field: 'state.minOrderQuantity', direction: SortDirection.ASC },
 ];
 
 function recordView(

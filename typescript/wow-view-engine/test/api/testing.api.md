@@ -140,13 +140,13 @@ export interface AdmitOptions {
 }
 
 // @public
-type AggregationDatePartName = `${AggregationDatePart}`;
+type AggregationDatePartName = AggregationDatePart;
 
 // @public
-type AggregationDateUnitName = `${AggregationDateUnit}`;
+type AggregationDateUnitName = AggregationDateUnit;
 
 // @public
-type AggregationExpressionOperatorName = `${AggregationExpressionOperator}`;
+type AggregationExpressionOperatorName = AggregationExpressionOperator;
 
 // @public
 interface AggregationFieldCapability {
@@ -172,10 +172,10 @@ interface AggregationFieldCapability {
 }
 
 // @public
-type AggregationFunctionName = `${AggregationFunction}`;
+type AggregationFunctionName = AggregationFunction;
 
 // @public
-type AggregationGroupTypeName = `${AggregationGroupType}`;
+type AggregationGroupTypeName = AggregationGroupType;
 
 // @public
 interface AnalysisCapability {
@@ -209,13 +209,13 @@ interface AnalysisColumn {
 
 // @public
 type AnalysisDerivedExpression = {
-    type: `${DerivedExpressionType.METRIC_REF}`;
+    type: typeof DerivedExpressionType.METRIC_REF;
     metric: string;
 } | {
-    type: `${DerivedExpressionType.CONSTANT}`;
+    type: typeof DerivedExpressionType.CONSTANT;
     value: number;
 } | {
-    type: `${DerivedExpressionType.BINARY}`;
+    type: typeof DerivedExpressionType.BINARY;
     operator: AggregationExpressionOperatorName;
     left: AnalysisDerivedExpression;
     right: AnalysisDerivedExpression;
@@ -239,18 +239,18 @@ interface AnalysisElementCapability {
 
 // @public
 type AnalysisExpression = {
-    type: `${AggregationExpressionType.FIELD}`;
+    type: typeof AggregationExpressionType.FIELD;
     field: string;
 } | {
-    type: `${AggregationExpressionType.CONSTANT}`;
+    type: typeof AggregationExpressionType.CONSTANT;
     value: number;
 } | {
-    type: `${AggregationExpressionType.DATE_DIFF}`;
+    type: typeof AggregationExpressionType.DATE_DIFF;
     from: string;
     to: string;
     unit: DateDiffUnitName;
 } | {
-    type: `${AggregationExpressionType.BINARY}`;
+    type: typeof AggregationExpressionType.BINARY;
     operator: AggregationExpressionOperatorName;
     left: AnalysisExpression;
     right: AnalysisExpression;
@@ -258,30 +258,30 @@ type AnalysisExpression = {
 
 // @public
 type AnalysisGroup = AnalysisNamed & ({
-    type: `${AggregationGroupType.TERMS}`;
+    type: typeof AggregationGroupType.TERMS;
     field: string;
     alias: string;
     missingKey?: string;
 } | {
-    type: `${AggregationGroupType.HISTOGRAM}`;
+    type: typeof AggregationGroupType.HISTOGRAM;
     field: string;
     alias: string;
     interval: number;
 } | {
-    type: `${AggregationGroupType.HISTOGRAM}`;
+    type: typeof AggregationGroupType.HISTOGRAM;
     expression: AnalysisExpression;
     alias: string;
     interval: number;
     field?: undefined;
 } | {
-    type: `${AggregationGroupType.DATE_HISTOGRAM}`;
+    type: typeof AggregationGroupType.DATE_HISTOGRAM;
     field: string;
     alias: string;
     unit: AggregationDateUnitName;
     timeZone?: string;
     dense?: boolean;
 } | {
-    type: `${AggregationGroupType.DATE_PART}`;
+    type: typeof AggregationGroupType.DATE_PART;
     field: string;
     alias: string;
     part: AggregationDatePartName;
@@ -311,39 +311,39 @@ interface AnalysisLimits {
 
 // @public
 type AnalysisMetric = AnalysisNamed & ({
-    type: `${AggregationMetricType.COUNT}`;
+    type: typeof AggregationMetricType.COUNT;
     alias: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.NUMERIC}`;
+    type: typeof AggregationMetricType.NUMERIC;
     alias: string;
     function: AggregationFunctionName;
     expression: AnalysisExpression;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.ANY}`;
+    type: typeof AggregationMetricType.ANY;
     alias: string;
     field: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.FIRST}` | `${AggregationMetricType.LAST}`;
+    type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST;
     alias: string;
     field: string;
     orderBy?: string;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.DISTINCT_COUNT}`;
+    type: typeof AggregationMetricType.DISTINCT_COUNT;
     alias: string;
     expression: AnalysisExpression;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.PERCENTILE}`;
+    type: typeof AggregationMetricType.PERCENTILE;
     alias: string;
     expression: AnalysisExpression;
     percentile: number;
     filter?: FilterTree;
 } | {
-    type: `${AggregationMetricType.DERIVED}`;
+    type: typeof AggregationMetricType.DERIVED;
     alias: string;
     expression: AnalysisDerivedExpression;
     format?: DerivedFormat;
@@ -741,7 +741,7 @@ interface DataViewDefinition {
 }
 
 // @public
-type DateDiffUnitName = `${DateDiffUnit}`;
+type DateDiffUnitName = DateDiffUnit;
 
 // @public
 interface DateTemporal {
@@ -824,7 +824,7 @@ interface EpochTemporal {
 }
 
 // @public
-type EpochTimeUnit = `${TimeUnit.MILLISECONDS | TimeUnit.SECONDS}`;
+type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`;
 
 // @public
 interface FieldAnalysisSpec {
@@ -1014,7 +1014,7 @@ interface FilterGroup {
 }
 
 // @public
-type FilterGroupOperator = `${FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR}`;
+type FilterGroupOperator = `${typeof FilterOperator.AND | typeof FilterOperator.OR | typeof FilterOperator.NOR}`;
 
 // @public
 interface FilterLeaf {
@@ -1032,7 +1032,7 @@ type FilterMode = 'simple' | 'advanced';
 type FilterNode = FilterGroup | FilterLeaf;
 
 // @public
-type FilterOperatorName = `${FilterOperator}`;
+type FilterOperatorName = FilterOperator;
 
 // @public
 interface FilterSummaryItem {
@@ -1742,10 +1742,10 @@ interface ScatterSpec {
 }
 
 // @public
-type SearchModeName = `${SearchMode}`;
+type SearchModeName = SearchMode;
 
 // @public
-type SortDirectionName = `${SortDirection}`;
+type SortDirectionName = SortDirection;
 
 // @public
 interface SourceOptions {
@@ -1753,10 +1753,10 @@ interface SourceOptions {
 }
 
 // @public
-type StringComparisonName = `${StringComparison}`;
+type StringComparisonName = StringComparison;
 
 // @public
-type SummaryFunction = `${AggregationFunction.SUM | AggregationFunction.AVG | AggregationFunction.MIN | AggregationFunction.MAX | AggregationMetricType.COUNT}`;
+type SummaryFunction = `${typeof AggregationFunction.SUM | typeof AggregationFunction.AVG | typeof AggregationFunction.MIN | typeof AggregationFunction.MAX | typeof AggregationMetricType.COUNT}`;
 
 // @public
 interface SystemView {
@@ -1875,7 +1875,7 @@ interface WaterfallSpec {
 }
 
 // @public
-type WindowFunctionName = `${WindowFunction}`;
+type WindowFunctionName = WindowFunction;
 
 // (No @packageDocumentation comment for this package)
 

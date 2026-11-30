@@ -627,7 +627,7 @@ describe('the column settings popover', () => {
     const table = open({
       columnFields: ['id', 'warehouse'],
       summaryOf: (field: string) =>
-        field === 'warehouse' ? (AggregationFunction.SUM as const) : null,
+        field === 'warehouse' ? AggregationFunction.SUM : null,
     });
 
     await user.click(screen.getByRole('button', { name: /Columns/ }));
@@ -1079,7 +1079,7 @@ describe('a summary on a field that is not a column', () => {
       columnFields: ['id', 'amount'],
       summaryFields: ['gone'],
       summaryOf: (field: string) =>
-        field === 'gone' ? (AggregationFunction.SUM as const) : null,
+        field === 'gone' ? AggregationFunction.SUM : null,
       ...overrides,
     });
     render(<ColumnSettings table={table} fields={FIELDS} rowKey="id" />);
@@ -1155,7 +1155,7 @@ describe('a summary on a field that is not a column', () => {
     openOrphan({
       summaryFields: ['warehouse'],
       summaryOf: (field: string) =>
-        field === 'warehouse' ? (AggregationFunction.SUM as const) : null,
+        field === 'warehouse' ? AggregationFunction.SUM : null,
     });
 
     await user.click(screen.getByRole('button', { name: /Columns/ }));

@@ -12,8 +12,6 @@
  */
 
 import {
-  type ComparisonOperator,
-  type DateDiffUnit,
   aggregation,
   filter,
   type FilterExpression,
@@ -99,8 +97,8 @@ export function compileDuration(
 ): FilterExpression {
   const value = readValue<DurationFilterValue>(stored);
   return filter.expression(
-    aggregation.dateDiff(value.from, field.name, value.unit as DateDiffUnit),
-    value.comparison as ComparisonOperator,
+    aggregation.dateDiff(value.from, field.name, value.unit),
+    value.comparison,
     value.value,
   );
 }

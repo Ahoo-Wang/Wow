@@ -180,7 +180,7 @@ function byTerms(field: string, alias: string, label?: string): AnalysisGroup {
 function byPart(
   field: string,
   alias: string,
-  part: `${AggregationDatePart.DAY_OF_WEEK | AggregationDatePart.HOUR_OF_DAY}`,
+  part: `${typeof AggregationDatePart.DAY_OF_WEEK | typeof AggregationDatePart.HOUR_OF_DAY}`,
 ): AnalysisGroup {
   return { type: AggregationGroupType.DATE_PART, field, alias, part };
 }
@@ -188,7 +188,7 @@ function byPart(
 function byDate(
   field: string,
   alias: string,
-  unit: `${AggregationDateUnit.DAY | AggregationDateUnit.WEEK | AggregationDateUnit.MONTH}`,
+  unit: `${typeof AggregationDateUnit.DAY | typeof AggregationDateUnit.WEEK | typeof AggregationDateUnit.MONTH}`,
   label: string,
   dense = false,
 ): AnalysisGroup {

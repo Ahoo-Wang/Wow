@@ -11,11 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  filter,
-  type FilterExpression,
-  type SearchMode,
-} from '@ahoo-wang/wow-client/dsl';
+import { filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
 import { DEFAULT_SEARCH_MODE, FilterOperators } from '../../model/index.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 
@@ -65,7 +61,7 @@ export const searchFieldKind: FieldKind = {
   compile({ leaf, field }): FilterExpression {
     return filter.search(readValue<string>(leaf.value).trim(), {
       ...(field.searchFields ? { fields: field.searchFields } : {}),
-      mode: (field.searchMode ?? DEFAULT_SEARCH_MODE) as SearchMode,
+      mode: field.searchMode ?? DEFAULT_SEARCH_MODE,
     });
   },
 

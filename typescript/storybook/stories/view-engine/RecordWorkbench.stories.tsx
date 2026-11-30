@@ -74,7 +74,7 @@ const pagedView = {
   title: '逐页翻看',
   config: recordConfig({
     pageSize: 2,
-    sort: [{ field: 'createdAt', direction: SortDirection.ASC as const }],
+    sort: [{ field: 'createdAt', direction: SortDirection.ASC }],
   }),
 };
 
@@ -187,7 +187,7 @@ const summaryOffTableView = {
   title: '不带金额列',
   config: recordConfig({
     summaries: [
-      { field: 'amount' as const, function: AggregationFunction.SUM as const },
+      { field: 'amount' as const, function: AggregationFunction.SUM },
     ],
     table: {
       columns: [
@@ -204,14 +204,14 @@ const datedView = {
   title: '最早与最晚下单',
   config: recordConfig({
     summaries: [
-      { field: 'amount' as const, function: AggregationFunction.SUM as const },
+      { field: 'amount' as const, function: AggregationFunction.SUM },
       {
         field: 'createdAt' as const,
-        function: AggregationFunction.MIN as const,
+        function: AggregationFunction.MIN,
       },
       {
         field: 'createdAt' as const,
-        function: AggregationFunction.MAX as const,
+        function: AggregationFunction.MAX,
       },
     ],
     table: {

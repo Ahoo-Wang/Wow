@@ -19,10 +19,6 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   SortDirection,
-  type AggregationDatePart,
-  type AggregationDateUnit,
-  type AggregationExpressionOperator,
-  type AggregationFunction,
   type AggregationElement,
   type AggregationExpression,
   type AggregationGroup,
@@ -30,7 +26,6 @@ import {
   type AggregationQuery,
   type DerivedExpression,
   type DerivedExpressionDsl,
-  type DateDiffUnit,
   type FieldSort,
   type FilterExpression,
   type HavingExpression,
@@ -379,7 +374,7 @@ function compileGroup(
         type: AggregationGroupType.DATE_HISTOGRAM,
         field,
         alias: group.alias,
-        unit: group.unit as AggregationDateUnit,
+        unit: group.unit,
         timeZone: group.timeZone ?? timeZone,
         ...(group.dense === undefined ? {} : { dense: group.dense }),
       };
@@ -390,7 +385,7 @@ function compileGroup(
         type: AggregationGroupType.DATE_PART,
         field,
         alias: group.alias,
-        part: group.part as AggregationDatePart,
+        part: group.part,
         timeZone: group.timeZone ?? timeZone,
         ...(group.dense === undefined ? {} : { dense: group.dense }),
       };
@@ -415,7 +410,7 @@ function compileExpression(
     case AggregationExpressionTypes.BINARY:
       return {
         type: AggregationExpressionType.BINARY,
-        operator: expression.operator as AggregationExpressionOperator,
+        operator: expression.operator,
         left: compileExpression(expression.left, prefix),
         right: compileExpression(expression.right, prefix),
       };
@@ -423,7 +418,7 @@ function compileExpression(
       return aggregation.dateDiff(
         relativeName(expression.from, prefix),
         relativeName(expression.to, prefix),
-        expression.unit as DateDiffUnit,
+        expression.unit,
       );
   }
 }
@@ -482,7 +477,7 @@ function compileMetric(
     case AggregationMetricTypes.NUMERIC:
       return {
         type: AggregationMetricType.NUMERIC,
-        function: metric.function as AggregationFunction,
+        function: metric.function,
         expression: compileExpression(metric.expression, prefix),
         alias: metric.alias,
         ...predicate,
@@ -569,7 +564,7 @@ function compileHaving(having: AnalysisHavingExpression): HavingExpression {
 const COMPARISONS: Record<
   Extract<
     AnalysisHavingExpression,
-    { type: `${HavingExpressionType.CONDITION}` }
+    { type: typeof HavingExpressionType.CONDITION }
   >['operator'],
   (metric: string, value: number) => HavingExpression
 > = {

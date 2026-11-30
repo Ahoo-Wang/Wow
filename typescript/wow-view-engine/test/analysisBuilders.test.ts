@@ -141,7 +141,7 @@ describe('groupOfType', () => {
         AggregationGroupType.DATE_HISTOGRAM,
       ] as AggregationGroupTypeName[],
       functions: [],
-      dateUnits: [AggregationDateUnit.WEEK as const],
+      dateUnits: [AggregationDateUnit.WEEK],
       distinctCount: false,
       percentile: false,
       any: false,

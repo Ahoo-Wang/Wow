@@ -582,7 +582,7 @@ describe('metric filters', () => {
     const overrides = {
       metrics: [
         {
-          type: AggregationMetricType.COUNT as const,
+          type: AggregationMetricType.COUNT,
           alias: 'orders',
           filter: deep(12),
         },

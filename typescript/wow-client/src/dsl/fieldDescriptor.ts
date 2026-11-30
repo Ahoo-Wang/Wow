@@ -38,20 +38,24 @@ export type QueryValueType =
   (typeof QueryValueTypes)[keyof typeof QueryValueTypes] | (string & {});
 
 /** The structural shape of a field's value, sent as its `kind`. */
-export enum QueryValueKind {
+export const QueryValueKind = {
   /** Wow could not tell. */
-  UNKNOWN = 'unknown',
+  UNKNOWN: 'unknown',
   /** Always `null`. */
-  NULL = 'null',
+  NULL: 'null',
   /** A single string, number or boolean. */
-  SCALAR = 'scalar',
+  SCALAR: 'scalar',
   /** An object. */
-  OBJECT = 'object',
+  OBJECT: 'object',
   /** An array. */
-  ARRAY = 'array',
+  ARRAY: 'array',
   /** One of several of the above. */
-  UNION = 'union',
-}
+  UNION: 'union',
+} as const;
+
+/** A {@link QueryValueKind} value. */
+export type QueryValueKind =
+  (typeof QueryValueKind)[keyof typeof QueryValueKind];
 
 /**
  * The system roles Wow names in a field's `role`: the system fields a root
@@ -104,19 +108,23 @@ export interface EnumValueDescriptor {
  * `sensitivity.level`. Both levels mask the value in every query result;
  * they differ in what a query may do with the raw value.
  */
-export enum SensitivityLevel {
+export const SensitivityLevel = {
   /**
    * Masked in results. Filters and paged sorts still compare the raw value,
    * unless the server turned that off; grouping, `ANY`, field metrics,
    * arithmetic references and cursor sorts are refused.
    */
-  DISPLAY = 'display',
+  DISPLAY: 'display',
   /**
    * Masked in results and never compared: no filter, sort, search, grouping
    * or metric may name it.
    */
-  CONFIDENTIAL = 'confidential',
-}
+  CONFIDENTIAL: 'confidential',
+} as const;
+
+/** A {@link SensitivityLevel} value. */
+export type SensitivityLevel =
+  (typeof SensitivityLevel)[keyof typeof SensitivityLevel];
 
 /**
  * Why a field is deprecated. The field can still be queried, but new

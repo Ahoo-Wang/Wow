@@ -118,7 +118,7 @@ const grouped = [
   {
     alias: 'warehouse',
     field: 'warehouse',
-    type: AggregationGroupType.TERMS as const,
+    type: AggregationGroupType.TERMS,
   },
 ];
 

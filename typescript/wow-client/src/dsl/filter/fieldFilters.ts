@@ -225,7 +225,7 @@ export const fieldFilters = {
   contains<FIELDS extends string>(
     field: FIELDS,
     value: string,
-    stringComparison = StringComparison.CASE_SENSITIVE,
+    stringComparison: StringComparison = StringComparison.CASE_SENSITIVE,
   ): StringFilter<FIELDS> {
     return stringMatch(FilterOperator.CONTAINS, field, value, stringComparison);
   },
@@ -248,7 +248,7 @@ export const fieldFilters = {
   startsWith<FIELDS extends string>(
     field: FIELDS,
     value: string,
-    stringComparison = StringComparison.CASE_SENSITIVE,
+    stringComparison: StringComparison = StringComparison.CASE_SENSITIVE,
   ): StringFilter<FIELDS> {
     return stringMatch(
       FilterOperator.STARTS_WITH,
@@ -276,7 +276,7 @@ export const fieldFilters = {
   endsWith<FIELDS extends string>(
     field: FIELDS,
     value: string,
-    stringComparison = StringComparison.CASE_SENSITIVE,
+    stringComparison: StringComparison = StringComparison.CASE_SENSITIVE,
   ): StringFilter<FIELDS> {
     return stringMatch(
       FilterOperator.ENDS_WITH,

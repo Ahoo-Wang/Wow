@@ -67,14 +67,17 @@ export type QueryModel =
   (typeof QueryModels)[keyof typeof QueryModels] | (string & {});
 
 /** The ways a model can be read page by page, listed in `record.paging`. */
-export enum PagingMode {
+export const PagingMode = {
   /** `list` and `stream`: the first `limit` rows. */
-  LIST = 'list',
+  LIST: 'list',
   /** `paged`: numbered pages with a total. */
-  PAGED = 'paged',
+  PAGED: 'paged',
   /** `cursor`: forward-only pages after the last row seen. */
-  CURSOR = 'cursor',
-}
+  CURSOR: 'cursor',
+} as const;
+
+/** A {@link PagingMode} value. */
+export type PagingMode = (typeof PagingMode)[keyof typeof PagingMode];
 
 /**
  * The combination rules Wow names in a descriptor's `constraints`: rules

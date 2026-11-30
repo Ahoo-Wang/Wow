@@ -73,8 +73,8 @@ describe('the wire spelling of the types', () => {
   });
 
   it('should be lower-kebab for every value of the query DSL and its codes', () => {
-    // Each enum and frozen constant table of the DSL is protocol vocabulary,
-    // but for TimeUnit: a JDK enum Wow writes as the JDK names it.
+    // Each `as const` and frozen constant table of the DSL is protocol
+    // vocabulary, but for TimeUnit: a JDK enum Wow writes as the JDK names it.
     const external = new Set(['TimeUnit']);
     const dsl = [
       'deletionState.ts',
@@ -104,8 +104,11 @@ describe('the wire spelling of the types', () => {
             .filter(
               d =>
                 d.initializer !== undefined &&
-                ts.isCallExpression(d.initializer) &&
-                d.initializer.expression.getText(file) === 'Object.freeze',
+                !external.has(d.name.getText(file)) &&
+                ((ts.isCallExpression(d.initializer) &&
+                  d.initializer.expression.getText(file) === 'Object.freeze') ||
+                  (ts.isAsExpression(d.initializer) &&
+                    d.initializer.type.getText(file) === 'const')),
             )
             .flatMap(d => literals(d.initializer!));
         }

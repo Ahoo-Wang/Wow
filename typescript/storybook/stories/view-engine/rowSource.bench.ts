@@ -53,7 +53,7 @@ export function retailOrders(): RecordData[] {
 const rows = retailOrders();
 
 const field = (name: string) => ({
-  type: AggregationExpressionType.FIELD as const,
+  type: AggregationExpressionType.FIELD,
   field: name,
 });
 const count: AggregationMetric = {
@@ -85,7 +85,7 @@ const paid: FilterExpression = {
   values: ['PENDING_PAYMENT', 'CANCELLED'],
 };
 const days = (unit: AggregationDateUnit, dense = false) => ({
-  type: AggregationGroupType.DATE_HISTOGRAM as const,
+  type: AggregationGroupType.DATE_HISTOGRAM,
   field: 'firstEventTime',
   alias: 'at',
   unit,
@@ -93,7 +93,7 @@ const days = (unit: AggregationDateUnit, dense = false) => ({
   ...(dense ? { dense } : {}),
 });
 const terms = (name: string, alias: string) => ({
-  type: AggregationGroupType.TERMS as const,
+  type: AggregationGroupType.TERMS,
   field: name,
   alias,
 });

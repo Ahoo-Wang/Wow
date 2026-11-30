@@ -343,7 +343,7 @@ describe('validateAnalysis', () => {
       .slice(0, AGGREGATION_LIMITS.MAX_SORT_FIELDS + 1)
       .map(metric => ({
         alias: metric.alias,
-        direction: SortDirection.DESC as const,
+        direction: SortDirection.DESC,
       }));
     const issues = validateAnalysis(
       definition(),

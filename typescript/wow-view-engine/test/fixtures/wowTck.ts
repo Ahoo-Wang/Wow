@@ -214,7 +214,7 @@ export const any = (name: string, alias: string): AggregationMetric => ({
   alias,
 });
 export const edge = (
-  type: AggregationMetricType.FIRST | AggregationMetricType.LAST,
+  type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST,
   name: string,
   alias: string,
   filter?: FilterExpression,

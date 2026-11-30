@@ -98,7 +98,7 @@ function timeAxisConfig(
       // 逐时里没有单的钟点是 0，不是断开的线。
       ...(split ? {} : { dense: true }),
     },
-    ...(split ? [{ type: AggregationGroupType.TERMS as const, ...split }] : []),
+    ...(split ? [{ type: AggregationGroupType.TERMS, ...split }] : []),
   ];
   const metrics = [
     {

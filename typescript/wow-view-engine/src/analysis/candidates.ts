@@ -122,7 +122,7 @@ export function valueCandidateField(
 export function valueCandidateNarrowing(
   field: FieldDefinition,
   kinds: FieldKindRegistry,
-): `${FilterOperator.CONTAINS}` | `${FilterOperator.STARTS_WITH}` | null {
+): typeof FilterOperator.CONTAINS | typeof FilterOperator.STARTS_WITH | null {
   const kind = kinds.get(field.kind);
   const offered = kind ? operatorsOf(field, kind) : [];
   if (offered.includes(FilterOperators.CONTAINS))

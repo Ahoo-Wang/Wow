@@ -19,7 +19,7 @@ import { FilterOperators } from './wire.js';
  * Operator name as stored in a configuration: the same values as Wow's
  * `FilterOperator`, as string literals, so a config stays plain JSON.
  */
-export type FilterOperatorName = `${FilterOperator}`;
+export type FilterOperatorName = FilterOperator;
 
 /**
  * The scope of a view, shared by all three kinds. Depth and node count are
@@ -34,7 +34,7 @@ export type FilterTree = FilterGroup;
  * operator, and a group has no operator of its own to negate with.
  */
 export type FilterGroupOperator =
-  `${FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR}`;
+  `${typeof FilterOperator.AND | typeof FilterOperator.OR | typeof FilterOperator.NOR}`;
 
 /**
  * The three, in the order a group's select offers them.

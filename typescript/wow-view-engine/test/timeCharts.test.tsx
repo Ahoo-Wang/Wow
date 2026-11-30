@@ -52,7 +52,7 @@ const DAY: AnalysisGroup = {
 const MONTH: AnalysisGroup = {
   ...DAY,
   alias: 'month',
-  unit: AggregationDateUnit.MONTH as const,
+  unit: AggregationDateUnit.MONTH,
 };
 const CHANNEL: AnalysisGroup = {
   type: AggregationGroupType.TERMS,

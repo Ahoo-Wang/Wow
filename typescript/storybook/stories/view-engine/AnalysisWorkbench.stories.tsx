@@ -168,9 +168,9 @@ function AnalysisWorkbenchDemo({
       ? {}
       : {
           having: {
-            type: HavingExpressionType.CONDITION as const,
+            type: HavingExpressionType.CONDITION,
             metric: 'amount',
-            operator: ComparisonOperator.GT as const,
+            operator: ComparisonOperator.GT,
             value: kept,
           },
         }),

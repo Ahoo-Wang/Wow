@@ -651,7 +651,7 @@ describe('useFilterEditor pending and applied', () => {
       op: 'and',
       children: Array.from({ length: 400 }, () => ({
         field: 'amount',
-        operator: ComparisonOperator.EQ as const,
+        operator: ComparisonOperator.EQ,
         value: 1,
       })),
     };

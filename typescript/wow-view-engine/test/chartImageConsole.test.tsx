@@ -66,7 +66,7 @@ const columns = [
     label: 'Day',
     role: 'group' as const,
     kind: 'datetime',
-    dateUnit: AggregationDateUnit.DAY as const,
+    dateUnit: AggregationDateUnit.DAY,
     timeZone: 'UTC',
   },
 ];

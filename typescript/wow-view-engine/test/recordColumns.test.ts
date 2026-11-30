@@ -227,9 +227,7 @@ describe('summariesOf', () => {
   });
 
   it('answers with the list itself when there is one', () => {
-    const next = [
-      { field: 'total', function: AggregationFunction.SUM as const },
-    ];
+    const next = [{ field: 'total', function: AggregationFunction.SUM }];
     expect(summariesOf(next, null)).toBe(next);
   });
 });

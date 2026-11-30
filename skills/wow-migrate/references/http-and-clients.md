@@ -71,7 +71,7 @@ An application written against a V10 pre-release of wow-client renames these; wh
 
 ### `@ahoo-wang/wow-view-engine` type names (V10 pre-release)
 
-An application written against a V10 pre-release of the view engine renames these types; the values a config stores do not change. A type that holds a wow-client enum's values is named `<enum>Name`:
+An application written against a V10 pre-release of the view engine renames these types; the values a config stores do not change. A type that holds the values of a wow-client table is named `<table>Name`:
 
 | Before | After |
 | --- | --- |
@@ -83,8 +83,12 @@ An application written against a V10 pre-release of the view engine renames thes
 | `AnalysisExpressionOperator` | `AggregationExpressionOperatorName` |
 | `AnalysisWindowFunction` | `WindowFunctionName` |
 | `DurationComparison` | `ComparisonOperatorName` |
-| `SortDirection` (the engine's type) | `SortDirectionName`; wow-client's `SortDirection` enum is unchanged |
-| `PagingMode` (the engine's `'paged' \| 'cursor'`) | `RecordPagingMode`; wow-client's `PagingMode` enum is unchanged |
+| `SortDirection` (the engine's type) | `SortDirectionName`; wow-client's `SortDirection` is unchanged |
+| `PagingMode` (the engine's `'paged' \| 'cursor'`) | `RecordPagingMode`; wow-client's `PagingMode` is unchanged |
+
+### `@ahoo-wang/wow-client/dsl` tables (V10 pre-release)
+
+The `/dsl` entry's enums (`FilterOperator`, `SortDirection`, `DeletionState`, `PagingMode`, `QueryValueKind`, `SensitivityLevel`, `StringComparison`, `SearchMode`, `TimeUnit` and the aggregation ones) are each an `as const` object and a type of the same name, the union of its values, as the root entry's `Stage` and `FunctionKind` are. A member reads as its value (`FilterOperator.EQ` is `'eq'`) and a string literal is accepted where the type is asked, so code that reads members compiles as it did; a member named as a type, `type: FilterOperator.EQ`, becomes `type: typeof FilterOperator.EQ`, and `FilterOperator.EQ as const` drops its `as const` (TS1355). The requests do not change.
 
 ### The view engine's ports (V10 pre-release)
 

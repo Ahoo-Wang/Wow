@@ -342,7 +342,7 @@ describe('following a group into a view of its own', () => {
       children: [
         {
           field: 'status',
-          operator: FilterOperator.EQ as const,
+          operator: FilterOperator.EQ,
           value: 'PENDING',
         },
         ...ROW,

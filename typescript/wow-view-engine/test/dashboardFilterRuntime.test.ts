@@ -129,7 +129,7 @@ function shipments(): DataViewDefinition {
 }
 
 function trend(
-  unit: `${AggregationDateUnit.DAY}` | `${AggregationDateUnit.MONTH}`,
+  unit: typeof AggregationDateUnit.DAY | typeof AggregationDateUnit.MONTH,
 ): AnalysisViewConfig {
   return analysisConfig({
     groups: [

@@ -426,7 +426,7 @@ describe('a relative value as a single bound', () => {
   const weekAgo = '2026-09-10T00:00:00.000Z';
   const weekAhead = '2026-09-22T23:59:59.999Z';
   const bound = (
-    operator: `${FilterOperator.GTE}` | `${FilterOperator.LTE}`,
+    operator: typeof FilterOperator.GTE | typeof FilterOperator.LTE,
     value: unknown,
   ) =>
     (

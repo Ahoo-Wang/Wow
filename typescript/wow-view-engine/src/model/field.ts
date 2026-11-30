@@ -279,11 +279,11 @@ export function isDateCell(cell: string | undefined): boolean {
  * Wow's `AggregationFunction`s and its `COUNT` metric.
  */
 export type SummaryFunction = `${
-  | AggregationFunction.SUM
-  | AggregationFunction.AVG
-  | AggregationFunction.MIN
-  | AggregationFunction.MAX
-  | AggregationMetricType.COUNT}`;
+  | typeof AggregationFunction.SUM
+  | typeof AggregationFunction.AVG
+  | typeof AggregationFunction.MIN
+  | typeof AggregationFunction.MAX
+  | typeof AggregationMetricType.COUNT}`;
 
 export const SUMMARY_FUNCTIONS: readonly SummaryFunction[] = [
   AggregationFunctions.SUM,
@@ -526,7 +526,7 @@ export interface FieldDefinition {
 }
 
 /** Wow's `SearchMode`, as the literal a definition writes. */
-export type SearchModeName = `${SearchMode}`;
+export type SearchModeName = SearchMode;
 
 export const SEARCH_MODES: readonly SearchModeName[] = [
   SearchModes.TERMS,
@@ -536,7 +536,7 @@ export const SEARCH_MODES: readonly SearchModeName[] = [
 export const DEFAULT_SEARCH_MODE: SearchModeName = SearchModes.TERMS;
 
 /** Wow's `StringComparison`, as the literal a definition writes. */
-export type StringComparisonName = `${StringComparison}`;
+export type StringComparisonName = StringComparison;
 
 export const DEFAULT_STRING_COMPARISON: StringComparisonName =
   StringComparisons.CASE_INSENSITIVE;

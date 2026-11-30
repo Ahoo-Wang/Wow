@@ -1102,7 +1102,7 @@ describe('summaryText', () => {
       ),
     ).not.toBe('Created yesterday');
     const late = (
-      operator: `${FilterOperator.EQ}` | `${FilterOperator.NE}`,
+      operator: typeof FilterOperator.EQ | typeof FilterOperator.NE,
       value: boolean,
     ) =>
       say(

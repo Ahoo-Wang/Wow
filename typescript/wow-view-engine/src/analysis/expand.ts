@@ -221,7 +221,7 @@ function measuresInScope(
 function expressionFields(
   expression: Extract<
     AnalysisMetric,
-    { type: `${AggregationMetricType.NUMERIC}` }
+    { type: typeof AggregationMetricType.NUMERIC }
   >['expression'],
 ): string[] {
   switch (expression.type) {

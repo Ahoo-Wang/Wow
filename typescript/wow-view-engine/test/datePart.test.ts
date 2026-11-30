@@ -418,7 +418,7 @@ describe('a part key on screen', () => {
     const en = { locale: 'en-US' };
     const read = (
       value: unknown,
-      part: AnalysisGroup & { type: `${AggregationGroupType.DATE_PART}` },
+      part: AnalysisGroup & { type: typeof AggregationGroupType.DATE_PART },
     ) => [
       displayValue(value, { datePart: part.part }, zh),
       displayValue(value, { datePart: part.part }, en),

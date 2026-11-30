@@ -196,7 +196,7 @@ export function groupableFields<
  */
 export type SummaryChoice =
   | AggregationFunctionName
-  | Exclude<FieldMetricType, `${AggregationMetricType.NUMERIC}`>;
+  | Exclude<FieldMetricType, typeof AggregationMetricType.NUMERIC>;
 
 /** What a field offers to be measured by: its capability, or the editor's option of it. */
 export interface MetricFacts {
@@ -216,7 +216,7 @@ const OFFERED_BY = {
   [AggregationMetricTypes.LAST]: 'firstLast',
   [AggregationMetricTypes.ANY]: 'any',
 } as const satisfies Record<
-  Exclude<FieldMetricType, `${AggregationMetricType.NUMERIC}`>,
+  Exclude<FieldMetricType, typeof AggregationMetricType.NUMERIC>,
   keyof MetricFacts
 >;
 

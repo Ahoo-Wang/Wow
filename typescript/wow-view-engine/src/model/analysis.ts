@@ -40,31 +40,32 @@ import {
 } from './wire.js';
 
 /**
- * The Wow aggregation enums as the string literals a config stores. Naming
- * them here keeps the protocol in this layer: everything above reaches for
- * these rather than for `@ahoo-wang/wow-client`.
+ * The kind of an analysis group, as the wire spells it and a config stores
+ * it (`AggregationGroupType`). Naming the protocol's types here keeps it in
+ * this layer: everything above reaches for these rather than for
+ * `@ahoo-wang/wow-client`.
  */
-export type AggregationGroupTypeName = `${AggregationGroupType}`;
+export type AggregationGroupTypeName = AggregationGroupType;
 /**
  * An aggregation function a metric applies, as the wire spells it
  * (`AggregationFunction`).
  */
-export type AggregationFunctionName = `${AggregationFunction}`;
+export type AggregationFunctionName = AggregationFunction;
 /**
  * A date unit an analysis group truncates to, as the wire spells it
  * (`AggregationDateUnit`).
  */
-export type AggregationDateUnitName = `${AggregationDateUnit}`;
+export type AggregationDateUnitName = AggregationDateUnit;
 /**
  * A date part an analysis group extracts, as the wire spells it
  * (`AggregationDatePart`).
  */
-export type AggregationDatePartName = `${AggregationDatePart}`;
+export type AggregationDatePartName = AggregationDatePart;
 /**
  * A unit a date difference is measured in, as the wire spells it
  * (`DateDiffUnit`).
  */
-export type DateDiffUnitName = `${DateDiffUnit}`;
+export type DateDiffUnitName = DateDiffUnit;
 
 /**
  * Every unit a time between two moments is measured in (`DATE_DIFF`), in
@@ -82,8 +83,7 @@ export const ANALYSIS_DATE_DIFF_UNITS = [
  * An operator of a derived metric's expression, as the wire spells it
  * (`AggregationExpressionOperator`).
  */
-export type AggregationExpressionOperatorName =
-  `${AggregationExpressionOperator}`;
+export type AggregationExpressionOperatorName = AggregationExpressionOperator;
 
 /**
  * Every date unit Wow buckets by, coarsest first — the order a choice among
@@ -213,13 +213,13 @@ export interface AnalysisNamed {
 export type AnalysisGroup = AnalysisNamed &
   (
     | {
-        type: `${AggregationGroupType.TERMS}`;
+        type: typeof AggregationGroupType.TERMS;
         field: string;
         alias: string;
         missingKey?: string;
       }
     | {
-        type: `${AggregationGroupType.HISTOGRAM}`;
+        type: typeof AggregationGroupType.HISTOGRAM;
         field: string;
         alias: string;
         interval: number;
@@ -231,14 +231,14 @@ export type AnalysisGroup = AnalysisNamed &
          * field of its own — `field` is absent — and its bands follow the
          * expression's unit.
          */
-        type: `${AggregationGroupType.HISTOGRAM}`;
+        type: typeof AggregationGroupType.HISTOGRAM;
         expression: AnalysisExpression;
         alias: string;
         interval: number;
         field?: undefined;
       }
     | {
-        type: `${AggregationGroupType.DATE_HISTOGRAM}`;
+        type: typeof AggregationGroupType.DATE_HISTOGRAM;
         field: string;
         alias: string;
         unit: AggregationDateUnitName;
@@ -252,7 +252,7 @@ export type AnalysisGroup = AnalysisNamed &
          * Its keys are the part's integers (`DATE_PART_DOMAINS`), read in
          * `timeZone`, else the engine's zone, as a date histogram is cut.
          */
-        type: `${AggregationGroupType.DATE_PART}`;
+        type: typeof AggregationGroupType.DATE_PART;
         field: string;
         alias: string;
         part: AggregationDatePartName;
@@ -263,8 +263,8 @@ export type AnalysisGroup = AnalysisNamed &
 
 /** Isomorphic to Wow's `AggregationExpression`. */
 export type AnalysisExpression =
-  | { type: `${AggregationExpressionType.FIELD}`; field: string }
-  | { type: `${AggregationExpressionType.CONSTANT}`; value: number }
+  | { type: typeof AggregationExpressionType.FIELD; field: string }
+  | { type: typeof AggregationExpressionType.CONSTANT; value: number }
   | {
       /**
        * The time from one moment to another, `to − from`, in `unit` (N3):
@@ -272,13 +272,13 @@ export type AnalysisExpression =
        * moment is missing. Both are time fields the analysis may bucket by
        * date (`DATE_HISTOGRAM`), each read in its own encoding.
        */
-      type: `${AggregationExpressionType.DATE_DIFF}`;
+      type: typeof AggregationExpressionType.DATE_DIFF;
       from: string;
       to: string;
       unit: DateDiffUnitName;
     }
   | {
-      type: `${AggregationExpressionType.BINARY}`;
+      type: typeof AggregationExpressionType.BINARY;
       operator: AggregationExpressionOperatorName;
       left: AnalysisExpression;
       right: AnalysisExpression;
@@ -291,19 +291,19 @@ export type AnalysisExpression =
 export type AnalysisMetric = AnalysisNamed &
   (
     | {
-        type: `${AggregationMetricType.COUNT}`;
+        type: typeof AggregationMetricType.COUNT;
         alias: string;
         filter?: FilterTree;
       }
     | {
-        type: `${AggregationMetricType.NUMERIC}`;
+        type: typeof AggregationMetricType.NUMERIC;
         alias: string;
         function: AggregationFunctionName;
         expression: AnalysisExpression;
         filter?: FilterTree;
       }
     | {
-        type: `${AggregationMetricType.ANY}`;
+        type: typeof AggregationMetricType.ANY;
         alias: string;
         field: string;
         filter?: FilterTree;
@@ -318,20 +318,21 @@ export type AnalysisMetric = AnalysisNamed &
          * the metric's `filter` keeps.
          */
         type:
-          `${AggregationMetricType.FIRST}` | `${AggregationMetricType.LAST}`;
+          | typeof AggregationMetricType.FIRST
+          | typeof AggregationMetricType.LAST;
         alias: string;
         field: string;
         orderBy?: string;
         filter?: FilterTree;
       }
     | {
-        type: `${AggregationMetricType.DISTINCT_COUNT}`;
+        type: typeof AggregationMetricType.DISTINCT_COUNT;
         alias: string;
         expression: AnalysisExpression;
         filter?: FilterTree;
       }
     | {
-        type: `${AggregationMetricType.PERCENTILE}`;
+        type: typeof AggregationMetricType.PERCENTILE;
         alias: string;
         expression: AnalysisExpression;
         /** Open interval (0, 100), as Wow requires. */
@@ -339,7 +340,7 @@ export type AnalysisMetric = AnalysisNamed &
         filter?: FilterTree;
       }
     | {
-        type: `${AggregationMetricType.DERIVED}`;
+        type: typeof AggregationMetricType.DERIVED;
         alias: string;
         expression: AnalysisDerivedExpression;
         /**
@@ -415,9 +416,9 @@ export type ValueMetric = Extract<
   AnalysisMetric,
   {
     type:
-      | `${AggregationMetricType.ANY}`
-      | `${AggregationMetricType.FIRST}`
-      | `${AggregationMetricType.LAST}`;
+      | typeof AggregationMetricType.ANY
+      | typeof AggregationMetricType.FIRST
+      | typeof AggregationMetricType.LAST;
   }
 >;
 
@@ -435,10 +436,10 @@ export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
  * `RUNNING`, `PREVIOUS`, `RANK`); an analysis does not configure them yet.
  */
 export type AnalysisDerivedExpression =
-  | { type: `${DerivedExpressionType.METRIC_REF}`; metric: string }
-  | { type: `${DerivedExpressionType.CONSTANT}`; value: number }
+  | { type: typeof DerivedExpressionType.METRIC_REF; metric: string }
+  | { type: typeof DerivedExpressionType.CONSTANT; value: number }
   | {
-      type: `${DerivedExpressionType.BINARY}`;
+      type: typeof DerivedExpressionType.BINARY;
       operator: AggregationExpressionOperatorName;
       left: AnalysisDerivedExpression;
       right: AnalysisDerivedExpression;

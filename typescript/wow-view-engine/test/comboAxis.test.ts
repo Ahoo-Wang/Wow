@@ -57,10 +57,10 @@ const COUNT: AnalysisMetric = {
 const numeric = (
   alias: string,
   fn:
-    | `${AggregationFunction.SUM}`
-    | `${AggregationFunction.AVG}`
-    | `${AggregationFunction.MAX}`
-    | `${AggregationFunction.VARIANCE}`,
+    | typeof AggregationFunction.SUM
+    | typeof AggregationFunction.AVG
+    | typeof AggregationFunction.MAX
+    | typeof AggregationFunction.VARIANCE,
   field: string,
 ): AnalysisMetric => ({
   type: AggregationMetricType.NUMERIC,

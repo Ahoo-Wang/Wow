@@ -369,7 +369,7 @@ describe('metadata field kinds', () => {
     // query.
     const leaf = {
       field: '@id',
-      operator: FilterOperator.IDS as const,
+      operator: FilterOperator.IDS,
       value: [],
     };
     expect(

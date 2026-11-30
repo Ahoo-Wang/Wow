@@ -77,32 +77,30 @@ export interface AggregateType {
 }
 
 // @public
-enum AggregationDatePart {
-    DAY_OF_MONTH = "day-of-month",
-    DAY_OF_WEEK = "day-of-week",
-    HOUR_OF_DAY = "hour-of-day",
-    MONTH_OF_YEAR = "month-of-year"
-}
+const AggregationDatePart: {
+    readonly DAY_OF_WEEK: "day-of-week";
+    readonly DAY_OF_MONTH: "day-of-month";
+    readonly HOUR_OF_DAY: "hour-of-day";
+    readonly MONTH_OF_YEAR: "month-of-year";
+};
 
 // @public
-enum AggregationDateUnit {
-    // (undocumented)
-    DAY = "day",
-    // (undocumented)
-    HOUR = "hour",
-    // (undocumented)
-    MINUTE = "minute",
-    // (undocumented)
-    MONTH = "month",
-    // (undocumented)
-    QUARTER = "quarter",
-    // (undocumented)
-    SECOND = "second",
-    // (undocumented)
-    WEEK = "week",
-    // (undocumented)
-    YEAR = "year"
-}
+type AggregationDatePart = (typeof AggregationDatePart)[keyof typeof AggregationDatePart];
+
+// @public
+const AggregationDateUnit: {
+    readonly YEAR: "year";
+    readonly QUARTER: "quarter";
+    readonly MONTH: "month";
+    readonly WEEK: "week";
+    readonly DAY: "day";
+    readonly HOUR: "hour";
+    readonly MINUTE: "minute";
+    readonly SECOND: "second";
+};
+
+// @public
+type AggregationDateUnit = (typeof AggregationDateUnit)[keyof typeof AggregationDateUnit];
 
 // @public
 interface AggregationElement {
@@ -114,30 +112,39 @@ interface AggregationElement {
 type AggregationExpression<FIELDS extends string = string> = FieldAggregationExpression<FIELDS> | ConstantAggregationExpression | BinaryAggregationExpression<FIELDS> | DateDiffAggregationExpression<FIELDS>;
 
 // @public
-enum AggregationExpressionOperator {
-    ADD = "add",
-    DIVIDE = "divide",
-    MULTIPLY = "multiply",
-    SUBTRACT = "subtract"
-}
+const AggregationExpressionOperator: {
+    readonly ADD: "add";
+    readonly SUBTRACT: "subtract";
+    readonly MULTIPLY: "multiply";
+    readonly DIVIDE: "divide";
+};
 
 // @public
-enum AggregationExpressionType {
-    BINARY = "binary",
-    CONSTANT = "constant",
-    DATE_DIFF = "date-diff",
-    FIELD = "field"
-}
+type AggregationExpressionOperator = (typeof AggregationExpressionOperator)[keyof typeof AggregationExpressionOperator];
 
 // @public
-enum AggregationFunction {
-    AVG = "avg",
-    MAX = "max",
-    MIN = "min",
-    STDDEV = "stddev",
-    SUM = "sum",
-    VARIANCE = "variance"
-}
+const AggregationExpressionType: {
+    readonly FIELD: "field";
+    readonly CONSTANT: "constant";
+    readonly BINARY: "binary";
+    readonly DATE_DIFF: "date-diff";
+};
+
+// @public
+type AggregationExpressionType = (typeof AggregationExpressionType)[keyof typeof AggregationExpressionType];
+
+// @public
+const AggregationFunction: {
+    readonly SUM: "sum";
+    readonly AVG: "avg";
+    readonly MIN: "min";
+    readonly MAX: "max";
+    readonly STDDEV: "stddev";
+    readonly VARIANCE: "variance";
+};
+
+// @public
+type AggregationFunction = (typeof AggregationFunction)[keyof typeof AggregationFunction];
 
 // @public
 type AggregationGroup<FIELDS extends string = string> = TermsAggregationGroup<FIELDS> | HistogramAggregationGroup<FIELDS> | DateHistogramAggregationGroup<FIELDS> | DatePartAggregationGroup<FIELDS>;
@@ -159,18 +166,24 @@ type AggregationGroupInput<FIELDS extends string = string> = {
 };
 
 // @public
-enum AggregationGroupScope {
-    ELEMENT = "element",
-    ROOT = "root"
-}
+const AggregationGroupScope: {
+    readonly ELEMENT: "element";
+    readonly ROOT: "root";
+};
 
 // @public
-enum AggregationGroupType {
-    DATE_HISTOGRAM = "date-histogram",
-    DATE_PART = "date-part",
-    HISTOGRAM = "histogram",
-    TERMS = "terms"
-}
+type AggregationGroupScope = (typeof AggregationGroupScope)[keyof typeof AggregationGroupScope];
+
+// @public
+const AggregationGroupType: {
+    readonly TERMS: "terms";
+    readonly HISTOGRAM: "histogram";
+    readonly DATE_HISTOGRAM: "date-histogram";
+    readonly DATE_PART: "date-part";
+};
+
+// @public
+type AggregationGroupType = (typeof AggregationGroupType)[keyof typeof AggregationGroupType];
 
 // @public
 interface AggregationLimitsDescriptor {
@@ -187,16 +200,19 @@ interface AggregationLimitsDescriptor {
 type AggregationMetric<FIELDS extends string = string> = CountAggregationMetric<FIELDS> | NumericAggregationMetric<FIELDS> | AnyAggregationMetric<FIELDS> | DistinctCountAggregationMetric<FIELDS> | PercentileAggregationMetric<FIELDS> | DerivedAggregationMetric | EdgeAggregationMetric<FIELDS>;
 
 // @public
-enum AggregationMetricType {
-    ANY = "any",
-    COUNT = "count",
-    DERIVED = "derived",
-    DISTINCT_COUNT = "distinct-count",
-    FIRST = "first",
-    LAST = "last",
-    NUMERIC = "numeric",
-    PERCENTILE = "percentile"
-}
+const AggregationMetricType: {
+    readonly COUNT: "count";
+    readonly NUMERIC: "numeric";
+    readonly ANY: "any";
+    readonly DISTINCT_COUNT: "distinct-count";
+    readonly PERCENTILE: "percentile";
+    readonly DERIVED: "derived";
+    readonly FIRST: "first";
+    readonly LAST: "last";
+};
+
+// @public
+type AggregationMetricType = (typeof AggregationMetricType)[keyof typeof AggregationMetricType];
 
 // @public
 interface AggregationQuery<ROOT_FIELDS extends string = string, AGGREGATION_FIELDS extends string = ROOT_FIELDS> {
@@ -240,19 +256,19 @@ interface AnyAggregationMetric<FIELDS extends string = string> {
     field: QueryField<FIELDS>;
     filter?: FilterExpression<FIELDS>;
     // (undocumented)
-    type: AggregationMetricType.ANY;
+    type: typeof AggregationMetricType.ANY;
 }
 
 // @public
 type BeforeTodayFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: FilterOperator.BEFORE_TODAY;
+    op: typeof FilterOperator.BEFORE_TODAY;
     field: QueryField<FIELDS>;
     time: string;
 };
 
 // @public
 type BetweenFilter<FIELDS extends string = string> = {
-    op: FilterOperator.BETWEEN;
+    op: typeof FilterOperator.BETWEEN;
     field: QueryField<FIELDS>;
     lowerBound: ComparableFilterLiteral;
     upperBound: ComparableFilterLiteral;
@@ -264,7 +280,7 @@ interface BinaryAggregationExpression<FIELDS extends string = string> {
     operator: AggregationExpressionOperator;
     right: AggregationExpression<FIELDS>;
     // (undocumented)
-    type: AggregationExpressionType.BINARY;
+    type: typeof AggregationExpressionType.BINARY;
 }
 
 // @public
@@ -272,13 +288,13 @@ const BY: unique symbol;
 
 // @public
 type CalendarFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: FilterOperator.TODAY | FilterOperator.TOMORROW | FilterOperator.THIS_WEEK | FilterOperator.NEXT_WEEK | FilterOperator.LAST_WEEK | FilterOperator.THIS_MONTH | FilterOperator.LAST_MONTH | FilterOperator.YESTERDAY | FilterOperator.NEXT_MONTH | FilterOperator.LAST_YEAR | FilterOperator.THIS_YEAR | FilterOperator.NEXT_YEAR;
+    op: typeof FilterOperator.TODAY | typeof FilterOperator.TOMORROW | typeof FilterOperator.THIS_WEEK | typeof FilterOperator.NEXT_WEEK | typeof FilterOperator.LAST_WEEK | typeof FilterOperator.THIS_MONTH | typeof FilterOperator.LAST_MONTH | typeof FilterOperator.YESTERDAY | typeof FilterOperator.NEXT_MONTH | typeof FilterOperator.LAST_YEAR | typeof FilterOperator.THIS_YEAR | typeof FilterOperator.NEXT_YEAR;
     field: QueryField<FIELDS>;
 };
 
 // @public
 type CollectionFilter<FIELDS extends string = string> = {
-    op: FilterOperator.IN | FilterOperator.NOT_IN | FilterOperator.CONTAINS_ALL;
+    op: typeof FilterOperator.IN | typeof FilterOperator.NOT_IN | typeof FilterOperator.CONTAINS_ALL;
     field: QueryField<FIELDS>;
     values: ComparableFilterLiteral[];
 };
@@ -442,25 +458,28 @@ type ComparableFilterLiteral = Exclude<FilterLiteral, null>;
 
 // @public
 type ComparisonFilter<FIELDS extends string = string> = {
-    op: FilterOperator.GT | FilterOperator.GTE | FilterOperator.LT | FilterOperator.LTE;
+    op: typeof FilterOperator.GT | typeof FilterOperator.GTE | typeof FilterOperator.LT | typeof FilterOperator.LTE;
     field: QueryField<FIELDS>;
     value: ComparableFilterLiteral;
 };
 
 // @public
-enum ComparisonOperator {
-    EQ = "eq",
-    GT = "gt",
-    GTE = "gte",
-    LT = "lt",
-    LTE = "lte",
-    NE = "ne"
-}
+const ComparisonOperator: {
+    readonly EQ: "eq";
+    readonly NE: "ne";
+    readonly GT: "gt";
+    readonly GTE: "gte";
+    readonly LT: "lt";
+    readonly LTE: "lte";
+};
+
+// @public
+type ComparisonOperator = (typeof ComparisonOperator)[keyof typeof ComparisonOperator];
 
 // @public
 interface ConstantAggregationExpression {
     // (undocumented)
-    type: AggregationExpressionType.CONSTANT;
+    type: typeof AggregationExpressionType.CONSTANT;
     value: number;
 }
 
@@ -493,7 +512,7 @@ interface CountAggregationMetric<FIELDS extends string = string> {
     alias: string;
     filter?: FilterExpression<FIELDS>;
     // (undocumented)
-    type: AggregationMetricType.COUNT;
+    type: typeof AggregationMetricType.COUNT;
 }
 
 // @public
@@ -556,28 +575,27 @@ interface DateDiffAggregationExpression<FIELDS extends string = string> {
     from: QueryField<FIELDS>;
     to: QueryField<FIELDS>;
     // (undocumented)
-    type: AggregationExpressionType.DATE_DIFF;
+    type: typeof AggregationExpressionType.DATE_DIFF;
     unit: DateDiffUnit;
 }
 
 // @public
-enum DateDiffUnit {
-    // (undocumented)
-    DAY = "day",
-    // (undocumented)
-    HOUR = "hour",
-    // (undocumented)
-    MINUTE = "minute",
-    // (undocumented)
-    SECOND = "second"
-}
+const DateDiffUnit: {
+    readonly SECOND: "second";
+    readonly MINUTE: "minute";
+    readonly HOUR: "hour";
+    readonly DAY: "day";
+};
+
+// @public
+type DateDiffUnit = (typeof DateDiffUnit)[keyof typeof DateDiffUnit];
 
 // @public
 interface DateHistogramAggregationGroup<FIELDS extends string = string> extends AggregationGroupBase<FIELDS> {
     dense?: boolean;
     timeZone?: string;
     // (undocumented)
-    type: AggregationGroupType.DATE_HISTOGRAM;
+    type: typeof AggregationGroupType.DATE_HISTOGRAM;
     unit: AggregationDateUnit;
 }
 
@@ -587,82 +605,88 @@ interface DatePartAggregationGroup<FIELDS extends string = string> extends Aggre
     part: AggregationDatePart;
     timeZone?: string;
     // (undocumented)
-    type: AggregationGroupType.DATE_PART;
+    type: typeof AggregationGroupType.DATE_PART;
 }
 
 // @public
 type DaysFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: FilterOperator.RECENT_DAYS | FilterOperator.EARLIER_DAYS;
+    op: typeof FilterOperator.RECENT_DAYS | typeof FilterOperator.EARLIER_DAYS;
     field: QueryField<FIELDS>;
     days: number;
 };
 
 // @public
 type DeletionFilter = {
-    op: FilterOperator.DELETION;
+    op: typeof FilterOperator.DELETION;
     state: DeletionState;
 };
 
 // @public
-enum DeletionState {
-    ACTIVE = "active",
-    ALL = "all",
-    DELETED = "deleted"
-}
+const DeletionState: {
+    readonly ACTIVE: "active";
+    readonly DELETED: "deleted";
+    readonly ALL: "all";
+};
+
+// @public
+type DeletionState = (typeof DeletionState)[keyof typeof DeletionState];
 
 // @public
 interface DerivedAggregationMetric {
     alias: string;
     expression: DerivedExpression;
     // (undocumented)
-    type: AggregationMetricType.DERIVED;
+    type: typeof AggregationMetricType.DERIVED;
 }
 
 // @public
 type DerivedExpression = {
-    type: DerivedExpressionType.METRIC_REF;
+    type: typeof DerivedExpressionType.METRIC_REF;
     metric: string;
 } | {
-    type: DerivedExpressionType.CONSTANT;
+    type: typeof DerivedExpressionType.CONSTANT;
     value: number;
 } | {
-    type: DerivedExpressionType.BINARY;
+    type: typeof DerivedExpressionType.BINARY;
     operator: AggregationExpressionOperator;
     left: DerivedExpression;
     right: DerivedExpression;
 } | DerivedWindow;
 
 // @public
-enum DerivedExpressionType {
-    BINARY = "binary",
-    CONSTANT = "constant",
-    METRIC_REF = "metric-ref",
-    PREVIOUS = "previous",
-    RANK = "rank",
-    RUNNING = "running",
-    TOTAL = "total"
-}
+const DerivedExpressionType: {
+    readonly METRIC_REF: "metric-ref";
+    readonly CONSTANT: "constant";
+    readonly BINARY: "binary";
+    readonly TOTAL: "total";
+    readonly RUNNING: "running";
+    readonly PREVIOUS: "previous";
+    readonly RANK: "rank";
+};
+
+// @public
+type DerivedExpressionType = (typeof DerivedExpressionType)[keyof typeof DerivedExpressionType];
 
 // @public
 type DerivedWindow = {
-    type: DerivedExpressionType.TOTAL;
+    type: typeof DerivedExpressionType.TOTAL;
     metric: string;
     within?: string[];
 } | {
-    type: DerivedExpressionType.RUNNING;
+    type: typeof DerivedExpressionType.RUNNING;
     metric: string;
     order: FieldSort;
     within?: string[];
     frame?: number;
     function?: RunningFunction;
 } | {
-    type: DerivedExpressionType.PREVIOUS;
+    type: typeof DerivedExpressionType.PREVIOUS;
     metric: string;
     along: string;
     shift?: number;
     period?: AggregationDateUnit;
 } | {
-    type: DerivedExpressionType.RANK;
+    type: typeof DerivedExpressionType.RANK;
     metric: string;
     within?: string[];
     direction?: SortDirection;
@@ -708,7 +732,7 @@ interface DistinctCountAggregationMetric<FIELDS extends string = string> {
     expression: AggregationExpression<FIELDS>;
     filter?: FilterExpression<FIELDS>;
     // (undocumented)
-    type: AggregationMetricType.DISTINCT_COUNT;
+    type: typeof AggregationMetricType.DISTINCT_COUNT;
 }
 
 // @public
@@ -737,7 +761,7 @@ interface EdgeAggregationMetric<FIELDS extends string = string> {
     filter?: FilterExpression<FIELDS>;
     orderBy?: QueryField<FIELDS>;
     // (undocumented)
-    type: AggregationMetricType.FIRST | AggregationMetricType.LAST;
+    type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST;
 }
 
 // @public
@@ -753,13 +777,13 @@ type ElementFilterExpression<FIELDS extends string = string> = MatchFilter | Ele
 
 // @public
 type ElementLogicalFilter<FIELDS extends string = string> = {
-    op: FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR;
+    op: typeof FilterOperator.AND | typeof FilterOperator.OR | typeof FilterOperator.NOR;
     operands: ElementFilterExpression<FIELDS>[];
 };
 
 // @public
 type ElementMatchFilter<FIELDS extends string = string, ELEMENT_FIELDS extends string = string> = {
-    op: FilterOperator.ELEMENT_MATCH;
+    op: typeof FilterOperator.ELEMENT_MATCH;
     field: QueryField<FIELDS>;
     predicate: ElementFilterExpression<ELEMENT_FIELDS>;
 };
@@ -777,7 +801,7 @@ interface EnumValueDescriptor {
 
 // @public
 type EqualityFilter<FIELDS extends string = string> = {
-    op: FilterOperator.EQ | FilterOperator.NE;
+    op: typeof FilterOperator.EQ | typeof FilterOperator.NE;
     field: QueryField<FIELDS>;
     value: EqualityFilterValue;
 };
@@ -855,7 +879,7 @@ export type EventStreamField = 'aggregateId' | 'tenantId' | 'version' | 'commitT
 
 // @public
 type ExpressionFilter<FIELDS extends string = string> = {
-    op: FilterOperator.EXPRESSION;
+    op: typeof FilterOperator.EXPRESSION;
     expression: AggregationExpression<FIELDS>;
     comparison: ComparisonOperator;
     value: number;
@@ -881,7 +905,7 @@ interface FieldAggregateDescriptor {
 interface FieldAggregationExpression<FIELDS extends string = string> {
     field: QueryField<FIELDS>;
     // (undocumented)
-    type: AggregationExpressionType.FIELD;
+    type: typeof AggregationExpressionType.FIELD;
 }
 
 // @public
@@ -912,7 +936,7 @@ interface FieldFilterDescriptor {
 
 // @public
 type FieldPresenceFilter<FIELDS extends string = string> = {
-    op: FilterOperator.IS_EMPTY | FilterOperator.IS_EMPTY_STRING | FilterOperator.IS_NOT_EMPTY_STRING | FilterOperator.IS_NULL | FilterOperator.IS_NOT_NULL | FilterOperator.EXISTS | FilterOperator.NOT_EXISTS;
+    op: typeof FilterOperator.IS_EMPTY | typeof FilterOperator.IS_EMPTY_STRING | typeof FilterOperator.IS_NOT_EMPTY_STRING | typeof FilterOperator.IS_NULL | typeof FilterOperator.IS_NOT_NULL | typeof FilterOperator.EXISTS | typeof FilterOperator.NOT_EXISTS;
     field: QueryField<FIELDS>;
 };
 
@@ -944,111 +968,64 @@ type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFi
 type FilterLiteral = null | string | number | boolean;
 
 // @public
-enum FilterOperator {
-    AFTER_NOW = "after-now",
-    // (undocumented)
-    AGGREGATE_ID = "aggregate-id",
-    // (undocumented)
-    AGGREGATE_IDS = "aggregate-ids",
-    // (undocumented)
-    AND = "and",
-    BEFORE_NOW = "before-now",
-    // (undocumented)
-    BEFORE_TODAY = "before-today",
-    // (undocumented)
-    BETWEEN = "between",
-    // (undocumented)
-    CONTAINS = "contains",
-    // (undocumented)
-    CONTAINS_ALL = "contains-all",
-    // (undocumented)
-    DELETION = "deletion",
-    // (undocumented)
-    EARLIER_DAYS = "earlier-days",
-    // (undocumented)
-    ELEMENT_MATCH = "element-match",
-    // (undocumented)
-    ENDS_WITH = "ends-with",
-    // (undocumented)
-    EQ = "eq",
-    // (undocumented)
-    EXISTS = "exists",
-    EXPRESSION = "expression",
-    // (undocumented)
-    GT = "gt",
-    // (undocumented)
-    GTE = "gte",
-    // (undocumented)
-    ID = "id",
-    // (undocumented)
-    IDS = "ids",
-    // (undocumented)
-    IN = "in",
-    // (undocumented)
-    IS_EMPTY = "is-empty",
-    // (undocumented)
-    IS_EMPTY_STRING = "is-empty-string",
-    // (undocumented)
-    IS_NOT_EMPTY_STRING = "is-not-empty-string",
-    // (undocumented)
-    IS_NOT_NULL = "is-not-null",
-    // (undocumented)
-    IS_NULL = "is-null",
-    // (undocumented)
-    LAST_MONTH = "last-month",
-    // (undocumented)
-    LAST_WEEK = "last-week",
-    // (undocumented)
-    LAST_YEAR = "last-year",
-    // (undocumented)
-    LT = "lt",
-    // (undocumented)
-    LTE = "lte",
-    // (undocumented)
-    MATCH_ALL = "match-all",
-    // (undocumented)
-    MATCH_NONE = "match-none",
-    // (undocumented)
-    NE = "ne",
-    // (undocumented)
-    NEXT_MONTH = "next-month",
-    // (undocumented)
-    NEXT_WEEK = "next-week",
-    // (undocumented)
-    NEXT_YEAR = "next-year",
-    // (undocumented)
-    NOR = "nor",
-    // (undocumented)
-    NOT_EXISTS = "not-exists",
-    // (undocumented)
-    NOT_IN = "not-in",
-    // (undocumented)
-    OR = "or",
-    // (undocumented)
-    OWNER_ID = "owner-id",
-    // (undocumented)
-    RECENT_DAYS = "recent-days",
-    // (undocumented)
-    SEARCH = "search",
-    // (undocumented)
-    SPACE_ID = "space-id",
-    // (undocumented)
-    STARTS_WITH = "starts-with",
-    // (undocumented)
-    TENANT_ID = "tenant-id",
-    // (undocumented)
-    THIS_MONTH = "this-month",
-    // (undocumented)
-    THIS_WEEK = "this-week",
-    // (undocumented)
-    THIS_YEAR = "this-year",
-    // (undocumented)
-    TODAY = "today",
-    // (undocumented)
-    TOMORROW = "tomorrow",
-    // (undocumented)
-    YESTERDAY = "yesterday"
-}
+const FilterOperator: {
+    readonly MATCH_ALL: "match-all";
+    readonly MATCH_NONE: "match-none";
+    readonly ID: "id";
+    readonly IDS: "ids";
+    readonly AGGREGATE_ID: "aggregate-id";
+    readonly AGGREGATE_IDS: "aggregate-ids";
+    readonly TENANT_ID: "tenant-id";
+    readonly OWNER_ID: "owner-id";
+    readonly SPACE_ID: "space-id";
+    readonly AND: "and";
+    readonly OR: "or";
+    readonly NOR: "nor";
+    readonly EQ: "eq";
+    readonly NE: "ne";
+    readonly GT: "gt";
+    readonly GTE: "gte";
+    readonly LT: "lt";
+    readonly LTE: "lte";
+    readonly CONTAINS: "contains";
+    readonly STARTS_WITH: "starts-with";
+    readonly ENDS_WITH: "ends-with";
+    readonly IN: "in";
+    readonly NOT_IN: "not-in";
+    readonly BETWEEN: "between";
+    readonly CONTAINS_ALL: "contains-all";
+    readonly IS_EMPTY: "is-empty";
+    readonly IS_EMPTY_STRING: "is-empty-string";
+    readonly IS_NOT_EMPTY_STRING: "is-not-empty-string";
+    readonly IS_NULL: "is-null";
+    readonly IS_NOT_NULL: "is-not-null";
+    readonly EXISTS: "exists";
+    readonly NOT_EXISTS: "not-exists";
+    readonly DELETION: "deletion";
+    readonly ELEMENT_MATCH: "element-match";
+    readonly SEARCH: "search";
+    readonly TODAY: "today";
+    readonly BEFORE_TODAY: "before-today";
+    readonly TOMORROW: "tomorrow";
+    readonly THIS_WEEK: "this-week";
+    readonly NEXT_WEEK: "next-week";
+    readonly LAST_WEEK: "last-week";
+    readonly THIS_MONTH: "this-month";
+    readonly LAST_MONTH: "last-month";
+    readonly YESTERDAY: "yesterday";
+    readonly NEXT_MONTH: "next-month";
+    readonly LAST_YEAR: "last-year";
+    readonly THIS_YEAR: "this-year";
+    readonly NEXT_YEAR: "next-year";
+    readonly RECENT_DAYS: "recent-days";
+    readonly EARLIER_DAYS: "earlier-days";
+    readonly BEFORE_NOW: "before-now";
+    readonly AFTER_NOW: "after-now";
+    readonly EXPRESSION: "expression";
+};
+
+// @public
+type FilterOperator = (typeof FilterOperator)[keyof typeof FilterOperator];
 
 // @public
 export function formatHop(value: Hop): string;
@@ -1156,44 +1133,47 @@ interface HavingDescriptor {
 
 // @public
 type HavingExpression = {
-    type: HavingExpressionType.CONDITION;
+    type: typeof HavingExpressionType.CONDITION;
     metric: string;
     operator: ComparisonOperator;
     value: number;
 } | {
-    type: HavingExpressionType.BETWEEN;
+    type: typeof HavingExpressionType.BETWEEN;
     metric: string;
     lower: number;
     upper: number;
 } | {
-    type: HavingExpressionType.IN;
+    type: typeof HavingExpressionType.IN;
     metric: string;
     values: [number, ...number[]];
 } | {
-    type: HavingExpressionType.IS_NULL;
+    type: typeof HavingExpressionType.IS_NULL;
     metric: string;
     negated?: boolean;
 } | {
-    type: HavingExpressionType.AND | HavingExpressionType.OR;
+    type: typeof HavingExpressionType.AND | typeof HavingExpressionType.OR;
     operands: [HavingExpression, ...HavingExpression[]];
 };
 
 // @public
-enum HavingExpressionType {
-    AND = "and",
-    BETWEEN = "between",
-    CONDITION = "condition",
-    IN = "in",
-    IS_NULL = "is-null",
-    OR = "or"
-}
+const HavingExpressionType: {
+    readonly CONDITION: "condition";
+    readonly BETWEEN: "between";
+    readonly IN: "in";
+    readonly IS_NULL: "is-null";
+    readonly AND: "and";
+    readonly OR: "or";
+};
+
+// @public
+type HavingExpressionType = (typeof HavingExpressionType)[keyof typeof HavingExpressionType];
 
 // @public
 type Head<P extends string> = P extends `${infer H}.${string}` ? H : P;
 
 // @public
 type HistogramAggregationGroup<FIELDS extends string = string> = {
-    type: AggregationGroupType.HISTOGRAM;
+    type: typeof AggregationGroupType.HISTOGRAM;
     alias: string;
     interval: number;
     scope?: AggregationGroupScope;
@@ -1269,7 +1249,7 @@ interface ListQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
 
 // @public
 type LogicalFilter<FIELDS extends string = string> = {
-    op: FilterOperator.AND | FilterOperator.OR | FilterOperator.NOR;
+    op: typeof FilterOperator.AND | typeof FilterOperator.OR | typeof FilterOperator.NOR;
     operands: FilterExpression<FIELDS>[];
 };
 
@@ -1293,7 +1273,7 @@ export const MANIFEST_FORMAT = 1;
 
 // @public
 type MatchFilter = {
-    op: FilterOperator.MATCH_ALL | FilterOperator.MATCH_NONE;
+    op: typeof FilterOperator.MATCH_ALL | typeof FilterOperator.MATCH_NONE;
 };
 
 // @public
@@ -1301,13 +1281,13 @@ type MetadataFilter = MetadataValueFilter | MetadataValuesFilter;
 
 // @public
 type MetadataValueFilter = {
-    op: FilterOperator.ID | FilterOperator.AGGREGATE_ID | FilterOperator.TENANT_ID | FilterOperator.OWNER_ID | FilterOperator.SPACE_ID;
+    op: typeof FilterOperator.ID | typeof FilterOperator.AGGREGATE_ID | typeof FilterOperator.TENANT_ID | typeof FilterOperator.OWNER_ID | typeof FilterOperator.SPACE_ID;
     value: string;
 };
 
 // @public
 type MetadataValuesFilter = {
-    op: FilterOperator.IDS | FilterOperator.AGGREGATE_IDS;
+    op: typeof FilterOperator.IDS | typeof FilterOperator.AGGREGATE_IDS;
     values: string[];
 };
 
@@ -1319,7 +1299,7 @@ export type NoAccess = Readonly<Record<never, never>>;
 
 // @public
 type NowFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: FilterOperator.BEFORE_NOW | FilterOperator.AFTER_NOW;
+    op: typeof FilterOperator.BEFORE_NOW | typeof FilterOperator.AFTER_NOW;
     field: QueryField<FIELDS>;
     offset: string;
 };
@@ -1331,7 +1311,7 @@ interface NumericAggregationMetric<FIELDS extends string = string> {
     filter?: FilterExpression<FIELDS>;
     function: AggregationFunction;
     // (undocumented)
-    type: AggregationMetricType.NUMERIC;
+    type: typeof AggregationMetricType.NUMERIC;
 }
 
 // @public
@@ -1412,11 +1392,14 @@ interface Pagination {
 }
 
 // @public
-enum PagingMode {
-    CURSOR = "cursor",
-    LIST = "list",
-    PAGED = "paged"
-}
+const PagingMode: {
+    readonly LIST: "list";
+    readonly PAGED: "paged";
+    readonly CURSOR: "cursor";
+};
+
+// @public
+type PagingMode = (typeof PagingMode)[keyof typeof PagingMode];
 
 // @public
 export function parseHop(value: string): Hop;
@@ -1434,7 +1417,7 @@ interface PercentileAggregationMetric<FIELDS extends string = string> {
     filter?: FilterExpression<FIELDS>;
     percentile: number;
     // (undocumented)
-    type: AggregationMetricType.PERCENTILE;
+    type: typeof AggregationMetricType.PERCENTILE;
 }
 
 // @public
@@ -1616,14 +1599,17 @@ const QuerySemanticTypes: Readonly<{
 }>;
 
 // @public
-enum QueryValueKind {
-    ARRAY = "array",
-    NULL = "null",
-    OBJECT = "object",
-    SCALAR = "scalar",
-    UNION = "union",
-    UNKNOWN = "unknown"
-}
+const QueryValueKind: {
+    readonly UNKNOWN: "unknown";
+    readonly NULL: "null";
+    readonly SCALAR: "scalar";
+    readonly OBJECT: "object";
+    readonly ARRAY: "array";
+    readonly UNION: "union";
+};
+
+// @public
+type QueryValueKind = (typeof QueryValueKind)[keyof typeof QueryValueKind];
 
 // @public
 type QueryValueType = (typeof QueryValueTypes)[keyof typeof QueryValueTypes] | (string & {});
@@ -1749,12 +1735,13 @@ export interface RoutingManifest extends Pick<Manifest, 'format' | 'requires'> {
 export type RoutingServiceRoute = Pick<ServiceRouteManifest, 'name' | 'route'>;
 
 // @public
-enum RunningFunction {
-    // (undocumented)
-    AVG = "avg",
-    // (undocumented)
-    SUM = "sum"
-}
+const RunningFunction: {
+    readonly SUM: "sum";
+    readonly AVG: "avg";
+};
+
+// @public
+type RunningFunction = (typeof RunningFunction)[keyof typeof RunningFunction];
 
 // @public
 export interface ScheduleCancelled {
@@ -1799,17 +1786,20 @@ interface SearchDescriptor {
 
 // @public
 type SearchFilter<FIELDS extends string = string> = {
-    op: FilterOperator.SEARCH;
+    op: typeof FilterOperator.SEARCH;
     query: string;
     fields?: QueryField<FIELDS>[];
     mode?: SearchMode;
 };
 
 // @public
-enum SearchMode {
-    PHRASE = "phrase",
-    TERMS = "terms"
-}
+const SearchMode: {
+    readonly TERMS: "terms";
+    readonly PHRASE: "phrase";
+};
+
+// @public
+type SearchMode = (typeof SearchMode)[keyof typeof SearchMode];
 
 // @public
 interface SensitivityDescriptor {
@@ -1818,10 +1808,13 @@ interface SensitivityDescriptor {
 }
 
 // @public
-enum SensitivityLevel {
-    CONFIDENTIAL = "confidential",
-    DISPLAY = "display"
-}
+const SensitivityLevel: {
+    readonly DISPLAY: "display";
+    readonly CONFIDENTIAL: "confidential";
+};
+
+// @public
+type SensitivityLevel = (typeof SensitivityLevel)[keyof typeof SensitivityLevel];
 
 // @public
 export interface ServiceManifest {
@@ -1904,12 +1897,13 @@ interface SortCapable<FIELDS extends string = string> {
 }
 
 // @public
-enum SortDirection {
-    // (undocumented)
-    ASC = "asc",
-    // (undocumented)
-    DESC = "desc"
-}
+const SortDirection: {
+    readonly ASC: "asc";
+    readonly DESC: "desc";
+};
+
+// @public
+type SortDirection = (typeof SortDirection)[keyof typeof SortDirection];
 
 // @public
 export interface SourceManifest {
@@ -2030,14 +2024,17 @@ export interface StreamResumeOptions {
 }
 
 // @public
-enum StringComparison {
-    CASE_INSENSITIVE = "case-insensitive",
-    CASE_SENSITIVE = "case-sensitive"
-}
+const StringComparison: {
+    readonly CASE_SENSITIVE: "case-sensitive";
+    readonly CASE_INSENSITIVE: "case-insensitive";
+};
+
+// @public
+type StringComparison = (typeof StringComparison)[keyof typeof StringComparison];
 
 // @public
 type StringFilter<FIELDS extends string = string> = {
-    op: FilterOperator.CONTAINS | FilterOperator.STARTS_WITH | FilterOperator.ENDS_WITH;
+    op: typeof FilterOperator.CONTAINS | typeof FilterOperator.STARTS_WITH | typeof FilterOperator.ENDS_WITH;
     field: QueryField<FIELDS>;
     value: string;
     stringComparison?: StringComparison;
@@ -2108,7 +2105,7 @@ interface TemporalFormatted {
 
 // @public
 type TermsAggregationGroup<FIELDS extends string = string> = {
-    type: AggregationGroupType.TERMS;
+    type: typeof AggregationGroupType.TERMS;
     alias: string;
     missingKey?: string;
     scope?: AggregationGroupScope;
@@ -2141,22 +2138,18 @@ export interface TextNumbersOr {
 export function textNumbersOr(marks: TextNumbers): TextNumbersOr;
 
 // @public
-enum TimeUnit {
-    // (undocumented)
-    DAYS = "days",
-    // (undocumented)
-    HOURS = "hours",
-    // (undocumented)
-    MICROSECONDS = "microseconds",
-    // (undocumented)
-    MILLISECONDS = "milliseconds",
-    // (undocumented)
-    MINUTES = "minutes",
-    // (undocumented)
-    NANOSECONDS = "nanoseconds",
-    // (undocumented)
-    SECONDS = "seconds"
-}
+const TimeUnit: {
+    readonly NANOSECONDS: "nanoseconds";
+    readonly MICROSECONDS: "microseconds";
+    readonly MILLISECONDS: "milliseconds";
+    readonly SECONDS: "seconds";
+    readonly MINUTES: "minutes";
+    readonly HOURS: "hours";
+    readonly DAYS: "days";
+};
+
+// @public
+type TimeUnit = (typeof TimeUnit)[keyof typeof TimeUnit];
 
 // @public
 type TotalMode = 'exact' | 'bounded' | 'none';
@@ -2219,16 +2212,15 @@ export class WaitPlan {
 }
 
 // @public
-enum WindowFunction {
-    // (undocumented)
-    PREVIOUS = "previous",
-    // (undocumented)
-    RANK = "rank",
-    // (undocumented)
-    RUNNING = "running",
-    // (undocumented)
-    TOTAL = "total"
-}
+const WindowFunction: {
+    readonly TOTAL: "total";
+    readonly RUNNING: "running";
+    readonly PREVIOUS: "previous";
+    readonly RANK: "rank";
+};
+
+// @public
+type WindowFunction = (typeof WindowFunction)[keyof typeof WindowFunction];
 
 // @public
 export interface WowClientOptions {

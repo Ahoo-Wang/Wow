@@ -459,7 +459,7 @@ describe('the card says the span', () => {
     text = drawn(
       {
         ...card([between('2025-12-20', '2026-01-10')]),
-        groups: [{ ...MONTH, unit: AggregationDateUnit.YEAR as const }],
+        groups: [{ ...MONTH, unit: AggregationDateUnit.YEAR }],
       },
       [{ month: Date.UTC(2026, 0, 1), orders: 3 }],
       'en-US',
@@ -470,7 +470,7 @@ describe('the card says the span', () => {
     text = drawn(
       {
         ...card([between('2025-12-31', '2026-01-02')]),
-        groups: [{ ...MONTH, unit: AggregationDateUnit.WEEK as const }],
+        groups: [{ ...MONTH, unit: AggregationDateUnit.WEEK }],
       },
       [{ month: Date.UTC(2025, 11, 29), orders: 3 }],
       'en-US',
@@ -480,7 +480,7 @@ describe('the card says the span', () => {
     text = drawn(
       {
         ...card([between('2025-12-20', '2026-01-10')], {}),
-        groups: [{ ...MONTH, unit: AggregationDateUnit.QUARTER as const }],
+        groups: [{ ...MONTH, unit: AggregationDateUnit.QUARTER }],
       },
       [
         { month: Date.UTC(2025, 9, 1), orders: 3 },

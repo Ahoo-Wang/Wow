@@ -847,7 +847,7 @@ describe('describeFilter parts', () => {
           withTags,
           tree({
             field: 'tags',
-            operator: operator as `${FilterOperator.IN}`,
+            operator: operator as typeof FilterOperator.IN,
             value: ['a'],
           }),
           builtinFieldKindRegistry,

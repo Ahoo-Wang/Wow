@@ -28,7 +28,7 @@ import { ComparisonOperators, HavingExpressionTypes } from '../model/index.js';
 /** The comparisons one row may make: the model's, never listed again. */
 export type HavingOperator = Extract<
   AnalysisHavingExpression,
-  { type: `${HavingExpressionType.CONDITION}` }
+  { type: typeof HavingExpressionType.CONDITION }
 >['operator'];
 
 /**

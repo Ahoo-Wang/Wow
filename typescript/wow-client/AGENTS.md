@@ -65,7 +65,7 @@ src/
   manifest.ts     — The Manifest's types and fetchManifest (GET /wow/manifest)
   dsl/            — The query DSL; imports no client module and no fetcher package
     field.ts, deletionState.ts, sort.ts, projection.ts, pagination.ts, cursorQuery.ts,
-    queryable.ts, documents.ts, queryErrorCodes.ts, violation.ts (Violation, which QueryViolation extends; the root entry exports it)
+    queryable.ts, queryErrorCodes.ts, violation.ts (Violation, which QueryViolation extends; the root entry exports it)
     descriptor.ts, fieldDescriptor.ts, semanticTypes.ts — The query capability descriptor: the model's, a field's, a field's semantics
     filter/       — `filter.*` (builders.ts, composed of its groups: metadataFilters.ts, logicalFilters.ts, fieldFilters.ts, searchFilter.ts, timeFilters.ts, expressionFilter.ts), FilterExpression and its operators; (internal) validate.ts, scope.ts
     aggregation/  — `aggregation.*` (builders.ts, composed of the builders of each part), `aggregation.having.*`, `aggregation.derived(…)`; by part of the query, each with its types, options, input checks and builders: groups.ts, metrics.ts, derived.ts, having.ts; types.ts: elements, expressions, the query and its limits, whose builders are in builders.ts; (internal) admit.ts, aliases.ts, sort.ts
@@ -158,7 +158,7 @@ API (`AggregationQuery`, `FilterOperator.EXPRESSION`) is not marked.
 
 ## Boundaries
 
-- ✅ Adding filter operators or expression types in `dsl/filter/` (enum member, type-union member, one delegating method on `filter`)
+- ✅ Adding filter operators or expression types in `dsl/filter/` (table member, type-union member, one delegating method on `filter`)
 - ✅ Adding aggregation groups or metrics in `dsl/aggregation/`
 - ✅ Writing new tests
 - ⚠️ Changing a client's signature — wow-react, wow-view-engine, wow-view-store and wow-generator's output build on it

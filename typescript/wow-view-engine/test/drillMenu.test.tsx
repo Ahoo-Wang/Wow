@@ -702,10 +702,10 @@ describe('the follow-up menu on one group', () => {
         unresolved: false,
         field: 'createdAt',
         label: 'Created',
-        operator: FilterOperator.BETWEEN as const,
+        operator: FilterOperator.BETWEEN,
         value: {
           kind: 'period' as const,
-          unit: AggregationDateUnit.WEEK as const,
+          unit: AggregationDateUnit.WEEK,
           from: new Date(start).toISOString(),
           timeZone: 'UTC',
         },
@@ -718,7 +718,7 @@ describe('the follow-up menu on one group', () => {
         unresolved: false,
         field: 'createdAt',
         label: 'Created',
-        operator: FilterOperator.IS_NULL as const,
+        operator: FilterOperator.IS_NULL,
       },
     ];
     const day = new Intl.DateTimeFormat('en-GB', {

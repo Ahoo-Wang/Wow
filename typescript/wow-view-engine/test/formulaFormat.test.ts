@@ -229,7 +229,7 @@ describe('a formula column', () => {
     },
   });
   const metric = (
-    fn: `${AggregationFunction.SUM}` | `${AggregationFunction.AVG}`,
+    fn: typeof AggregationFunction.SUM | typeof AggregationFunction.AVG,
   ): AnalysisMetric => ({
     alias: 'margin',
     type: AggregationMetricType.NUMERIC,
@@ -241,7 +241,7 @@ describe('a formula column', () => {
     ),
   });
   const column = (
-    fn: `${AggregationFunction.SUM}` | `${AggregationFunction.AVG}`,
+    fn: typeof AggregationFunction.SUM | typeof AggregationFunction.AVG,
   ) =>
     projectAnalysis(definition, analysisConfig({ metrics: [metric(fn)] }), [
       { warehouse: 'CN', margin: 12.5 },

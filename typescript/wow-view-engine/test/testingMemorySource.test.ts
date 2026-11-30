@@ -39,7 +39,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 const field = (name: string) => ({
-  type: AggregationExpressionType.FIELD as const,
+  type: AggregationExpressionType.FIELD,
   field: name,
 });
 const count = (alias = 'count'): AggregationMetric => ({
@@ -93,11 +93,11 @@ const eq = (name: string, value: unknown): FilterExpression =>
   ({ op: FilterOperator.EQ, field: name, value }) as FilterExpression;
 const cmp = (
   op:
-    | FilterOperator.GT
-    | FilterOperator.GTE
-    | FilterOperator.LT
-    | FilterOperator.LTE
-    | FilterOperator.EQ,
+    | typeof FilterOperator.GT
+    | typeof FilterOperator.GTE
+    | typeof FilterOperator.LT
+    | typeof FilterOperator.LTE
+    | typeof FilterOperator.EQ,
   name: string,
   value: number,
 ): FilterExpression => ({ op, field: name, value }) as FilterExpression;
@@ -918,7 +918,8 @@ describe('memorySource', () => {
       { eventTime: null, placed: 5, price: 99, shop: 'b' },
     ];
     const edge = (
-      type: AggregationMetricType.FIRST | AggregationMetricType.LAST,
+      type:
+        typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST,
       alias: string,
       orderBy?: string,
       filter?: FilterExpression,

@@ -17,10 +17,13 @@ import { queryField } from './field.js';
  * Enumeration of sort directions.
  * ASC for ascending order, DESC for descending order.
  */
-export enum SortDirection {
-  ASC = 'asc',
-  DESC = 'desc',
-}
+export const SortDirection = {
+  ASC: 'asc',
+  DESC: 'desc',
+} as const;
+
+/** A {@link SortDirection} value. */
+export type SortDirection = (typeof SortDirection)[keyof typeof SortDirection];
 
 /**
  * Interface for sort criteria.

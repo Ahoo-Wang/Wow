@@ -72,7 +72,7 @@ import { openTray } from './fixtures/workbench.js';
 afterEach(cleanup);
 
 function definition(
-  windows: (`${WindowFunction.RANK}` | `${WindowFunction.TOTAL}`)[] = [
+  windows: (typeof WindowFunction.RANK | typeof WindowFunction.TOTAL)[] = [
     WindowFunction.RANK,
   ],
   having = true,
