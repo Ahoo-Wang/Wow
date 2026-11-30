@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
@@ -297,6 +298,44 @@ class ScheduledCommandsTest {
         rejected.single().commandType.assert().isEqualTo(Schedules.SET_SCHEDULE)
         rejected.single().error.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
     }
+
+    @Test
+    fun `a saga's schedule naming no target of a command that creates none reaches its OnRejected handler`(): Unit =
+        runBlocking {
+            // #7494: its SetSchedule names no order and cannot be given one. Before, admission's assignment threw, and
+            // the saga's handling was retried and parked, holding the order's later entries.
+            val rejected = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
+            val saga = ProcessorBinding.saga(
+                "NamelessSaga",
+                "onOrderPlaced",
+                OrderState::class.java,
+                rejections = listOf(
+                    RejectionBinding.of("NamelessSaga", "onScheduleRejected", SetSchedule::class.java) { rejection, _ ->
+                        rejected += rejection
+                        emptyList()
+                    },
+                ),
+                schedules = listOf(CancelOrder::class.java),
+            ) { event, context ->
+                if (event.events.any { it is OrderPlaced }) {
+                    // No target: CancelOrder's aggregate type is the order's, and its body names no order.
+                    val request = CancelOrder("nameless").toCommandRequest()
+                    context.schedule("nameless", ScheduleRule.after(1.seconds), request)
+                }
+                emptyList()
+            }
+            val backends = TimedBackends()
+            val node = node("node-1", backends, SubscriptionBindings(mapOf(SHOP to listOf(saga)))).also { it.start() }
+            node.send("o-1", PlaceOrder(payWithinMillis = 60_000))
+            eventually { rejected.isNotEmpty() }
+            val rejection = rejected.single()
+            rejection.ref.isAssigned.assert().isFalse()
+            rejection.commandType.assert().isEqualTo(Schedules.SET_SCHEDULE)
+            rejection.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            rejection.error.message.assert().isEqualTo("${Schedules.SET_SCHEDULE} needs an aggregate id.")
+            backends.backends(SHOP).ledger.isParked(SubscriptionId(SHOP, "NamelessSaga.onOrderPlaced"), order("o-1"))
+                .assert().isFalse()
+        }
 
     @Test
     fun `a schedule of a command type its target does not decide is rejected when set, and stores no timer`(): Unit =

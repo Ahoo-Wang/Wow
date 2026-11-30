@@ -90,7 +90,8 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
  * it goes to its target's type's fixed tenant unless it names another, which refuses it
  * ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_MALFORMED]); the node's command validators check it, as the gateway
  * checks an admitted one ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_INVALID]); one to an aggregate whose id is
- * its owner's that names none takes its owner's, and is refused without one; and a creation that names no aggregate
+ * its owner's that names none takes its owner's, and is refused without one; one that names no aggregate and does not
+ * create one is refused as the gateway refuses its request; and a creation that names no aggregate
  * takes the id its request created, or a new one: its request id is the slot's, so every firing of one slot creates
  * one aggregate. A refused command is the timer's rejected command, logged with its error, and is never decided. One
  * to another context is checked there, at its intake.

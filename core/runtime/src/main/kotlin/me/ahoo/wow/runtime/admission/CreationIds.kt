@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -173,7 +172,7 @@ class CreationIds(
      * [command], a command of [model], with its aggregate id assigned when it names none
      * ([me.ahoo.wow.api.aggregate.AggregateRef.isAssigned]); fails for a command that does not create its aggregate.
      * An aggregate whose id is its owner's takes the command's owner ([AdmissionIdentity.ownId]), and fails for a
-     * command with none, which its caller rejects first ([AdmissionIdentity.unaddressed]).
+     * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]).
      */
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C> {
         val ref = command.ref
@@ -189,8 +188,7 @@ class CreationIds(
                 )
             }
         }
-        val creation = model.decider(command.body.javaClass)?.creation
-        check(creation != null && creation != Creation.NONE) {
+        check(AdmissionIdentity.creates(model, command.body.javaClass)) {
             "The command ${command.id} names no ${ref.type} to act on: only a command that creates its aggregate may " +
                 "leave its id to admission."
         }

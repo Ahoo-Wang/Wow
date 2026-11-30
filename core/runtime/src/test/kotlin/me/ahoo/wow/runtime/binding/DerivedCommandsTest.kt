@@ -109,11 +109,25 @@ class DerivedCommandsTest {
             // Handling the commit again derives the same request: it finds the cart it created and draws no id.
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
             drawn.assert().isEqualTo(1)
-            // A command that does not create its aggregate cannot leave its id to admission.
-            val remove = Command("c-remove", "c-remove", CART.unassigned(TENANT), RemoveItems(listOf("apple")))
-            runCatching { creating.execute(listOf(remove), TENANT, null) }.exceptionOrNull()!!.message.assert()
-                .contains("only a command that creates its aggregate may leave its id to admission")
         }
+
+    @Test
+    fun `a command naming no cart that creates none is rejected as malformed, as the gateway refuses it (#7494)`():
+        Unit = runBlocking {
+        // A saga that left out its target's id: the command cannot be given one. Rejected, never failed, so its saga's
+        // @OnRejected handler takes it and nothing is retried or parked.
+        val remove =
+            Command("c-remove", "c-remove", CART.unassigned(TENANT), RemoveItems(listOf("apple")), causation = root)
+        val executed = derived.execute(listOf(remove), TENANT, null)
+        executed.executed.assert().containsExactly("c-remove")
+        val rejected = executed.rejected.single()
+        rejected.command.assert().isEqualTo(remove)
+        rejected.commandType.assert().isEqualTo("shop.cart.RemoveItems")
+        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        rejected.rejection.message.assert().isEqualTo("shop.cart.RemoveItems needs an aggregate id.")
+        executed.committed.assert().isEmpty()
+        decided.assert().isEmpty()
+    }
 
     @Test
     fun `a command to a wallet naming none and with no owner is rejected as malformed, not failed (#6558)`(): Unit =
