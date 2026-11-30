@@ -146,6 +146,35 @@ describe('the exact numbers of a schema', () => {
     ).toThrow('disagree at n.*: one is `decimal`');
   });
 
+  it('reads what is written beside a reference as said of its value too', () => {
+    expect(
+      numbers({
+        Node: object({ size: { type: 'integer' } }),
+        Holder: object({ node: { ...ref('Node'), properties: { fee: long } } }),
+      }).marks(ref('Holder'), 'Holder'),
+    ).toEqual({ members: { node: { members: { fee: true } } } });
+  });
+
+  it("marks a tuple's places with its items' one mark, and refuses places that read a number differently", () => {
+    const tuple = (...prefixItems: unknown[]) => ({
+      Pair: { type: 'array', prefixItems },
+    });
+    expect(
+      numbers(tuple({ const: 'id' }, object({ amount: long }))).marks(
+        ref('Pair'),
+        'Pair',
+      ),
+    ).toEqual({ members: { '*': { members: { amount: true } } } });
+    expect(() =>
+      numbers(tuple(long, { type: 'integer' })).marks(ref('Pair'), 'Pair'),
+    ).toThrow(
+      new GeneratorError(
+        'specification',
+        "The items of Pair disagree at their root: one is `int64`, read as its exact text, another `integer`, read as a number. An array's items share one mark, so its places (prefixItems) must read a number alike.",
+      ),
+    );
+  });
+
   it('refuses an array beside discriminated objects when its items hold exact numbers, naming it', () => {
     const union = (items: unknown) => ({
       anyOf: [

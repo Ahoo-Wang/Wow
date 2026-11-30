@@ -186,3 +186,46 @@ describe('a parameterized type', () => {
     });
   });
 });
+
+describe('the type of a schema', () => {
+  const types = new SchemaTypes({ 'a.Id': { type: 'string' } });
+  types.name(['a.Id'], new Set());
+
+  it('is a tuple of its prefixItems, then its items: any where it has none, none where they are false', () => {
+    const pair = {
+      type: 'array',
+      prefixItems: [{ const: 'id' }, { type: 'integer' }],
+    };
+    expect(types.type(pair, 'x')).toBe("['id', number, ...unknown[]]");
+    expect(types.type({ ...pair, items: false }, 'x')).toBe("['id', number]");
+    expect(
+      types.type({ ...pair, items: { type: ['string', 'null'] } }, 'x'),
+    ).toBe("['id', number, ...(string | null)[]]");
+  });
+
+  it('is its reference, the keywords beside it and its compositions at once', () => {
+    const kind = { properties: { kind: { const: 'k' } }, required: ['kind'] };
+    expect(types.type({ ...ref('a.Id'), ...kind }, 'x')).toBe(
+      "Id & { kind: 'k' }",
+    );
+    expect(
+      types.type(
+        { ...kind, allOf: [{ properties: { n: { type: 'integer' } } }] },
+        'x',
+      ),
+    ).toBe("{ kind: 'k' } & { n?: number }");
+    // `type: object` alone says nothing beside a reference or a composition.
+    expect(types.type({ ...ref('a.Id'), type: 'object' }, 'x')).toBe('Id');
+    expect(
+      types.type(
+        { type: 'object', anyOf: [ref('a.Id'), { type: 'null' }] },
+        'x',
+      ),
+    ).toBe('Id | null');
+    // A reference to nothing $defs holds leaves what is beside it.
+    expect(types.type({ ...ref('a.Gone'), ...kind }, 'x')).toBe(
+      "{ kind: 'k' }",
+    );
+    expect(types.type({ ...ref('a.Gone') }, 'x')).toBe('unknown');
+  });
+});

@@ -248,6 +248,13 @@ const RULES = [
   // test/manifests/eshop-*.json are copies of them, held to them by
   // test/goldens/manifestDocuments.test.ts, so a change reruns wow-generator.
   [/^examples\/eshop\/[a-z]+\/[a-z]+-server\/manifest\/baseline\.json$/, [SDK]],
+  // What manifest-tools' schema writer wrote: wow-generator types its shapes
+  // (test/probes/writerShapes.test.ts) and holds itself to the keywords it
+  // can write (test/manifest/writerKeywords.test.ts), so a change reruns it.
+  [
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    [SDK],
+  ],
   // The single version source: quality checks every package.json against it.
   [/^gradle\.properties$/, [TYPESCRIPT]],
   // The Gradle build: the JVM jobs (JVM_PATH).
@@ -371,6 +378,10 @@ const UNIT_RULES = [
   ],
   [
     /^examples\/eshop\/[a-z]+\/[a-z]+-server\/manifest\/baseline\.json$/,
+    () => ['wow-generator'],
+  ],
+  [
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
     () => ['wow-generator'],
   ],
 ];

@@ -1,0 +1,4 @@
+{
+  "state" : "{\"sku\":\"s-1\",\"home_street\":\"Main St\",\"home_zip\":\"100\",\"tree\":{\"type\":\"node\",\"size\":1,\"children\":[{\"type\":\"leaf\",\"size\":9007199254740993},{\"type\":\"node\",\"size\":2,\"children\":[]}]},\"payment\":[\"ShapePayment$Card\",{\"amountMinor\":9007199254740993}]}",
+  "body" : "{\"sku\":\"s-1\",\"home_street\":\"Main St\",\"home_zip\":\"100\"}"
+}
