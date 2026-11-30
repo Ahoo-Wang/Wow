@@ -21,9 +21,11 @@ private val NO_VALUE = ByteArray(0)
 
 /**
  * [record] as the message a source reads. A record without a value (a tombstone another producer on the topic, or a
- * tool that deletes keys, wrote) is read as one of no bytes: no Wow envelope, so the read of its own partition fails
- * naming its offset, as a record of another producer does (`operate/kafka.md`, a record Wow cannot read), while the
- * topic's other partitions read on. Read as Kafka's null, it would fail the consumer that every partition of the topic
+ * tool that deletes keys, wrote) is read as one of no bytes: no Wow envelope. What that means is the reading side's:
+ * on a stream of state events the read of its own partition fails naming its offset, as a record of another producer
+ * does (`operate/kafka.md`, a record Wow cannot read), while the topic's other partitions read on; on a command or
+ * receipts topic it is an undecodable message, which parks the aggregate its key names, or is passed over when its key
+ * names none (`MessageEntries`). Read as Kafka's null, it would fail the consumer that every partition of the topic
  * shares.
  */
 internal fun sourceMessageOf(record: ConsumerRecord<String, ByteArray>): SourceMessage =

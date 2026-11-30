@@ -136,31 +136,52 @@ class KafkaRecreatedTopicTest {
     @Test
     fun `a topic created again while it is read is followed at the next refresh, nothing of it skipped`(): Unit =
         runBlocking {
-            val topic = "wow.it.recreated.${topics.incrementAndGet()}.state"
-            admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
-            // A round long after the recreation is met: the test reads what happens before it.
-            start(topic, partitionRefreshInterval = 20.seconds)
-            val source = started.last().second
-            publish(topic, idsOf(topic, "o", 2))
-            eventually { handled.size == 6 }
-            val old = groupOf(topic)
-            eventually { checkpoints.list(old).sumOf { it.position } == 6L }
-
-            val recreated = idsOf(topic, "n", 5)
-            recreate(topic)
-            // Each partition's running read meets the new, empty partition as an offset gap: it is over, before any
-            // round. The new records come only then, past the old positions: a partition that held a position when
-            // its read fetched it would be read on instead (#7399).
-            eventually { source.offsetGaps >= PARTITIONS }
-            publish(topic, recreated)
-            handled.size.assert().isEqualTo(6)
-            checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
-
-            eventually { handled.size == 6 + 15 }
-            recreated.forEach { versionsOf(it).assert().containsExactly(1) }
-            eventually { checkpoints.list(groupOf(topic)).sumOf { it.position } == 15L }
-            checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+            followedAtRefresh(OffsetGapPolicy.FAIL)
         }
+
+    /**
+     * The same under `offset-gap=earliest` (#7495). That policy decides an offset the retention deleted, not a
+     * partition that ends before a running read's offset, which only a topic created again (or truncated) does: the
+     * running read ends there too. It no longer reads the new topic from its start under the old incarnation's
+     * subscriptions until the refresh round, handling its records twice and moving the old checkpoints past them.
+     */
+    @Test
+    fun `a topic created again while it is read under the earliest policy is followed at the next refresh alike`():
+        Unit = runBlocking {
+        followedAtRefresh(OffsetGapPolicy.EARLIEST)
+    }
+
+    /**
+     * A topic created again while a node reads it under [offsetGap], its new records published once every running read
+     * ended.
+     */
+    private suspend fun followedAtRefresh(offsetGap: OffsetGapPolicy) {
+        val topic = "wow.it.recreated.${topics.incrementAndGet()}.state"
+        admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
+        // A round long after the recreation is met: the test reads what happens before it.
+        start(topic, partitionRefreshInterval = 20.seconds, offsetGap = offsetGap)
+        val source = started.last().second
+        publish(topic, idsOf(topic, "o", 2))
+        eventually { handled.size == 6 }
+        val old = groupOf(topic)
+        eventually { checkpoints.list(old).sumOf { it.position } == 6L }
+
+        val recreated = idsOf(topic, "n", 5)
+        recreate(topic)
+        // Each partition's running read meets the new, empty partition as an offset gap: it is over, before any
+        // round. The new records come only then, past the old positions: a partition that held a position when
+        // its read fetched it would be read on instead (#7399).
+        eventually { source.offsetGaps >= PARTITIONS }
+        publish(topic, recreated)
+        handled.size.assert().isEqualTo(6)
+        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+
+        eventually { handled.size == 6 + 15 }
+        recreated.forEach { versionsOf(it).assert().containsExactly(1) }
+        eventually { checkpoints.list(groupOf(topic)).sumOf { it.position } == 15L }
+        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+        recreated.forEach { versionsOf(it).assert().containsExactly(1) }
+    }
 
     /** The checkpoint group of [topic]'s incarnation now: the lease group's name and the topic's id. */
     private suspend fun groupOf(topic: String): String =
@@ -181,13 +202,17 @@ class KafkaRecreatedTopicTest {
         }
     }
 
-    private suspend fun start(topic: String, partitionRefreshInterval: Duration = Duration.INFINITE): TopicSubscriptions {
+    private suspend fun start(
+        topic: String,
+        partitionRefreshInterval: Duration = Duration.INFINITE,
+        offsetGap: OffsetGapPolicy = OffsetGapPolicy.FAIL,
+    ): TopicSubscriptions {
         val board = Subscription(BOARD, SubscriptionFilter(ORDER.context)) { entry ->
             handled += entry.ref to entry.version
         }
         val source = KafkaPartitionedSource.create(
             KafkaOptions(options.bootstrapServers, options.properties, options.pollTimeout, 200.milliseconds),
-            OffsetGapPolicy.FAIL,
+            offsetGap,
             Observer.NONE,
             topicAdmin::topicId,
         )
