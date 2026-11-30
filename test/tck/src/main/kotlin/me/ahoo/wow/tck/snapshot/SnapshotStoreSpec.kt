@@ -387,6 +387,20 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
         }
 
     @Test
+    fun `a scan from the first lists every rewrite, refused save and batch that returned before it, at once`(): Unit =
+        runBlocking {
+            val store = createStore()
+            listOf("a", "b", "c").forEach { store.save(snapshot(it, 2).copyWith(stateRevision = 3)).assert().isTrue() }
+            store.rebuild.pending(type, 3, limit = 10).assert().isEmpty()
+            // What a node of revision 2 writes just before the claimant's last scan, at 3: a rewrite at its revision, a
+            // save and a batch of a newer version refused over 3, each leaving a stale mark; the scan follows at once.
+            store.rebuild.rewrite(snapshot("a", 2).copyWith(stateRevision = 2)).assert().isTrue()
+            store.save(snapshot("b", 5).copyWith(stateRevision = 2)).assert().isFalse()
+            store.saveAll(listOf(snapshot("c", 6).copyWith(stateRevision = 2)))
+            store.rebuild.pending(type, 3, limit = 10).map { it.id }.assert().containsExactly("a", "b", "c")
+        }
+
+    @Test
     fun `pending snapshots come in key order, page by page, of one type`(): Unit = runBlocking {
         val store = createStore()
         val other = AggregateType(context, "other")

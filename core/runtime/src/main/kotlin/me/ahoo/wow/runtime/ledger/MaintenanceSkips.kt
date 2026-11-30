@@ -98,7 +98,7 @@ class MaintenanceSkips(
         }
         ledgers(ref.type)?.let { target ->
             if (parkedIn(target.ledger).has(ref)) {
-                target.ledger.resolveAnywhere(subscription, ref)
+                resolved(target.ledger, ref)
             }
         }
         return true
@@ -124,7 +124,7 @@ class MaintenanceSkips(
             false
         }
         if (done) {
-            ledgers(ref.type)?.ledger?.resolveAnywhere(subscription, ref)
+            ledgers(ref.type)?.ledger?.let { resolved(it, ref) }
         }
         return done
     }
@@ -150,8 +150,26 @@ class MaintenanceSkips(
         if (failedAt != null && ledger.parked(subscription, ref)?.failedAt != failedAt) {
             return false
         }
-        ledger.resolveAnywhere(subscription, ref)
+        resolved(ledger, ref)
         return true
+    }
+
+    /** Resolves [ref]'s entry in [ledger], and forgets it from the listing, so [parked] answers as the ledger does. */
+    private suspend fun resolved(ledger: FailureLedger, ref: AggregateRef) {
+        ledger.resolveAnywhere(subscription, ref)
+        parked[ledger]?.remove(ref)
+    }
+
+    /**
+     * Whether [ref] is parked under [subscription] now, as an in-place rebuild's check after its final mark asks of a
+     * snapshot still pending: from the listing of this run when it holds every parked aggregate of the ledger, else read
+     * from the ledger. The listing follows this node: an entry it resolves leaves it, and an aggregate it parks joins
+     * it, parked here or found parked by another node. False without a ledger for its type.
+     */
+    internal suspend fun parked(ref: AggregateRef): Boolean {
+        val target = ledgers(ref.type) ?: return false
+        val listed = parkedIn(target.ledger)
+        return if (listed.all) listed.lists(ref) else target.ledger.parked(subscription, ref) != null
     }
 
     /** Whether [failure] skips its aggregate: its history did not replay, or the node classifies it unrecoverable. */
@@ -162,10 +180,12 @@ class MaintenanceSkips(
     private suspend fun park(target: SkipLedger, ref: AggregateRef, reason: String, failure: Exception?) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
         val entry = ParkedAggregate(subscription, ref, partition, 1, reason, clock.millis())
-        if (!target.ledger.park(entry)) {
+        val parkedHere = target.ledger.park(entry)
+        // Parked here or by another node since the listing: listed either way, so [parked] answers as the ledger does.
+        parked[target.ledger]?.add(ref)
+        if (!parkedHere) {
             return
         }
-        parked[target.ledger]?.add(ref)
         logger.warn(failure) {
             "The ${work.value} of ${ref.type} skipped $ref ($reason); it is parked under ${subscription.name} " +
                 "for an operator to retry or skip."
@@ -195,11 +215,18 @@ class MaintenanceSkips(
      * The aggregates parked in a ledger, [all] of them, or the first of more than [MAX_LISTED]: then every success
      * resolves its aggregate's entry, which a ledger without one answers with nothing.
      */
-    private class Parked(private val refs: MutableSet<AggregateRef>, private val all: Boolean) {
+    private class Parked(private val refs: MutableSet<AggregateRef>, val all: Boolean) {
         fun has(ref: AggregateRef): Boolean = !all || ref in refs
+
+        /** Whether [ref] is among those listed. */
+        fun lists(ref: AggregateRef): Boolean = ref in refs
 
         fun add(ref: AggregateRef) {
             refs += ref
+        }
+
+        fun remove(ref: AggregateRef) {
+            refs -= ref
         }
     }
 

@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
@@ -53,7 +55,9 @@ internal class SnapshotRebuildLoop(
      * claimed again since, is left: that claim marked it rebuilding at its own revision.
      * At the end of the table the scan starts over, for the snapshots marked stale behind it meanwhile; the table is
      * rebuilt once a scan from the first finds none, or parks every one it finds (those left are the ones that cannot
-     * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile. A table whose
+     * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile; once marked, a scan
+     * from the first that finds one no ledger parks, written before the mark, marks it rebuilding again ([finish]),
+     * and the run goes on. A table whose
      * record, read after a page or before that mark, says it was removed under it stops the run, which marks nothing:
      * a removed table's [SnapshotRebuildStore.pending] lists none, and it is never marked rebuilt. The run holds
      * [lease], the table's rebuild lease, rewrites through [snapshots], the store's rebuild control plane, replays with
@@ -82,9 +86,14 @@ internal class SnapshotRebuildLoop(
             val pending = snapshots.pending(type, revision, after, options.rebuildPageSize)
             if (pending.isEmpty()) {
                 if (after == null || parkedOnly) {
-                    cursors.remove(key)
-                    finish(store, type, revision, lease, snapshots, recorded)
-                    return
+                    if (finish(store, type, revision, lease, snapshots, recorded)) {
+                        cursors.remove(key)
+                        return
+                    }
+                    // A snapshot written before the mark is pending: the table is rebuilding again, the scan restarts.
+                    after = null
+                    parkedOnly = true
+                    return@repeat
                 }
                 after = null
                 parkedOnly = true
@@ -105,9 +114,16 @@ internal class SnapshotRebuildLoop(
     }
 
     /**
-     * Ends a run of [type] in [store] whose scan found nothing left to rewrite: marks the table rebuilt at [revision]
-     * and hands the record to [recorded], unless the record read first says it was removed ([removed]); releases
-     * [lease]. A mark that matches nothing, the table claimed at another revision meanwhile, is left to the next run.
+     * Ends a run of [type] in [store] whose scan found nothing left to rewrite but what is parked: marks the table
+     * rebuilt at [revision], then scans it from the first once more ([unparked]). A writer writes, then marks the table
+     * rebuilding: a mark of its after this one leaves the table rebuilding, and one before it followed a write that
+     * returned before this scan, which lists it. A snapshot pending then that no ledger parks marks the table rebuilding
+     * again, and the run goes on: false. The scan renews [lease] after each page, as the run's pages do: lost, the
+     * table is marked rebuilding again too and the run ends, the next one checking the rest; so does a failure or a
+     * cancellation of the scan, before it goes on. A node whose round read the record between the two marks answers
+     * that the table is not rebuilding until its next round, up to an interval after the second mark. True when the run
+     * ends here, the lease released: the table rebuilt and handed to [recorded], marked rebuilding again after its
+     * lease was lost, found removed ([removed]), or claimed at another revision meanwhile, which the next run acts on.
      */
     private suspend fun finish(
         store: String,
@@ -116,25 +132,115 @@ internal class SnapshotRebuildLoop(
         lease: String,
         snapshots: SnapshotRebuildStore,
         recorded: (SnapshotTable) -> Unit,
-    ) {
+    ): Boolean {
         snapshots.table(type)?.takeIf { it.removed }?.let {
             removed(store, type, lease, it, recorded)
-            return
+            return true
         }
         val marked = snapshots.mark(type, revision, rebuilding = false)
+        val found = try {
+            marked?.takeUnless { it.removed }?.let { unparked(snapshots, type, revision, lease) }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever ends the check, the table is not left marked rebuilt.
+            failure: Throwable,
+        ) {
+            withContext(NonCancellable) { rebuildingAgain(store, type, revision, snapshots, failure) }
+            throw failure
+        }
+        val ended = if (found == null) {
+            marked
+        } else {
+            logger.info { "${found.told(type, store, revision)}: the table is marked rebuilding again." }
+            snapshots.mark(type, revision, rebuilding = true)?.also { if (!it.removed && found.goesOn) return false }
+        }
         leases.release(lease, 0, node)
         when {
             // Claimed at another revision meanwhile: the next run acts on that claim.
-            marked == null ->
+            ended == null ->
                 logger.info { "The table of $type in $store was claimed at another revision than $revision." }
 
-            // Found removed between the read and the mark: not rebuilt, whatever the mark set.
-            marked.removed -> recorded(marked)
+            // Found removed by a mark, or marked rebuilding again for the next run: not rebuilt.
+            ended.removed || ended.rebuilding -> recorded(ended)
 
             else -> {
-                recorded(marked)
+                recorded(ended)
                 logger.info { "The snapshots of $type in $store are rebuilt at state revision $revision." }
             }
+        }
+        return true
+    }
+
+    /**
+     * Marks [type]'s table in [store] rebuilding again at [revision] after [failure] ended the check after its mark, so
+     * the next run checks it; a mark that fails too is logged, and [failure] goes on.
+     */
+    private suspend fun rebuildingAgain(
+        store: String,
+        type: AggregateType,
+        revision: Int,
+        snapshots: SnapshotRebuildStore,
+        failure: Throwable,
+    ) {
+        try {
+            snapshots.mark(type, revision, rebuilding = true)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // The check's own failure is the one that goes on.
+            again: Exception,
+        ) {
+            failure.addSuppressed(again)
+            logger.warn(again) {
+                "The table of $type in $store, marked rebuilt at state revision $revision before its check failed, " +
+                    "could not be marked rebuilding again: a node of that revision marks it at its next round."
+            }
+        }
+    }
+
+    /**
+     * The first snapshot of [type] pending at [revision] that no ledger parks ([MaintenanceSkips.parked]), scanning from
+     * the first, or the loss of [lease], which the scan renews after each page as the run does; null when every one
+     * pending is parked, or none is.
+     */
+    private suspend fun unparked(
+        snapshots: SnapshotRebuildStore,
+        type: AggregateType,
+        revision: Int,
+        lease: String,
+    ): Found? {
+        var after: AggregateRef? = null
+        do {
+            val page = snapshots.pending(type, revision, after, options.rebuildPageSize)
+            page.firstOrNull { skips?.parked(it) != true }?.let { return Found.Unparked(it) }
+            after = page.lastOrNull()
+            if (after != null && leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty()) {
+                return Found.LeaseLost
+            }
+        } while (after != null)
+        return null
+    }
+
+    /** What the scan after the final mark found, so the table is marked rebuilding again ([finish]). */
+    private sealed interface Found {
+        /** Whether the run goes on: what was found is its to rewrite. */
+        val goesOn: Boolean
+
+        fun told(type: AggregateType, store: String, revision: Int): String
+
+        /** A snapshot pending that no ledger parks: written, or marked stale, before the mark. */
+        class Unparked(private val ref: AggregateRef) : Found {
+            override val goesOn: Boolean get() = true
+
+            override fun told(type: AggregateType, store: String, revision: Int): String =
+                "The snapshot $ref of $type in $store was pending once its table was marked rebuilt at state revision " +
+                    revision
+        }
+
+        /** The rebuild lease, lost before the scan's end: the next run, of whichever node, checks the rest. */
+        object LeaseLost : Found {
+            override val goesOn: Boolean get() = false
+
+            override fun told(type: AggregateType, store: String, revision: Int): String =
+                "The check of $type in $store after its table was marked rebuilt at state revision $revision lost " +
+                    "its rebuild lease"
         }
     }
 

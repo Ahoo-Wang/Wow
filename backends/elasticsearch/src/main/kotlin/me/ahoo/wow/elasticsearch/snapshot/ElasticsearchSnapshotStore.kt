@@ -38,6 +38,7 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STATE_R
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -354,6 +355,14 @@ class ElasticsearchSnapshotStore internal constructor(
         return ElasticsearchSnapshotDocuments.snapshot(ref.type, stored.source)
     }
 
+    /**
+     * A search, which sees a write once a refresh made it searchable: a scan from the first (no [after]) refreshes the
+     * index before it reads, so it lists every write that returned before it, and its pages after read what that refresh
+     * made searchable at least ([SnapshotRebuildStore.pending]). It refreshes whatever this store's own `refresh`: the
+     * writes it must see may be another node's, at another `refresh` (a rolling upgrade that sets `wait-for` with a
+     * raised revision). The refresh needs the index privilege `maintenance` (or `manage`): refused, it fails naming the
+     * index and the privilege.
+     */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
@@ -375,6 +384,9 @@ class ElasticsearchSnapshotStore internal constructor(
         }
         val hits = unlessRemoved(type.name, emptyList()) {
             try {
+                if (after == null) {
+                    refreshed(index)
+                }
                 whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }.hits().hits()
             } catch (failure: ElasticsearchException) {
                 if (!ElasticsearchFailures.isIndexNotFound(failure)) throw failure
@@ -386,6 +398,21 @@ class ElasticsearchSnapshotStore internal constructor(
             type.ref(
                 source.path(TENANT_ID).stringValue(),
                 source.path(AGGREGATE_ID).stringValue(),
+            )
+        }
+    }
+
+    /** Refreshes [index], so a search sees every write that returned; a refusal for want of the privilege says so. */
+    private suspend fun refreshed(index: String) {
+        try {
+            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }
+        } catch (refused: ElasticsearchException) {
+            if (!ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) throw refused
+            throw StorageRefusedException(
+                "Elasticsearch refused to refresh the snapshot index $index (${refused.error().type()}): an in-place " +
+                    "rebuild refreshes it before each scan of its pending snapshots from the first at refresh: none, " +
+                    "which needs the index privilege maintenance (or manage) on it. Grant it to the store's account.",
+                refused,
             )
         }
     }
