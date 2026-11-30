@@ -83,16 +83,16 @@ class StatePointReadRoutesTest {
         node.snapshot(10)
         // A read of the history checks its caller on the aggregate at its log's head (#7645): from a snapshot more
         // than the bound behind, its one catch-up stops at the bound (the snapshot's own stream, the bound's streams
-        // and the one past it), and the read is refused, on the parameter that asks for the history, to a caller who
-        // may see the snapshot, and not found for one who may not, never told how far the log runs.
+        // and the one past it), and the read is refused to a caller who may see the snapshot, on no parameter, since
+        // none causes it, and not found for one who may not, never told how far the log runs.
         listOf(
-            "state?version=$LONG" to "version",
-            "state/trace?from=$LONG" to "from",
-            "state?at=1970-12-31T00:00:00Z" to "at",
-            "state?version=5000" to "version",
-        ).forEach { (path, parameter) ->
+            "state?version=$LONG",
+            "state/trace?from=$LONG",
+            "state?at=1970-12-31T00:00:00Z",
+            "state?version=5000",
+        ).forEach { path ->
             val (tooFar, read) = node.reading { get("/shop/cart/c-1/$path") }
-            tooFar.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, parameter)
+            tooFar.assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "")
             tooFar.body!!["detail"].asString().assert().contains("$MAX_REPLAY")
             read.assert().describedAs(path).isEqualTo(MAX_REPLAY + 2)
             val (refused, readRefused) = node.reading { get("/shop/cart/c-1/$path", user = "bob") }
@@ -233,6 +233,10 @@ class StatePointReadRoutesTest {
         busy.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_BUSY)
         busy.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isNotNull()
         node.get("/shop/cart/c-1/state?at=1970-01-01T00:00:02Z").status.assert().isEqualTo(429)
+        // A caller the cart hides is told so too, before any check, as for a cart that does not exist: the catch-up
+        // its check at the log's head takes needs a permit (#7645).
+        node.get("/shop/cart/c-1/state?version=1", user = "bob").status.assert().isEqualTo(429)
+        node.get("/shop/cart/c-2/state?version=1").status.assert().isEqualTo(429)
         // The latest state is the snapshot: it needs no permit.
         node.get("/shop/cart/c-1/state").status.assert().isEqualTo(200)
         held.complete(Unit)

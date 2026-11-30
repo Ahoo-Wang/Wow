@@ -126,5 +126,10 @@ class ReadFacadeCurrentTest {
             val states = States(state(3), failure = invalid)
             assertThrows<InvalidStateReadException> { current(states) }.assert().isSameAs(invalid)
             states.asked.assert().containsExactly("catch-up")
+            // An access derivation that throws on the state at the head: no verdict, and no fallback on the latest.
+            val derivation = IllegalStateException("The derivation threw.")
+            val underived = States(state(3), failure = derivation)
+            assertThrows<IllegalStateException> { current(underived) }.assert().isSameAs(derivation)
+            underived.asked.assert().containsExactly("catch-up")
         }
 }

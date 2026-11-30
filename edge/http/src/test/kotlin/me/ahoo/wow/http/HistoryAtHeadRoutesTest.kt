@@ -14,10 +14,19 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.runtime.admission.CallContext
+import me.ahoo.wow.runtime.admission.CallHeaders
 import org.junit.jupiter.api.Test
+import org.springframework.test.web.reactive.server.WebTestClient
 
 /**
  * A read of an aggregate's history (`?version=`, `?at=`, the trace) checks its caller on the aggregate at its log's
@@ -87,23 +96,22 @@ class HistoryAtHeadRoutesTest {
         node.addItems(ref, 4)
         node.append(transferred(ref, 5, "bob"))
         node.snapshot(ref, 1)
-        listOf(
-            "state?version=2" to "version",
-            "state?at=1970-01-01T00:00:02Z" to "at",
-            "state/trace?to=2" to "from",
-        ).forEach { (path, parameter) ->
+        listOf("state?version=2", "state?at=1970-01-01T00:00:02Z", "state/trace?to=2", "state/trace").forEach { path ->
+            // The catch-up's load and its replay, which stops past the bound (the snapshot's own stream, the bound's
+            // two and the one past it), then the latest state's load: no history is replayed, for any caller.
             listOf("bob", "carol").forEach { user ->
-                node.read(path, user).first.assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+                val (hidden, cost) = node.read(path, user)
+                hidden.assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+                cost.assert().describedAs("$user $path").isEqualTo(ReadCost(4, 2, 1))
             }
-            // Alice may see the snapshot: never answered on its word, she is told the read is too long, on the
-            // parameter that asks for the history.
+            // Alice may see the snapshot: never answered on its word, she is told the snapshot lags too far. No
+            // parameter of the request causes it, so the violation names none.
             val (tooLong, cost) = node.read(path, "alice")
             tooLong.assertCode(400, FrameworkCodes.QUERY_INVALID)
+            tooLong.body!!["detail"].asString().assert().contains("more than 2 commits", "its snapshot lags its log")
             val violation = tooLong.body!!["violations"][0]
             violation["code"].asString().assert().isEqualTo(QueryErrorCodes.REPLAY_TOO_LONG)
-            violation["path"].asString().assert().describedAs(path).isEqualTo(parameter)
-            // The catch-up's load and its replay, which stops past the bound (the snapshot's own stream, the bound's
-            // two and the one past it), then the latest state's load: no history is replayed.
+            violation["path"].asString().assert().describedAs(path).isEmpty()
             cost.assert().describedAs(path).isEqualTo(ReadCost(4, 2, 1))
         }
     }
@@ -117,6 +125,62 @@ class HistoryAtHeadRoutesTest {
         snapshot(ref, 3)
         gate.replays.set(0)
         gate.onReplay = { replay -> if (replay == 2) log.append(transferred(ref, 4, "bob")) }
+    }
+
+    @Test
+    fun `a time read past the head is answered the head the caller was checked on, and reads nothing again`() {
+        val node = node(maxReplay = 2)
+        node.addItems(ref, 3)
+        node.snapshot(ref, 3)
+        // A commit and its snapshot land as the time's replay starts, after alice was checked on version 3 by the
+        // catch-up's replay, the first: the time's replay, from the snapshot it loaded, reads version 4.
+        gate.replays.set(0)
+        gate.onReplay = { replay ->
+            if (replay == 2) {
+                node.log.append(added(ref, 4))
+                val state = Cart().apply { items = 4 }
+                node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, state, 4, Scope("alice"), 1000L, 4000L))
+            }
+        }
+        val answer = node.get("/shop/cart/c-1/state?at=1970-01-01T00:00:05Z")
+        answer.status.assert().describedAs(answer.body.toString()).isEqualTo(200)
+        answer.body!!["version"].asInt().assert().isEqualTo(3)
+        answer.body!!["state"]["items"].asInt().assert().isEqualTo(3)
+        // Version 3 is not read a second time: past a snapshot that moved on, that read would replay from version 1,
+        // past the bound.
+        gate.replays.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `the internal port's state read of a version is checked at the head too`() {
+        val node = node().moved()
+        val services = DeclaredServices.resolver(TENANT)
+        val routes = WebTestClient.bindToRouterFunction(
+            peerReadRoutes(node.manifest, node.gateway, services, node.httpQueries, node.reads),
+        ).build()
+
+        // A peer's read sent for [user], an end user, which the internal port reads as that user.
+        fun read(path: String, user: String) = routes.get().uri("/shop/cart/c-1/$path").headers {
+            it.set(WowHeaders.SERVICE, "basket-service")
+            val call = CallContext.of("c", TENANT, Scope(user), Causation("c", "c"), Operator.of(user, TENANT))
+            it.set(WowHeaders.CALL, CallHeaders.format(call))
+        }.answer()
+        read("state?version=4", "alice").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        read("state?version=2", "alice").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        read("state?version=4", "bob").body!!["ownerId"].asString().assert().isEqualTo("bob")
+    }
+
+    @Test
+    fun `a catch-up that fails unexpectedly is a 500 that says nothing of it, for every caller`() {
+        // As an access derivation that throws on the state at the log's head: a replayed state has no stored
+        // attributes to fall back on.
+        val node = node().moved()
+        gate.onReplay = { error("secret derivation failure") }
+        listOf("alice", "bob", "carol").forEach { user ->
+            val answer = node.get("/shop/cart/c-1/state?version=2", user)
+            answer.status.assert().describedAs(user).isEqualTo(500)
+            answer.body.toString().assert().doesNotContain("secret")
+        }
     }
 
     @Test

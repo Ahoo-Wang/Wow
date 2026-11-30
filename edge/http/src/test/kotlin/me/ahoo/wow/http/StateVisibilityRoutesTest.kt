@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.EventCodec
@@ -112,24 +113,21 @@ class StateVisibilityRoutesTest {
     }
 
     /** A policy, not the scope, that hides a cart of two or of three items from every caller but the admin. */
-    private val twoOrThreeHidden = QueryNode(
-        policies = listOf(
-            QueryPolicy { caller, _ ->
-                if (caller.subject == "admin") MatchAllFilter else NotInFilter(QueryField("state.items"), listOf(2, 3))
-            },
-        ),
-    )
+    private val twoOrThreeHiddenPolicy = QueryPolicy { caller, _ ->
+        if (caller.subject == "admin") MatchAllFilter else NotInFilter(QueryField("state.items"), listOf(2, 3))
+    }
+    private val twoOrThreeHidden = QueryNode(policies = listOf(twoOrThreeHiddenPolicy))
 
-    /** Cart [id] with one commit of each of [quantities], its snapshot behind them at version 1. */
-    private fun lagging(id: String, vararg quantities: Int) {
+    /** Cart [id] of [node] with one commit of each of [quantities], its snapshot behind them at version 1. */
+    private fun lagging(id: String, vararg quantities: Int, node: QueryNode = twoOrThreeHidden) {
         quantities.forEach { quantity ->
-            twoOrThreeHidden.http
+            node.http
                 .post("/shop/cart/$id/add-item", """{"sku":"apple","quantity":$quantity}""", "admin", TENANT_LEVEL)
                 .status.assert().isEqualTo(200)
         }
         val state = Cart().apply { items = quantities.first() }
         runBlocking {
-            twoOrThreeHidden.http.snapshots.save(
+            node.http.snapshots.save(
                 EventCodec().snapshotOf(cartModel, cartType.ref(TENANT, id), state, 1, Scope.NONE, 1L, 1L)
             )
         }
@@ -165,7 +163,45 @@ class StateVisibilityRoutesTest {
         readAtVersion2("c-waited-hidden", "admin").assertItems(2)
     }
 
+    @Test
+    fun `a read of the history is answered by the policy's verdict on the state at the log's head`() {
+        // Shown on the snapshot (one item), hidden at the head (three).
+        lagging("c-history-hidden", 1, 2)
+        // Hidden on the snapshot (two items), shown at the head (four): its whole history, the hidden version too.
+        lagging("c-history-shown", 2, 2)
+        HISTORY.forEach { path ->
+            twoOrThreeHidden.http.get("/shop/cart/c-history-hidden/$path", "alice", TENANT_LEVEL).assertNotFound()
+            twoOrThreeHidden.http.get("/shop/cart/c-history-hidden/$path", "admin", TENANT_LEVEL)
+                .status.assert().describedAs(path).isEqualTo(200)
+            twoOrThreeHidden.http.get("/shop/cart/c-history-shown/$path", "alice", TENANT_LEVEL)
+                .status.assert().describedAs(path).isEqualTo(200)
+        }
+    }
+
+    @Test
+    fun `past the bound a read of the history is checked on the stored snapshot by the policy, and refused there`() {
+        // One stream past the snapshot is as far as a state read replays here: a head two past it is out of reach.
+        val bounded = QueryNode(policies = listOf(twoOrThreeHiddenPolicy), maxReplay = 1)
+        // Shown on the snapshot (one item); hidden on it (two items).
+        lagging("c-shown-stored", 1, 1, 1, node = bounded)
+        lagging("c-hidden-stored", 2, 1, 1, node = bounded)
+        HISTORY.forEach { path ->
+            bounded.http.get("/shop/cart/c-shown-stored/$path", "alice", TENANT_LEVEL).assertTooLong(path)
+            bounded.http.get("/shop/cart/c-hidden-stored/$path", "alice", TENANT_LEVEL).assertNotFound()
+            // The policy hid it, not the bound: the caller it lets through is told the bound.
+            bounded.http.get("/shop/cart/c-hidden-stored/$path", "admin", TENANT_LEVEL).assertTooLong(path)
+        }
+    }
+
+    private fun Answer.assertTooLong(path: String) {
+        status.assert().describedAs("$path $body").isEqualTo(400)
+        body!!["violations"][0]["code"].asString().assert().isEqualTo(QueryErrorCodes.REPLAY_TOO_LONG)
+    }
+
     private companion object {
         val TENANT_LEVEL = mapOf("X-Tenant-Level" to "true")
+
+        /** The history reads of a cart: a version, a time and the trace. */
+        val HISTORY = listOf("state?version=1", "state?at=2100-01-01T00:00:00Z", "state/trace")
     }
 }

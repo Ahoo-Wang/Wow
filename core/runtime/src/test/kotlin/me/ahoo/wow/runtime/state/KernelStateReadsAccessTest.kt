@@ -27,8 +27,11 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -197,6 +200,45 @@ class KernelStateReadsAccessTest {
             // Another of the type, its failure logged already: answered alike.
             latest(stored("d-9", textOf("d-9", department = "boom"), committed = false))
                 .assert().isEqualTo(mapOf("department" to "legal"))
+        }
+
+    @Test
+    fun `a replayed state has no stored attributes to fall back on, so a derivation that throws on it fails the read`():
+        Unit = runBlocking {
+            // Committed by a release whose derivation took the department, the snapshot at its head with what that
+            // release stored: this release's derivation throws on the state.
+            val ref = documents.type.ref("t", "d-10")
+            kernel.execute(documents, Command("c-d-10", "r-d-10", ref, Move("legal"), scope = Scope("alice")))
+            val boom = EventStreamRecord(
+                ref = ref,
+                version = 2,
+                commandId = "c-d-10-2",
+                requestId = "r-d-10-2",
+                commandType = "office.document.Move",
+                commitTime = 2L,
+                events = listOf(codec.encode(documents, Moved("boom"))),
+                scope = Scope("alice"),
+            )
+            check(log.append(boom) is AppendOutcome.Committed)
+            val text = textOf("d-10", department = "boom")
+            val snapshot = codec.snapshotOf(
+                documents,
+                ref,
+                text,
+                2,
+                Scope("alice"),
+                1L,
+                2L,
+                access = mapOf("department" to "legal"),
+            )
+            // The latest state, the snapshot, is read on what it stored (#7471).
+            latest(snapshot).assert().isEqualTo(mapOf("department" to "legal"))
+            // The same state caught up with the log (the head a read of the history is checked on, #7645), and the
+            // version itself replayed, derive their attributes now, as every replayed state does: the read fails.
+            assertThrows<IllegalStateException> { reads.caughtUp(ref) }
+            assertThrows<IllegalStateException> { reads.at(ref, 2) }
+            // A version the derivation does not throw on is read as before.
+            reads.at(ref, 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
         }
 
     @Test

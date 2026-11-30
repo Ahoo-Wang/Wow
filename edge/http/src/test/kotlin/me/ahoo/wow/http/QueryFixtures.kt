@@ -41,6 +41,7 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import me.ahoo.wow.runtime.snapshot.SnapshotStatus
+import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -158,6 +159,8 @@ class QueryNode(
     mappers: List<ProblemMapper> = emptyList(),
     /** Whether the node shares its `DISPLAY` values with a peer that asks (`wow.query.sensitivity.display-shared`). */
     displayShared: Boolean = true,
+    /** The most streams a state read replays. */
+    maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY,
 ) {
     private val cart =
         cartSnapshots(storage, entryPolicy, policies = policies, manifest = manifest, crossTenant = crossTenant)
@@ -175,7 +178,12 @@ class QueryNode(
     } else {
         null
     }
-    val http: HttpNode = HttpNode(manifest = manifest, tenants = tenants, mappers = mappers) { log ->
+    val http: HttpNode = HttpNode(
+        manifest = manifest,
+        tenants = tenants,
+        mappers = mappers,
+        maxReplay = maxReplay,
+    ) { log ->
         HttpQueries(
             snapshots = listOfNotNull(gateway),
             events = listOf(
