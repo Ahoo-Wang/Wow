@@ -31,25 +31,58 @@ class NumberFormatCompatibilityTest {
         new: String,
         expected: List<String>,
     ) {
-        kinds(SCHEMAS.getValue(old), SCHEMAS.getValue(new)).assert().isEqualTo(expected)
+        val changes = changes(SCHEMAS.getValue(old), SCHEMAS.getValue(new))
+        changes.map { it.kind.name }.assert().isEqualTo(expected)
+        // A break says what its reader loses; a change that keeps its readers says nothing more.
+        changes.forEach { change ->
+            change.description.contains(": ").assert().describedAs(change.toString())
+                .isEqualTo(change.kind == ChangeKind.BREAKING)
+        }
+    }
+
+    @Test
+    fun `a broken number format should say what its reader refuses or reads as another value`() {
+        fun described(old: Map<String, Any?>, new: String, direction: SchemaDirection) =
+            changes(old, SCHEMAS.getValue(new))[COLUMNS.indexOf(direction)].description
+        fun described(old: String, new: String, direction: SchemaDirection) =
+            described(SCHEMAS.getValue(old), new, direction)
+
+        described("Double", "BigDecimal", SchemaDirection.INPUT).assert().isEqualTo(
+            "format changed from any to decimal: Wow's JSON writes a Double's NaN and infinities as strings, which " +
+                "no BigDecimal reads",
+        )
+        described("Double", "BigDecimal", SchemaDirection.OUTPUT).assert().isEqualTo(
+            "format changed from any to decimal: a Double rounds a BigDecimal's digits, and reads one past its range " +
+                "as an infinity",
+        )
+        described("Long", "Double", SchemaDirection.STORED).assert()
+            .isEqualTo("format changed from int64 to any: a Double rounds a Long past 2^53")
+        described("Int", "Float", SchemaDirection.INPUT).assert()
+            .isEqualTo("format changed from int32 to float: a Float rounds an Int past 2^24")
+        described("BigDecimal", "Long", SchemaDirection.INPUT).assert()
+            .isEqualTo("format changed from decimal to int64: a Long reads no BigDecimal with a fraction")
+        described("Long", "Int", SchemaDirection.INPUT).assert()
+            .isEqualTo("format changed from int64 to int32: an Int cannot hold every Long")
+        described(emptyMap(), "Long", SchemaDirection.INPUT).assert()
+            .isEqualTo("format changed from any to int64: a Long cannot hold every value of no type")
+        described("Int", "Long", SchemaDirection.INPUT).assert().isEqualTo("format changed from int32 to int64")
     }
 
     @Test
     fun `a nullable number of no format should be a Double, and a value of no type any value`() {
         val nullable = listOf("number", "null")
-        kinds(mapOf("type" to nullable), mapOf("type" to nullable, "format" to "decimal")).assert()
-            .containsExactly("BREAKING", "BREAKING", "BREAKING")
+        changes(mapOf("type" to nullable), mapOf("type" to nullable, "format" to "decimal")).map { it.kind.name }
+            .assert().containsExactly("BREAKING", "BREAKING", "BREAKING")
         // A format imposed on a value of no type narrows it, as a type imposed does.
-        kinds(emptyMap<String, Any?>(), SCHEMAS.getValue("Long")).assert()
+        changes(emptyMap(), SCHEMAS.getValue("Long")).map { it.kind.name }.assert()
             .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
     }
 
-    /** The kind of the format's change from [old] to [new] in each of [COLUMNS]. */
-    private fun kinds(old: Map<String, Any?>, new: Map<String, Any?>): List<String> = COLUMNS.map { direction ->
+    /** The format's change from [old] to [new] in each of [COLUMNS]. */
+    private fun changes(old: Map<String, Any?>, new: Map<String, Any?>): List<ManifestChange> = COLUMNS.map { direction ->
         SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
             .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-            .filter { it.description.startsWith("format changed") }
-            .single().kind.name
+            .single { it.description.startsWith("format changed") }
     }
 
     companion object {

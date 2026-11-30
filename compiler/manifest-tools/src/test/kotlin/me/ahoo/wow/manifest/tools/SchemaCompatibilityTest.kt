@@ -164,13 +164,13 @@ class SchemaCompatibilityTest {
                 "numeric format imposed",
                 mapOf("type" to "integer"),
                 mapOf("type" to "integer", "format" to "int64"),
-                "BREAKING s: format changed from any to int64",
+                "BREAKING s: format changed from any to int64: a Long cannot hold every BigInteger",
             ),
             row(
                 "Long narrowed to Int",
                 mapOf("type" to "integer", "format" to "int64"),
                 mapOf("type" to "integer", "format" to "int32"),
-                "BREAKING s: format changed from int64 to int32",
+                "BREAKING s: format changed from int64 to int32: an Int cannot hold every Long",
             ),
             row(
                 "Int widened to Long",
@@ -188,13 +188,13 @@ class SchemaCompatibilityTest {
                 "Double narrowed to Float",
                 NUMBER,
                 NUMBER + ("format" to "float"),
-                "BREAKING s: format changed from any to float",
+                "BREAKING s: format changed from any to float: a Float rounds a Double's digits, and reads one past its range as an infinity",
             ),
             row(
                 "numeric formats neither holding the other",
                 NUMBER + ("format" to "int64"),
                 NUMBER + ("format" to "float"),
-                "BREAKING s: format changed from int64 to float",
+                "BREAKING s: format changed from int64 to float: a Float rounds a Long past 2^24",
             ),
             row(
                 "Long widened to BigDecimal",
@@ -437,13 +437,13 @@ class SchemaCompatibilityTest {
                 .map { it.toString() }
         // A stored 2^31 no longer reads back as an Int; a reader generated as an Int cannot hold a Long.
         compared(long, int, SchemaDirection.STORED).assert()
-            .containsExactly("BREAKING s: format changed from int64 to int32")
+            .containsExactly("BREAKING s: format changed from int64 to int32: an Int cannot hold every Long")
         compared(long, int, SchemaDirection.OUTPUT).assert()
             .containsExactly("ADDITIVE s: format changed from int64 to int32")
         compared(int, long, SchemaDirection.STORED).assert()
             .containsExactly("ADDITIVE s: format changed from int32 to int64")
         compared(int, long, SchemaDirection.OUTPUT).assert()
-            .containsExactly("BREAKING s: format changed from int32 to int64")
+            .containsExactly("BREAKING s: format changed from int32 to int64: an Int cannot hold every Long")
         // A format of no number keeps the general rule: a format imposed breaks an input.
         compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
             .containsExactly("BREAKING s: format uuid imposed")
