@@ -26,6 +26,7 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
 import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -48,11 +49,15 @@ internal class BoundKeys private constructor(
     val failures: List<Failure> get() = reads.failures
 
     /**
-     * The entry above [name] that the binder bound from an empty value at the entry's own name, which it reads no key
-     * under from any source: `basket: {}` in a file hides `WOW_CALLERS_BASKET_COMMANDS_0`. None when there is none.
+     * The entry above [key] of [source] that the binder bound from an empty value at the entry's own name, which it
+     * reads no key under from any source: `basket: {}` in a file hides `WOW_CALLERS_BASKET_COMMANDS_0`. The key is
+     * under the entry as its source's mapping compares names, a variable's legacy form included
+     * (`WOW_PEERS_ESHOP_ORDERING_URL` under `eshop-ordering`). None when there is none.
      */
-    fun emptiedAbove(name: ConfigurationPropertyName): Emptied? =
-        reads.emptied.firstOrNull { it.name.isAncestorOf(name) }
+    fun emptiedAbove(source: PropertySource<*>, key: String): Emptied? {
+        val single = single(source, key)
+        return reads.emptied.firstOrNull { single.containsDescendantOf(it.name) == ConfigurationPropertyState.PRESENT }
+    }
 
     /**
      * The name the binder read [key] of [source] as, written as the binder asked for it (`wow.peers.eshop-ordering.url`
@@ -103,7 +108,10 @@ internal class BoundKeys private constructor(
         val target: Bindable<*>,
     )
 
-    /** Settings at [name] the binder bound from an empty value there, and the name of the property [source] of it. */
+    /**
+     * Settings the binder bound from an empty value at their own [name], written as the property [source] (its name)
+     * writes it: the binder may have asked for it in another spelling (`orderingservice` for `ordering-service`).
+     */
     class Emptied(
         val name: ConfigurationPropertyName,
         val source: String,
@@ -160,12 +168,15 @@ internal class BoundKeys private constructor(
 
         /**
          * Records the settings at [name], of [target]'s type, as [emptied] when the [property] they were bound from is
-         * an empty value, with the name of its property source.
+         * an empty value, named as its property source writes them, with the name of that source.
          */
         private fun emptiedBy(name: ConfigurationPropertyName, target: Bindable<*>, property: ConfigurationProperty?) {
-            val source = property?.source?.underlyingSource as? PropertySource<*> ?: return
+            val source = property?.source?.underlyingSource as? EnumerablePropertySource<*> ?: return
             if (takesKeys(target) && ObjectUtils.isEmpty(property.value)) {
-                emptied += Emptied(name, source.name)
+                val written = source.propertyNames.firstNotNullOfOrNull { key ->
+                    nameOf(source, key)?.takeIf { it == name }
+                }
+                emptied += Emptied(written ?: name, source.name)
             }
         }
 

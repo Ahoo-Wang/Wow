@@ -88,7 +88,10 @@ class ConfigurationKeysEmptyEntryTest {
             WowProperties.of(environment).callers.getValue("basket").commands.assert().describedAs(entry).isEmpty()
             keys.refused(environment).assert().describedAs(entry).containsExactly("WOW_CALLERS_BASKET_COMMANDS_0")
             refusal(environment).assert().describedAs(entry)
-                .contains("WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml: $REMOVE)")
+                .contains(
+                    "WOW_CALLERS_BASKET_COMMANDS_0 (wow.callers.basket is given an empty value in application.yaml: " +
+                        "$REMOVE)",
+                )
                 .doesNotContain(FIX_SPELLING, ConfigurationKeys.VARIABLES, ConfigurationKeys.ENTRIES, KEEP)
         }
     }

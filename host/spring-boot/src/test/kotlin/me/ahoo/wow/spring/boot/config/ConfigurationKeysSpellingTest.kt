@@ -101,9 +101,8 @@ class ConfigurationKeysSpellingTest {
         }
         keys.unknown(properties).assert().containsExactly(misspelt)
         val json = environment().apply {
-            propertySources.addFirst(
-                MapPropertySource("json", mapOf("spring.application.json" to """{"Wow":{"cluster":{"forward-timout":"7s"}}}""")),
-            )
+            val tree = """{"Wow":{"cluster":{"forward-timout":"7s"}}}"""
+            propertySources.addFirst(MapPropertySource("json", mapOf("spring.application.json" to tree)))
             SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(this, SpringApplication())
         }
         keys.unknown(json).assert().containsExactly(misspelt)

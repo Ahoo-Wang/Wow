@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.config.bindingForm
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spring.boot.http.CallerPermitsProperties
 import me.ahoo.wow.spring.boot.http.HttpProperties
@@ -36,6 +37,7 @@ import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.util.ClassUtils
+import org.springframework.util.ObjectUtils
 
 /**
  * The keys of the environment under `wow` that nothing reads: Spring binds what it knows and ignores the rest, so
@@ -113,17 +115,22 @@ class ConfigurationKeys(
             return
         }
         val kinds = refusals.groupBy { it.kind }
-        val variables = kinds[Kind.UNKNOWN].orEmpty().filter { it.variable }
         val message = listOfNotNull(
             kinds[Kind.UNKNOWN]?.let { "Unknown Wow configuration keys: ${linesOf(it)}. Nothing reads them." },
             kinds[Kind.UNREADABLE]?.let { "Wow configuration values that cannot be read: ${linesOf(it)}." },
             kinds[Kind.MISREAD]?.let { "Wow configuration keys read wrongly: ${linesOf(it)}." },
-            VARIABLES.takeIf { variables.isNotEmpty() },
-            ENTRIES.takeIf { variables.any { isUnderMap(it.name) } },
             kinds[Kind.EMPTIED]?.let {
                 "Wow configuration keys under an entry given an empty value: ${linesOf(it)}. Nothing reads them: " +
-                    "Spring binds such an entry as its defaults, and reads no key under it from any source."
+                    "Spring binds such an entry as its defaults and reads no key under it from any source, so their " +
+                    "spelling is checked once their entry reads them."
             },
+            kinds[Kind.EMPTY]?.let {
+                "Wow configuration groups given an empty value: ${linesOf(it)}. Nothing reads such a value, and " +
+                    "it can hide the group's keys from every source: Spring binds settings given an empty value as " +
+                    "their defaults."
+            },
+            VARIABLES.takeIf { kinds[Kind.UNKNOWN].orEmpty().any { it.variable } },
+            ENTRIES.takeIf { refusals.any { it.entries } },
         ).joinToString(" ")
         val fix = Kind.entries.filter { it in kinds }.joinToString(" ") { it.fix }
         throw WowConfigurationException(refusals.first().key, null, message, fix)
@@ -146,16 +153,20 @@ class ConfigurationKeys(
         /** The binder reads it into what it was not meant for. */
         MISREAD("Write each key read wrongly as its note says."),
 
-        /** Nothing reads it, since another source gives an entry above it an empty value. */
+        /** Nothing reads it, since a source gives an entry above it an empty value. */
         EMPTIED(
-            "Remove the empty value at each entry a note names (written {} or with nothing after it): the keys the " +
-                "other sources give under that entry then set it.",
+            "Write each entry a note names as the note says, an empty value being {} or nothing after the entry's " +
+                "name: the keys under the entry are then read, and checked.",
         ),
+
+        /** An empty value at the name of a group of settings, which nothing reads and which can hide the group. */
+        EMPTY("Remove the empty value at each group named (written {} or with nothing after it), and set its keys."),
     }
 
     /**
-     * A key or variable refused, the [name] Spring gives it, why ([kind]), a [note] on it, and whether it is a
-     * [variable] of the environment's, however it is spelt.
+     * A key or variable refused, the [name] Spring gives it, why ([kind]), a [note] on it, whether it is a [variable]
+     * of the environment's, however it is spelt, and whether the advice on how a variable writes a map's entry
+     * ([ENTRIES]) is for it.
      */
     private class Refusal(
         val key: String,
@@ -163,6 +174,7 @@ class ConfigurationKeys(
         val note: String? = null,
         val kind: Kind = Kind.UNKNOWN,
         val variable: Boolean = false,
+        val entries: Boolean = false,
     )
 
     private fun refusals(
@@ -180,16 +192,7 @@ class ConfigurationKeys(
             val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyMap()
             val unknown = checked.filterNot { key ->
                 key in links || bound.isRead(source, key) || isOwned(source, key)
-            }.map { key ->
-                val name = BoundKeys.nameOf(source, key)
-                val emptied = name?.let(bound::emptiedAbove)
-                if (emptied != null) {
-                    val note = "${emptied.name} is given an empty value in ${emptied.source}"
-                    Refusal(key, name, note, Kind.EMPTIED, variable = isVariable(source, key))
-                } else {
-                    Refusal(key, name, name?.let { moduleOf(it.toString()) }, variable = isVariable(source, key))
-                }
-            }
+            }.map { key -> unknownOf(source, key, bound) }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
             }
@@ -198,6 +201,53 @@ class ConfigurationKeys(
         }
         return refused.distinctBy { it.key }
     }
+
+    /**
+     * The refusal of [key] of [source], which nothing reads: under an entry a source gives an empty value, with what to
+     * do, which tells a key that writes the entry's name from a variable that cannot ([isWritableByVariable]); an empty
+     * value at the name of a group of settings ([isEmptyGroup]); otherwise unknown, its spelling to fix.
+     */
+    private fun unknownOf(source: EnumerablePropertySource<*>, key: String, bound: BoundKeys): Refusal {
+        val name = BoundKeys.nameOf(source, key)
+        val variable = isVariable(source, key)
+        val emptied = bound.emptiedAbove(source, key)
+        return when {
+            emptied != null && variable && !isWritableByVariable(emptied.name) -> {
+                val note = "${emptied.name} is given an empty value in ${emptied.source}, a name no variable writes: " +
+                    "give the entry a key of its own in the application's file in place of that value"
+                Refusal(key, name, note, Kind.EMPTIED, variable, entries = true)
+            }
+            emptied != null -> {
+                val note = "${emptied.name} is given an empty value in ${emptied.source}: remove that value"
+                Refusal(key, name, note, Kind.EMPTIED, variable)
+            }
+            isEmptyGroup(source, key, name) -> Refusal(key, name, "in ${source.name}", Kind.EMPTY, variable)
+            else -> {
+                val module = name?.let { moduleOf(it.toString()) }
+                Refusal(key, name, module, variable = variable, entries = variable && isUnderMap(name))
+            }
+        }
+    }
+
+    /**
+     * Whether [key] of [source] gives an empty value at [name], the name of a group of Wow's settings: keys the
+     * metadata or a provider declares lie under it.
+     */
+    private fun isEmptyGroup(
+        source: EnumerablePropertySource<*>,
+        key: String,
+        name: ConfigurationPropertyName?,
+    ): Boolean = name != null && ObjectUtils.isEmpty(source.getProperty(key)) && keys.keys.any { name.isAncestorOf(it) }
+
+    /**
+     * Whether a variable can write [name] as it is: every element of it in Spring's binding form ([bindingForm]), which
+     * is how a variable writes an element. A variable cannot write `ordering-service` or `[shop.cart]`.
+     */
+    private fun isWritableByVariable(name: ConfigurationPropertyName): Boolean =
+        (0 until name.numberOfElements).all { index ->
+            val element = name.getElement(index, Form.ORIGINAL)
+            element == bindingForm(element)
+        }
 
     /**
      * The variables of [checked], of the [source] of the environment's variables, that Kubernetes' Services give, each
