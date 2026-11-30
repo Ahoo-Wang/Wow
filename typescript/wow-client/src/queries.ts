@@ -120,7 +120,10 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * off or whose connection is lost errors with a `wow.peer.unavailable`
    * {@link WowProblemError}, as the Kotlin client's; one the server ends
    * without letting it resume with a `TypeError`. A `limit` counts every
-   * record read, resumed or not.
+   * record read, resumed or not, and the stream is complete at the record
+   * that reaches it, whatever follows (an end event, a cut-off, a lost
+   * connection), as the Kotlin client's is; one cut off before it resumes, or
+   * fails past its resumes, as any other.
    */
   stream<const INCLUDE extends FIELDS>(
     query: Including<ListQuery<FIELDS>, INCLUDE>,
@@ -179,17 +182,11 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       );
     };
     const first = await open(resume?.lastEventId, 0, options.signal);
-    return resumableQueryRows<R>(
-      first,
-      (lastEventId, received, signal) =>
-        limit !== undefined && received >= limit
-          ? Promise.resolve(undefined)
-          : open(lastEventId, received, signal),
-      {
-        ...resume,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      },
-    );
+    return resumableQueryRows<R>(first, open, {
+      ...resume,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(limit === undefined ? {} : { limit }),
+    });
   }
 
   /** One page of the records that match, and their total. */

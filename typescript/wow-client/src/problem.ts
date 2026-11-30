@@ -56,6 +56,14 @@ export interface Problem {
    */
   readonly result?: RefusedResult;
   /**
+   * The aggregate's version the problem answered: a rejection's (the version
+   * its events reached, else the one the decision saw, which the next
+   * `If-Match` names; none for a creation's), or the current version a state
+   * read below its `minVersion` was answered with
+   * (`wow.query.min-version-not-reached`). Absent on any other problem.
+   */
+  readonly version?: number;
+  /**
    * The problem's extension members (RFC 9457): every member the server
    * wrote besides the ones above and `instance`, such as a rejection's
    * structured data (decision D211). Absent when it wrote none.
@@ -74,6 +82,7 @@ const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
   'retry',
   'violations',
   'result',
+  'version',
   'extensions',
 ]);
 
