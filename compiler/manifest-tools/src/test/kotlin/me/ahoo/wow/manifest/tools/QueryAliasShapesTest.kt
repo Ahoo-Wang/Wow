@@ -84,6 +84,18 @@ sealed interface ArrayDelivery {
 
 data class AliasedWrapperArray(val delivery: ArrayDelivery)
 
+/** Wrapper-array subtypes holding the aliased class under two names: two places, each at a tuple position. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+sealed interface TwoNameArrayDelivery {
+    @JsonTypeName("home")
+    data class Home(val home: AliasedAddress) : TwoNameArrayDelivery
+
+    @JsonTypeName("office")
+    data class Office(val office: AliasedAddress) : TwoNameArrayDelivery
+}
+
+data class AliasedWrapperArrayTwoNames(val delivery: TwoNameArrayDelivery)
+
 /** A type id in a wrapper object: its value under the type id's property. */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
 sealed interface ObjectDelivery {
@@ -130,6 +142,7 @@ class QueryAliasShapesTest {
         "an unwrapped member" to state(AliasedUnwrapped::class.java, false),
         "two unwrapped members" to state(AliasedUnwrappedTwice::class.java, true),
         "a wrapper-array type id" to state(AliasedWrapperArray::class.java, false),
+        "a wrapper-array type id under two names" to state(AliasedWrapperArrayTwoNames::class.java, true),
         "a wrapper-object type id" to state(AliasedWrapperObject::class.java, false),
         "a recursive class" to state(AliasedBranch::class.java, false),
         "a map" to state(AddressBookState::class.java, true),

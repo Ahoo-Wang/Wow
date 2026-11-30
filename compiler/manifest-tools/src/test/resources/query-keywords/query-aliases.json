@@ -413,6 +413,67 @@
       }
     }
   },
+  "a wrapper-array type id under two names" : {
+    "model" : "state",
+    "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWrapperArrayTwoNames" ],
+    "refused" : true,
+    "defs" : {
+      "me.ahoo.wow.manifest.tools.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
+      "me.ahoo.wow.manifest.tools.AliasedWrapperArrayTwoNames" : {
+        "type" : "object",
+        "properties" : {
+          "delivery" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "prefixItems" : [ {
+                "type" : "string",
+                "const" : "home"
+              }, {
+                "type" : "object",
+                "properties" : {
+                  "home" : {
+                    "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+                  }
+                },
+                "required" : [ "home" ],
+                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
+              } ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
+            }, {
+              "type" : "array",
+              "prefixItems" : [ {
+                "type" : "string",
+                "const" : "office"
+              }, {
+                "type" : "object",
+                "properties" : {
+                  "office" : {
+                    "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.AliasedAddress"
+                  }
+                },
+                "required" : [ "office" ],
+                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
+              } ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
+            } ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery"
+          }
+        },
+        "required" : [ "delivery" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedWrapperArrayTwoNames"
+      }
+    }
+  },
   "a wrapper-object type id" : {
     "model" : "state",
     "roots" : [ "me.ahoo.wow.manifest.tools.AliasedWrapperObject" ],

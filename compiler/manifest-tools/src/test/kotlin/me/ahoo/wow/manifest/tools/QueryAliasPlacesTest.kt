@@ -180,6 +180,26 @@ class QueryAliasPlacesTest {
     }
 
     @Test
+    fun `an alias the oneOf alternatives of a schema hold under two names is refused, as the reader reads oneOf`() {
+        // The generator writes no oneOf; a schema override can, and the reader reads its alternatives at their path.
+        val city = mapOf("type" to "string", QueryKeywords.ALIAS_KEYWORD to listOf("state.shipping.town"))
+        val address = mapOf("type" to "object", "properties" to mapOf("city" to city))
+        val defs = mapOf(
+            "Plan" to mapOf(
+                "oneOf" to listOf(
+                    mapOf("type" to "object", "properties" to mapOf("home" to address)),
+                    mapOf("type" to "object", "properties" to mapOf("office" to address)),
+                ),
+            ),
+        )
+        val plan = AggregateManifest("plan", state = StateManifest(schemaRef("Plan")))
+        val contexts = listOf(ContextManifest("shop", aggregates = listOf(plan)))
+        QueryAliasPlaces.problems(contexts, defs).assert().containsExactly(
+            "shop.plan state: the alias [state.shipping.town] names state.home.city and state.office.city",
+        )
+    }
+
+    @Test
     fun `an alias at one place, through a list, in events under one name or below a recursion, is generated`() {
         complete(stateFragment(OneAddressState::class.java))
         complete(stateFragment(AddressListState::class.java))
