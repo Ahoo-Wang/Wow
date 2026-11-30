@@ -21,11 +21,13 @@ import co.elastic.clients.json.JsonpMapper
 import co.elastic.clients.transport.ElasticsearchTransport
 import co.elastic.clients.transport.Endpoint
 import co.elastic.clients.transport.TransportOptions
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.StorageRefusedException
@@ -103,6 +105,21 @@ class ElasticsearchSnapshotPendingTest {
         refused.message.assert().contains("wow_snapshot__${context}__aggregate").contains("maintenance")
         // A page after a ref refreshes nothing: what the scan's first page made searchable is read.
         store.pending(type, 3, type.ref("tenant", "c0"), limit = 10).assert().isEmpty()
+    }
+
+    @Test
+    fun `a scan from the first of an index deleted under the store finds the table removed`(): Unit = runBlocking {
+        val context = ElasticsearchFixture.newContext()
+        val type = AggregateType(context, "aggregate")
+        val store = store(context)
+        val rebuilds = store.rebuilds!!
+        rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+        store.save(snapshot(type, "e0", 2, 3)).assert().isTrue()
+        val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
+        ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
+        // The refresh misses the index, as the search would: the table is found removed, and nothing is pending.
+        rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
+        rebuilds.table(type)!!.removed.assert().isTrue()
     }
 
     /** [delegate], refusing every refresh as Elasticsearch refuses one to an account without the privilege. */
