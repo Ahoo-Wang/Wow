@@ -695,6 +695,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 **分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。预发布版本的存储不会被沿用：请在空的存储上启动这个版本的分析目录（[分析目录控制台](./analytics-catalog-console)）。
 
+**快照关闭的聚合的状态读取，像快照开启时一样掩码和准入。** 只要服务有一个 `QueryPolicy` 或一个受治理的聚合，`@AggregateRoot(snapshot = false)` 聚合的状态读取（最新、某个版本或某个时间）和追踪中的状态就按空 schema 掩码和准入：它的 `@Sensitive` 值被原样返回，`CONFIDENTIAL` 的也不例外；受治理的这种聚合，除了服务以外没有调用方读得到。现在这种读取按状态的 schema 掩码、按它的访问属性准入，与快照开启时一样。快照开启的聚合、没有策略的服务都没有变化。
+
 ### 测试工具 {#the-test-kit}
 
 用测试 DSL 编写的规格会按节点的处理方式检查命令。请针对这个版本重新构建测试：`aggregateSpec` 和 `aggregateSpecTests` 新增了 `policy` 参数。

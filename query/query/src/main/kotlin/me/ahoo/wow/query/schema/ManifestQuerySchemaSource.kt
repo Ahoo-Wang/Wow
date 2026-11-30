@@ -30,8 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
  * ([SnapshotQueryModelProfile]), not from here.
  *
  * Only the snapshot model's `state` is declared here; the `events` model's `events` is [EventsQuerySchemas]'.
- * An aggregate whose snapshots are disabled, or that the Manifest does not hold, has no declaration
- * here.
+ * An aggregate whose snapshots are disabled is declared too: no snapshot query runs over it, but a state read of it is
+ * masked and admitted by this schema, through the policy gateway of a type whose snapshots are not queried
+ * ([me.ahoo.wow.query.state.SnapshotPolicyGateway]). An aggregate the Manifest does not hold has no declaration here.
  *
  * Custom mask strategies (`x-wow-mask.strategy`) are resolved through [strategies]: the runtime does not load classes
  * by name, so an unregistered one fails the schema build.
@@ -51,11 +52,11 @@ class ManifestQuerySchemaSource(
     }
 
     /**
-     * The declaration of [type]'s snapshot `state` and of its access attributes ([accessDeclaration]), compiled once;
-     * empty when the Manifest declares no such model.
+     * The declaration of [type]'s snapshot `state` and of its access attributes ([accessDeclaration]), compiled once,
+     * whether its snapshots are enabled or not; empty when the Manifest does not hold the aggregate.
      */
     fun declare(type: AggregateType): List<QuerySchemaDeclaration> {
-        val aggregate = manifest.aggregate(type)?.takeIf { it.snapshot.enabled } ?: return emptyList()
+        val aggregate = manifest.aggregate(type) ?: return emptyList()
         val reader = ManifestSchemaReader(manifest.defs, type.context, strategies)
         val state = reader.declaration(mapOf(REF to aggregate.state.schema), QueryField(SnapshotFields.STATE))
         // The system field states the payload's nullability and presence; the state schema states its structure.

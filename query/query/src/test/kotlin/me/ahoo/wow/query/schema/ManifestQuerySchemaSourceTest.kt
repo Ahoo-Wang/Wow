@@ -309,8 +309,10 @@ class ManifestQuerySchemaSourceTest {
             source.load(QuerySchemaContext(ORDER, QueryModel.DATASET)).assert().isEmpty()
             source.load(QuerySchemaContext(AggregateType("shop", "cart"), QueryModel.SNAPSHOT)).assert().isEmpty()
             source.load(QuerySchemaContext(AggregateType("other", "order"), QueryModel.SNAPSHOT)).assert().isEmpty()
+            // An aggregate whose snapshots are off is declared too: its state reads are masked and admitted by it (#7536).
             ManifestQuerySchemaSource(manifest(snapshots = false), STRATEGIES)
-                .load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).assert().isEmpty()
+                .load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).single().fields.keys
+                .assert().containsExactly(QueryField("state"))
             // Loaded once per aggregate.
             source.load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).assert()
                 .isSameAs(source.load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)))
