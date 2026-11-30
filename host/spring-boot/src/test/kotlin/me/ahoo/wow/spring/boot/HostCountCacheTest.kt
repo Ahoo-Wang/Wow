@@ -137,7 +137,7 @@ class HostCountCacheTest {
     @Test
     fun `the count cache should follow its properties, and be off when disabled`() {
         startHost(
-            "wow.query.count-cache.max-entries" to 5,
+            "wow.query.count-cache.capacity" to 5,
             "wow.query.count-cache.ttl" to "2s",
             sources = listOf(HostTestApp::class.java, MemorySnapshotQueries::class.java),
         ).use { host ->

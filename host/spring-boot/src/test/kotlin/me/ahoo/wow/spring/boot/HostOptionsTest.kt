@@ -57,7 +57,7 @@ class HostOptionsTest {
         WowProperties().sharedStates.options().assert().isEqualTo(SharedStateOptions())
         val options = wow(
             "wow.shared-states.capacity" to "128",
-            "wow.shared-states.max-age" to "5m",
+            "wow.shared-states.ttl" to "5m",
             "wow.shared-states.max-bytes" to "1048576",
         ).sharedStates.options()
         options.assert().isEqualTo(SharedStateOptions(128, 5.minutes, 1_048_576))

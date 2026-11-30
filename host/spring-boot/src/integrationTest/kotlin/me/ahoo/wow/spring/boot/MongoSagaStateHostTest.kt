@@ -129,7 +129,7 @@ class MongoSagaStateHostTest {
     private val host = startHost(
         "wow.mongo.database" to "saga_state_test",
         "wow.log.partitions" to 4,
-        "wow.shared-states.max-age" to "${MAX_AGE_MILLIS}ms",
+        "wow.shared-states.ttl" to "${MAX_AGE_MILLIS}ms",
         "test.mongo.url" to mongo.replicaSetUrl,
         sources = listOf(HostTestApp::class.java, TransferSagaConfiguration::class.java),
     )
