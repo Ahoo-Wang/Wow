@@ -48,7 +48,8 @@ import java.io.IOException
 class DatasetReferenceActionsTest {
     private val caller = Caller.of(tenantId = "t1", subject = "mary")
 
-    private val call = routeCall(caller = caller, queries = mockk(), commands = mockk(), requestId = "r-1")
+    private val call =
+        routeCall(caller = caller, queries = mockk(), commands = mockk(relaxed = true), requestId = "r-1")
     private val reference = DatasetReference("crm", "member")
 
     private fun state(status: DatasetStatus = DatasetStatus.PUBLISHED, current: Int = 1): DatasetState {

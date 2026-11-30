@@ -278,8 +278,11 @@ internal class ServiceRouteHandling(
         override val scope: Scope get() = acting.scope
 
         override val commands: CommandClient
-            get() = checkNotNull(client) { "This node gives its service routes no command client." }.of(caller)
-                .let { sender -> target?.let { RouteCallCommands(sender, caller, it) } ?: sender }
+            get() = RouteCallCommands.of(
+                checkNotNull(client) { "This node gives its service routes no command client." },
+                caller,
+                target,
+            )
 
         override val queries: Queries
             get() = checkNotNull(queryApi) { "This node gives its service routes no query API." }.of(acting)

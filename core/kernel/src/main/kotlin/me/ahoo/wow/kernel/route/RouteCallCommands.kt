@@ -29,13 +29,28 @@ import me.ahoo.wow.api.result.CommandResult
  * The target is [caller]'s alone: admission let that caller name it, for this call, and no other caller. A client of
  * the same caller ([of]) is this one, and a client of another is the node's client of it, in its own tenant and
  * scope, as [CommandClient.of] gives one everywhere else.
+ *
+ * The one rule of a call's commands, which the edge gives a handler and the test DSL's call gives it too: built by
+ * [Companion.of].
  */
 @InternalWowApi
-class RouteCallCommands(
+class RouteCallCommands private constructor(
     private val client: CommandClient,
     private val caller: Caller,
     private val target: TargetScope,
 ) : CommandClient {
+    @InternalWowApi
+    companion object {
+        /**
+         * The commands of a call of [caller] over [client]: [client]'s client of [caller], sending in [target] for what
+         * a request leaves out when the call acts in one, and as it is when the call acts in the caller's own scope.
+         */
+        fun of(client: CommandClient, caller: Caller, target: TargetScope?): CommandClient {
+            val sender = client.of(caller)
+            return target?.let { RouteCallCommands(sender, caller, it) } ?: sender
+        }
+    }
+
     override fun of(caller: Caller): CommandClient = if (caller == this.caller) this else client.of(caller)
 
     override suspend fun send(request: CommandRequest<*>): CommandResult = client.send(inTarget(request))
