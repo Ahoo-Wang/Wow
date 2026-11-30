@@ -33,7 +33,9 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
@@ -60,7 +62,8 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * Every write is one single-document operation. A park is a conditional upsert (see [conditionalUpsert]) whose filter
  * admits only a later stored from version, so concurrent or replayed parks converge on the earliest
- * without a transaction; a repark is one `updateOne` without upsert, both setting the source position of a
+ * without a transaction (under `ddl: none` the first park of a process first makes sure of the key,
+ * [MongoUniqueKeys]); a repark is one `updateOne` without upsert, both setting the source position of a
  * Kafka-sourced subscription's entry, null for the log's; a resolve is one `findOneAndDelete`. A park
  * writes the retry state only when it inserts the document, at revision 0 (one pipeline update); an amendment with an
  * update of its own is one `findOneAndUpdate` returning the amended document at the next revision, its filter carrying
@@ -93,40 +96,16 @@ class MongoFailureLedger(
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
     private val ledger: MongoCollection<Document> = database.getCollection(collection)
 
+    /** The key a park stands on, made sure of before the first park under `ddl: none`. */
+    private val keys = MongoUniqueKeys(INDEXES, ddl)
+
     /**
      * Claims the collection's format ([MongoFormat]) and creates its indexes when missing: the key index, which also
      * serves [list]'s order, [due] and [count], and [TENANT_INDEX].
      */
     fun createSchema() {
         MongoFormat.claim(database, collection, FORMAT, ddl)
-        MongoFormat.index(
-            ledger,
-            Indexes.ascending(
-                SERVICE,
-                SUBSCRIPTION_CONTEXT,
-                SUBSCRIPTION,
-                CONTEXT,
-                AGGREGATE_NAME,
-                TENANT_ID,
-                AGGREGATE_ID,
-            ),
-            IndexOptions().unique(true).name(LEDGER_KEY),
-            ddl,
-        )
-        MongoFormat.index(
-            ledger,
-            Indexes.ascending(
-                SERVICE,
-                SUBSCRIPTION_CONTEXT,
-                SUBSCRIPTION,
-                TENANT_ID,
-                CONTEXT,
-                AGGREGATE_NAME,
-                AGGREGATE_ID,
-            ),
-            IndexOptions().name(TENANT_INDEX),
-            ddl,
-        )
+        INDEXES.forEach { MongoFormat.index(ledger, it, ddl) }
     }
 
     /**
@@ -135,6 +114,7 @@ class MongoFailureLedger(
      * it has no [RECOVERABLE], which every stored entry has.
      */
     override suspend fun park(entry: ParkedAggregate): Boolean = dispatcher.mongo {
+        keys.beforeWrite(ledger)
         val earlier = Filters.and(keyFilter(entry.subscription, entry.ref), Filters.gt(FROM_VERSION, entry.fromVersion))
         val inserting = Document("\$eq", listOf(Document("\$type", "\$$RECOVERABLE"), "missing"))
         fun either(onInsert: Any?, onReplace: Any?) = Document("\$cond", listOf(inserting, onInsert, onReplace))
@@ -426,6 +406,37 @@ class MongoFailureLedger(
         const val AGGREGATE_NAME = "aggregate"
         const val TENANT_ID = "tenant_id"
         const val AGGREGATE_ID = "aggregate_id"
+
+        /**
+         * The collection's indexes: the key (one entry a subscription and aggregate), which also serves [list]'s
+         * order, [due] and [count], and [TENANT_INDEX] for a tenant's [list].
+         */
+        val INDEXES = listOf(
+            MongoIndexDefinition(
+                Indexes.ascending(
+                    SERVICE,
+                    SUBSCRIPTION_CONTEXT,
+                    SUBSCRIPTION,
+                    CONTEXT,
+                    AGGREGATE_NAME,
+                    TENANT_ID,
+                    AGGREGATE_ID,
+                ),
+                IndexOptions().unique(true).name(LEDGER_KEY),
+            ),
+            MongoIndexDefinition(
+                Indexes.ascending(
+                    SERVICE,
+                    SUBSCRIPTION_CONTEXT,
+                    SUBSCRIPTION,
+                    TENANT_ID,
+                    CONTEXT,
+                    AGGREGATE_NAME,
+                    AGGREGATE_ID,
+                ),
+                IndexOptions().name(TENANT_INDEX),
+            ),
+        )
         const val FROM_VERSION = "from_version"
         const val REASON = "reason"
         const val FAILED_AT = "failed_at"

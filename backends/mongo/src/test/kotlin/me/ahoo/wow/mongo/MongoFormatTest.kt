@@ -79,7 +79,8 @@ class MongoFormatTest {
         every { collection.createIndex(any(), any<IndexOptions>()) } throws refused
 
         assertThrows<MongoCommandException> {
-            MongoFormat.index(collection, Indexes.ascending("version"), IndexOptions().name("version_key"), Ddl.AUTO)
+            val index = MongoIndexDefinition(Indexes.ascending("version"), IndexOptions().name("version_key"))
+            MongoFormat.index(collection, index, Ddl.AUTO)
         }.code.assert().isEqualTo(UNAUTHORIZED)
     }
 

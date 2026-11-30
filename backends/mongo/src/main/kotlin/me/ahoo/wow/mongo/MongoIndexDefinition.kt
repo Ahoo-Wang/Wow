@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.IndexOptions
 import org.bson.BsonDocument
 import org.bson.BsonNumber
@@ -24,10 +25,20 @@ import org.bson.conversions.Bson
  * An index as one of Wow's stores creates it ([MongoFormat.index]): its [keys] and its [options] (name, `unique`,
  * `sparse`, partial filter, and no collation). What a collection holds under its name is compared with it, so that a
  * schema made by hand or by another tool, which `ddl: validate` accepts, holds the same keys unique over the same
- * documents (#6748): an index of the right name that is not unique would let two streams commit at one version.
+ * documents (#6748): an index of the right name that is not unique would let two streams commit at one version. A store
+ * declares each of its indexes once as one of these: what `ddl: auto` creates, what `ddl: validate` checks and the
+ * unique keys `ddl: none` looks for before a collection's first write ([MongoUniqueKeys]) are the same value.
  */
 internal class MongoIndexDefinition(private val keys: Bson, private val options: IndexOptions) {
     val name: String = checkNotNull(options.name) { "An index of Wow's stores has a name." }
+
+    /** Whether it is a unique key: one a store's writes stand on ([MongoUniqueKeys]). */
+    val unique: Boolean get() = options.isUnique
+
+    /** Creates it on [collection], an idempotent `createIndexes` ([MongoFormat.index]). */
+    fun createIn(collection: MongoCollection<Document>) {
+        collection.createIndex(keys, options)
+    }
 
     private val key: BsonDocument = keys.toBsonDocument()
     private val partial: BsonDocument? = options.partialFilterExpression?.toBsonDocument()
