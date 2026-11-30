@@ -132,10 +132,14 @@ class RecreatedTopicReadTest {
                 }.exceptionOrNull()
             }
             eventually { shared.assignment() == setOf(zero) }
-            shared.updateEndOffsets(mapOf(zero to MANY + 1L))
-            (0 until MANY).forEach { shared.addRecord(record(it.toLong(), 4)) }
-            shared.addRecord(record(MANY.toLong(), 0))
-            // Polled whole while the read takes nothing: more than its channel holds waits, and the lower epoch is met.
+            // Every record arrives in one poll, while the read takes nothing: more than its channel holds waits, and
+            // the lower epoch is met in the same batch. Added one by one between the tail's polls, a poll could take
+            // more than the channel holds before the last record was added, and pause the partition short of it.
+            shared.schedulePollTask {
+                shared.updateEndOffsets(mapOf(zero to MANY + 1L))
+                (0 until MANY).forEach { shared.addRecord(record(it.toLong(), 4)) }
+                shared.addRecord(record(MANY.toLong(), 0))
+            }
             eventually { source.offsetGaps == 1L }
             open.complete(Unit)
 
