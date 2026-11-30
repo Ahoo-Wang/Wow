@@ -94,7 +94,9 @@ import java.time.format.DateTimeParseException
  * which is the log replayed only before the aggregate's first snapshot or with its snapshots off, and, for a
  * `?minVersion=` read of a snapshot below that version, one bounded catch-up of it that does not wait (above); a read
  * of the history on the aggregate at its log's head (below), one bounded catch-up of its snapshot. A caller who may not
- * see the aggregate makes the log be read no further.
+ * see the aggregate makes the log be read no further. One case answers every caller before any is checked: an
+ * aggregate with no snapshot whose log is longer than the bound, whose latest state is not read at all (400 on the
+ * parameter of the read, #7661).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
  * the ones `Wow-Scope` names for a caller that may act across scopes (403 `wow.auth.forbidden` for another), unless
@@ -107,9 +109,10 @@ import java.time.format.DateTimeParseException
  * at a version or a time, and a trace, are the aggregate's history, which is read as the aggregate is now, by the read
  * facade's one rule of a history read ([ReadFacade.current]): the caller is checked on the aggregate at its log's head,
  * its latest state caught up with the log once, without waiting, whatever a lagging snapshot shows and whatever the
- * history recorded; a catch-up longer than the bound is 404 for a caller the latest state hides, and 400
- * `REPLAY_TOO_LONG` for one it shows. No version after that head is answered: a trace ends at it, a version after it
- * is 404, and a time after it reads the state at it. Only the audit learns why. Every state,
+ * history recorded; a catch-up longer than the bound (a snapshot that lags its log by more, or that no longer fits the
+ * model, from version 1) is 404 for a caller the latest state hides, and 400 `REPLAY_TOO_LONG` on no parameter for one
+ * it shows ([laggingSnapshot]). No version after that head is answered: a trace ends at it, a version after it is 404,
+ * and a time after it is answered the head itself, read nothing again. Only the audit learns why. Every state,
  * and every event of a trace, is masked as the snapshot queries mask a state, for every caller alike:
  * both through the [ReadFacade] of `:query`, the one read path of every entry, which observes and
  * audits each read as a query of type `STATE` or `TRACE`. A deleted aggregate's state is read as
@@ -133,6 +136,9 @@ internal class StateHandler(
     /** [reads] as the read facade reads a minimum version from, as the in-process `QueryApi` does. */
     private val states = CommittedStateReads { reads }
 
+    /** [reads] as the read facade reads the aggregate at its log's head from, for a read of its history. */
+    private val heads = CommittedStateReads(::laggingSnapshot) { reads }
+
     suspend fun handle(request: ServerRequest, type: AggregateType): ServerResponse {
         val reader = reader(request, type, STATE_PARAMETERS)
         val what = when {
@@ -148,8 +154,8 @@ internal class StateHandler(
                         what != StateRead.LATEST -> {
                             // The caller is checked on the aggregate at its log's head before its history is
                             // replayed: the history is read as the aggregate is now, and no further than that head.
-                            val (head, _) = reader.current(asked.parameter)
-                            reader.history { asked.history(reads, reader.ref, head.version) }
+                            val head = reader.current()
+                            reader.history(head) { asked.history(reads, reader.ref, head.first.version) }
                         }
 
                         asked.minVersion != null -> reader.reached(asked.minVersion)
@@ -181,7 +187,7 @@ internal class StateHandler(
                 val (head, commits) = replaying(WowPaths.FROM) {
                     // The caller is checked on the aggregate at its log's head before its log is replayed: the history
                     // is read as the aggregate is now, and no further than that head.
-                    val (head, _) = reader.current(WowPaths.FROM)
+                    val (head, _) = reader.current()
                     val last = minOf(to, head.version)
                     head to if (from > last) emptyList() else reads.trace(ref, from, last, limit)
                 }
@@ -251,19 +257,24 @@ internal class StateHandler(
 
         /**
          * The aggregate at its log's head as [caller] sees it, by the read facade's rule of a read of its history
-         * ([ReadFacade.current]); a catch-up longer than the state reads replay is the request asking too much on
-         * [parameter].
+         * ([ReadFacade.current]), its tree masked for [caller]; a catch-up longer than the state reads replay is
+         * [laggingSnapshot].
          */
-        suspend fun current(parameter: String): Pair<Snapshot<JsonNode>, JsonNode> =
-            facade.current(caller, ref, CommittedStateReads(parameter) { reads }) { checkScope(it.scope) }
-                .let { it.view to it.state }
+        suspend fun current(): Pair<Snapshot<JsonNode>, JsonNode> =
+            facade.current(caller, ref, heads) { checkScope(it.scope) }.let { it.view to it.state }
 
         /**
-         * The state [load] reads of the history of one [current] to [caller], masked as its latest state is:
-         * [StateNotFoundException] when there is none.
+         * The state [load] reads of the history of the aggregate whose [head] [current] let [caller] see, masked as its
+         * latest state is: [StateNotFoundException] when there is none. A state past that head (a time read after a
+         * commit that landed since the check) is the head itself, which the caller was checked on: nothing is read
+         * again.
          */
-        suspend fun history(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> {
+        suspend fun history(
+            head: Pair<Snapshot<JsonNode>, JsonNode>,
+            load: suspend () -> Snapshot<JsonNode>?,
+        ): Pair<Snapshot<JsonNode>, JsonNode> {
             val state = load() ?: throw StateNotFoundException(ref, Reason.MISSING)
+            if (state.version > head.first.version) return head
             return state to facade.history(caller, state)
         }
 
@@ -297,13 +308,12 @@ internal class StateHandler(
             }
 
         /**
-         * The state of [ref]'s history asked for, no later than the version [head] its caller was checked on: a version
-         * past it was not committed then, and a time past it reads the state at [head].
+         * The state of [ref]'s history asked for: at [version], none past the version [head] its caller was checked on,
+         * which was not committed then; else as of the instant [at].
          */
         suspend fun history(reads: StateReads, ref: AggregateRef, head: Int): Snapshot<JsonNode>? {
             if (version != null) return if (version > head) null else reads.at(ref, version)
-            val instant = checkNotNull(at) { "A read of the history asks for a version or a time." }
-            return reads.at(ref, instant)?.let { if (it.version > head) reads.at(ref, head) else it }
+            return reads.at(ref, checkNotNull(at) { "A read of the history asks for a version or a time." })
         }
     }
 
@@ -386,6 +396,19 @@ internal class StateHandler(
 
         /** The query parameters of a trace: any other is refused. */
         private val TRACE_PARAMETERS = setOf(WowPaths.FROM, WowPaths.TO, WowPaths.LIMIT)
+
+        /**
+         * The refusal of a read of the history whose check at the log's head would replay more than [limit] commits:
+         * its snapshot lags its log by more, or no longer fits the model and is caught up from version 1. No parameter
+         * of the request causes it, so the violation names none.
+         */
+        private fun laggingSnapshot(limit: Int) = InvalidStateReadException(
+            "Checking the caller on the aggregate at its log's head replays more than $limit commits, more than a " +
+                "state read replays: its snapshot lags its log, or no longer fits its model, by that much. Its " +
+                "history is read once the snapshot has caught up or been rebuilt.",
+            QueryErrorCodes.REPLAY_TOO_LONG,
+            "",
+        )
 
         /** A whole number as a parameter writes it: ASCII digits, no sign, no leading zero. */
         private val DIGITS = Regex("0|[1-9][0-9]*")
