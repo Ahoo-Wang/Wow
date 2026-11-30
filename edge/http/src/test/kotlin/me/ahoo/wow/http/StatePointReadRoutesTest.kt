@@ -53,6 +53,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class StatePointReadRoutesTest {
     private val ref = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
+    private val codec = EventCodec()
 
     /** [count] commits of alice's cart appended to the log as the kernel would, one item each, a second apart. */
     private fun HttpNode.history(count: Int) = runBlocking {
@@ -67,7 +68,7 @@ class StatePointReadRoutesTest {
         requestId = "req-$version",
         commandType = "shop.cart.AddItem",
         commitTime = 1000L * version,
-        events = listOf(EventCodec().encode(cartModel, ItemAdded("apple", 1))),
+        events = listOf(codec.encode(cartModel, ItemAdded("apple", 1))),
         scope = Scope("alice", null),
     )
 
@@ -79,7 +80,7 @@ class StatePointReadRoutesTest {
         requestId = "req-$version",
         commandType = "wow.lifecycle.TransferOwner",
         commitTime = 1000L * version,
-        events = listOf(EventCodec().encode(cartModel, OwnerTransferred(owner))),
+        events = listOf(codec.encode(cartModel, OwnerTransferred(owner))),
         scope = Scope(owner, null),
     )
 
@@ -92,7 +93,7 @@ class StatePointReadRoutesTest {
             items = version
             this.note = note.orEmpty()
         }
-        val snapshot = EventCodec().snapshotOf(cartModel, ref, state, version, Scope(owner), 1000L, 1000L * version)
+        val snapshot = codec.snapshotOf(cartModel, ref, state, version, Scope(owner), 1000L, 1000L * version)
         if (note == null) snapshots.save(snapshot) else snapshots.rewrite(snapshot)
     }
 
