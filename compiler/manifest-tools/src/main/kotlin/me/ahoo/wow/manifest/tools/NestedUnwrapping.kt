@@ -24,7 +24,9 @@ import tools.jackson.databind.util.NameTransformer
  * wrote of it (a snapshot is refused, an event's body or a forwarded or scheduled command fails to read, a nullable
  * value is read as null), and its schema, which describes what is read, is not what is stored, mask paths included. No
  * form of it is one Wow's JSON both writes and reads, so the build refuses it ([problems]), naming where, and the ways
- * out: the prefix or suffix on the inner member alone, or the inner value held as a property.
+ * out: the prefix or suffix on the inner member alone, or the inner value held as a property. A service route's
+ * response is refused too (#7458): Jackson writes it, so its schema would name properties it is never sent with; a
+ * route's request is read, by the names its schema gives, and is described so.
  *
  * Each member is read as Jackson serializes it ([NameTransformer] of its merged annotations, `@get:`, `@field:` and a
  * constructor parameter's alike), through what Wow's state mapper writes of the payloads ([WrittenTypes]).

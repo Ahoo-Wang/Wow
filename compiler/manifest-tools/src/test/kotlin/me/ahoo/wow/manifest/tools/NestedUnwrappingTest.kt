@@ -21,7 +21,10 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.StateJson
@@ -123,5 +126,43 @@ class NestedUnwrappingTest {
     @Test
     fun `a prefix inside alone is generated`() {
         complete(stateFragment(PrefixedInside::class.java)).defs.keys.assert().contains(PrefixedInside::class.java.name)
+    }
+
+    /** A fragment of a state of nothing unwrapped and a service route of [request] and [response], by their classes. */
+    private fun routed(request: Class<*>? = null, response: Class<*>? = null): Manifest {
+        val route = ServiceRouteManifest(
+            name = "move",
+            route = RouteManifest("POST", "/shop/moves"),
+            request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
+            response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
+        )
+        return stateFragment(NestedState::class.java).let { manifest ->
+            manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = listOf(route)) })
+        }
+    }
+
+    /** The names [schema] and each of its `allOf` parts list as properties. */
+    private fun declared(schema: Map<*, *>): Set<String> =
+        (schema["properties"] as? Map<*, *>).orEmpty().keys.map { it as String }.toSet() +
+            (schema["allOf"] as? List<*>).orEmpty().flatMap { declared(it as Map<*, *>) }
+
+    @Test
+    fun `what Wow writes of one is not what its schema describes, which is what it reads`() {
+        // Described as a route's request, which Wow's JSON reads by those names.
+        val defs = complete(routed(request = PrefixedBoth::class.java)).defs
+        val described = declared(defs.getValue(PrefixedBoth::class.java.name) as Map<*, *>)
+        described.assert().containsExactlyInAnyOrder("sku", "o_floor", "o_s_street", "o_s_zip")
+        val value = PrefixedBoth("s", PrefixedMiddle("3", leaf))
+        val written = WowJson.mapper.readTree(StateJson.mapper.writeValueAsString(value)).propertyNames().toSet()
+        written.assert().containsExactlyInAnyOrder("sku", "o_floor", "s_street", "s_zip")
+    }
+
+    @Test
+    fun `a route's response of one fails the generation, its request does not`() {
+        assertThrows<IllegalStateException> {
+            complete(routed(request = PrefixedOutside::class.java, response = PrefixedBoth::class.java))
+        }.message.assert()
+            .contains("${PrefixedBoth::class.java.name}#middle unwraps")
+            .doesNotContain("${PrefixedOutside::class.java.name}#middle unwraps")
     }
 }
