@@ -1,0 +1,69 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.mongo.log
+
+import com.mongodb.ReadConcern
+import com.mongodb.WriteConcern
+import com.mongodb.client.MongoClient
+import com.mongodb.client.model.Filters
+import me.ahoo.wow.mongo.MongoDatabases
+import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.spi.Ddl
+import org.bson.Document
+import kotlin.time.Duration
+
+/**
+ * A node's tail reads, placeholders and sequencer of [context] over [client], as [MongoEventLog] wires them, its done
+ * blocks taken out after [doneGrace]: what the seal tests drive one read or one seal at a time (#7597).
+ */
+internal class SealNode(
+    client: MongoClient,
+    context: String,
+    name: String,
+    doneGrace: Duration = DoneBlocks.GRACE,
+) {
+    private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
+    private val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+    val counters = database.getCollection(countersName)
+    private val committedCounters = counters.withReadConcern(ReadConcern.MAJORITY)
+    private val registry = database.getCollection(MongoEventLog.REGISTRY)
+    val sequencer = MongoSequencer(counters.withWriteConcern(WriteConcern.MAJORITY), name, MongoEventLog.BLOCK, 1)
+    private val collections = MongoLogCollections(
+        client,
+        database,
+        registry,
+        context,
+        1,
+        countersName,
+        Ddl.AUTO,
+        MongoLogFixture.sharded,
+        MongoEventLogOptions().appendTimeout.inWholeMilliseconds,
+    )
+    val reads = MongoTailReads(
+        committedCounters,
+        collections,
+        sequencer,
+        MongoLogDocuments(context),
+        MongoEventLogOptions.DEFAULT_TAIL_BATCH,
+        registry.withReadConcern(ReadConcern.MAJORITY),
+        context,
+        DoneBlocks(doneGrace),
+    )
+    val placeholders = MongoLogPlaceholders(sequencer, collections)
+
+    fun counter(): Document? = committedCounters.find(Filters.eq("_id", 0)).first()
+
+    /** The blocks the counter lists, as a majority holds it. */
+    fun blocks(): List<MongoSequencer.OpenBlock> = sequencer.openBlocks(counter())
+}

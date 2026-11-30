@@ -14,9 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoException
-import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
-import com.mongodb.client.MongoClient
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -28,13 +26,10 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
-import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
-import org.bson.Document
 import org.junit.jupiter.api.Test
 
 /**
@@ -55,14 +50,16 @@ class MongoSealTailTest : MongoLogFixtures() {
         val late = zombie.sequenceOf(stream("r-1", 1, aggregate = refund))
         val refunds = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(MongoNames.of(MongoEventLog.PREFIX, context, REFUND))
+        // Another node's block listed beside Z's: the late stream's sequence lies in one of the two only.
+        MongoLogFixture.log(1, context).sequenceOf(stream("o-9", 1, aggregate = order))
         val stream = checkNotNull(refunds.findOneAndDelete(Filters.eq("_id", positionId(0, late))))
 
-        val reader = Node(MongoLogFixture.client, context, "reader")
+        val reader = SealNode(MongoLogFixture.client, context, "reader")
         var during: TailBatch? = null
         // The seal's `insertMany`s of the late stream's sequences so far: one a collection, in the block's order.
         var seals = 0
         // Node A seals Z's block. Between its two collections' seals, a tail reads once, then Z's insert lands.
-        val sealer = Node(
+        val sealer = SealNode(
             faulty(
                 many = { documents, insert ->
                     if (documents.all { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_SEALED } &&
@@ -78,13 +75,13 @@ class MongoSealTailTest : MongoLogFixtures() {
             context,
             "sealer",
         )
-        val block = sealer.sequencer.openBlocks(sealer.counter()).single()
+        val block = sealer.blocks().single { late in it.from..it.to }
         block.collections.assert().containsExactly(
             MongoNames.of(MongoEventLog.PREFIX, context, ORDER),
             MongoNames.of(MongoEventLog.PREFIX, context, REFUND),
         )
         sealer.placeholders.seal(0, late, block)
-        sealer.sequencer.openBlocks(sealer.counter()).assert().isEmpty()
+        sealer.blocks().assert().doesNotContain(block)
 
         // The tail goes on from where the read during the seal left it: Z's committed stream is delivered.
         val read = checkNotNull(during)
@@ -100,8 +97,8 @@ class MongoSealTailTest : MongoLogFixtures() {
         val writer = MongoLogFixture.log(1, context, listOf(ORDER))
         val first = writer.sequenceOf(stream("o-1", 1, aggregate = AggregateType(context, ORDER)))
         writer.handedOff(0)
-        val reader = Node(MongoLogFixture.client, context, "reader")
-        val block = reader.sequencer.openBlocks(reader.counter()).single()
+        val reader = SealNode(MongoLogFixture.client, context, "reader")
+        val block = reader.blocks().single()
         reader.reads.read(0, first).through.assert().isEqualTo(block.to)
     }
 
@@ -112,23 +109,28 @@ class MongoSealTailTest : MongoLogFixtures() {
         val first = zombie.sequenceOf(stream("o-1", 1, aggregate = AggregateType(context, ORDER)))
         // The refund collection's seal fails: the block stays listed, sealed in order alone.
         var seals = 0
-        val sealer = Node(
+        val sealer = SealNode(
             faulty(many = { documents, insert -> if (++seals != 2) insert(documents) }),
             context,
             "sealer",
         )
-        val block = sealer.sequencer.openBlocks(sealer.counter()).single()
+        val block = sealer.blocks().single()
         assertThrownBy<MongoException> { sealer.placeholders.seal(0, first + 1, block) }
-        sealer.sequencer.openBlocks(sealer.counter()).assert().containsExactly(block)
+        sealer.blocks().assert().containsExactly(block)
 
-        // A node's tail waits at the seal's first placeholder, and seals the block again after the grace: the
-        // block is taken off the list, which nothing else does here (no stream lies past it, no node reserves).
+        // A node's tail waits at the seal's first placeholder, and seals the block again after the grace: refund
+        // takes the seal's placeholders, which only a seal writes there, and then the block leaves the list.
+        val refunds = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(MongoNames.of(MongoEventLog.PREFIX, context, REFUND))
         val reader = MongoLogFixture.log(1, context)
         val tailing = launch(Dispatchers.IO) { reader.tail(0, first).collect {} }
         try {
             withTimeout(WAIT) {
-                while (sealer.sequencer.openBlocks(sealer.counter()).isNotEmpty()) delay(POLL)
+                while (refunds.find(Filters.eq("_id", positionId(0, first + 1))).first() == null) delay(POLL)
             }
+            refunds.find(Filters.eq("_id", positionId(0, block.to))).first()!!.getString(MongoEventLog.GAP)
+                .assert().isEqualTo(MongoEventLog.GAP_SEALED)
+            withTimeout(WAIT) { while (sealer.blocks().isNotEmpty()) delay(POLL) }
         } finally {
             tailing.cancelAndJoin()
         }
@@ -137,39 +139,6 @@ class MongoSealTailTest : MongoLogFixtures() {
     /** The sequence [stream] is committed at. */
     private suspend fun MongoEventLog.sequenceOf(stream: EventStreamRecord): Long =
         (append(stream) as AppendOutcome.Committed).position.sequence
-
-    /** A node's tail reads and placeholders of [context] over [client], as [MongoEventLog] wires them. */
-    private class Node(client: MongoClient, context: String, name: String) {
-        private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
-        private val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
-        private val counters = database.getCollection(countersName)
-        private val committedCounters = counters.withReadConcern(ReadConcern.MAJORITY)
-        private val registry = database.getCollection(MongoEventLog.REGISTRY)
-        val sequencer = MongoSequencer(counters.withWriteConcern(WriteConcern.MAJORITY), name, MongoEventLog.BLOCK, 1)
-        private val collections = MongoLogCollections(
-            client,
-            database,
-            registry,
-            context,
-            1,
-            countersName,
-            Ddl.AUTO,
-            MongoLogFixture.sharded,
-            MongoEventLogOptions().appendTimeout.inWholeMilliseconds,
-        )
-        val reads = MongoTailReads(
-            committedCounters,
-            collections,
-            sequencer,
-            MongoLogDocuments(context),
-            MongoEventLogOptions.DEFAULT_TAIL_BATCH,
-            registry.withReadConcern(ReadConcern.MAJORITY),
-            context,
-        )
-        val placeholders = MongoLogPlaceholders(sequencer, collections)
-
-        fun counter(): Document? = committedCounters.find(Filters.eq("_id", 0)).first()
-    }
 
     private companion object {
         const val ORDER = "order"
