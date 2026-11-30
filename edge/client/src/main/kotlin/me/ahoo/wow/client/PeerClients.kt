@@ -31,6 +31,7 @@ import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.spi.config.bindingForm
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.read.TenantQueryApi
 import tools.jackson.databind.node.ObjectNode
@@ -73,30 +74,17 @@ class PeerClients(
     val described: Set<String> = emptySet(),
 ) {
     init {
-        // An environment variable cannot write a dash or a dot: WOW_PEERS_ESHOPORDERING_URL gives the entry
-        // eshopordering, which is the context eshop-ordering misspelt, not a peer of its own (#7515).
-        val known = local + contracts
-        modes.keys.forEach { entry ->
-            val context = known.firstOrNull { it != entry && it.filterNot { char -> char == '-' || char == '.' } == entry }
-            configCheck(
-                context == null,
-                "wow.peers.$entry",
-                entry,
-                "Write the entry as wow.peers.$context in the configuration; an environment variable then overrides its " +
-                    "settings with the name's dashes as underscores.",
-            ) {
-                "wow.peers lists $entry, which is the context $context without its dashes or dots, as an environment " +
-                    "variable writes it."
-            }
-        }
         val unknown = modes.keys.filterNot { it in described || it in contracts && it !in local }
-        configCheck(
-            unknown.isEmpty(),
-            "wow.peers",
-            unknown.joinToString(),
-            "Depend on each one's api module, whose jar carries its contract, or say contract: manifest to call it by " +
-                "its Manifest alone; a context of this service is never called over HTTP.",
-        ) { "wow.peers lists $unknown, which no peer contract on the class path declares." }
+        // An entry that is a context this service knows of, or one described by its Manifest, is taken as written; any
+        // other that is one as Spring's binding compares names is that context misspelt: an environment variable
+        // writes no dash or dot, so WOW_PEERS_ESHOPORDERING_URL gives the entry eshopordering (#7515).
+        val known = local + contracts + described
+        val misses = unknown.filterNot { it in known }
+            .associateWith { entry -> known.filter { bindingForm(it) == bindingForm(entry) } }
+            .filterValues { it.isNotEmpty() }
+        configCheck(unknown.isEmpty(), "wow.peers", unknown.joinToString(), fixOf(misses, local)) {
+            "wow.peers lists $unknown, which no peer contract on the class path declares." + reasonOf(misses, local)
+        }
         val stray = described - modes.keys
         configCheck(stray.isEmpty(), "wow.peers", null, "List each of them in wow.peers.") {
             "The peers described by their Manifest, $stray, are not in wow.peers."
@@ -128,6 +116,53 @@ class PeerClients(
     private fun clientOf(mode: PeerMode): WowClient = when (mode) {
         PeerMode.SERVICE -> service.value
         PeerMode.USER -> user.value
+    }
+
+    private companion object {
+        /** Which context each of [misses] is, as Spring's binding compares names; nothing without one. */
+        fun reasonOf(misses: Map<String, List<String>>, local: Set<String>): String {
+            if (misses.isEmpty()) {
+                return ""
+            }
+            return misses.entries.joinToString(
+                "; ",
+                " Spring's binding compares names by their letters, in any case, and their digits, as an environment " +
+                    "variable writes them: ",
+                ".",
+            ) { (entry, contexts) ->
+                contexts.joinToString(" or ", "$entry is ") { context ->
+                    if (context in local) "$context, a context of this service" else context
+                }
+            }
+        }
+
+        /**
+         * What to do about the entries no contract declares, and about [misses]: a peer's entry is written under its
+         * context's name; one of a context of this service goes, since the host leaves such an entry out.
+         */
+        fun fixOf(misses: Map<String, List<String>>, local: Set<String>): String {
+            val peers = misses.mapValues { (_, contexts) -> contexts.filterNot { it in local } }
+                .filterValues { it.isNotEmpty() }
+            val own = misses.keys - peers.keys
+            val write = if (peers.isEmpty()) {
+                ""
+            } else {
+                " Write " + peers.entries.joinToString(", ") { (entry, contexts) ->
+                    contexts.joinToString(" or ", "$entry as ") { context ->
+                        if ('.' in context) "wow.peers.[$context]" else "wow.peers.$context"
+                    }
+                } + " in the application's file, where a variable then overrides its settings, every dash of the key " +
+                    "an underscore, the entry's and the setting's; an entry whose name holds a dot is set in the " +
+                    "configuration alone."
+            }
+            val remove = if (own.isEmpty()) {
+                ""
+            } else {
+                " Remove ${own.joinToString()}: this service never calls its own contexts over HTTP."
+            }
+            return "Depend on each one's api module, whose jar carries its contract, or say contract: manifest to " +
+                "call it by its Manifest alone; a context of this service is never called over HTTP." + write + remove
+        }
     }
 }
 

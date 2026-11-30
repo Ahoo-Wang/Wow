@@ -131,11 +131,20 @@ class CallPermitsTest {
         warned.assert().hasSize(1)
         warned.single().assert().contains("basket-service", "basketservice", "Until then")
         // Each spelling a file or a variable gives, either way round.
-        listOf("Basket-Service", "basketService", "basket_service", "basket.service", "BASKET-SERVICE").forEach { name ->
+        listOf(
+            "Basket-Service",
+            "basketService",
+            "basket_service",
+            "basket.service",
+            "BASKET-SERVICE"
+        ).forEach { name ->
             permits.allows(service(name), "AddItem").assert().describedAs(name).isFalse()
         }
         CallPermits(mapOf("basket-service" to listOf("Checkout"))).allows(service("basketservice"), "AddItem")
             .assert().isFalse()
+        // A name with a dot is written in brackets.
+        permits.refusal(service("basket.service"), "shop", "cart", "AddItem").assert().isNotNull()
+            .contains("wow.callers.[basket.service]")
         // A service so named takes its entry; a service whose name differs otherwise is not narrowed.
         permits.allows(service("basketservice"), "Checkout").assert().isTrue()
         permits.allows(service("ordering-service"), "AddItem").assert().isTrue()

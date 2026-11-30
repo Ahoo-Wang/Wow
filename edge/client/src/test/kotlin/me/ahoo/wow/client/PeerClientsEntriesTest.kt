@@ -54,17 +54,17 @@ class PeerClientsEntriesTest {
     fun `an entry that is a known context as Spring's binding compares names is refused, naming the context`() {
         // Either way round, and in each spelling a file or a variable gives.
         listOf(
-            "eshopordering" to "eshop-ordering",
-            "eshop-ordering" to "eshopordering",
-            "eshop_ordering" to "eshop-ordering",
-            "EshopOrdering" to "eshop-ordering",
-            "eshoppayment" to "eshop.payment",
-        ).forEach { (entry, context) ->
+            Triple("eshopordering", "eshop-ordering", "wow.peers.eshop-ordering"),
+            Triple("eshop-ordering", "eshopordering", "wow.peers.eshopordering"),
+            Triple("eshop_ordering", "eshop-ordering", "wow.peers.eshop-ordering"),
+            Triple("EshopOrdering", "eshop-ordering", "wow.peers.eshop-ordering"),
+            Triple("eshoppayment", "eshop.payment", "wow.peers.[eshop.payment]"),
+        ).forEach { (entry, context, key) ->
             val failure = refused(setOf(entry), contracts = setOf(context))
             failure.key.assert().isEqualTo("wow.peers")
             failure.value.assert().isEqualTo(entry)
             failure.reason.assert().contains("$entry is $context")
-            failure.fix.assert().contains("wow.peers.$context", "application's file", "every dash of the key")
+            failure.fix.assert().contains("Write $entry as $key", "application's file", "every dash of the key")
                 .doesNotContain("name's dashes")
         }
         // A context described by its Manifest is one too.
@@ -104,7 +104,12 @@ class PeerClientsEntriesTest {
         peers(setOf("eshopordering"), local = setOf("eshop-ordering"), described = setOf("eshopordering"))
             .described.assert().containsExactly("eshopordering")
         // The analytics catalog reads the Manifests of the contexts its datasets refer to so.
-        peers(setOf("orders"), local = setOf("catalog"), contracts = setOf("eshop-ordering"), described = setOf("orders"))
+        peers(
+            setOf("orders"),
+            local = setOf("catalog"),
+            contracts = setOf("eshop-ordering"),
+            described = setOf("orders")
+        )
             .described.assert().containsExactly("orders")
     }
 }
