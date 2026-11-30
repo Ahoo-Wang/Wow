@@ -36,7 +36,6 @@ import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
-import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import java.util.concurrent.CopyOnWriteArrayList
@@ -51,25 +50,10 @@ import kotlin.time.Duration.Companion.seconds
  */
 class StatePointReadRoutesTest {
     private val ref = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
+    private val codec = EventCodec()
 
     /** [count] commits of alice's cart appended to the log as the kernel would, one item each, a second apart. */
-    private fun HttpNode.history(count: Int) = runBlocking {
-        val codec = EventCodec()
-        (1..count).forEach { version ->
-            log.append(
-                EventStreamRecord(
-                    ref = ref,
-                    version = version,
-                    commandId = "cmd-$version",
-                    requestId = "req-$version",
-                    commandType = "shop.cart.AddItem",
-                    commitTime = 1000L * version,
-                    events = listOf(codec.encode(cartModel, ItemAdded("apple", 1))),
-                    scope = Scope("alice", null),
-                ),
-            )
-        }
-    }
+    private fun HttpNode.history(count: Int) = addItems(ref, count)
 
     /**
      * A snapshot of alice's cart at [version], as the snapshot subscription would write it, or rewritten in place
@@ -80,7 +64,7 @@ class StatePointReadRoutesTest {
             items = version
             this.note = note.orEmpty()
         }
-        val snapshot = EventCodec().snapshotOf(cartModel, ref, state, version, Scope("alice"), 1000L, 1000L * version)
+        val snapshot = codec.snapshotOf(cartModel, ref, state, version, Scope("alice"), 1000L, 1000L * version)
         if (note == null) snapshots.save(snapshot) else snapshots.rewrite(snapshot)
     }
 
@@ -120,6 +104,13 @@ class StatePointReadRoutesTest {
         val (refused, none) = node.reading { get("/shop/cart/c-1/state?version=5000", user = "bob") }
         refused.assertNotFound()
         none.assert().isZero()
+        // For a minimum version past the snapshot, its one catch-up stops at the bound as a time's replay does, and it
+        // is not found, never told how far the log runs.
+        val (hidden, uncaught) = node.reading { get("/shop/cart/c-1/state?minVersion=$LONG", user = "bob") }
+        hidden.assertNotFound()
+        uncaught.assert().isEqualTo(MAX_REPLAY + 2)
+        // A caller who may see the cart is told the catch-up is too long, on the parameter that asks for it.
+        node.get("/shop/cart/c-1/state?minVersion=$LONG").assertInvalid(QueryErrorCodes.REPLAY_TOO_LONG, "minVersion")
     }
 
     @Test
@@ -152,7 +143,7 @@ class StatePointReadRoutesTest {
     }
 
     @Test
-    fun `a caller who may not see the state never makes its log be read`() {
+    fun `a caller who may not see the state is refused on its snapshot, before any of its log is read`() {
         val node = HttpNode()
         node.history(3)
         node.snapshot(3)
@@ -160,6 +151,8 @@ class StatePointReadRoutesTest {
             "/shop/cart/c-1/state",
             "/shop/cart/c-1/state?version=1",
             "/shop/cart/c-1/state?at=1970-01-01T00:00:02Z",
+            // A version the snapshot has reached: nothing to catch up (one past it costs one catch-up, at most).
+            "/shop/cart/c-1/state?minVersion=3",
             "/shop/cart/c-1/state/trace",
             "/shop/cart/c-1/state/trace?from=2",
         ).forEach { path ->

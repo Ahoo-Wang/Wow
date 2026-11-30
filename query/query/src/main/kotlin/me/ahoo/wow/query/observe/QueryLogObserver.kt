@@ -15,6 +15,7 @@ package me.ahoo.wow.query.observe
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
@@ -79,13 +80,17 @@ class QueryLogObserver : QueryObserver {
     }
 }
 
-/** A failure the caller can fix, or a state it may not read: answered 4xx. */
+/**
+ * A failure the caller can fix, a state it may not read, or a state read before the version it asked for committed
+ * ([MinVersionNotReachedException], answered 409, the caller's to retry): answered 4xx.
+ */
 private fun Throwable.isRejection(): Boolean =
     this is QuerySchemaValidationException ||
         this is QueryRequestException ||
         this is QueryOutOfRangeException ||
         this is InvalidStateReadException ||
         this is StateNotFoundException ||
+        this is MinVersionNotReachedException ||
         isMissingScope()
 
 /**

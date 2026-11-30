@@ -23,7 +23,7 @@ ID 即所有者 ID 的聚合的每种读取，包括 `?version=`、`?at=`、`?mi
 
 状态返回快照查询为该聚合返回的记录：`tenantId`、`aggregateId` 和 `version`；`ownerId` 和 `spaceId`，没有时为 `null`；它的 `deleted` 标记和声明的访问属性 `access`（即判定该读取所依据的属性，[见下文](#who-sees-a-state)；访问遍历进行期间，快照查询的记录要等遍历到达后才持有它们）；`firstEventTime` 和 `lastEventTime`；`operator` 和 `firstOperator`，即发送它最后一条和第一条命令的调用方；`schedules`，它按键保存的定时计划，各带其规则；以及 `state` 本身。[查询语言](../reference/query-language#field-paths)说明了每个字段。轨迹返回 `{"ref", "commits"}`：每次提交的版本、提交时间、命令 ID 和请求 ID、命令类型、事件，以及提交之后的聚合。轨迹的下一页从最后一次提交的版本之后开始。
 
-最新状态就是快照；在聚合的第一个快照之前，则是重放它的日志。已删除聚合的状态与其他状态一样可读，只是设置了 `deleted`。
+最新状态就是快照；在聚合的第一个快照之前，或者它的快照关闭时，则是重放它的日志。已删除聚合的状态与其他状态一样可读，只是设置了 `deleted`。
 
 ## 谁能看到状态 {#who-sees-a-state}
 
@@ -41,13 +41,17 @@ ID 即所有者 ID 的聚合的每种读取，包括 `?version=`、`?at=`、`?mi
 
 ## 写后即可查 {#read-your-own-write}
 
-发出命令后想看到它效果的客户端，用命令结果给出的版本来读取：`GET …/state?minVersion=7`。节点在状态达到这个版本后返回最新状态，必要时用日志把落后的快照追上来。在 `wow.query.state.min-version-wait` 之内没有提交到这个版本时，返回 `409 wow.query.min-version-not-reached`，带上聚合当前的 `version` 和 `Retry-After`。
+发出命令后想看到它效果的客户端，用命令结果给出的版本来读取：`GET …/state?minVersion=7`。节点在状态达到这个版本后返回最新状态，必要时用日志把落后的快照追上来。谁能看到它，按以下顺序判定：
+
+- 与每种状态读取一样，先在最新状态上检查调用方。调用方能看到且已达到这个版本的状态，就是答案。
+- 对调用方隐藏聚合、且是落后于这个版本的快照的最新状态，用日志追赶一次，不等待，再在追上的状态上检查调用方：让调用方得以看到聚合的写入（例如把聚合转让给调用方）立即可见。追上的状态仍对其隐藏的调用方、在已达到这个版本或本身就是日志（没有快照）的最新状态上被隐藏的调用方，以及追赶会重放超过 `wow.query.state.max-replay` 次提交的调用方，立即得到 `404 wow.aggregate.not-found`：他们从不等待，也从不得知日志有多长。
+- 能看到落后于这个版本的状态的调用方，等待这个版本，并在等待结束时的状态上受检。在 `wow.query.state.min-version-wait` 之内没有提交到这个版本时，返回 `409 wow.query.min-version-not-reached`，带上那个状态的 `version` 和 `Retry-After`；那个状态对调用方隐藏聚合时，返回 `404`。还没有任何提交的聚合，每个调用方都要等待。
 
 等待快照的命令（即默认的等待）在快照包含它的提交之后才返回，所以紧接着的读取就能看到它（[等待结果](../concepts/waits)）。
 
 ## 重放有上限 {#replaying-is-bounded}
 
-只有最新的状态保存在快照里。读取较旧的版本、某个时刻或轨迹，要从日志的第一个版本开始重建它回答的状态，因为快照已在它之后。这样的读取，以及从日志读出的最新状态（在第一个快照之前，或为 `?minVersion=` 追上落后的快照时），在聚合日志存储的查询舱壁下运行（满了时返回 `429 wow.query.busy`），并且最多重放 `wow.query.state.max-replay` 次提交，默认 10,000：更远的状态返回 `400 wow.query.invalid`，violation 为 `replay-too-long`。轨迹默认每页返回 100 次提交，最多 1,000 次。在重放任何东西之前，先对最新状态检查调用方。
+只有最新的状态保存在快照里。读取较旧的版本、某个时刻或轨迹，要从日志的第一个版本开始重建它回答的状态，因为快照已在它之后。这样的读取，以及从日志读出的最新状态（在第一个快照之前或快照关闭时，或为 `?minVersion=` 追上落后的快照时），在聚合日志存储的查询舱壁下运行（满了时返回 `429 wow.query.busy`），并且最多重放 `wow.query.state.max-replay` 次提交，默认 10,000：更远的状态返回 `400 wow.query.invalid`，violation 为 `replay-too-long`，位于要求重放的那个参数上。轨迹默认每页返回 100 次提交，最多 1,000 次。在重放其他任何东西之前，先对最新状态检查调用方：在第一个快照之前或快照关闭时，这个最新状态本身就是重放的日志；它对其隐藏的调用方不会让节点再多读什么，[上文](#read-your-own-write) `?minVersion=` 读取的那一次有上限的追赶除外。
 
 - **为什么有上限。** 否则一次对长寿聚合旧状态的读取，就会在提供它的节点上重放它的全部历史。
 - **何时调高。** 需要读取长历史中很早状态的部署（例如查看某个聚合第一万个版本的审计视图），调高 `wow.query.state.max-replay`；每次这样的读取最多付出那么多次提交的代价。
@@ -79,7 +83,7 @@ basket.bean<QueryApi>().of(bob).snapshots<OrderStateView>().state("client-alice-
 
 - `snapshots<OrderStateView>()` 读取另一个上下文的聚合，状态解码为它 api 生成的视图（`<State>View`，状态的字段；自由结构的内容为 `ObjectNode`）；`snapshots<ProductState>()` 读取本服务的类型，状态解码为这个类。`snapshots(type)` 按名字读取一个类型，状态为 JSON。
 - 类型化的读取读整个状态。投影字段的查询用 `dynamic<ObjectNode>()`（或 `Map`，或投影字段组成的类）读取它的行：投影会去掉视图要求的字段。
-- 对调用方不能看到的状态，`state(id)` 返回 `null`，与不存在的状态一样。`state(id, minVersion)` 用于写后即可查，版本没有及时达到时抛出 `MinVersionNotReachedException`。
+- 对调用方不能看到的状态，`state(id)` 返回 `null`，与不存在的状态一样。`state(id, minVersion)` 用于写后即可查，与 `?minVersion=` 遵循同一规则（[上文](#read-your-own-write)）：路由返回 404 时它返回 `null`，路由返回 409 时它抛出 `MinVersionNotReachedException`。
 - `trusted()` 在节点的 `NodeQueryApi` 上（宿主 Bean 的类型；客户端的 `QueryApi` 没有它），以受信任的代码读取：不受任何租户、所有者或空间限制，读取调用方的策略（例如角色检查）也不适用。把它用于系统任务，绝不要用于有调用方的请求。
 - 列在 `wow.peers` 下的对端，用同样的调用经 HTTP 读取（[调用其他服务](./calling-services#configure-a-peer-over-http)）。
 - 在 Saga、投影或反应器中，`context.queries` 读取正在处理的这次提交所在的整个租户：不受所有者、空间、属性或角色限制。

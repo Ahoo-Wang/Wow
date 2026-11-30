@@ -31,6 +31,15 @@
           "queries": [{ "model": "snapshot", "routes": [] }],
           "ownership": "tenant",
           "access": [{ "name": "zone", "type": "string" }]
+        },
+        {
+          "name": "customer",
+          "state": { "schema": "#/$defs/Customer" },
+          "commands": [],
+          "events": [],
+          "lifecycle": [],
+          "queries": [{ "model": "snapshot", "routes": [] }],
+          "ownership": "tenant"
         }
       ],
       "subscriptions": [],
@@ -51,6 +60,16 @@
     "ZonedShelf": {
       "type": "object",
       "properties": { "zone": { "type": "string" } }
+    },
+    "Customer": {
+      "type": "object",
+      "properties": {
+        "phone": {
+          "type": "string",
+          "x-wow-sensitive": { "level": "display" },
+          "x-wow-mask": { "keepPrefix": 2, "keepSuffix": 0 }
+        }
+      }
     }
   }
 }

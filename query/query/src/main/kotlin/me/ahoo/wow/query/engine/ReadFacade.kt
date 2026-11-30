@@ -16,6 +16,7 @@ package me.ahoo.wow.query.engine
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.query.QueryCaller
@@ -34,6 +35,9 @@ import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.state.InvalidStateReadException
+import me.ahoo.wow.query.state.StateNotFoundException
+import me.ahoo.wow.query.state.StateNotFoundException.Reason
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.query.state.StateVisibility
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -43,6 +47,9 @@ import tools.jackson.databind.JsonNode
 /**
  * The committed states a node reads: the latest committed state of an aggregate, as the write side
  * keeps it (`:runtime`'s state reads, injected here so that `:query` does not depend on the runtime).
+ *
+ * Each answer's tree belongs to the read it is given to, which may mask it in place ([ReadFacade.admitted]): an
+ * implementation that keeps the instance it answers hands a copy.
  */
 @InternalWowApi
 fun interface CommittedStates {
@@ -50,18 +57,19 @@ fun interface CommittedStates {
     suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>?
 
     /**
-     * [ref]'s latest committed state at version [minVersion] or later; by default the latest one
-     * as it is, which fails when it is below [minVersion]. The runtime's catches a lagging snapshot up and waits.
-     *
-     * @throws MinVersionNotReachedException when it stays below [minVersion].
+     * [ref]'s latest committed state at version [minVersion] or later, waited for a bounded time: the state read
+     * last, below [minVersion] when the wait ran out, or null when it has none. By default the latest one as it is;
+     * the runtime's catches a lagging snapshot up and waits. A catch-up longer than the node replays is
+     * [InvalidStateReadException] with the violation `replay-too-long`.
      */
-    suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? {
-        val state = committed(ref)
-        if (state == null || state.version < minVersion) {
-            throw MinVersionNotReachedException(ref, minVersion, state?.version ?: 0)
-        }
-        return state
-    }
+    suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? = committed(ref)
+
+    /**
+     * [ref]'s latest committed state caught up with its log once, without waiting: null when it has no snapshot to
+     * catch up from (its latest state is then its log already), and by default. A catch-up longer than the node
+     * replays is [InvalidStateReadException] with the violation `replay-too-long`.
+     */
+    suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = null
 
     @InternalWowApi
     companion object {
@@ -123,6 +131,84 @@ class ReadFacade(
         check(view)
         val state = admitted(caller, committed(view)) ?: return Read.Hidden
         return Read.Visible(view, state)
+    }
+
+    /**
+     * The latest state of [ref] at version [minVersion] or later from [states] (read your writes), as [caller] may see
+     * it after the entry's own [check] of it (its scope), which throws [StateNotFoundException] to refuse it. The one
+     * rule of every entry's read of a minimum version:
+     *
+     * 1. The caller is checked on the latest state first. One it may see that has reached [minVersion] is the answer.
+     * 2. A latest state that hides the aggregate from it and is a snapshot below [minVersion] is caught up with the
+     *    log once, without waiting ([CommittedStates.caughtUp]), and the caller is checked on the state reached: what
+     *    the commits after the snapshot let it see, it sees. Hidden there, hidden on a latest state at [minVersion] or
+     *    on one that is its log already (no snapshot), or with a catch-up longer than the node replays, it is not
+     *    found at once: a caller who may not see the aggregate never waits, is never told how long a replay would be,
+     *    and makes the node read at most one bounded catch-up beyond the latest state.
+     * 3. A caller who may see a state below [minVersion] waits for it ([CommittedStates.committed] of a version), and
+     *    so does every caller of an aggregate with no commit yet, so the time a not-found takes tells a missing
+     *    aggregate from a hidden one. The caller is checked on the state the wait ends at, the one whose version it
+     *    is told: it is the answer, and below [minVersion] it is [MinVersionNotReachedException] with its version.
+     *
+     * A state not found, outside the caller's scope or hidden by its policies is [StateNotFoundException], for the
+     * reason of its last check.
+     */
+    suspend fun reached(
+        caller: QueryCaller,
+        ref: AggregateRef,
+        minVersion: Int,
+        states: CommittedStates,
+        check: (Snapshot<JsonNode>) -> Unit,
+    ): Read.Visible<Snapshot<JsonNode>> {
+        val seen = states.committed(ref)?.let { latestSeen(caller, it, minVersion, states, check) }
+        if (seen != null && seen.view.version >= minVersion) {
+            return seen
+        }
+        val last = states.committed(ref, minVersion) ?: throw StateNotFoundException(ref, Reason.MISSING)
+        val reached = visible(caller, last, check)
+        if (last.version < minVersion) {
+            throw MinVersionNotReachedException(ref, minVersion, last.version)
+        }
+        return reached
+    }
+
+    /**
+     * The [latest] state as [caller] sees it, the first two steps of [reached]: one that hides the aggregate from it and
+     * is below [minVersion] caught up with the log once by [states], without waiting, and seen as it stands then;
+     * [StateNotFoundException] when it hides the aggregate still, or when the catch-up is longer than the node replays.
+     */
+    private suspend fun latestSeen(
+        caller: QueryCaller,
+        latest: Snapshot<JsonNode>,
+        minVersion: Int,
+        states: CommittedStates,
+        check: (Snapshot<JsonNode>) -> Unit,
+    ): Read.Visible<Snapshot<JsonNode>> = try {
+        visible(caller, latest, check)
+    } catch (hidden: StateNotFoundException) {
+        val head = if (latest.version < minVersion) caughtUp(states, latest.ref) else null
+        visible(caller, head ?: throw hidden, check)
+    }
+
+    /** [state] after the entry's [check], as [caller] sees it: [StateNotFoundException] when its policies hide it. */
+    private suspend fun visible(
+        caller: QueryCaller,
+        state: Snapshot<JsonNode>,
+        check: (Snapshot<JsonNode>) -> Unit,
+    ): Read.Visible<Snapshot<JsonNode>> {
+        check(state)
+        return Read.Visible(state, admitted(caller, state) ?: throw StateNotFoundException(state.ref, Reason.HIDDEN))
+    }
+
+    /**
+     * [ref]'s state caught up once by [states], or null when the catch-up is longer than the node replays: a caller
+     * the latest state hides learns that the aggregate is not found, never how far its log runs.
+     */
+    private suspend fun caughtUp(states: CommittedStates, ref: AggregateRef): Snapshot<JsonNode>? = try {
+        states.caughtUp(ref)
+    } catch (tooLong: InvalidStateReadException) {
+        if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
+        null
     }
 
     /**

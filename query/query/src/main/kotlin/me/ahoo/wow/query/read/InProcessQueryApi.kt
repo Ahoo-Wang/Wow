@@ -41,7 +41,6 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.EventStream
-import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
@@ -258,7 +257,13 @@ class InProcessQueryApi @InternalWowApi constructor(
             return state(type.ref(tenant, id))
         }
 
-        override suspend fun state(ref: AggregateRef): Snapshot<S>? = read(ref) { latest.committed(ref) }
+        override suspend fun state(ref: AggregateRef): Snapshot<S>? = read(ref) { reads ->
+            when (val read = reads.read(caller, { latest.committed(ref) }, { it }) { checkScope(ref, it) }) {
+                is ReadFacade.Read.Visible -> read
+                ReadFacade.Read.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
+                ReadFacade.Read.Hidden -> throw StateNotFoundException(ref, Reason.HIDDEN)
+            }
+        }
 
         override suspend fun state(id: String, minVersion: Int): Snapshot<S>? {
             val tenant = checkNotNull(tenantOf()) {
@@ -268,26 +273,23 @@ class InProcessQueryApi @InternalWowApi constructor(
         }
 
         /**
-         * Only a state the caller may see answers that it is below [minVersion]: a hidden one, and
-         * one with no commit, are not found, as they are without a minimum version.
+         * Read as the public port reads a minimum version, by the read facade's one rule ([ReadFacade.reached]): only a
+         * state the caller may see answers that it is below [minVersion]; a hidden one, and one with no commit, are not
+         * found, as they are without a minimum version.
          */
         override suspend fun state(ref: AggregateRef, minVersion: Int): Snapshot<S>? {
             requireUse(minVersion >= 1) { "A committed state has a version from 1." }
-            var notReached: MinVersionNotReachedException? = null
-            val state = read(ref) {
-                try {
-                    latest.committed(ref, minVersion)
-                } catch (behind: MinVersionNotReachedException) {
-                    notReached = behind
-                    if (behind.version == 0) null else latest.committed(ref)
-                }
-            }
-            notReached?.let { if (state != null) throw it }
-            return state
+            return read(ref) { reads -> reads.reached(caller, ref, minVersion, latest) { checkScope(ref, it) } }
         }
 
-        /** The state of [ref] [load] reads, as the public port's state read answers it. */
-        private suspend fun read(ref: AggregateRef, load: suspend () -> Snapshot<JsonNode>?): Snapshot<S>? {
+        /**
+         * The state of [ref] that [admit] reads through the engine's read facade, as the public port's state read
+         * answers it.
+         */
+        private suspend fun read(
+            ref: AggregateRef,
+            admit: suspend (ReadFacade) -> ReadFacade.Read.Visible<Snapshot<JsonNode>>,
+        ): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }
             // A state read checks no scope without a caller, so it asks here, whoever reads.
             engine.access.requireReadable(type)
@@ -295,24 +297,21 @@ class InProcessQueryApi @InternalWowApi constructor(
             return try {
                 mapped {
                     reads.observed(type, StateRead.LATEST, caller) {
-                        when (val read = reads.read(caller, load, { it }) { checkScope(ref, it) }) {
-                            is ReadFacade.Read.Visible -> read.view.let {
-                                Snapshot.of(
-                                    it.ref,
-                                    it.version,
-                                    it.scope,
-                                    it.access,
-                                    it.deleted,
-                                    it.operator,
-                                    it.firstEventTime,
-                                    it.lastEventTime,
-                                    stateOf(read.state),
-                                    it.firstOperator,
-                                    it.schedules,
-                                )
-                            }
-                            ReadFacade.Read.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
-                            ReadFacade.Read.Hidden -> throw StateNotFoundException(ref, Reason.HIDDEN)
+                        val read = admit(reads)
+                        read.view.let {
+                            Snapshot.of(
+                                it.ref,
+                                it.version,
+                                it.scope,
+                                it.access,
+                                it.deleted,
+                                it.operator,
+                                it.firstEventTime,
+                                it.lastEventTime,
+                                stateOf(read.state),
+                                it.firstOperator,
+                                it.schedules,
+                            )
                         }
                     }
                 }

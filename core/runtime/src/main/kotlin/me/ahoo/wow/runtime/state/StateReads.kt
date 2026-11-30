@@ -20,7 +20,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
-import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
@@ -56,14 +55,23 @@ interface StateReads {
     suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>?
 
     /**
-     * The latest state of [ref] at version [minVersion] or later (read your writes): its snapshot
-     * when it has reached [minVersion], else its log replayed from the snapshot to its head, as [at] a version is; and
-     * while the log too is below [minVersion] (the command has not committed yet), read again until a bounded wait
-     * runs out.
-     *
-     * @throws MinVersionNotReachedException when the aggregate stays below [minVersion] through the wait.
+     * The latest state of [ref] at version [minVersion] or later (read your writes): its snapshot when it has reached
+     * [minVersion], else its log replayed to its head as [caughtUp] replays it, and from version 1 without a snapshot;
+     * and while the log too is below [minVersion] (the command has not committed yet), read again until a bounded wait
+     * runs out. It answers the state it read last: one below [minVersion] when the wait ran out, which the entry checks
+     * its caller on before it says so; null when no commit of [ref] is known.
      */
     suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>?
+
+    /**
+     * The latest state of [ref] caught up with its log once, without waiting: the log replayed to its head under the
+     * node's [ReplayGate], from its snapshot when the snapshot fits the model and from version 1 when it does not (of
+     * another state revision or schema, not decodable, or past the log), at most as many streams as [at] a version
+     * replays (past them it throws [StateReplayLimitException]). Null when [ref] has no snapshot to catch up from (its
+     * latest state is then its log already, [latest]), when its log holds none of its streams, or when no commit of it
+     * is known.
+     */
+    suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>?
 
     /**
      * The committed state of [ref] at [version], or null when the log does not hold that version. Its replay runs
@@ -92,8 +100,9 @@ interface StateReads {
         val NONE: StateReads = object : StateReads {
             override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? = null
 
-            override suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
-                throw MinVersionNotReachedException(ref, minVersion, 0)
+            override suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? = null
+
+            override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = null
 
             override suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>? = null
 
@@ -190,7 +199,8 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode)
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
- * [maxReplay] too, and waits at most [minVersionWait] for a version not committed yet. An aggregate whose model [registry] does
+ * [maxReplay] too, and waits at most [minVersionWait] for a version not committed yet; [caughtUp] catches it up
+ * once, and does not wait. An aggregate whose model [registry] does
  * not know, or whose context has no [ContextReads], is not found, and so is one with no commit. States are trees of
  * Wow's JSON, so a decimal keeps its digits and its scale.
  */
@@ -223,23 +233,33 @@ class KernelStateReads(
         var snapshot = reads.snapshots.load(ref)
         while (true) {
             snapshot?.takeIf { it.version >= minVersion }?.let { return it.view(reads.kernel, model) }
-            val caughtUp = gate.replay(ref) {
-                bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
-            }
-            if (caughtUp != null && caughtUp.version >= minVersion) {
-                return caughtUp.view(
-                    ref,
-                    reads.kernel,
-                    model,
-                    snapshot
-                )
-            }
-            if (deadline.hasPassedNow()) {
-                throw MinVersionNotReachedException(ref, minVersion, caughtUp?.version ?: 0)
+            val caughtUp = caughtUp(reads, model, ref, snapshot)
+            if (caughtUp != null && caughtUp.version >= minVersion || deadline.hasPassedNow()) {
+                return caughtUp?.view(ref, reads.kernel, model, snapshot)
             }
             delay(MIN_VERSION_POLL.coerceAtMost(-deadline.elapsedNow()))
             snapshot = reads.snapshots.load(ref)
         }
+    }
+
+    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? {
+        val reads = contexts[ref.type.context] ?: return null
+        val model = registry.find(ref.type)?.erased() ?: return null
+        val snapshot = reads.snapshots.load(ref) ?: return null
+        return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model, snapshot)
+    }
+
+    /**
+     * [ref]'s state at its log's head, replayed under [gate] from [snapshot] when it fits [model], else from version 1;
+     * null when the log holds none of [ref]'s streams.
+     */
+    private suspend fun caughtUp(
+        reads: ContextReads,
+        model: AggregateModel<Any>,
+        ref: AggregateRef,
+        snapshot: SnapshotRecord?,
+    ): CachedState? = gate.replay(ref) {
+        bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
     }
 
     /** The snapshot of [ref], else its log replayed under [gate], at most [maxReplay] streams of it. */

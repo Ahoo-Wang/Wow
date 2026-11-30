@@ -23,7 +23,7 @@ Every read of an aggregate whose id is its owner's, `?version=`, `?at=`, `?minVe
 
 A state answers the record a snapshot query returns for the aggregate: `tenantId`, `aggregateId` and `version`; `ownerId` and `spaceId`, `null` when it has none; its `deleted` mark and its declared `access` attributes, those the read was admitted on ([below](#who-sees-a-state)), which a snapshot query's record holds only once an access walk under way has reached it; `firstEventTime` and `lastEventTime`; `operator` and `firstOperator`, who sent its last command and its first; `schedules`, the schedules it keeps by key, each with its rule; and the `state` itself. [Query Language](../reference/query-language#field-paths) describes each field. A trace answers `{"ref", "commits"}`: each commit's version, commit time, command and request ids, command type, events, and the aggregate after it. The next page of a trace starts after the last commit's version.
 
-The latest state is the snapshot, or, before the aggregate's first snapshot, its log replayed. A deleted aggregate's state reads like any other, with `deleted` set.
+The latest state is the snapshot, or, before the aggregate's first snapshot or with its snapshots off, its log replayed. A deleted aggregate's state reads like any other, with `deleted` set.
 
 ## Who sees a state
 
@@ -41,13 +41,17 @@ A state answers `ETag: "<version>-<digest>"`, the digest a hash of the body as t
 
 ## Read your own write
 
-A client that sent a command and wants to see its effect reads with the version the command's result gave it: `GET …/state?minVersion=7`. The node answers the latest state once it reaches that version, catching a lagging snapshot up with the log. A version not committed within `wow.query.state.min-version-wait` answers `409 wow.query.min-version-not-reached`, with the aggregate's current `version` and `Retry-After`.
+A client that sent a command and wants to see its effect reads with the version the command's result gave it: `GET …/state?minVersion=7`. The node answers the latest state once it reaches that version, catching a lagging snapshot up with the log. Who may see it is decided in this order:
+
+- The caller is checked on the latest state first, as for every state read. A state it may see that has reached the version is the answer.
+- A latest state that hides the aggregate from the caller and is a snapshot behind the version is caught up with the log once, without waiting, and the caller is checked on the state reached: a write that lets the caller see the aggregate, such as a transfer of it to the caller, is seen at once. A caller that state still hides, one hidden on a latest state that has reached the version or that is the log already (no snapshot), and one whose catch-up would replay more than `wow.query.state.max-replay` are answered `404 wow.aggregate.not-found` at once: they never wait, and are never told how far the log runs.
+- A caller who may see a state behind the version waits for it, and is checked on the state the wait ends at. A version not committed within `wow.query.state.min-version-wait` answers `409 wow.query.min-version-not-reached`, with that state's `version` and `Retry-After`, or `404` when that state hides the aggregate from the caller. An aggregate with no commit yet is waited for by every caller.
 
 A command that waits for its snapshot, the default wait, already returns after the snapshot holds its commit, so a read right after it sees it ([Waiting for Outcomes](../concepts/waits)).
 
 ## Replaying is bounded
 
-Only the latest state is kept, in the snapshot. A read of an older version, an instant or a trace rebuilds the state it answers from the log, from version 1, since the snapshot is past it. Such reads, and a latest state read from the log (before the first snapshot, or catching a lagging one up for `?minVersion=`), run under the query bulkhead of the aggregate's log store (`429 wow.query.busy` when it is full), and replay at most `wow.query.state.max-replay` commits, 10,000 by default: a state further away answers `400 wow.query.invalid` with the violation `replay-too-long`. A trace returns 100 commits per page by default, and at most 1,000. The caller is checked on the latest state before anything is replayed.
+Only the latest state is kept, in the snapshot. A read of an older version, an instant or a trace rebuilds the state it answers from the log, from version 1, since the snapshot is past it. Such reads, and a latest state read from the log (before the first snapshot or with snapshots off, or catching a lagging one up for `?minVersion=`), run under the query bulkhead of the aggregate's log store (`429 wow.query.busy` when it is full), and replay at most `wow.query.state.max-replay` commits, 10,000 by default: a state further away answers `400 wow.query.invalid` with the violation `replay-too-long` on the parameter that asks for it. A trace returns 100 commits per page by default, and at most 1,000. The caller is checked on the latest state before anything else is replayed: before the first snapshot or with snapshots off, that latest state is itself the log replayed, and a caller it hides makes the node read no more, but for the one bounded catch-up of a `?minVersion=` read [above](#read-your-own-write).
 
 - **Why the bound.** One read of an old state of a long-lived aggregate would otherwise replay its whole history on the node that serves it.
 - **When to raise it.** A deployment that reads states far back in long histories, an audit view of an aggregate's ten-thousandth version say, raises `wow.query.state.max-replay`; each such read then costs up to that many commits.
@@ -79,7 +83,7 @@ basket.bean<QueryApi>().of(bob).snapshots<OrderStateView>().state("client-alice-
 
 - `snapshots<OrderStateView>()` reads another context's aggregate, its state decoded as the view its api generates (`<State>View`, the state's fields; free-shape content an `ObjectNode`); `snapshots<ProductState>()` reads a type of this service, its state decoded as the class. `snapshots(type)` reads a type by its name, its state as JSON.
 - A typed read reads whole states. A query that projects fields reads its rows through `dynamic<ObjectNode>()` (or a `Map`, or a class of the projected fields): a projection leaves out fields the view requires.
-- `state(id)` answers `null` for a state the caller may not see, alike to a missing one. `state(id, minVersion)` reads your own write, and throws `MinVersionNotReachedException` when the version is not reached in time.
+- `state(id)` answers `null` for a state the caller may not see, alike to a missing one. `state(id, minVersion)` reads your own write by the same rule as `?minVersion=` ([above](#read-your-own-write)): `null` where the route answers 404, and `MinVersionNotReachedException` where it answers 409.
 - `trusted()`, on the node's `NodeQueryApi` (the type of the host's bean; a client's `QueryApi` has none), reads as trusted code: no tenant, owner or space restricts it, and no policy that reads the caller, such as a role check, applies. Use it for system jobs, never for a request that has a caller.
 - A peer listed under `wow.peers` is read over HTTP with the same calls ([Call Other Services](./calling-services#configure-a-peer-over-http)).
 - In a saga, a projection or a reactor, `context.queries` reads the whole tenant of the commit being handled: no owner, space, attribute or role restricts it.

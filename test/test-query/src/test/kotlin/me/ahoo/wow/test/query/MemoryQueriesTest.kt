@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
@@ -29,7 +30,9 @@ import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.test.query.InventoryModels.Cart
 import me.ahoo.wow.test.query.InventoryModels.Companion.CART
+import me.ahoo.wow.test.query.InventoryModels.Companion.CUSTOMER
 import me.ahoo.wow.test.query.InventoryModels.Companion.STOCK
+import me.ahoo.wow.test.query.InventoryModels.Customer
 import me.ahoo.wow.test.query.InventoryModels.Stock
 import me.ahoo.wow.test.sagaSpec
 import me.ahoo.wow.test.stateEvent
@@ -81,6 +84,21 @@ class MemoryQueriesTest {
         queries.tenant("acme").snapshots<Cart>().list(listQuery { }).toList().map { it.ref.id }
             .assert().containsExactlyInAnyOrder("c-1", "c-2")
     }
+
+    @Test
+    fun `a state read that masks a value should leave the stored state whole for a reader that reveals it`(): Unit =
+        runBlocking {
+            val queries = memoryQueries { snapshot(CUSTOMER, "c-1", Customer(PHONE), tenantId = "acme") }
+            val customers = queries.tenant("acme").snapshots<Customer>()
+            customers.state("c-1")!!.state.phone.assert().isEqualTo(MASKED_PHONE)
+            // Below the version asked for, the state is read twice, and masked each time.
+            assertThrows<MinVersionNotReachedException> { customers.state("c-1", 2) }.version.assert().isEqualTo(1)
+            customers.list(listQuery { }).toList().single().state.phone.assert().isEqualTo(MASKED_PHONE)
+            queries.tenant("acme").revealed().snapshots<Customer>().let { revealing ->
+                revealing.state("c-1")!!.state.phone.assert().isEqualTo(PHONE)
+                revealing.list(listQuery { }).toList().single().state.phone.assert().isEqualTo(PHONE)
+            }
+        }
 
     data class Received(val quantity: Int)
 
@@ -191,5 +209,10 @@ class MemoryQueriesTest {
             // The stock of another tenant is not the handler's.
             whenEvent(placed("mug")) { expectCommand(Reserve("mug", 0)) }
         }
+    }
+
+    private companion object {
+        const val PHONE = "13812345678"
+        const val MASKED_PHONE = "13*********"
     }
 }
