@@ -154,7 +154,7 @@ class ConfigurationKeysBindingTest {
             .message.assert().doesNotContain(ConfigurationKeys.ENTRIES)
         assertThrows<WowConfigurationException> { keys.check(environment(files = mapOf("wow.peers.x.uri" to "u"))) }
             .message.assert().doesNotContain(ConfigurationKeys.ENTRIES)
-        // As the note says: the entry in the configuration, the variable over it with the name's dashes as underscores.
+        // As the note says: the entry in the configuration, the variable over it, every dash of the key an underscore.
         val written = environment(
             mapOf("WOW_PEERS_ESHOP_ORDERING_URL" to "http://ordering:9090"),
             mapOf("wow.peers.eshop-ordering.url" to "http://localhost:9090"),
@@ -184,7 +184,7 @@ class ConfigurationKeysBindingTest {
             "Wow configuration keys read wrongly: ",
             "WOW_STORES_MAINSTORE_TYPE (makes wow.stores.mainstore beside " +
                 "wow.stores.main-store: write the variable " +
-                "WOW_STORES_MAIN_STORE_TYPE, the entry's dashes as underscores)",
+                "WOW_STORES_MAIN_STORE_TYPE, every dash of the key an underscore)",
             "write the variable WOW_PEERS_ESHOP_ORDERING_URL",
         )
         // The variables it names reach the configuration's entries alone.

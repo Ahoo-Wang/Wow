@@ -19,7 +19,9 @@ import org.springframework.boot.context.properties.bind.BindContext
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName.Form
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
 import org.springframework.core.env.ConfigurableEnvironment
@@ -37,9 +39,21 @@ import org.springframework.util.ObjectUtils
  * forms, and its relaxed names), or when it is an element of a list another source gives whole, as Spring's own unbound
  * check takes it.
  */
-internal class BoundKeys private constructor(private val reads: Reads, val entries: Map<String, Set<String>>) {
+internal class BoundKeys private constructor(
+    private val reads: Reads,
+    val sameEntries: Map<ConfigurationPropertyName, List<Set<String>>>,
+) {
     /** The values the binder found and could not convert, each with the property source it came from. */
     val failures: List<Failure> get() = reads.failures
+
+    /**
+     * The name the binder read [key] of [source] as, written as the binder asked for it (`wow.peers.eshop-ordering.url`
+     * for the variable `WOW_PEERS_ESHOPORDERING_URL`); none when it read nothing of it.
+     */
+    fun nameRead(source: PropertySource<*>, key: String): ConfigurationPropertyName? {
+        val single = single(source, key)
+        return reads.names.firstOrNull { single.getConfigurationProperty(it) != null }
+    }
 
     /** Whether the binder read [key] of [source]: it gives a name the binder read, or is an [isOverriddenElement]. */
     fun isRead(source: PropertySource<*>, key: String): Boolean =
@@ -70,7 +84,7 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         if (list !in reads.lists || index + 1 >= name.numberOfElements) {
             return false
         }
-        val nested = name.getElement(index + 1, ConfigurationPropertyName.Form.UNIFORM)
+        val nested = name.getElement(index + 1, Form.UNIFORM)
         return ConfigurationPropertyName.of("$list[0].$nested") in reads.attempted
     }
 
@@ -181,33 +195,60 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         /** How the host reads [option], a provider's setting: one value, or a map's entries one by one. */
         fun bindableOf(option: ProviderOption<*>): Bindable<*> = if (option.isMap) STRING_MAP else STRING
 
-        /** Binds [keys] (each by name, as its type) and the [storeOptions] of each store over [environment]. */
+        /**
+         * Binds [keys] (each by name, as its type) and the [storeOptions] of each store over [environment], and finds
+         * the entries of each map bound that are one name to Spring ([sameNamed]).
+         */
         fun of(
             environment: ConfigurableEnvironment,
             keys: Map<ConfigurationPropertyName, Bindable<*>>,
             storeOptions: Collection<ProviderOption<*>>,
         ): BoundKeys {
             val binder = Binder.get(environment)
+            val sources = ConfigurationPropertySources.get(environment)
+                .filterIsInstance<IterableConfigurationPropertySource>()
             val reads = Reads()
-            val entries = LinkedHashMap<String, Set<String>>()
+            val sameEntries = LinkedHashMap<ConfigurationPropertyName, List<Set<String>>>()
+            var stores = emptySet<String>()
             keys.forEach { (name, bindable) ->
                 val bound = binder.bind(name, bindable, reads).orElse(null)
                 if (bound is Map<*, *>) {
-                    entries[name.toString()] = bound.keys.mapTo(LinkedHashSet()) { it.toString() }
+                    val entries = bound.keys.mapTo(LinkedHashSet()) { it.toString() }
+                    sameNamed(name, entries, sources).takeIf { it.isNotEmpty() }?.let { sameEntries[name] = it }
+                    if (name == STORES) {
+                        stores = entries
+                    }
                 }
             }
             // A store's own settings, read by their full keys as the host reads them.
-            entries[STORES].orEmpty().forEach { store ->
+            stores.forEach { store ->
                 storeOptions.forEach { option ->
                     runCatching { ConfigurationPropertyName.of("$STORES.$store.${option.key}") }.getOrNull()?.let {
                         binder.bind(it, bindableOf(option), reads)
                     }
                 }
             }
-            return BoundKeys(reads, entries)
+            return BoundKeys(reads, sameEntries)
         }
 
-        private const val STORES = "wow.stores"
+        /**
+         * The groups of [entries], the keys of the map [root], whose names under [root] in [sources] Spring finds
+         * equal (`main-store`, `mainstore` and `main_store`, never `[a-b]` and `[ab]`), so that each reads the keys of
+         * the others: two or more entries a group.
+         */
+        private fun sameNamed(
+            root: ConfigurationPropertyName,
+            entries: Set<String>,
+            sources: List<IterableConfigurationPropertySource>,
+        ): List<Set<String>> = sources.flatMap { source -> source.stream().filter(root::isAncestorOf).toList() }
+            .map { it.chop(root.numberOfElements + 1) }
+            .filter { it.getElement(root.numberOfElements, Form.ORIGINAL) in entries }
+            .groupBy { it }
+            .values
+            .map { same -> same.mapTo(LinkedHashSet()) { it.getElement(root.numberOfElements, Form.ORIGINAL) } }
+            .filter { it.size > 1 }
+
+        private val STORES = ConfigurationPropertyName.of("wow.stores")
 
         /**
          * The name Spring gives [key] of [source]: for an environment variable as the binder maps it (lower case,

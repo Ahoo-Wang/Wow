@@ -38,9 +38,9 @@ import org.springframework.util.ClassUtils
 
 /**
  * The `wow.*` keys of the environment that nothing reads: Spring binds what it knows and ignores the rest, so
- * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are the `wow.*` keys of the configuration metadata on
- * the class path ([METADATA], the host's and any module's), each with its type, and the options the node's providers
- * declare; whether a key or a variable is read is decided by binding (#7515): the check binds each of them as its type
+ * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are the `wow.*` keys of the configuration
+ * metadata on the class path ([METADATA], the host's and any module's; never Spring Boot's own), each with its type,
+ * and the options the node's providers declare; whether a key or a variable is read is decided by binding (#7515): the check binds each of them as its type
  * over the environment, as the host does, and under each entry of `wow.stores` the options the store providers declare
  * ([BoundKeys]). A key of a property source is known when it gives a name the binder read, asked as the binder asks
  * for it (as written or relaxed: `laneCapacity` is `lane-capacity`), and an environment variable the same way, in
@@ -193,33 +193,31 @@ class ConfigurationKeys(
     }
 
     /**
-     * The keys of [checked] that write an entry of a map that is another entry's name to Spring, dashes and case
-     * aside: a variable that writes `main-store` without its dash gives `wow.stores` a second store, `mainstore`,
-     * whose settings both entries read. The entry with the most dashes is kept, the keys that write the other refused,
-     * saying how to write the kept one.
+     * The keys of [checked] that write an entry of a map that is another entry's name to Spring
+     * ([BoundKeys.sameEntries]): a variable that writes `main-store` without its dash gives `wow.stores` a second
+     * store, `mainstore`, whose settings both entries read. The entry with the most dashes is kept, the keys that write
+     * the others refused, saying how to write the kept one; when two have as many, the keys of each are refused, naming
+     * the others.
      */
     private fun secondEntries(
         source: EnumerablePropertySource<*>,
         checked: List<String>,
         bound: BoundKeys
     ): List<Refusal> =
-        bound.entries.flatMap { (map, entries) ->
-            val root = ConfigurationPropertyName.of(map)
-            val seconds = entries.filterNot { it.contains('.') }
-                .groupBy { it.lowercase().replace("-", "") }.values
-                .filter { it.size > 1 }
-                .flatMap { same ->
-                    val kept = same.maxBy { entry -> entry.count { it == '-' } }
-                    (same - kept).map { it to kept }
-                }.toMap()
+        bound.sameEntries.flatMap { (root, groups) ->
             checked.mapNotNull { key ->
-                val name = BoundKeys.nameOf(source, key)?.takeIf { seconds.isNotEmpty() && root.isAncestorOf(it) }
-                    ?: return@mapNotNull null
-                val second = name.getElement(root.numberOfElements, Form.ORIGINAL)
-                seconds[second]?.let { kept ->
-                    val note = "makes $map.$second beside $map.$kept: write ${writing(name, root, kept, key)}"
-                    Refusal(key, name, note, Kind.MISREAD)
+                val name = BoundKeys.nameOf(source, key)?.takeIf { root.isAncestorOf(it) } ?: return@mapNotNull null
+                val entry = name.getElement(root.numberOfElements, Form.ORIGINAL)
+                val same = groups.firstOrNull { entry in it } ?: return@mapNotNull null
+                val kept = keptOf(same)
+                val note = when (kept) {
+                    entry -> return@mapNotNull null
+                    null -> "makes $root.$entry beside ${(same - entry).joinToString { "$root.$it" }}, one name to " +
+                        "Spring: keep one of them"
+                    else -> "makes $root.$entry beside $root.$kept: write " +
+                        writing(bound.nameRead(source, key) ?: name, root, kept, key)
                 }
+                Refusal(key, name, note, Kind.MISREAD)
             }
         }
 
@@ -258,7 +256,18 @@ class ConfigurationKeys(
     private fun valuesOf(type: Class<*>): String =
         type.enumConstants.joinToString(", ") { (it as Enum<*>).name.lowercase().replace('_', '-') }
 
-    /** How to write [key], whose [name] writes an entry of the map [root] without its dashes, to reach [kept]. */
+    /** The entry of [same] with the most dashes; none when two have as many. */
+    private fun keptOf(same: Set<String>): String? {
+        val dashes = same.associateWith { entry -> entry.count { it == '-' } }
+        val most = dashes.values.max()
+        return dashes.filterValues { it == most }.keys.singleOrNull()
+    }
+
+    /**
+     * How to write [key], whose [name] writes an entry of the map [root] other than [kept], to reach [kept]: a key as
+     * the entry, a variable in Spring's legacy form, every dash of the key an underscore, the entry's and the
+     * setting's ([name] as the binder read it).
+     */
     private fun writing(
         name: ConfigurationPropertyName,
         root: ConfigurationPropertyName,
@@ -272,7 +281,7 @@ class ConfigurationKeys(
             val element = if (index == root.numberOfElements) kept else name.getElement(index, Form.ORIGINAL)
             element.uppercase().replace('-', '_').replace('.', '_')
         }
-        return "the variable $variable, the entry's dashes as underscores"
+        return "the variable $variable, every dash of the key an underscore"
     }
 
     /**
@@ -320,9 +329,9 @@ class ConfigurationKeys(
 
         /** How a variable writes a map's entry, when one under a map is refused. */
         const val ENTRIES: String = "A variable cannot write the dash or the dot of a map entry's name: define the " +
-            "entry in the application's configuration, and a variable then overrides its settings with the name's " +
-            "dashes as underscores (WOW_PEERS_ESHOP_ORDERING_URL for wow.peers.eshop-ordering.url); an entry whose " +
-            "name holds a dot is set in the configuration alone."
+            "entry in the application's file, and a variable then overrides its settings, every dash of the key an " +
+            "underscore, the entry's and the setting's (WOW_PEERS_ESHOP_ORDERING_PUBLIC_URL for " +
+            "wow.peers.eshop-ordering.public-url); an entry whose name holds a dot is set in the configuration alone."
 
         /** Why a variable Kubernetes gives for the Service [service] is refused, and what to do. */
         fun serviceLink(service: String): String = "a variable Kubernetes gives for the Service $service, which " +
