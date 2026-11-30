@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.cluster
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
@@ -44,6 +45,11 @@ class UnknownNullBodiesTest {
 
     data class Place(val line: Line, val lines: List<Line> = emptyList(), val payment: Payment? = null)
 
+    data class Address(val street: String, val city: String)
+
+    /** A command of a class read through its constructor, one of whose values is unwrapped into its object. */
+    data class Move(val name: String, @JsonUnwrapped val address: Address)
+
     data class Placed(val sku: String)
 
     class Order
@@ -51,6 +57,7 @@ class UnknownNullBodiesTest {
     private val model = aggregate<Order>("shop", "order") {
         initial { Order() }
         decide<Place>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.line.sku)) }
+        decide<Move>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.name)) }
         evolve<Placed> { }
     }
 
@@ -71,6 +78,17 @@ class UnknownNullBodiesTest {
         val read = read(json) as WireCommand.Of
 
         read.command.body.assert().isEqualTo(Place(Line("s"), listOf(Line("t")), Card("4111")))
+    }
+
+    @Test
+    fun `an unknown property holding null is absent in an object with an unwrapped value, read through its constructor`() {
+        val move = Move("n", Address("s", "c"))
+        val wire = ClusterCodec.wire(model, Command("c-2", "r-2", model.type.ref("t", "o-2"), move))
+            .copyWith(body = ClusterCodec.mapper.readTree("""{"name":"n","street":"s","city":"c","note":null}"""))
+
+        val read = ClusterCodec.command(model, wire) as WireCommand.Of
+
+        read.command.body.assert().isEqualTo(move)
     }
 
     @Test
