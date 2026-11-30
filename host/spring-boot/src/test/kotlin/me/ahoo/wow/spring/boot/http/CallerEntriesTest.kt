@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import org.junit.jupiter.api.Test
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.core.env.StandardEnvironment
@@ -25,11 +26,15 @@ import org.springframework.core.io.ByteArrayResource
 
 /**
  * The internal port's permits as the host binds `wow.callers` (#7515): a variable writes `orderingservice`'s entry,
- * and `ordering-service` is refused until it has one of its own, which brackets keep apart from the variable's.
+ * and `ordering-service` is refused until it has one of its own, which brackets keep apart from the variable's. The
+ * configuration key check takes each way it is written.
  */
 class CallerEntriesTest {
     private val variable = mapOf<String, Any>("WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0" to "Checkout")
 
+    private val keys = ConfigurationKeys.of(javaClass.classLoader)
+
+    /** The permits the host gives the internal port from [yaml] and [variables], once the key check takes them. */
     private fun permitsOf(yaml: String, variables: Map<String, Any> = variable): CallPermits {
         val environment = StandardEnvironment()
         environment.propertySources.replace(
@@ -38,6 +43,7 @@ class CallerEntriesTest {
         )
         YamlPropertySourceLoader().load("application.yaml", ByteArrayResource(yaml.toByteArray()))
             .forEach(environment.propertySources::addLast)
+        keys.refused(environment).assert().describedAs(yaml).isEmpty()
         return NodeInternalPort.callPermits(WowProperties.of(environment))
     }
 

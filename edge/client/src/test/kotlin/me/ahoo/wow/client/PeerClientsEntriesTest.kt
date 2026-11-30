@@ -19,10 +19,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The entries of `wow.peers` against the contexts the service knows of: its own, its peer contracts' and those described
- * by their Manifest (#7515). Spring's binding compares an entry's name by its letters, in any case, and its digits, and
- * an environment variable writes no dash or dot: `WOW_PEERS_ESHOPORDERING_URL` gives the entry `eshopordering`, which
- * is the context `eshop-ordering` misspelt.
+ * The entries of `wow.peers` against the contexts the service knows of: its own, its peer contracts' and those
+ * described by their Manifest (#7515). Spring's binding compares an entry's name by its letters, in any case, and its
+ * digits, and an environment variable writes no dash or dot: `WOW_PEERS_ESHOPORDERING_URL` gives the entry
+ * `eshopordering`, which is the context `eshop-ordering` misspelt.
  */
 class PeerClientsEntriesTest {
     private val service = PeerMode.SERVICE
@@ -104,7 +104,8 @@ class PeerClientsEntriesTest {
         peers(setOf("eshopordering"), local = setOf("eshop-ordering"), described = setOf("eshopordering"))
             .described.assert().containsExactly("eshopordering")
         // A context of this service listed as a peer is refused as one, not as a context it misses.
-        refused(setOf("eshop-ordering"), local = setOf("eshop-ordering")).reason.assert().doesNotContain("eshop-ordering is")
+        refused(setOf("eshop-ordering"), local = setOf("eshop-ordering")).reason.assert()
+            .doesNotContain("eshop-ordering is")
         // The analytics catalog reads the Manifests of the contexts its datasets refer to so.
         peers(
             setOf("orders"),
