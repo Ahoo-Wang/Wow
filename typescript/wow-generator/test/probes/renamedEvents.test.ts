@@ -42,17 +42,23 @@ const DEFS = {
 };
 
 /**
- * `StockChanged`, formerly `StockAdjusted` of this aggregate and of the
- * aggregate `box` it moved from (a full former name), and `Noted`.
+ * `StockChanged`, formerly `StockAdjusted` of this aggregate (listed alone
+ * and in full: one name) and of the aggregate `box` it moved from (a full
+ * former name), and `Noted`, which lists its own name: a name an event
+ * claims twice is claimed once.
  */
 const EVENTS = [
   {
     name: 'StockChanged',
-    aliases: ['StockAdjusted', 'probe.box.StockAdjusted'],
+    aliases: [
+      'StockAdjusted',
+      'probe.thing.StockAdjusted',
+      'probe.box.StockAdjusted',
+    ],
     revision: 1,
     schema: schema('a.StockChanged'),
   },
-  { name: 'Noted', aliases: [], revision: 1, schema: schema('a.Noted') },
+  { name: 'Noted', aliases: ['Noted'], revision: 1, schema: schema('a.Noted') },
 ];
 
 /** The aggregate of {@link EVENTS}, with its events query. */
@@ -99,6 +105,15 @@ console.log(JSON.stringify(stream.events.map(event => event.body.quantity)));`,
     expect(aggregate).toContain(
       "'probe.box.StockAdjusted': { quantity: true },",
     );
+    for (const name of [
+      'probe.thing.StockChanged',
+      'probe.thing.StockAdjusted',
+      'probe.box.StockAdjusted',
+      'probe.thing.Noted',
+    ])
+      expect(aggregate.split(`CommittedEvent<'${name}',`), name).toHaveLength(
+        2,
+      );
   });
 
   it('narrows under a former name to the renamed event', async () => {
