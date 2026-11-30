@@ -258,7 +258,7 @@ A service may do I/O. A function that blocks its thread, such as one that calls 
 
 A command function that needs more than its aggregate's state, such as whether an account it refers to exists, takes the node's read API as a service: a `QueryApi`, or a `NodeQueryApi` for trusted reads. Both are in `wow-api` (`me.ahoo.wow.api.read`), so the domain module needs nothing more, and the host gives the model the node's own. When the caller already knows the fact, put it in the command instead (a `CommandTransformer`, or the saga that sends it): a read runs again on every retry after a version conflict, and what it read may change before the events are appended.
 
-Read as the caller the command records, `scope.command.recordedCaller`: the aggregate's tenant, the command's owner and space, and its operator. The read sees what that caller sees, in the tenant and scope the command acts in, also when an operator acts there from another tenant:
+Read as the caller the command records, `scope.command.recordedCaller`: the aggregate's tenant, the command's owner and space, and its operator. The read sees what that caller sees, in the tenant and scope the command acts in, also when an operator acts there from another tenant. A command no end user sent, a timer's, a job's or a service's own, records no subject, since its operator's id is one the framework reserves ([Security](../operate/security)): it reads as the anonymous caller in the command's tenant and scope, on a peer too. A read that no policy should restrict takes `trusted()` for the service's own models (below), and the service's own identity, `Caller.ofService`, for a peer's:
 
 <!-- sample: fragment -->
 

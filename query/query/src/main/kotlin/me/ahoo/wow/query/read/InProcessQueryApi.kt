@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.WowProblemException
@@ -55,6 +56,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.QueryScope
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.admission.withDefaultLimit
 import me.ahoo.wow.query.admission.withDefaultSize
 import me.ahoo.wow.query.backend.aggregate
@@ -116,6 +118,13 @@ class InProcessQueryApi @InternalWowApi constructor(
 
     override fun of(caller: Caller): Queries = Scoped(QueryCaller(caller, QueryEntry.IN_PROCESS))
 
+    /**
+     * [caller]'s queries, acting in [target]: its in-process caller carries [target], which the engine holds each read
+     * of a type to ([QueryTargets.recheck]), so a type whose tenant is fixed refuses a target naming another.
+     */
+    override fun of(caller: Caller, target: TargetScope): Queries =
+        Scoped(QueryCaller(caller, QueryEntry.IN_PROCESS, targetScope = target))
+
     override fun trusted(): TrustedQueries = trusted
 
     /**
@@ -137,6 +146,8 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
+            // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
+            mapped { QueryTargets.checkSubject(caller) }
             val gateway = engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
                 engine.datasetVisibility.visible(it.dataset, caller)
             } ?: throw Misuse.Argument("No dataset $name is served.")

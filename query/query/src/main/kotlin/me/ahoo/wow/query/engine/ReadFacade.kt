@@ -266,14 +266,11 @@ class ReadFacade(
     }
 
     /**
-     * The tree of [state] as [caller] may see it, masked, or null when its policies hide it from the caller. An HTTP
-     * caller naming a scope or tenants it may not is refused first ([QueryTargets.recheck]).
+     * The tree of [state] as [caller] may see it, masked, or null when its policies hide it from the caller. The caller
+     * itself was admitted before the state was read ([observed]).
      */
-    suspend fun admitted(caller: QueryCaller, state: Snapshot<JsonNode>): JsonNode? {
-        // Whoever built the caller, an HTTP one reaches no further than the read side's rules.
-        targets.recheck(state.ref.type, caller)
-        return StateVisibility.admitted(visibility(state.ref.type), caller, state, masks)
-    }
+    suspend fun admitted(caller: QueryCaller, state: Snapshot<JsonNode>): JsonNode? =
+        StateVisibility.admitted(visibility(state.ref.type), caller, state, masks)
 
     /**
      * The tree of [state], of the history of an aggregate that [current] let [caller] see at its log's head, masked as
@@ -291,8 +288,10 @@ class ReadFacade(
      * event's body and names in the audit the fields of a scheduled command it holds. A read answered as not found
      * throws [me.ahoo.wow.query.state.StateNotFoundException], whose reason only the audit records.
      *
-     * The caller is first authorized to read the type's snapshot model by [what]'s operation ([ReadAuthorizer]),
-     * before anything is read: a refused caller learns nothing, not even whether the state exists.
+     * Before anything is read, the caller is admitted as every read of the engine admits it: checked against the read
+     * side's rules over the scope, the tenants and the target it names, whoever built it ([QueryTargets.recheck]), then
+     * authorized to read the type's snapshot model by [what]'s operation ([ReadAuthorizer]). A refused caller learns
+     * nothing, not even whether the state exists.
      */
     @Suppress("TooGenericExceptionCaught") // Every failure is observed, then propagates.
     suspend fun <T> observed(
@@ -311,6 +310,7 @@ class ReadFacade(
             .observe {
                 val trail = if (observer.audits) QueryAuditTrail(type, queryType, what, caller) else null
                 try {
+                    targets.recheck(type, caller)
                     authorizer.authorizeOrThrow(caller) {
                         ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry)
                     }

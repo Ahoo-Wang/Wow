@@ -74,9 +74,8 @@ private class TestRouteCall(
     override val queries: Queries
         get() = RouteCallQueries.of(
             checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
-            caller,
-            tenantId,
-            scope,
+            caller.copyWith(tenantId = tenantId, scope = scope),
+            target,
         )
     override val commands: CommandClient
         get() = RouteCallCommands.of(

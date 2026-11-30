@@ -13,11 +13,12 @@
 
 package me.ahoo.wow.kernel.route
 
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.spi.read.TenantQueryApi
 
 /**
  * The reads of a call of a service route: the query side asked as the call's caller in the tenant and scope the call
@@ -26,7 +27,12 @@ import me.ahoo.wow.api.read.QueryApi
  */
 @InternalWowApi
 object RouteCallQueries {
-    /** [queryApi] as [caller] in [tenantId] and [scope], where the call acts: the caller's own, or its target's. */
-    fun of(queryApi: QueryApi, caller: Caller, tenantId: String, scope: Scope): Queries =
-        queryApi.of(caller.copyWith(tenantId = tenantId, scope = scope))
+    /**
+     * [queryApi] as [acting], the call's caller in the tenant and scope the call acts in: its own, or those of the
+     * [target] its `Wow-Scope` named, which admission let it name. A [TenantQueryApi], the node's, reads in a target by
+     * the read side's one rule of a target ([TenantQueryApi.of] a target), so a type whose tenant is fixed refuses a
+     * target naming another, as a query route does; any other API, a test's fake, reads as [acting].
+     */
+    fun of(queryApi: QueryApi, acting: Caller, target: TargetScope?): Queries =
+        if (target != null && queryApi is TenantQueryApi) queryApi.of(acting, target) else queryApi.of(acting)
 }

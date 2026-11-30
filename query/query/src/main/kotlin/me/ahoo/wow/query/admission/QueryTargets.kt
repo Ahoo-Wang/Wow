@@ -106,16 +106,25 @@ class QueryTargets(
 
     /**
      * Checks again, as the engine admits [caller]'s read of [type], what [of] decided for an
-     * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.target] and the
+     * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.targetScope] and the
      * [tenants it reads][QueryCaller.crossTenant] are refused unless its identity may name them ([admit]), and a type
      * whose tenant is fixed is read in it alone. A caller [of] built passes; one built otherwise reaches no further. An
-     * in-process caller is trusted by its entry.
+     * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
+     * whose reads carry the call's `Wow-Scope`): a type whose tenant is fixed refuses a target naming another, by the
+     * one rule of a read's target ([checkTarget]), as [of] refuses it on a query route.
+     *
+     * Before all that, whatever the entry, a caller that is no service identity whose subject the framework reserves
+     * (`service:`, `system:`, in any letter case) is [QueryErrors.FORBIDDEN] ([Caller.reservedSubjectRefusal], #7642):
+     * the edge's and the write side's refusal again, for a read no edge stands in front of (the node's own `QueryApi`
+     * with a caller the application built).
      */
     fun recheck(type: AggregateType, caller: QueryCaller) {
+        checkSubject(caller)
+        val target = caller.targetScope
         if (caller.entry != QueryEntry.HTTP) {
+            target?.let { checkTarget(type, it) }
             return
         }
-        val target = caller.targetScope
         val reads = caller.crossTenant
         val identity = caller.caller
         if (identity == null) {
@@ -125,10 +134,23 @@ class QueryTargets(
             return
         }
         admit(identity, target, reads)
-        val fixed = tenants.fixedTenant(type) ?: return
-        val outside = if (reads != null) !reads.covers(fixed) else target?.tenantId.let { it != null && it != fixed }
-        if (outside) {
+        val fixed = tenants.fixedTenant(type)
+        if (reads != null && fixed != null && !reads.covers(fixed)) {
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
+        }
+        target?.let { checkTarget(type, it) }
+    }
+
+    /**
+     * Refuses [target] for a read of [type] whose tenant is fixed to another than the one it names, as [of] refuses it:
+     * [QueryErrors.MALFORMED], saying which tenant the type is fixed to and which the request names.
+     */
+    private fun checkTarget(type: AggregateType, target: TargetScope) {
+        val named = target.tenantId ?: return
+        try {
+            tenants.tenantOf(type, named, null)
+        } catch (conflict: TenantConflictException) {
+            throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
         }
     }
 
@@ -137,6 +159,19 @@ class QueryTargets(
         /** Every type in its caller's tenant, and no cross-tenant read. */
         @JvmField
         val DEFAULT: QueryTargets = QueryTargets()
+
+        /**
+         * Refuses [caller] when it is no service identity and its subject is one the framework reserves, as the edge
+         * and the write side's admission refuse it: [QueryErrors.FORBIDDEN], the rule's own sentence
+         * ([Caller.reservedSubjectRefusal], #7642). The first step of every read's admission, before anything runs
+         * with the caller: a query's ([QueryAdmission]) and a state read's ([recheck], which the read facade runs
+         * first).
+         */
+        @JvmStatic
+        fun checkSubject(caller: QueryCaller) {
+            val refusal = caller.caller?.let(Caller::reservedSubjectRefusal) ?: return
+            throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
+        }
     }
 }
 

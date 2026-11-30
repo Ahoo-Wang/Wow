@@ -37,6 +37,7 @@ import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -81,7 +82,8 @@ class QueryEngineRecheckTest {
         when (model) {
             Model.SNAPSHOT -> gateway(snapshots(type)).list(ListQuery(MatchAllFilter, limit = 10), caller).toList()
             Model.EVENTS -> gateway(events(type)).list(ListQuery(MatchAllFilter, limit = 10), caller).toList()
-            Model.STATE -> reads.admitted(caller, state(type))
+            // A state read checks its caller as it starts (ReadFacade.observed), before the state is read.
+            Model.STATE -> reads.observed(type, StateRead.LATEST, caller) { reads.admitted(caller, state(type)) }
         }
     }
 
@@ -128,7 +130,8 @@ class QueryEngineRecheckTest {
         val elsewhere = QueryCaller(operator, QueryEntry.HTTP, crossTenant = CrossTenant(setOf("acme")))
         refused(QueryErrors.MALFORMED) { engine(crossTenant = true).read(model, ledger, elsewhere) }
         val named = QueryCaller(operator, QueryEntry.HTTP, targetScope = TargetScope.of("acme"))
-        refused(QueryErrors.MALFORMED) { engine(crossTenant = true).read(model, ledger, named) }
+        assertThrows<QueryTargetException> { runBlocking { engine(crossTenant = true).read(model, ledger, named) } }
+            .message.assert().isEqualTo("The tenant of shop.ledger is fixed to platform; the request names acme.")
     }
 
     @ParameterizedTest
@@ -141,6 +144,59 @@ class QueryEngineRecheckTest {
         engine.read(model, order, QueryCaller.of(alice, QueryEntry.HTTP))
         // In-process code is trusted by its entry.
         engine().read(model, order, QueryCaller(null, QueryEntry.IN_PROCESS, crossTenant = CrossTenant.ALL))
+    }
+
+    @ParameterizedTest
+    @EnumSource(Model::class)
+    fun `a target an in-process caller carries is held to a fixed tenant, as a query route's is (#7641)`(model: Model) {
+        val engine = engine()
+        val elsewhere = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = TargetScope.of("acme"))
+        assertThrows<QueryTargetException> { runBlocking { engine.read(model, ledger, elsewhere) } }.let {
+            it.errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+            it.message.assert().isEqualTo("The tenant of shop.ledger is fixed to platform; the request names acme.")
+        }
+        // A target naming the fixed tenant, or no tenant, reads in it; a type of the caller's tenant reads the target.
+        fun inProcess(target: TargetScope) = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = target)
+        runBlocking {
+            engine.read(model, ledger, inProcess(TargetScope.of("platform")))
+            engine.read(model, ledger, inProcess(TargetScope.of(scope = Scope("bob"))))
+            engine.read(model, order, elsewhere)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Model::class)
+    fun `a caller that is no service with a subject the framework reserves is refused on every entry (#7642)`(
+        model: Model,
+    ) {
+        val reserved = Caller(tenantId = "acme", subject = "system:importer")
+        QueryEntry.entries.forEach { entry ->
+            val refused = assertThrows<QueryTargetException> {
+                runBlocking { engine().read(model, order, QueryCaller(reserved, entry)) }
+            }
+            refused.errorCode.assert().describedAs("$entry").isEqualTo(QueryErrors.FORBIDDEN)
+        }
+        // A service identity of the same name reads.
+        val service = QueryCaller(Caller.ofService("importer", "acme"), QueryEntry.IN_PROCESS)
+        runBlocking { engine().read(model, order, service) }
+    }
+
+    @Test
+    fun `a state read's caller is checked before the state is read`(): Unit = runBlocking {
+        val elsewhere = QueryCaller(operator, QueryEntry.IN_PROCESS, targetScope = TargetScope.of("acme"))
+        val named = QueryCaller(alice, QueryEntry.HTTP, targetScope = TargetScope.of("other"))
+        val reserved = QueryCaller(Caller(tenantId = "acme", subject = "service:billing"), QueryEntry.IN_PROCESS)
+        listOf(
+            elsewhere to QueryErrors.MALFORMED,
+            named to QueryErrors.FORBIDDEN,
+            reserved to QueryErrors.FORBIDDEN,
+        ).forEach { (caller, code) ->
+            var read = false
+            assertThrows<QueryTargetException> {
+                runBlocking { engine().reads.observed(ledger, StateRead.LATEST, caller) { read = true } }
+            }.errorCode.assert().isEqualTo(code)
+            read.assert().isFalse()
+        }
     }
 
     @Test

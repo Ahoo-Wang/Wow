@@ -65,7 +65,9 @@ import kotlin.time.toJavaDuration
  * The one admission pipeline of an aggregate type's queries: it turns what a caller submitted into the
  * [AdmittedQuery] a [QueryBackend] may execute, in the fixed order of the design (§5.4):
  *
- * 0. the entry is accepted by the [entry policy][QueryEntryPolicy], the caller is authorized to read the model
+ * 0. the caller is refused when it is no service and carries a subject the framework reserves
+ *    ([QueryTargets.checkSubject]), before anything runs with it; the entry is accepted by the
+ *    [entry policy][QueryEntryPolicy], the caller is authorized to read the model
  *    ([ReadAuthorizer], before anything of the query is judged or the schema loads), and the submitted query plus the
  *    caller's scope fit the entry's budget;
  * 1. the [QueryFilter]s rewrite the query, in order;
@@ -104,6 +106,7 @@ class QueryAdmission @InternalWowApi constructor(
      * refusal is thrown as its problem, before the schema loads.
      */
     internal suspend fun authorizeDescribe(caller: QueryCaller) {
+        QueryTargets.checkSubject(caller)
         authorizer.authorizeOrThrow(caller) { ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry) }
     }
 
@@ -115,6 +118,7 @@ class QueryAdmission @InternalWowApi constructor(
         schema: suspend () -> QueryModelSchema,
         trail: QueryAuditTrail? = null,
     ): AdmittedQuery<Q> {
+        QueryTargets.checkSubject(caller)
         val entry = caller.entry
         authorizer.authorizeOrThrow(caller) { ReadAction(aggregateType, model, operation.queryType, entry) }
         val budget = entryPolicy.budget(entry)

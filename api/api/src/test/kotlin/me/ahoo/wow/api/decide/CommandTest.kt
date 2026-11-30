@@ -62,14 +62,23 @@ class CommandTest {
     }
 
     @Test
-    fun `the recorded caller is never a service identity, and anonymous without an operator`() {
+    fun `the recorded caller is never a service identity, names no reserved subject, and is anonymous without one`() {
+        // A command no end user sent, a service's own or a timer's, records no subject: a caller that is no service
+        // carries no reserved one (#7642), in any letter case. Its operator stays on the command.
         val billing = Command("c-5", "r-5", ref, "body", operator = Operator.of("service:billing", "tenant"))
-        billing.recordedCaller.subject.assert().isEqualTo("service:billing")
+        billing.recordedCaller.subject.assert().isNull()
         billing.recordedCaller.service.assert().isFalse()
+        billing.operator!!.id.assert().isEqualTo("service:billing")
         Command("c-6", "r-6", ref, "body", operator = Operator.system("timer", "tenant")).recordedCaller.apply {
-            subject.assert().isEqualTo("system:timer")
+            subject.assert().isNull()
             service.assert().isFalse()
+            tenantId.assert().isEqualTo("tenant")
         }
+        Command("c-8", "r-8", ref, "body", operator = Operator.of("SYSTEM:timer", "tenant")).recordedCaller.subject
+            .assert().isNull()
+        // A subject that only begins as a reserved one does not.
+        Command("c-9", "r-9", ref, "body", operator = Operator.of("services-team", "tenant")).recordedCaller.subject
+            .assert().isEqualTo("services-team")
         Command("c-7", "r-7", ref, "body").recordedCaller.apply {
             subject.assert().isNull()
             tenantId.assert().isEqualTo("tenant")

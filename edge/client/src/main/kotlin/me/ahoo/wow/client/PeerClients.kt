@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.typeOf
@@ -224,6 +225,14 @@ class RoutedQueryApi(
     private val localStates: Set<Class<*>>,
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
+
+    /**
+     * [caller]'s queries, acting in [target]: the node's own models through the local API's ([TenantQueryApi.of] a
+     * target), held to the read side's rule of a target; a peer's read as [caller], with no target, which the peer
+     * holds to its own rules: a peer's type whose tenant is fixed is not held to the target here (#7665).
+     */
+    override fun of(caller: Caller, target: TargetScope): Queries =
+        Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller)
 
     override fun trusted(): TrustedQueries = local.trusted()
 

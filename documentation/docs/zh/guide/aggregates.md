@@ -258,7 +258,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 命令函数需要聚合状态以外的信息时，例如它引用的账户是否存在，就把节点的读取 API 作为服务接收：`QueryApi`，或者用于受信读取的 `NodeQueryApi`。两者都在 `wow-api`（`me.ahoo.wow.api.read`）里，领域模块不需要别的依赖，宿主会把节点自己的读取 API 交给模型。如果调用方已经知道这个事实，就把它放进命令（用 `CommandTransformer`，或由发送命令的 Saga 放入）：读取会在每次版本冲突后的重试中再跑一遍，而且读到的内容可能在事件追加之前就变了。
 
-以命令记录下来的调用方身份读取，即 `scope.command.recordedCaller`：聚合的租户、命令的所有者和空间，以及它的操作员。读取能看到的，就是这个调用方在命令所在的租户和作用域里能看到的；操作员从别的租户到这里行事时也是如此：
+以命令记录下来的调用方身份读取，即 `scope.command.recordedCaller`：聚合的租户、命令的所有者和空间，以及它的操作员。读取能看到的，就是这个调用方在命令所在的租户和作用域里能看到的；操作员从别的租户到这里行事时也是如此。不是终端用户发出的命令（定时器的、作业的或服务自己的命令）记录下来的调用方不带主体，因为它的操作员 id 属于框架保留的主体（[安全](../operate/security)）：它以命令所在租户和作用域里的匿名调用方读取，读取对端时也是如此。不应受任何策略限制的读取，对服务自己的模型用 `trusted()`（见下文），对对端的模型用服务自己的身份 `Caller.ofService`：
 
 <!-- sample: fragment -->
 

@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -36,6 +37,7 @@ import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import java.time.Instant
@@ -194,6 +196,20 @@ class StatePointReadRoutesTest {
         val (missing, read) = node.reading { get("/shop/cart/c-2/state?version=1") }
         missing.assertNotFound()
         read.assert().isZero()
+    }
+
+    @Test
+    fun `a node without the query engine reads in a target the service reserves, for a caller that names it`() {
+        // The state reads of a node with no query engine check their callers against the same read side's rules as
+        // its edge: the targets the service reserves among them, which any caller names.
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val node = HttpNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(shared)))
+        node.append(added(ref, 1, owner = "(shared)"))
+        val inShared = mapOf(WowHeaders.SCOPE to "owner=\"(shared)\"")
+        listOf("/shop/cart/c-1/state", "/shop/cart/c-1/state?version=1").forEach { path ->
+            node.get(path, headers = inShared).status.assert().describedAs(path).isEqualTo(200)
+        }
+        node.get("/shop/cart/c-2/state", headers = inShared).assertNotFound()
     }
 
     @Test
