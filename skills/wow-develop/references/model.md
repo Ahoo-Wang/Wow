@@ -116,7 +116,7 @@ class Account(private val state: AccountState) {
 Events are permanent. Change one only so that every stored version still reads:
 
 - `@Revision(n)` on the event class, and `@Upgrade(event = X::class, from = n)` on a top-level or `object` function taking and returning `JsonNode`/`ObjectNode`, a complete chain 1..n-1. A stored event is read at its revision and upgraded on load.
-- `@Alias` for a renamed event or command.
+- `@Alias` for a renamed event or command: it keeps the service's own log readable. A renamed command keeps its senders, though its routes follow the new name. A renamed event still breaks its readers (the published stream's subscribers, the events query's clients), so `checkWowManifest` fails it within the line. To rename an event's class alone, keep its name with `@Name("OldName")`.
 - `@AggregateRoot(retiredEvents = [...])` for an event no longer produced: stored ones are skipped on load, their streams still a version.
 - The service module's `check` (`checkWowManifest`) compares the Manifest with its baseline and fails a break, and any change the baseline does not record yet (an event's schema changed without a revision, a removed event without retiring it). Update the baseline only for an intended, reviewed change.
 

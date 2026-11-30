@@ -28,14 +28,21 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 object CountedMongo {
     /** One command sent: its name (`find`, `update`, `commitTransaction`, ...) and the collection it names, if any. */
-    data class Sent(val name: String, val collection: String?)
+    data class Sent(val name: String, val collection: String?) {
+        /** The time the server may give it (`maxTimeMS`, the client's timeout left), if it carries one; not compared. */
+        var maxTimeMS: Long? = null
+            private set
+
+        fun bounded(maxTimeMS: Long?) = apply { this.maxTimeMS = maxTimeMS }
+    }
 
     private val sent = ConcurrentLinkedQueue<Sent>()
 
     private val listener = object : CommandListener {
         override fun commandStarted(event: CommandStartedEvent) {
             val target = event.command[event.commandName]
-            sent += Sent(event.commandName, if (target?.isString == true) target.asString().value else null)
+            val bound = event.command["maxTimeMS"]?.takeIf { it.isNumber }?.asNumber()?.longValue()
+            sent += Sent(event.commandName, if (target?.isString == true) target.asString().value else null).bounded(bound)
         }
     }
 

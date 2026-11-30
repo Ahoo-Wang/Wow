@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.admission
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Semaphore
@@ -45,11 +46,13 @@ import kotlin.time.Duration.Companion.seconds
  * queue of at most [maxQueued] queries, for at most [maxWait], for a permit to free up; it fails with
  * [QueryBusyException] (`wow.query.busy`, 429 with `Retry-After`) when the queue is full (at once) or the wait runs
  * out, as a command beyond the node's in-flight limit is `wow.command.busy`. A [maxWait] of zero or
- * a [maxQueued] of zero refuses at once. A caller cancelled while it waits leaves its queue slot and takes no permit.
+ * a [maxQueued] of zero refuses at once. A caller cancelled while it waits leaves its queue slot and takes no permit. A
+ * permit the waiter has already received when its wait runs out is kept, and its query runs; one it has received when
+ * its caller is cancelled is given back.
  *
  * A query holds its permit from the backend call to its end: a streamed list or aggregation until its last row is
- * emitted, or until it fails or its collector cancels it. A paged query that counts its total takes one permit for its
- * page and one for its count, one after the other.
+ * emitted, or until it fails or its collector cancels it. A paged query takes one permit: a total it counts comes from
+ * the same backend call as its page.
  *
  * The [limit] starts at [maxConcurrent] and may move between 1 and [ceiling] ([limit] it to another:
  * an [AdaptiveQueryLimit] gives way to the store's writes). Lowering it cancels no query: the permits of the queries
@@ -167,8 +170,10 @@ class QueryBulkhead(
     /**
      * Takes a permit: at once when one is free, else after waiting in the queue at most [maxWait], or fails with
      * [QueryBusyException]. The semaphore hands a released permit to the longest waiter (FIFO) and gives it back when
-     * that waiter was cancelled meanwhile. Each permit taken is given back with one [release]: a caller that reads in
-     * chunks may give it back between two and take it again, so a lowered [limit] applies to it from its next chunk.
+     * that waiter was cancelled before it ran, a wait that ran out included. A permit the waiter has already received
+     * when its wait runs out is kept; one it has received when its caller is cancelled is given back, with [release],
+     * before the cancellation goes on. Each permit taken is given back with one [release]: a caller that reads in chunks
+     * may give it back between two and take it again, so a lowered [limit] applies to it from its next chunk.
      */
     suspend fun acquire() {
         if (permits.tryAcquire()) {
@@ -177,11 +182,30 @@ class QueryBulkhead(
         }
         contended.incrementAndGet()
         if (maxWait == Duration.ZERO || !enqueue()) throw busy()
+        awaitPermit()
+    }
+
+    /**
+     * Waits in the queue, whose slot [enqueue] took, at most [maxWait] for the semaphore to hand over a permit, and
+     * leaves the queue. The block records the hand-over: withTimeoutOrNull drops the block's result when its timer, or
+     * the caller's cancellation, lands after the waiter received the permit and before the block's coroutine completes,
+     * which is after the block's code returned. Called last in [acquire], so that a permit free at once allocates
+     * nothing.
+     */
+    private suspend fun awaitPermit() {
+        var taken = false
         try {
-            withTimeoutOrNull(maxWait) { permits.acquire() } ?: throw busy()
+            withTimeoutOrNull(maxWait) {
+                permits.acquire()
+                taken = true
+            }
+        } catch (cancelled: CancellationException) {
+            if (taken) release()
+            throw cancelled
         } finally {
             waiting.decrementAndGet()
         }
+        if (!taken) throw busy()
     }
 
     /** Gives a permit [acquire] took back, or keeps it back when the [limit] was lowered below the running queries. */

@@ -32,6 +32,7 @@ class QueryValueSemanticsTest : ValueSemanticsSpec() {
     } + mapOf(
         "me.ahoo.wow.query.schema.MaskRule#compiled" to "compiled from the mask, which equals compares",
         "me.ahoo.wow.query.schema.Temporal\$Formatted#formatter" to "built from the pattern, which equals compares",
+        "me.ahoo.wow.query.schema.Temporal\$Formatted#textOrdered" to "read from the pattern, which equals compares",
     ) + listOf("keyCount", "hasOrderedKeys", "hash", "fixedField").associate {
         "me.ahoo.wow.query.schema.QueryPathTemplate#$it" to "computed from the segments, which equals compares"
     }

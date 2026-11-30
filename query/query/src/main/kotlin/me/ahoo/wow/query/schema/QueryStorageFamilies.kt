@@ -93,7 +93,9 @@ class QueryStorageFamilyRules @InternalWowApi constructor(
  *
  * Only the value's [semantic type][QueryValueSchema.semanticType] and [value types][QueryValueSchema.valueTypes] are
  * read. Capabilities that do not compare values ([QueryCapability.PRESENCE], [QueryCapability.ELEMENT_SCOPE]) have no
- * families: they are storage structure, not value types.
+ * families: they are storage structure, not value types. Text whose written form does not order as its values (an
+ * [UnorderedText], a [Temporal.Formatted] pattern that does not [order as text][Temporal.Formatted.ordersAsText]) is
+ * compared by equality alone: no storage proves a range, a sort or a cursor over it, since each would compare text.
  */
 @Suppress("CyclomaticComplexMethod") // One exhaustive table: capability by logical value.
 @WowSpi
@@ -103,6 +105,7 @@ fun QueryValueSchema.storageFamilies(
 ): List<Set<QueryStorageFamily>> {
     val semantic = semanticType
     if (!rules.dateOperands && semantic == Temporal.Date && capability in DATE_OPERAND_CAPABILITIES) return emptyList()
+    if (capability in ORDER_CAPABILITIES && !semantic.keepsValueOrder()) return emptyList()
     val instant = semantic == Temporal.Date || semantic is Temporal.Epoch
     return when (capability) {
         QueryCapability.EXACT_MATCH,
@@ -180,3 +183,10 @@ private val DATE_OPERAND_CAPABILITIES = setOf(
     QueryCapability.RANGE,
     QueryCapability.AGGREGATE_NUMERIC,
 )
+
+/** The capabilities that read a value's order: a range compares it, a sort and a cursor order by it. */
+private val ORDER_CAPABILITIES = setOf(QueryCapability.RANGE, QueryCapability.SORT, QueryCapability.CURSOR_SORT)
+
+/** Whether a value of this semantic type is stored in its values' order: text written in an order of its own is not. */
+private fun QuerySemanticType?.keepsValueOrder(): Boolean =
+    this !is UnorderedText && (this !is Temporal.Formatted || ordersAsText())

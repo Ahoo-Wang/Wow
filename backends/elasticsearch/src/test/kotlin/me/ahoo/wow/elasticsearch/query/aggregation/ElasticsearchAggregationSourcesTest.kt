@@ -59,8 +59,9 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
     /**
      * A single-valued epoch in milliseconds stored as an integral number, grouped in UTC, groups on the field itself:
      * `date_histogram` reads it as epoch milliseconds, so no script runs per document, and it sends no `time_zone`,
-     * which a numeric field refuses. Another zone, an array or a nested element keeps the runtime date field (a
-     * floating-point field is not admitted for an epoch at all).
+     * which a numeric field refuses. Another zone or a nested element keeps the runtime date field (a floating-point
+     * field is not admitted for an epoch at all), and an array of epochs, which holds no single instant per record, is
+     * granted no date group (#7576).
      */
     @Test
     fun `epoch millis on an integral field groups natively in UTC while other epochs keep the runtime date`() {
@@ -114,9 +115,8 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
             timeZone().assert().isEqualTo("Asia/Shanghai")
         }
 
-        val array = daily("seenAt")
-        array.groupSources.single().value().dateHistogram().field().assert().isEqualTo("__wow_date_histogram_0")
-        array.runtimeMappings.keys.assert().containsExactly("__wow_date_histogram_0")
+        assertThrows<QuerySchemaValidationException> { daily("seenAt") }.message.assert()
+            .contains("seenAt", "AGGREGATE_TEMPORAL")
 
         val nested = compiler.compile(
             aggregation {

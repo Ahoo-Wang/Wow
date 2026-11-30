@@ -143,7 +143,7 @@ A few more annotations of `me.ahoo.wow.api.query.annotation` tell the query mode
 
 | Annotation | Declares |
 | --- | --- |
-| `@QueryTemporal` | An integer holding an epoch time in a unit, or a string formatted with a pattern |
+| `@QueryTemporal` | An integer holding an epoch time in a unit, or a string formatted with a pattern. Such a string is ranged and sorted as its text, so only a pattern that writes its fields from the year down at fixed widths (`yyyy-MM-dd HH:mm:ss`) is; any other (`dd/MM/yyyy`, `HH:mm`) compares by equality only, as a `Duration`, `Period` or `OffsetTime` field does, since that text does not order as its values |
 | `@QueryDecimal`, `@QueryMoney` | A fixed-point decimal; an amount of money in a currency |
 | `@QueryDuration` | A length of time counted in a unit |
 | `@QueryReference` | The id of another aggregate |

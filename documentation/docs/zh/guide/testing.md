@@ -454,7 +454,7 @@ Saga 的 `@OnSchedule` 处理函数用 `scheduleSpec(handlers, start)` 测试，
 
 ## 服务路由 {#service-routes}
 
-服务路由的处理函数像决策函数一样，直接调用来测试：用测试 DSL 构建的调用 `routeCall(caller, queries, commands, requestId)`。这个调用在调用方的租户与作用域中行事。省略时，调用方是匿名的，请求 ID 为 `request-1`；处理函数若读取或发送，测试就会失败并说明要提供什么。命令用 `answeringCommandClient { call -> … }`：它经 `send`、`wait` 或 `stream`、以 `of` 给出的任一调用方接收的每个请求，都交给这个 lambda，并记入 `calls`。lambda 用 `call.committed(version, results = …)`、`call.rejected(code, violations = …)` 或 `call.failed(code)` 应答，真实的客户端会返回或抛出它们（[按对端的方式答复](./testing-services#answer-as-the-peer-would)）。[测试路由](./service-routes#test-a-route)给出了店面的测试。`RouteCall` 与 `CommandClient` 由 Wow 实现：自己编写它们的测试需要 `@OptIn(InternalWowApi::class)`，并会在 Wow 新增成员时失效。
+服务路由的处理函数像决策函数一样，直接调用来测试：用测试 DSL 构建的调用 `routeCall(caller, tenantId, scope, queries, commands, requestId)`。这个调用在调用方自己的租户与作用域中行事，除非测试给出 `tenantId` 与 `scope`，就像调用方在 `Wow-Scope` 中指定别处时节点上的调用那样：`call.caller` 仍是在它自己租户与作用域中的调用方，处理函数经 `call.commands` 发送的命令以该调用方的身份发出，请求未指定的租户与作用域取这次调用的，经 `call.queries` 的读取以该调用方身份在这次调用的租户与作用域中进行，与节点上一样。查询是尚未选定调用方的查询侧，例如 `wow-test-query` 的 `memoryQueries { … }`，由这次调用自己向其查询。省略时，调用方是匿名的，请求 ID 为 `request-1`；处理函数若读取或发送，测试就会失败并说明要提供什么。命令用 `answeringCommandClient { call -> … }`：它经 `send`、`wait` 或 `stream`、以 `of` 给出的任一调用方接收的每个请求，都交给这个 lambda，并记入 `calls`。lambda 用 `call.committed(version, results = …)`、`call.rejected(code, violations = …)` 或 `call.failed(code)` 应答，真实的客户端会返回或抛出它们（[按对端的方式答复](./testing-services#answer-as-the-peer-would)）。[测试路由](./service-routes#test-a-route)给出了店面的测试。`RouteCall` 与 `CommandClient` 由 Wow 实现：自己编写它们的测试需要 `@OptIn(InternalWowApi::class)`，并会在 Wow 新增成员时失效。
 
 ## 访问策略 {#access-policies}
 

@@ -18,10 +18,8 @@ import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.IndexOptions
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
-import org.bson.conversions.Bson
 
 /**
  * The format versions of stored structures: one document per structure (a log or a snapshot
@@ -65,46 +63,64 @@ internal object MongoFormat {
     }
 
     /**
-     * Makes sure of the index [options] names on [collection] as [ddl] says ([Ddl.ensure]): creating it is
-     * idempotent; validating it checks that the collection has it as Wow creates it, its keys in order, `unique`,
-     * `sparse`, its partial filter and no collation ([MongoIndexDefinition]), and refuses one that differs, naming each
-     * difference (#6748). Under `ddl: auto`, an index of that name and another definition fails the creation; it is
-     * then named the same way.
+     * Makes sure of the index [definition] on [collection] as [ddl] says ([Ddl.ensure]): creating it is idempotent;
+     * validating it checks that the collection has it as Wow creates it ([holds]). Under `ddl: auto`, an index of that
+     * name and another definition fails the creation; it is then named the same way.
      */
-    fun index(collection: MongoCollection<Document>, keys: Bson, options: IndexOptions, ddl: Ddl) {
+    fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(collection)
-        val definition = MongoIndexDefinition(keys, options)
-        val described = "The index ${definition.name} of ${collection.namespace.collectionName}"
         ddl.ensure(
-            described,
+            described(collection, definition),
             create = {
                 try {
-                    bounded.createIndex(keys, options)
+                    definition.createIn(bounded)
                 } catch (conflict: MongoCommandException) {
                     // An index of this name, or of these keys, with another definition: the check names it.
                     if (conflict.code !in INDEX_CONFLICTS) throw conflict
                 }
             },
         ) {
-            val indexes = bounded.listIndexes().into(ArrayList())
-            val existing = indexes.firstOrNull { it.getString(NAME) == definition.name }
-            if (existing == null) {
-                indexes.firstOrNull(definition::hasKeys)?.let { other ->
-                    error(
-                        "$described is missing: its keys are the index ${other.getString(NAME)}'s, which Wow does " +
-                            "not read under that name. Drop it, or create the index as ${definition.specification}.",
-                    )
-                }
-                return@ensure false
-            }
-            val differences = definition.differences(existing)
-            check(differences.isEmpty()) {
-                "$described is not the one this version of Wow creates: ${differences.joinToString("; ")}. Drop it " +
-                    "and start once with ddl auto, which creates it, or create it as ${definition.specification}."
-            }
-            true
+            holds(collection, bounded.listIndexes().into(ArrayList()), definition)
         }
     }
+
+    /**
+     * Whether [indexes], [collection]'s as `listIndexes` reports them, hold [definition] as Wow creates it, its keys in
+     * order, `unique`, `sparse`, its partial filter and no collation ([MongoIndexDefinition]): false when no index has
+     * its name. Refuses an index of its name that differs, naming each difference (#6748), and one that holds its keys
+     * under another name, which Wow does not read: the log tells a duplicate request from a version conflict by the
+     * key's name in the server's refusal, and the failure ledger hints its due read by its key's name. An index that
+     * differs is to be dropped and then, as [remedy] says, made again: `ddl: auto` does under `validate`, where the
+     * structures have their format records; under `none` they need not, and the operator creates it as Wow does.
+     */
+    fun holds(
+        collection: MongoCollection<Document>,
+        indexes: List<Document>,
+        definition: MongoIndexDefinition,
+        remedy: String = "start once with ddl auto, which creates it, or create it as ${definition.specification}",
+    ): Boolean {
+        val described = described(collection, definition)
+        val existing = indexes.firstOrNull { it.getString(NAME) == definition.name }
+        if (existing == null) {
+            indexes.firstOrNull(definition::hasKeys)?.let { other ->
+                error(
+                    "$described is missing: its keys are the index ${other.getString(NAME)}'s, which Wow does " +
+                        "not read under that name. Drop it, or create the index as ${definition.specification}.",
+                )
+            }
+            return false
+        }
+        val differences = definition.differences(existing)
+        check(differences.isEmpty()) {
+            "$described is not the one this version of Wow creates: ${differences.joinToString("; ")}. Drop it " +
+                "and $remedy."
+        }
+        return true
+    }
+
+    /** The index [definition] of [collection], as a refusal names it. */
+    fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =
+        "The index ${definition.name} of ${collection.namespace.collectionName}"
 
     /** The collection of format versions, shared by every structure in the database. */
     const val COLLECTION = "wow_format"

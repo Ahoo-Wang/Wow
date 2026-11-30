@@ -36,7 +36,10 @@ package me.ahoo.wow.api.annotation
  * `me.ahoo.wow.api.route.RouteRefusal` with one of its [errors].
  *
  * @param method the HTTP method.
- * @param path the path below the context, `system-views/{id}`: its variables in braces, no reserved segment.
+ * @param path the path below the context, `system-views/{id}`: its variables in braces, no reserved segment, and in a
+ *   context with aggregates or schedule jobs a literal first segment, none of `{`, `*` and `?`, since the routes of
+ *   the aggregates and the jobs, which the edge mounts first, may answer a request that fills a pattern there with one
+ *   of their names.
  * @param name the route's name in the Manifest, its identity for compatibility and its generated client's method;
  *   the function's name when empty.
  * @param errors the codes the route refuses with, each a full code (`context.code`) of an `@ErrorCode` of the

@@ -48,7 +48,13 @@ import java.io.IOException
 class DatasetReferenceActionsTest {
     private val caller = Caller.of(tenantId = "t1", subject = "mary")
 
-    private val call = routeCall(caller = caller, queries = mockk(), commands = mockk(), requestId = "r-1")
+    /** A call whose commands answer only the client of its caller: a relay that sends before it refuses fails. */
+    private val call = routeCall(
+        caller = caller,
+        queries = mockk(),
+        commands = mockk<CommandClient> { every { of(any()) } returns this },
+        requestId = "r-1",
+    )
     private val reference = DatasetReference("crm", "member")
 
     private fun state(status: DatasetStatus = DatasetStatus.PUBLISHED, current: Int = 1): DatasetState {
