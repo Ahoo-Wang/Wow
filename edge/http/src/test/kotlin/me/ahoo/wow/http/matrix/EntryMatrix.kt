@@ -155,7 +155,7 @@ class EntryCase(
  * A cell the matrix does not judge: the entry cannot express its case, or a rule of that entry decides it otherwise.
  * [reason] names what holds it; [holder], given the case and the column, asserts that it still holds.
  */
-class Outside(val reason: String, val holder: ((EntryCase, EntryColumn) -> Unit)? = null)
+class Outside(val reason: String, val holder: (EntryCase, EntryColumn) -> Unit)
 
 /** The cart of every case. */
 const val CART = "c-1"

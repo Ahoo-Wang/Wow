@@ -27,7 +27,6 @@ import me.ahoo.wow.http.post
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.matrix.MatrixKey
-import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.test.answeringCommandClient
 import me.ahoo.wow.test.routeCall
 
@@ -69,20 +68,20 @@ enum class EntryColumn(override val key: String) : MatrixKey {
 }
 
 /** What [column] answers for [case], on a node of the case's tenant policy. */
-fun answer(case: EntryCase, column: EntryColumn, tenants: TenantPolicy = case.tenants): EntryAnswer =
+fun answer(case: EntryCase, column: EntryColumn): EntryAnswer =
     when (column) {
-        EntryColumn.COMMAND_ROUTE -> overHttp(case, tenants, "/$CONTEXT/cart/$CART/add-item", """{"sku":"apple"}""")
-        EntryColumn.SERVICE_ROUTE -> overHttp(case, tenants, "/$CONTEXT/relay/plain/$CART", null)
-        EntryColumn.SERVICE_ROUTE_OF_CALLER -> overHttp(case, tenants, "/$CONTEXT/relay/as-caller/$CART", null)
-        EntryColumn.NODE_CLIENT -> nodeClient(case, tenants)
-        EntryColumn.TEST_DSL_ROUTE_CALL -> routeCallOf(case, tenants)
+        EntryColumn.COMMAND_ROUTE -> overHttp(case, "/$CONTEXT/cart/$CART/add-item", """{"sku":"apple"}""")
+        EntryColumn.SERVICE_ROUTE -> overHttp(case, "/$CONTEXT/relay/plain/$CART", null)
+        EntryColumn.SERVICE_ROUTE_OF_CALLER -> overHttp(case, "/$CONTEXT/relay/as-caller/$CART", null)
+        EntryColumn.NODE_CLIENT -> nodeClient(case)
+        EntryColumn.TEST_DSL_ROUTE_CALL -> routeCallOf(case)
         EntryColumn.KOTLIN_CLIENT_USER -> kotlinClient(case, user = true)
         EntryColumn.KOTLIN_CLIENT_SERVICE -> kotlinClient(case, user = false)
         EntryColumn.TEST_DSL_AGGREGATE_SPEC -> aggregateSpecOf(case)
     }
 
-private fun overHttp(case: EntryCase, tenants: TenantPolicy, path: String, body: String?): EntryAnswer {
-    val node = matrixNode(tenants)
+private fun overHttp(case: EntryCase, path: String, body: String?): EntryAnswer {
+    val node = matrixNode(case.tenants)
     val headers = mapOf(MatrixCallers.HEADER to case.caller) +
         case.scope?.let { mapOf(WowHeaders.SCOPE to it) }.orEmpty()
     return node.answerOf(node.post(path, body, user = null, headers = headers))
@@ -94,8 +93,8 @@ private fun HttpNode.answerOf(answer: Answer): EntryAnswer = if (answer.status i
     EntryAnswer.Refused(answer.body!!["code"].asString(), answer.body["detail"].asString())
 }
 
-private fun nodeClient(case: EntryCase, tenants: TenantPolicy): EntryAnswer {
-    val node = matrixNode(tenants)
+private fun nodeClient(case: EntryCase): EntryAnswer {
+    val node = matrixNode(case.tenants)
     val request = CommandRequest.builder(AddItem("apple")).aggregateId(CART)
         .let { builder -> case.target?.let { builder.targetScope(it) } ?: builder }.build()
     return try {
@@ -109,7 +108,7 @@ private fun nodeClient(case: EntryCase, tenants: TenantPolicy): EntryAnswer {
     }
 }
 
-private fun routeCallOf(case: EntryCase, tenants: TenantPolicy): EntryAnswer {
+private fun routeCallOf(case: EntryCase): EntryAnswer {
     val commands = answeringCommandClient { it.committed(ref = cartModel.type.ref(case.sender.tenantId, CART)) }
     val target = case.target
     val call = routeCall(
@@ -121,7 +120,7 @@ private fun routeCallOf(case: EntryCase, tenants: TenantPolicy): EntryAnswer {
     runBlocking { call.commands.wait(CommandRequest.of(AddItem("apple"), CART)) }
     val sent = commands.calls.single()
     val sender = checkNotNull(sent.caller) { "routeCall sends as its caller" }
-    val admitted = CallerAdmission.admit(cartModel.type, sender, sent.request.targetScope, null, tenants)
+    val admitted = CallerAdmission.admit(cartModel.type, sender, sent.request.targetScope, null, case.tenants)
     return when (admitted) {
         is CallerAdmission -> EntryAnswer.admitted(admitted)
         is CallerAdmission.Refused -> EntryAnswer.Refused(admitted.code, admitted.message)

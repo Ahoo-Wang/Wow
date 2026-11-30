@@ -68,7 +68,15 @@ fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
                 EntryAnswer.Refused(rejected.code, rejected.error.message)
             } catch (refused: WowProblemException) {
                 // As the client words a peer's problem: "<what> was answered HTTP <status> <code>: <detail>".
-                EntryAnswer.Refused(refused.code, refused.message.orEmpty().substringAfter("${refused.code}: "))
+                val message = refused.message.orEmpty()
+                val marker = "${refused.code}: "
+                if (marker !in message) {
+                    throw AssertionError(
+                        "The client no longer words a peer's problem as \"... $marker<detail>\"",
+                        refused,
+                    )
+                }
+                EntryAnswer.Refused(refused.code, message.substringAfter(marker))
             }
         }
     }

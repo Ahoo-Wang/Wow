@@ -35,7 +35,7 @@ class EntryMatrixTest {
         },
         answer = { row, column ->
             row.outside[column]?.let { outside ->
-                Cell.OutOfContract(outside.reason, outside.holder?.let { holder -> { holder(row, column) } })
+                Cell.OutOfContract(outside.reason) { outside.holder(row, column) }
             } ?: Cell.Answered(answer(row, column))
         },
     )
