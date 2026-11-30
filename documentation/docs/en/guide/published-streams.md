@@ -46,6 +46,8 @@ fun onOrderStockConfirmed(
 
 A handler that takes a `StateTypedEvent<S, E>` is called only for the events that are an `E`. A handler that takes the whole `StateEvent<S>` gets each event as the api's class when the event's revision is the one the api's contract declares, and as a `PublishedEvent` otherwise: its `name` (`eshop-ordering.order.OrderShipped`), its `revision` and its JSON `body`. So a subscriber built against an older api keeps working when the upstream adds a revision, and decides for itself what to do with the body.
 
+An event the upstream renamed with `@Alias` is read the same way under its former name. The topic keeps records under the former name: what was published before the rename, and what a node of the upstream's earlier code publishes until it is upgraded. Such a record is the api's class when its revision is the contract's, and a `PublishedEvent` of the former name otherwise. So a subscriber that takes the upstream's new contract first misses none of them ([Evolve Events](./event-evolution#rename-a-command-or-an-event)). The node does not start when two events of the contracts on its class path claim one name, by their names or former ones; it names both.
+
 The node does not start when a handler takes an event class the contract on its class path does not declare.
 
 ## Where it starts

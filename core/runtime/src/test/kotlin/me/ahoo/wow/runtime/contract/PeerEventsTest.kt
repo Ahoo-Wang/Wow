@@ -91,7 +91,8 @@ class PeerEventsTest {
                     aggregates = payment.aggregates.map { aggregate ->
                         aggregate.copyWith(
                             events = aggregate.events.map {
-                                if (it.name == "Paid") it.copyWith(aliases = listOf("Settled", "billing.charge.Charged")) else it
+                                if (it.name != "Paid") return@map it
+                                it.copyWith(aliases = listOf("Settled", "billing.charge.Charged"))
                             },
                         )
                     },
@@ -117,7 +118,8 @@ class PeerEventsTest {
 
     @Test
     fun `two events claiming one name should refuse the contracts that hold them`() {
-        fun contract(source: String, vararg contexts: ContextManifest) = ManifestFragment(source, Manifest(contexts = contexts.toList()))
+        fun contract(source: String, context: ContextManifest) =
+            ManifestFragment(source, Manifest(contexts = listOf(context)))
         fun aggregate(name: String, vararg events: EventManifest) =
             AggregateManifest(name, state = StateManifest(Manifest.schemaRef("sample.State")), events = events.toList())
         fun event(name: String, aliases: List<String>) =
@@ -130,14 +132,21 @@ class PeerEventsTest {
                 aggregates = listOf(
                     aggregate("payment", event("Paid", listOf("Settled")), event("Settled", emptyList())),
                     // Two events of one aggregate keep one former name, the second by its full name.
-                    aggregate("refund", event("Refunded", listOf("Returned")), event("Voided", listOf("payment.refund.Returned"))),
+                    aggregate(
+                        "refund",
+                        event("Refunded", listOf("Returned")),
+                        event("Voided", listOf("payment.refund.Returned")),
+                    ),
                 ),
             ),
         )
         // A full former name claims an event another contract's context still declares.
         val moved = contract(
             "billing-api.jar!/META-INF/wow/contract.json",
-            ContextManifest("billing", aggregates = listOf(aggregate("charge", event("Charged", listOf("payment.payment.Paid"))))),
+            ContextManifest(
+                "billing",
+                aggregates = listOf(aggregate("charge", event("Charged", listOf("payment.payment.Paid")))),
+            ),
         )
         assertThrows<ContractException> { ContractDirectory(Manifest(), listOf(claimed, moved)) }.problems.assert()
             .containsExactlyInAnyOrder(

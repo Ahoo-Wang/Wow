@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.state.StateEventPayload
 
@@ -26,6 +27,13 @@ import me.ahoo.wow.spi.state.StateEventPayload
  * (`#/$defs/<binary name>`) when that class is on [classLoader] and the event is of the revision the contract
  * declares; otherwise it is a [PublishedEvent] of its name, revision and JSON text. A matched class that does not
  * decode the payload fails the handling, as a state that does not decode does.
+ *
+ * An event is known by each name it [claims][namesOf]: its name and its former ones (`@Alias`), since a topic keeps
+ * the records published under a former name, those before the rename and those a node of the producer's earlier code
+ * publishes until it is upgraded (#7567). A record under a former name is decoded into the renamed event's class at
+ * the contract's revision alone, as one under the current name is; any other revision stays a [PublishedEvent] of
+ * the name and revision it was published under. [ContractDirectory] refuses the contracts in which two events claim
+ * one name, so a name is one event's.
  */
 @InternalWowApi
 class PeerEvents(
@@ -36,8 +44,9 @@ class PeerEvents(
 
     private val known: Map<String, Known> = contexts.flatMap { context ->
         context.aggregates.flatMap { aggregate ->
-            aggregate.events.map { event ->
-                "${context.name}.${aggregate.name}.${event.name}" to Known(Manifest.schemaKey(event.schema), event.revision)
+            aggregate.events.flatMap { event ->
+                val known = Known(Manifest.schemaKey(event.schema), event.revision)
+                namesOf(context.name, aggregate.name, event).map { it to known }
             }
         }
     }.toMap()
@@ -73,5 +82,12 @@ class PeerEvents(
             classLoader: ClassLoader = PeerEvents::class.java.classLoader
         ): PeerEvents =
             PeerEvents(contracts.allContexts, classLoader)
+
+        /**
+         * The full names a published record of [event], of [aggregate] in [context], may carry: its name and each
+         * former name, `context.aggregate.<name>` for one without a dot and as it is for a full one, each once.
+         */
+        internal fun namesOf(context: String, aggregate: String, event: EventManifest): List<String> =
+            (listOf(event.name) + event.aliases).map { if ('.' in it) it else "$context.$aggregate.$it" }.distinct()
     }
 }

@@ -46,6 +46,8 @@ fun onOrderStockConfirmed(
 
 接收 `StateTypedEvent<S, E>` 的处理函数，只会为是 `E` 的事件被调用。接收整个 `StateEvent<S>` 的处理函数，在事件的修订号就是 api 契约声明的那个修订号时，拿到的是 api 的类；否则拿到的是一个 `PublishedEvent`：它的 `name`（`eshop-ordering.order.OrderShipped`）、`revision` 和 JSON `body`。所以针对旧版 api 构建的订阅方，在上游增加一个修订号后仍能继续工作，并自行决定怎样处理事件体。
 
+上游用 `@Alias` 改名的事件，以旧名字到来时按同样的方式读取。主题里留着旧名字下的记录：改名之前发布的，以及上游较早代码的节点在升级之前发布的。这样的记录在修订号就是契约的修订号时是 api 的类，否则是旧名字的 `PublishedEvent`。所以先换上上游新契约的订阅方不会漏掉它们（[事件演进](./event-evolution#rename-a-command-or-an-event)）。类路径上契约里的两个事件以名字或旧名字认领同一个名字时，节点不会启动，并指出这两个事件。
+
 处理函数接收的事件类，若类路径上的契约没有声明，节点不会启动。
 
 ## 从哪里开始 {#where-it-starts}

@@ -57,6 +57,8 @@ import tools.jackson.databind.json.JsonMapper
  * **Startup checks**: building it fails with a [ContractException] listing every problem:
  *
  * - the peer contracts conflict ([PeerContracts.conflicts]): two of them declare one context;
+ * - two events, of the service's Manifest or the peer contracts, claim one name by their names or former ones
+ *   ([PeerEvents.namesOf]): a record published under it could be read as either;
  * - a subscription of [local] reads another context (`@OnEvent(aggregates = ["ctx.agg"])`) that no
  *   Manifest declares, an aggregate the context does not have, or one it does not publish;
  * - such a subscription reads events by type that the contract of that aggregate does not declare;
@@ -109,7 +111,7 @@ class ContractDirectory @InternalWowApi constructor(
 
     init {
         // The peers no longer hold a context of the service, so what is left to refuse is among the peers alone.
-        val problems = PeerContracts.conflicts(this.peers) +
+        val problems = PeerContracts.conflicts(this.peers) + eventNameConflicts() +
             local.contexts.flatMap { context -> context.subscriptions.flatMap { sourceProblems(context, it) } }
         if (problems.isNotEmpty()) {
             throw ContractException(problems)
@@ -117,6 +119,25 @@ class ContractDirectory @InternalWowApi constructor(
     }
 
     private class Owned(val context: ContextManifest, val local: Boolean)
+
+    /**
+     * Every name two events claim, by their names or former ones ([PeerEvents.namesOf]), across [fragments]: a
+     * published record is read as the event its name claims, so a name claimed twice is refused here rather than
+     * resolved by which contract was read last (#7567).
+     */
+    private fun eventNameConflicts(): List<String> = fragments.flatMap { fragment ->
+        fragment.manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { aggregate ->
+                aggregate.events.flatMap { event ->
+                    val owner = "${context.name}.${aggregate.name}.${event.name}" to fragment.source
+                    PeerEvents.namesOf(context.name, aggregate.name, event).map { it to owner }
+                }
+            }
+        }
+    }.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }.map { (name, owners) ->
+        "event name $name is claimed by ${owners.joinToString(" and ") { it.first }} " +
+            "(${owners.joinToString(" and ") { it.second }}): a record published under it cannot be read as one event"
+    }
 
     /** Whether [context] is one of this service's own. */
     fun isLocal(context: String): Boolean = contexts[context]?.local == true
