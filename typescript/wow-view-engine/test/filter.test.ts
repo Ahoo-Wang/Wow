@@ -304,7 +304,7 @@ describe('validateFilter', () => {
     const wide = tree(
       ...Array.from({ length: 300 }, () => ({
         field: 'id',
-        operator: ComparisonOperator.EQ as const,
+        operator: ComparisonOperator.EQ,
         value: 'A',
       })),
     );

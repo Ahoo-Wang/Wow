@@ -342,8 +342,8 @@ describe('a click that opens another board (D23 Q17)', () => {
     kind: 'datetime',
   };
   const groups = [
-    { field: 'warehouse', type: AggregationGroupType.TERMS as const },
-    { field: 'createdAt', type: AggregationGroupType.DATE_HISTOGRAM as const },
+    { field: 'warehouse', type: AggregationGroupType.TERMS },
+    { field: 'createdAt', type: AggregationGroupType.DATE_HISTOGRAM },
   ];
   const fields: FieldDefinition[] = [
     { name: 'warehouse', label: 'Warehouse', kind: 'string' },

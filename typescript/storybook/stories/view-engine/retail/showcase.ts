@@ -178,7 +178,7 @@ const byTerms = (
 const byDate = (
   name: string,
   alias: string,
-  unit: `${AggregationDateUnit.DAY | AggregationDateUnit.WEEK | AggregationDateUnit.MONTH}`,
+  unit: `${typeof AggregationDateUnit.DAY | typeof AggregationDateUnit.WEEK | typeof AggregationDateUnit.MONTH}`,
   label: string,
   dense = false,
 ): AnalysisGroup => ({

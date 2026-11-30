@@ -1037,8 +1037,8 @@ describe('architecture', () => {
       'reads every Wow wire value from model/wire.ts, never as a literal',
       { timeout: WIRE_SCAN_TIMEOUT },
       () => {
-        // D353 ⑥: a value Wow puts on the wire is read off wow-client's enums
-        // (through `model/wire.ts`'s literal views), so when Wow respells its
+        // D353 ⑥: a value Wow puts on the wire is read off wow-client's tables
+        // (through `model/wire.ts`), so when Wow respells its
         // values (D352) they change in wow-client alone. The set is read off
         // the wow-client sources at test time and follows them.
         const literals = wireScanned().src.map(
@@ -1053,7 +1053,7 @@ describe('architecture', () => {
       'spells no Wow wire value in a test, unless the test is about the spelling',
       { timeout: WIRE_SCAN_TIMEOUT },
       () => {
-        // A fixture reads the value off wow-client's enums as a host would, so
+        // A fixture reads the value off wow-client's tables as a host would, so
         // D352 changes it there; a test whose subject is the spelling itself
         // (plain JSON a store or a host writes) says so with the marker.
         const testDir = resolve(src, '../test');

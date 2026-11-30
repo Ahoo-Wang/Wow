@@ -43,7 +43,7 @@ import { narrowsGroups } from './top.js';
 
 export type DateGroup = Extract<
   AnalysisGroup,
-  { type: `${AggregationGroupType.DATE_HISTOGRAM}` }
+  { type: typeof AggregationGroupType.DATE_HISTOGRAM }
 >;
 
 /**
@@ -63,7 +63,7 @@ export function timeGroup(
 
 type PartGroup = Extract<
   AnalysisGroup,
-  { type: `${AggregationGroupType.DATE_PART}` }
+  { type: typeof AggregationGroupType.DATE_PART }
 >;
 
 /** The calendar part dimension — the weekday, the hour — `alias` names, if it names one. */

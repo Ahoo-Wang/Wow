@@ -126,7 +126,7 @@ describe('wireLiterals', () => {
     expect(found('slots')).toEqual(['4 day', '6 second', '6 minute', '8 hour']);
   });
 
-  it('knows the variant of a discriminated union, and a Record keyed by an enum', () => {
+  it('knows the variant of a discriminated union, and a Record keyed by a Wow table', () => {
     expect(found('variants')).toEqual([
       '4 terms',
       '6 second',

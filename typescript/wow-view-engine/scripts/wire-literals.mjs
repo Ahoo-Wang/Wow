@@ -20,16 +20,16 @@ import ts from 'typescript';
 /**
  * Where Wow's wire values may be spelled out, and where they may not (D353 ⑥):
  * the engine's source, its tests and its stories read each value off
- * wow-client's enums, so when Wow respells them (D352) they change in
+ * wow-client's tables, so when Wow respells them (D352) they change in
  * wow-client alone. `test/architecture.test.ts` holds the source and the
  * tests to it, and the stories' own suite holds them.
  *
  * Wow spells its values in lower-kebab (D352b), the words the engine uses
  * for its own things too: 'day', 'in', 'numeric'. A literal is therefore
  * judged by the type it is checked against, not by its spelling: it is a
- * wire value when that type admits every value of the Wow enum that holds
- * it — a `${AggregationDateUnit}` slot, a `Record` keyed by
- * `${AggregationFunction}`. The engine's own narrower vocabularies
+ * wire value when that type admits every value of the Wow table that holds
+ * it — an `AggregationDateUnit` slot, a `Record` keyed by
+ * `AggregationFunction`. The engine's own narrower vocabularies
  * (`RelativeDateUnit`, the filter tree's `and`/`or`/`nor`) and plain strings
  * are its words. A value written where only `string` is asked is not seen;
  * the types are what carry the protocol.
@@ -66,9 +66,10 @@ function parseSource(path) {
 }
 
 /**
- * The vocabularies of Wow's protocol, each the values of one enum, or of one
- * frozen or `as const` `{ NAME: 'value' }` table: the query protocol's in the
- * wow-client DSL sources, and the command result's in its wire types.
+ * The vocabularies of Wow's protocol, each the values of one frozen or
+ * `as const` `{ NAME: 'value' }` table, or of one enum: the query
+ * protocol's in the wow-client DSL sources, and the command result's in its
+ * wire types.
  */
 export function wireVocabularies(dsl = WOW_DSL) {
   const vocabularies = [];
@@ -192,30 +193,13 @@ function marked(file, node) {
   return false;
 }
 
-/**
- * The string literals a type admits, as values. A member of a wow-client
- * enum admits its enum: a discriminated union narrows `{ type: 'terms' }`
- * to the variant typed `AggregationGroupType.TERMS`, and that is still the
- * enum's slot.
- */
+/** The string literals a type admits, as values. */
 function admitted(type) {
   if (!type) return new Set();
   const members = type.isUnion() ? type.types : [type];
   const values = new Set();
-  for (const member of members) {
-    if (!member.isStringLiteral()) continue;
-    values.add(member.value);
-    const declaration = member.symbol?.valueDeclaration;
-    if (
-      member.flags & ts.TypeFlags.EnumLiteral &&
-      declaration &&
-      ts.isEnumMember(declaration) &&
-      /wow-client/.test(declaration.getSourceFile().fileName)
-    )
-      for (const sibling of declaration.parent.members)
-        if (sibling.initializer && ts.isStringLiteral(sibling.initializer))
-          values.add(sibling.initializer.text);
-  }
+  for (const member of members)
+    if (member.isStringLiteral()) values.add(member.value);
   return values;
 }
 
@@ -263,7 +247,8 @@ function slotValues(checker, node) {
     ts.isObjectLiteralExpression(parent.parent)
   ) {
     // A discriminated union narrows `{ type: 'terms' }` to its variant, typed
-    // `${AggregationGroupType.TERMS}`: the declaration still names the enum.
+    // `typeof AggregationGroupType.TERMS`: the declaration still names the
+    // table, and the slot is the table's.
     const object = checker.getContextualType(parent.parent);
     const property =
       object &&
@@ -273,31 +258,37 @@ function slotValues(checker, node) {
       );
     for (const declaration of property?.declarations ?? [])
       if (declaration.type)
-        for (const value of enumsNamed(checker, declaration.type))
+        for (const value of tablesNamed(checker, declaration.type))
           values.add(value);
   }
   return values;
 }
 
-/** The values of every wow-client enum a type node names, or a member of. */
-function enumsNamed(checker, typeNode) {
+/**
+ * The values of every wow-client table a type node names, or a member of:
+ * `typeof AggregationGroupType.TERMS` names `AggregationGroupType`, whose
+ * values are its properties' string literals, read off its type (a
+ * declaration file writes the table as a type, not as its object).
+ */
+function tablesNamed(checker, typeNode) {
   const values = new Set();
   const visit = node => {
     if (ts.isIdentifier(node)) {
       let symbol = checker.getSymbolAtLocation(node);
       if (symbol && symbol.flags & ts.SymbolFlags.Alias)
         symbol = checker.getAliasedSymbol(symbol);
-      let declaration = symbol?.valueDeclaration;
-      if (declaration && ts.isEnumMember(declaration))
-        declaration = declaration.parent;
+      const declaration = symbol?.valueDeclaration;
       if (
         declaration &&
-        ts.isEnumDeclaration(declaration) &&
+        ts.isVariableDeclaration(declaration) &&
         /wow-client/.test(declaration.getSourceFile().fileName)
-      )
-        for (const member of declaration.members)
-          if (member.initializer && ts.isStringLiteral(member.initializer))
-            values.add(member.initializer.text);
+      ) {
+        const table = checker
+          .getPropertiesOfType(checker.getTypeOfSymbol(symbol))
+          .map(property => checker.getTypeOfSymbol(property));
+        if (table.length && table.every(type => type.isStringLiteral()))
+          for (const type of table) values.add(type.value);
+      }
     }
     ts.forEachChild(node, visit);
   };

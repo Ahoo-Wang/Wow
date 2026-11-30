@@ -382,7 +382,7 @@ export interface AnalysisCapability {
 }
 
 /** A window function of Wow's derived expressions. */
-export type WindowFunctionName = `${WindowFunction}`;
+export type WindowFunctionName = WindowFunction;
 
 /**
  * What a source estimates when nobody said otherwise: percentiles, which

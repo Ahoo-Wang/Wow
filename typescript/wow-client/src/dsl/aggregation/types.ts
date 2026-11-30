@@ -27,19 +27,27 @@ import type { AggregationMetric } from './metrics.js';
  *
  * @experimental
  */
-export enum AggregationExpressionType {
+export const AggregationExpressionType = {
   /** The value of a field; {@link aggregation.field}. */
-  FIELD = 'field',
+  FIELD: 'field',
   /** A number; {@link aggregation.constant}. */
-  CONSTANT = 'constant',
+  CONSTANT: 'constant',
   /** Two operands and an {@link AggregationExpressionOperator}. */
-  BINARY = 'binary',
+  BINARY: 'binary',
   /**
    * The time elapsed between two time fields; {@link aggregation.dateDiff}.
    * Wow 9.2 and later.
    */
-  DATE_DIFF = 'date-diff',
-}
+  DATE_DIFF: 'date-diff',
+} as const;
+
+/**
+ * A {@link AggregationExpressionType} value.
+ *
+ * @experimental
+ */
+export type AggregationExpressionType =
+  (typeof AggregationExpressionType)[keyof typeof AggregationExpressionType];
 
 /**
  * The unit a `DATE_DIFF` measures elapsed time in. Each has a fixed length:
@@ -48,12 +56,19 @@ export enum AggregationExpressionType {
  *
  * @experimental
  */
-export enum DateDiffUnit {
-  SECOND = 'second',
-  MINUTE = 'minute',
-  HOUR = 'hour',
-  DAY = 'day',
-}
+export const DateDiffUnit = {
+  SECOND: 'second',
+  MINUTE: 'minute',
+  HOUR: 'hour',
+  DAY: 'day',
+} as const;
+
+/**
+ * A {@link DateDiffUnit} value.
+ *
+ * @experimental
+ */
+export type DateDiffUnit = (typeof DateDiffUnit)[keyof typeof DateDiffUnit];
 
 /**
  * The arithmetic of a `BINARY` node, in an {@link AggregationExpression} or a
@@ -61,16 +76,24 @@ export enum DateDiffUnit {
  *
  * @experimental
  */
-export enum AggregationExpressionOperator {
+export const AggregationExpressionOperator = {
   /** `left + right` */
-  ADD = 'add',
+  ADD: 'add',
   /** `left - right` */
-  SUBTRACT = 'subtract',
+  SUBTRACT: 'subtract',
   /** `left * right` */
-  MULTIPLY = 'multiply',
+  MULTIPLY: 'multiply',
   /** `left / right` */
-  DIVIDE = 'divide',
-}
+  DIVIDE: 'divide',
+} as const;
+
+/**
+ * A {@link AggregationExpressionOperator} value.
+ *
+ * @experimental
+ */
+export type AggregationExpressionOperator =
+  (typeof AggregationExpressionOperator)[keyof typeof AggregationExpressionOperator];
 
 /**
  * An array field whose elements the query aggregates over instead of the
@@ -95,7 +118,7 @@ export interface AggregationElement {
  * @experimental
  */
 export interface FieldAggregationExpression<FIELDS extends string = string> {
-  type: AggregationExpressionType.FIELD;
+  type: typeof AggregationExpressionType.FIELD;
   /** The field, a query field path. */
   field: QueryField<FIELDS>;
 }
@@ -106,7 +129,7 @@ export interface FieldAggregationExpression<FIELDS extends string = string> {
  * @experimental
  */
 export interface ConstantAggregationExpression {
-  type: AggregationExpressionType.CONSTANT;
+  type: typeof AggregationExpressionType.CONSTANT;
   /** A finite number. */
   value: number;
 }
@@ -118,7 +141,7 @@ export interface ConstantAggregationExpression {
  * @experimental
  */
 export interface BinaryAggregationExpression<FIELDS extends string = string> {
-  type: AggregationExpressionType.BINARY;
+  type: typeof AggregationExpressionType.BINARY;
   /** The arithmetic. */
   operator: AggregationExpressionOperator;
   /** The left operand. */
@@ -137,7 +160,7 @@ export interface BinaryAggregationExpression<FIELDS extends string = string> {
  * @experimental
  */
 export interface DateDiffAggregationExpression<FIELDS extends string = string> {
-  type: AggregationExpressionType.DATE_DIFF;
+  type: typeof AggregationExpressionType.DATE_DIFF;
   /** The earlier instant, when the difference is positive. */
   from: QueryField<FIELDS>;
   /** The later instant, when the difference is positive. */
@@ -167,20 +190,28 @@ export type AggregationExpression<FIELDS extends string = string> =
  *
  * @experimental
  */
-export enum ComparisonOperator {
+export const ComparisonOperator = {
   /** `=` */
-  EQ = 'eq',
+  EQ: 'eq',
   /** `≠` */
-  NE = 'ne',
+  NE: 'ne',
   /** `>` */
-  GT = 'gt',
+  GT: 'gt',
   /** `≥` */
-  GTE = 'gte',
+  GTE: 'gte',
   /** `<` */
-  LT = 'lt',
+  LT: 'lt',
   /** `≤` */
-  LTE = 'lte',
-}
+  LTE: 'lte',
+} as const;
+
+/**
+ * A {@link ComparisonOperator} value.
+ *
+ * @experimental
+ */
+export type ComparisonOperator =
+  (typeof ComparisonOperator)[keyof typeof ComparisonOperator];
 
 /**
  * An aggregation request: which documents, grouped how, computing which

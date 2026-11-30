@@ -247,13 +247,13 @@ export function isDuration(metric: AnalysisMetric): metric is Extract<
   AnalysisMetric,
   {
     type:
-      | `${AggregationMetricType.NUMERIC}`
-      | `${AggregationMetricType.PERCENTILE}`;
+      | typeof AggregationMetricType.NUMERIC
+      | typeof AggregationMetricType.PERCENTILE;
   }
 > & {
   expression: Extract<
     AnalysisExpression,
-    { type: `${AggregationExpressionType.DATE_DIFF}` }
+    { type: typeof AggregationExpressionType.DATE_DIFF }
   >;
 } {
   return (
@@ -266,11 +266,11 @@ export function isDuration(metric: AnalysisMetric): metric is Extract<
 /** Whether a metric is one the tray's formula card edits: one operation over two operands. */
 export function isFormula(metric: AnalysisMetric): metric is Extract<
   AnalysisMetric,
-  { type: `${AggregationMetricType.NUMERIC}` }
+  { type: typeof AggregationMetricType.NUMERIC }
 > & {
   expression: Extract<
     AnalysisExpression,
-    { type: `${AggregationExpressionType.BINARY}` }
+    { type: typeof AggregationExpressionType.BINARY }
   >;
 } {
   return (

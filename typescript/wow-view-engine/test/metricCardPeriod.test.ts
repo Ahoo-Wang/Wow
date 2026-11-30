@@ -239,7 +239,7 @@ describe('a metric card over a trend, read as its last period', () => {
     const month: AnalysisGroup = {
       ...DAY,
       alias: 'month',
-      unit: AggregationDateUnit.MONTH as const,
+      unit: AggregationDateUnit.MONTH,
     };
     const data = shape(card({}, month), [
       { month: Date.UTC(2026, 7, 1), orders: 40 },

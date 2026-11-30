@@ -22,7 +22,7 @@ export type RecordData = Record<string, unknown>;
 export type RecordKey = string | number;
 
 /** Sort direction as stored in a config: Wow's `SortDirection` values. */
-export type SortDirectionName = `${SortDirection}`;
+export type SortDirectionName = SortDirection;
 
 /**
  * How a record view draws its rows: a table, a grid of cards, or the cards

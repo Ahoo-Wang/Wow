@@ -111,7 +111,7 @@ function card(
 }
 
 function windowed(
-  windows: (`${WindowFunction.PREVIOUS}` | `${WindowFunction.TOTAL}`)[],
+  windows: (typeof WindowFunction.PREVIOUS | typeof WindowFunction.TOTAL)[],
 ): DataViewDefinition {
   const base = dailyOrdersDefinition();
   return { ...base, analysis: { ...base.analysis!, windows } };

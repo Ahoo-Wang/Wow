@@ -30,7 +30,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 432 — with its kind and th
 | `AggregationExpressionOperatorName` | type | An operator of a derived metric's expression, as the wire spells it (`AggregationExpressionOperator`). | — |
 | `AggregationFieldCapability` | interface | How one field may be aggregated; shared by root and element fields. | — |
 | `AggregationFunctionName` | type | An aggregation function a metric applies, as the wire spells it (`AggregationFunction`). | — |
-| `AggregationGroupTypeName` | type | The Wow aggregation enums as the string literals a config stores. | — |
+| `AggregationGroupTypeName` | type | The kind of an analysis group, as the wire spells it and a config stores it (`AggregationGroupType`). | — |
 | `AnalysisCapability` | interface | What a definition lets an analysis ask for: counting, the fields and how each groups and aggregates, derived expressions, having, windows and the limits. | — |
 | `AnalysisColumn` | interface | One column of the result table. | — |
 | `AnalysisColumnView` | interface | A column of the result table; groups come first, then metrics. | — |

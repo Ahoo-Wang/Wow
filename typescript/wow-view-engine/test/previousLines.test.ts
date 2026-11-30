@@ -58,9 +58,9 @@ const previousWindow = analysisDefinition({
 function timeline(
   derived: DerivedSeries[],
   unit:
-    | `${AggregationDateUnit.DAY}`
-    | `${AggregationDateUnit.WEEK}`
-    | `${AggregationDateUnit.MONTH}` = AggregationDateUnit.MONTH,
+    | typeof AggregationDateUnit.DAY
+    | typeof AggregationDateUnit.WEEK
+    | typeof AggregationDateUnit.MONTH = AggregationDateUnit.MONTH,
 ): AnalysisViewConfig {
   return analysisKernelConfig({
     groups: [

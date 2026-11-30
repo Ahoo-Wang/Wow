@@ -1184,7 +1184,7 @@ describe('a dimension groupFor builds, drilled back', () => {
       return {
         name: `a date by ${unit.toLowerCase()}`,
         field: 'createdAt',
-        type: AggregationGroupType.DATE_HISTOGRAM as const,
+        type: AggregationGroupType.DATE_HISTOGRAM,
         unit,
         key: from,
         inside: [from, to - 1],

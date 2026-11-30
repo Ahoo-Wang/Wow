@@ -290,7 +290,7 @@ export function drillSpan(
 function spanOf(
   group: Extract<
     AnalysisGroup,
-    { type: `${AggregationGroupType.DATE_HISTOGRAM}` }
+    { type: typeof AggregationGroupType.DATE_HISTOGRAM }
   >,
   a: unknown,
   b: unknown,

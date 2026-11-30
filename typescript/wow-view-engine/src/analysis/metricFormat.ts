@@ -42,13 +42,13 @@ import {
  */
 export type MetricFunction =
   | AggregationFunctionName
-  | `${AggregationMetricType.COUNT}`
-  | `${AggregationMetricType.DISTINCT_COUNT}`
-  | `${AggregationMetricType.PERCENTILE}`
-  | `${AggregationMetricType.FIRST}`
-  | `${AggregationMetricType.LAST}`
-  | `${AggregationMetricType.ANY}`
-  | `${AggregationMetricType.DERIVED}`;
+  | typeof AggregationMetricType.COUNT
+  | typeof AggregationMetricType.DISTINCT_COUNT
+  | typeof AggregationMetricType.PERCENTILE
+  | typeof AggregationMetricType.FIRST
+  | typeof AggregationMetricType.LAST
+  | typeof AggregationMetricType.ANY
+  | typeof AggregationMetricType.DERIVED;
 
 export function metricFunctionOf(metric: AnalysisMetric): MetricFunction {
   return metric.type === AggregationMetricTypes.NUMERIC

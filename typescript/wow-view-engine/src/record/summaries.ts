@@ -132,7 +132,7 @@ function summaryReading(
 function reduceInstants(
   rows: readonly RecordData[],
   field: string,
-  fn: `${AggregationFunction.MIN}` | `${AggregationFunction.MAX}`,
+  fn: typeof AggregationFunction.MIN | typeof AggregationFunction.MAX,
 ): number | string | null {
   let best: { at: number; value: number | string } | undefined;
   for (const row of rows) {

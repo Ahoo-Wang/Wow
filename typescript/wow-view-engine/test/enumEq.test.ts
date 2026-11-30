@@ -134,7 +134,7 @@ describe('an EQ saved on a field since made an enum', () => {
   it('is read wherever it sits in the tree, and nothing else is copied', () => {
     const kept = {
       field: 'id',
-      operator: FilterOperator.EQ as const,
+      operator: FilterOperator.EQ,
       value: 'A',
     };
     const inner = { op: 'or' as const, children: [kept, eq('SHIPPED')] };

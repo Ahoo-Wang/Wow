@@ -11,11 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  filter,
-  type FilterExpression,
-  type StringComparison,
-} from '@ahoo-wang/wow-client/dsl';
+import { filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
 import {
   DEFAULT_STRING_COMPARISON,
   FilterOperators,
@@ -85,8 +81,7 @@ export const stringFieldKind: FieldKind = {
     const name = field.name;
     // Text matching is a search, so it ignores case unless the definition
     // says the field's case carries meaning.
-    const comparison = (field.stringComparison ??
-      DEFAULT_STRING_COMPARISON) as StringComparison;
+    const comparison = field.stringComparison ?? DEFAULT_STRING_COMPARISON;
     switch (leaf.operator) {
       case FilterOperators.IS_EMPTY_STRING:
         return filter.isEmptyString(name);

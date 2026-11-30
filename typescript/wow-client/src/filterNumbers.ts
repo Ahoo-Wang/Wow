@@ -15,7 +15,7 @@ import type { FilterOperator } from './dsl/filter/operator.js';
 import { isJsonNumber, marksNumberAt, type TextNumbers } from './exactJson.js';
 
 /** The operators whose one operand is `value`. */
-export const ONE_OPERAND: ReadonlySet<string> = new Set<`${FilterOperator}`>([
+export const ONE_OPERAND: ReadonlySet<string> = new Set<FilterOperator>([
   'eq',
   'ne',
   'gt',
@@ -25,24 +25,24 @@ export const ONE_OPERAND: ReadonlySet<string> = new Set<`${FilterOperator}`>([
 ]);
 
 /** The operators whose operands are `values`. */
-export const OPERAND_LIST: ReadonlySet<string> = new Set<`${FilterOperator}`>([
+export const OPERAND_LIST: ReadonlySet<string> = new Set<FilterOperator>([
   'in',
   'not-in',
   'contains-all',
 ]);
 
 /** The operators over other expressions, their `operands`. */
-export const LOGICAL: ReadonlySet<string> = new Set<`${FilterOperator}`>([
+export const LOGICAL: ReadonlySet<string> = new Set<FilterOperator>([
   'and',
   'or',
   'nor',
 ]);
 
 /** The operator whose `predicate` reads the fields of an array's element. */
-export const ELEMENT_MATCH: `${FilterOperator}` = 'element-match';
+export const ELEMENT_MATCH: FilterOperator = 'element-match';
 
 /** The operator whose operands are `lowerBound` and `upperBound`. */
-export const BETWEEN: `${FilterOperator}` = 'between';
+export const BETWEEN: FilterOperator = 'between';
 
 /** An operand that goes on the wire as the number it spells. */
 function exact(operand: unknown): boolean {

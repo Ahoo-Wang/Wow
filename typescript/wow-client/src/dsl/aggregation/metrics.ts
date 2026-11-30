@@ -23,42 +23,50 @@ import type { AggregationExpression } from './types.js';
  *
  * @experimental
  */
-export enum AggregationMetricType {
+export const AggregationMetricType = {
   /** The number of rows; {@link metricBuilders.count | `aggregation.count`}. */
-  COUNT = 'count',
+  COUNT: 'count',
   /**
    * An {@link AggregationFunction} of an expression; {@link metricBuilders.sum | `aggregation.sum`}
    * and its siblings.
    */
-  NUMERIC = 'numeric',
+  NUMERIC: 'numeric',
   /** Any one value of a field; {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. */
-  ANY = 'any',
+  ANY: 'any',
   /**
    * The number of distinct values; {@link metricBuilders.distinctCount | `aggregation.distinctCount`}. Wow 9.1
    * and later.
    */
-  DISTINCT_COUNT = 'distinct-count',
+  DISTINCT_COUNT: 'distinct-count',
   /**
    * A percentile of an expression; {@link metricBuilders.percentile | `aggregation.percentile`}. Wow 9.1
    * and later.
    */
-  PERCENTILE = 'percentile',
+  PERCENTILE: 'percentile',
   /**
    * Arithmetic over other metrics; {@link aggregation.derived}. Wow 9.1 and
    * later.
    */
-  DERIVED = 'derived',
+  DERIVED: 'derived',
   /**
    * A field's value on the group's earliest record; {@link metricBuilders.first | `aggregation.first`}.
    * Wow 9.2 and later.
    */
-  FIRST = 'first',
+  FIRST: 'first',
   /**
    * A field's value on the group's latest record; {@link metricBuilders.last | `aggregation.last`}.
    * Wow 9.2 and later.
    */
-  LAST = 'last',
-}
+  LAST: 'last',
+} as const;
+
+/**
+ * A {@link AggregationMetricType} value.
+ *
+ * @experimental
+ */
+export type AggregationMetricType =
+  (typeof AggregationMetricType)[keyof typeof AggregationMetricType];
 
 /**
  * What a `NUMERIC` metric computes over its expression; each has a builder,
@@ -66,20 +74,28 @@ export enum AggregationMetricType {
  *
  * @experimental
  */
-export enum AggregationFunction {
+export const AggregationFunction = {
   /** The sum */
-  SUM = 'sum',
+  SUM: 'sum',
   /** The average */
-  AVG = 'avg',
+  AVG: 'avg',
   /** The least value */
-  MIN = 'min',
+  MIN: 'min',
   /** The greatest value */
-  MAX = 'max',
+  MAX: 'max',
   /** The standard deviation */
-  STDDEV = 'stddev',
+  STDDEV: 'stddev',
   /** The variance */
-  VARIANCE = 'variance',
-}
+  VARIANCE: 'variance',
+} as const;
+
+/**
+ * A {@link AggregationFunction} value.
+ *
+ * @experimental
+ */
+export type AggregationFunction =
+  (typeof AggregationFunction)[keyof typeof AggregationFunction];
 
 /**
  * The number of rows in each group; {@link metricBuilders.count | `aggregation.count`}.
@@ -89,7 +105,7 @@ export enum AggregationFunction {
 export interface CountAggregationMetric<FIELDS extends string = string> {
   /** Counts only the rows that match. Wow 9.1 and later. */
   filter?: FilterExpression<FIELDS>;
-  type: AggregationMetricType.COUNT;
+  type: typeof AggregationMetricType.COUNT;
   /** The name of the metric's column in the result rows. */
   alias: string;
 }
@@ -103,7 +119,7 @@ export interface CountAggregationMetric<FIELDS extends string = string> {
 export interface NumericAggregationMetric<FIELDS extends string = string> {
   /** Aggregates only the rows that match. Wow 9.1 and later. */
   filter?: FilterExpression<FIELDS>;
-  type: AggregationMetricType.NUMERIC;
+  type: typeof AggregationMetricType.NUMERIC;
   /** What is computed. */
   function: AggregationFunction;
   /** The per-row value it is computed over. */
@@ -122,7 +138,7 @@ export interface NumericAggregationMetric<FIELDS extends string = string> {
 export interface AnyAggregationMetric<FIELDS extends string = string> {
   /** Aggregates only the rows that match. Wow 9.1 and later. */
   filter?: FilterExpression<FIELDS>;
-  type: AggregationMetricType.ANY;
+  type: typeof AggregationMetricType.ANY;
   /** The field whose value is taken. */
   field: QueryField<FIELDS>;
   /** The name of the metric's column in the result rows. */
@@ -144,7 +160,7 @@ export interface AnyAggregationMetric<FIELDS extends string = string> {
  * @experimental
  */
 export interface EdgeAggregationMetric<FIELDS extends string = string> {
-  type: AggregationMetricType.FIRST | AggregationMetricType.LAST;
+  type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST;
   /** The single-valued field whose value is taken. */
   field: QueryField<FIELDS>;
   /**
@@ -167,7 +183,7 @@ export interface EdgeAggregationMetric<FIELDS extends string = string> {
 export interface DistinctCountAggregationMetric<
   FIELDS extends string = string,
 > {
-  type: AggregationMetricType.DISTINCT_COUNT;
+  type: typeof AggregationMetricType.DISTINCT_COUNT;
   /** The per-row value whose distinct values are counted. */
   expression: AggregationExpression<FIELDS>;
   /** The name of the metric's column in the result rows. */
@@ -183,7 +199,7 @@ export interface DistinctCountAggregationMetric<
  * @experimental
  */
 export interface PercentileAggregationMetric<FIELDS extends string = string> {
-  type: AggregationMetricType.PERCENTILE;
+  type: typeof AggregationMetricType.PERCENTILE;
   /** The per-row value the percentile is taken over. */
   expression: AggregationExpression<FIELDS>;
   /** Which percentile, within (0, 100). */
@@ -263,7 +279,7 @@ export function numeric<FIELDS extends string>(
 
 /** Builds a `FIRST` or `LAST` metric; {@link metricBuilders.first | `aggregation.first`}. */
 export function edge<FIELDS extends string>(
-  type: AggregationMetricType.FIRST | AggregationMetricType.LAST,
+  type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST,
   field: FIELDS,
   alias: string,
   { orderBy, filter: predicate }: EdgeAggregationOptions<FIELDS>,

@@ -59,9 +59,9 @@ function boxPart(metric: AnalysisMetric):
   | {
       of: string;
       kind:
-        | `${AggregationFunction.MIN}`
-        | `${AggregationFunction.MAX}`
-        | `${AggregationMetricType.PERCENTILE}`;
+        | typeof AggregationFunction.MIN
+        | typeof AggregationFunction.MAX
+        | typeof AggregationMetricType.PERCENTILE;
       at: number;
     }
   | undefined {
@@ -207,9 +207,9 @@ export function fiveNumberMetrics(
   const scoped = filter === undefined ? {} : { filter };
   const parts: (
     | {
-        kind: `${AggregationFunction.MIN}` | `${AggregationFunction.MAX}`;
+        kind: typeof AggregationFunction.MIN | typeof AggregationFunction.MAX;
       }
-    | { kind: `${AggregationMetricType.PERCENTILE}`; at: number }
+    | { kind: typeof AggregationMetricType.PERCENTILE; at: number }
   )[] = [
     { kind: AggregationFunctions.MIN },
     ...BOX_PERCENTILES.map(at => ({

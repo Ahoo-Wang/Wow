@@ -418,6 +418,12 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 - 重新生成生成的客户端。
 - 按 id 调用的方法的位置参数 `id`、状态读取的选项和发出的 HTTP 请求都不变。
 
+**wow-client：`/dsl` 的枚举改为 `as const` 表，与根入口一致。** `@ahoo-wang/wow-client/dsl` 的每个枚举（`AggregationDatePart`、`AggregationDateUnit`、`AggregationExpressionOperator`、`AggregationExpressionType`、`AggregationFunction`、`AggregationGroupScope`、`AggregationGroupType`、`AggregationMetricType`、`ComparisonOperator`、`DateDiffUnit`、`DeletionState`、`DerivedExpressionType`、`FilterOperator`、`HavingExpressionType`、`PagingMode`、`QueryValueKind`、`RunningFunction`、`SearchMode`、`SensitivityLevel`、`SortDirection`、`StringComparison`、`TimeUnit`、`WindowFunction`）都改成一个 `as const` 对象和一个同名类型（其值的联合），写法与 `Stage`、`FunctionKind` 相同。成员读出来就是它的值（`FilterOperator.EQ` 即 `'eq'`），需要该类型的地方也接受字符串字面量。
+- 把成员当类型用的地方前面加 `typeof`：`type: FilterOperator.EQ` 改为 `type: typeof FilterOperator.EQ`；编译器会逐个指出。
+- 去掉成员后面的 `as const`（`FilterOperator.EQ as const`）：成员本身已是字面量，编译器拒绝这个断言（TS1355）。
+- 读取成员、按成员比较或 `switch`、用 `Object.values` 遍历表的代码照常编译。
+- 发出的请求不变。
+
 **TypeScript：日期字段按日过滤，精确的键按数字发送。** 视图引擎给存储以日期保存的 `date` 字段（`temporal: { type: 'date' }`）发送条件覆盖的日子，如 `2026-10-13`；过去它发送读者所在时区午夜的时刻，而服务按 UTC 读取日期，在 UTC 以西会当成另一天，在 UTC 以东则在边界附近出错。`@ahoo-wang/wow-client` 的查询客户端把读作精确文本的字段（`int64`、`bigint` 或 `decimal` 字段）上的过滤操作数按它表示的数字写出；过去发出的是字符串，服务以 `400 wow.query.value-mismatch` 拒绝：现在对超过 2^53 的键读取记录或下钻都能得到回答。无需改动。
 
 **TypeScript：续读用尽后丢失的查询流、`terms` 键与 `/testing` 的问题。** 被截断或连接丢失、续读次数用尽的流式查询，现在以 `WowProblemError` `wow.peer.unavailable` 拒绝（网络的错误是它的 `cause`），与 Kotlin 客户端一样，此前以 `TypeError` 或网络的错误拒绝。聚合查询中以生成类型声明为 `string` 的字段（`int64`、`bigint`、`decimal`）分组的 `terms` 键，以该字符串到达，于是超出 2^53 的两个分组不再合并。`@ahoo-wang/wow-client/testing` 的 `problemOf` 与 `problemResponse` 构造服务写出的问题：错误目录的 `retry` 与标题，以及 `Retry-After`。

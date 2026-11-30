@@ -148,7 +148,7 @@ export function budgetedExpressionIssues(
 function dateDiffIssues(
   expression: Extract<
     AnalysisExpression,
-    { type: `${AggregationExpressionType.DATE_DIFF}` }
+    { type: typeof AggregationExpressionType.DATE_DIFF }
   >,
   scope: AnalysisScope,
   path: IssuePath,

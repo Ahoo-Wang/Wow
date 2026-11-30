@@ -23,19 +23,27 @@ import { aggregationAlias } from './aliases.js';
  *
  * @experimental
  */
-export enum AggregationGroupType {
+export const AggregationGroupType = {
   /** One group per distinct value; {@link groupBuilders.terms | `aggregation.terms`}. */
-  TERMS = 'terms',
+  TERMS: 'terms',
   /** Number buckets of equal width; {@link groupBuilders.histogram | `aggregation.histogram`}. */
-  HISTOGRAM = 'histogram',
+  HISTOGRAM: 'histogram',
   /** Calendar buckets of a time field; {@link groupBuilders.dateHistogram | `aggregation.dateHistogram`}. */
-  DATE_HISTOGRAM = 'date-histogram',
+  DATE_HISTOGRAM: 'date-histogram',
   /**
    * One calendar part of a time field, such as the weekday or the hour;
    * {@link groupBuilders.datePart | `aggregation.datePart`}. Wow 9.2 and later.
    */
-  DATE_PART = 'date-part',
-}
+  DATE_PART: 'date-part',
+} as const;
+
+/**
+ * A {@link AggregationGroupType} value.
+ *
+ * @experimental
+ */
+export type AggregationGroupType =
+  (typeof AggregationGroupType)[keyof typeof AggregationGroupType];
 
 /**
  * What an {@link AggregationGroup}'s field is relative to when the query
@@ -43,12 +51,20 @@ export enum AggregationGroupType {
  *
  * @experimental
  */
-export enum AggregationGroupScope {
+export const AggregationGroupScope = {
   /** The innermost expanded element; the default. */
-  ELEMENT = 'element',
+  ELEMENT: 'element',
   /** The root record, so the elements are grouped by a field of their root. */
-  ROOT = 'root',
-}
+  ROOT: 'root',
+} as const;
+
+/**
+ * A {@link AggregationGroupScope} value.
+ *
+ * @experimental
+ */
+export type AggregationGroupScope =
+  (typeof AggregationGroupScope)[keyof typeof AggregationGroupScope];
 
 /**
  * The calendar unit of a `DATE_HISTOGRAM` bucket, cut in the group's
@@ -56,16 +72,24 @@ export enum AggregationGroupScope {
  *
  * @experimental
  */
-export enum AggregationDateUnit {
-  YEAR = 'year',
-  QUARTER = 'quarter',
-  MONTH = 'month',
-  WEEK = 'week',
-  DAY = 'day',
-  HOUR = 'hour',
-  MINUTE = 'minute',
-  SECOND = 'second',
-}
+export const AggregationDateUnit = {
+  YEAR: 'year',
+  QUARTER: 'quarter',
+  MONTH: 'month',
+  WEEK: 'week',
+  DAY: 'day',
+  HOUR: 'hour',
+  MINUTE: 'minute',
+  SECOND: 'second',
+} as const;
+
+/**
+ * A {@link AggregationDateUnit} value.
+ *
+ * @experimental
+ */
+export type AggregationDateUnit =
+  (typeof AggregationDateUnit)[keyof typeof AggregationDateUnit];
 
 /**
  * The calendar part a `DATE_PART` group takes of each instant, read in the
@@ -74,19 +98,27 @@ export enum AggregationDateUnit {
  *
  * @experimental
  */
-export enum AggregationDatePart {
+export const AggregationDatePart = {
   /** The ISO weekday: 1 is Monday, 7 is Sunday. */
-  DAY_OF_WEEK = 'day-of-week',
+  DAY_OF_WEEK: 'day-of-week',
   /**
    * The day of the month, 1 to 31; days 29 to 31 exist only in the months
    * that have them.
    */
-  DAY_OF_MONTH = 'day-of-month',
+  DAY_OF_MONTH: 'day-of-month',
   /** The hour on the wall clock of the group's `timeZone`, 0 to 23. */
-  HOUR_OF_DAY = 'hour-of-day',
+  HOUR_OF_DAY: 'hour-of-day',
   /** The month of the year, 1 (January) to 12. */
-  MONTH_OF_YEAR = 'month-of-year',
-}
+  MONTH_OF_YEAR: 'month-of-year',
+} as const;
+
+/**
+ * A {@link AggregationDatePart} value.
+ *
+ * @experimental
+ */
+export type AggregationDatePart =
+  (typeof AggregationDatePart)[keyof typeof AggregationDatePart];
 
 /** What every {@link AggregationGroup} has. */
 interface AggregationGroupBase<FIELDS extends string = string> {
@@ -130,7 +162,7 @@ export type AggregationGroupInput<FIELDS extends string = string> =
  * @experimental
  */
 export type TermsAggregationGroup<FIELDS extends string = string> = {
-  type: AggregationGroupType.TERMS;
+  type: typeof AggregationGroupType.TERMS;
   /** The name of the group's column in the result rows. */
   alias: string;
   /** The key the rows without a value are grouped under. Wow 9.1 and later. */
@@ -151,7 +183,7 @@ export type TermsAggregationGroup<FIELDS extends string = string> = {
  * @experimental
  */
 export type HistogramAggregationGroup<FIELDS extends string = string> = {
-  type: AggregationGroupType.HISTOGRAM;
+  type: typeof AggregationGroupType.HISTOGRAM;
   /** The name of the group's column in the result rows. */
   alias: string;
   /** The width of each bucket, greater than 0. */
@@ -174,7 +206,7 @@ export type HistogramAggregationGroup<FIELDS extends string = string> = {
 export interface DateHistogramAggregationGroup<
   FIELDS extends string = string,
 > extends AggregationGroupBase<FIELDS> {
-  type: AggregationGroupType.DATE_HISTOGRAM;
+  type: typeof AggregationGroupType.DATE_HISTOGRAM;
   /** The calendar unit of each bucket. */
   unit: AggregationDateUnit;
   /** The IANA zone the buckets are cut in; `UTC` when absent. */
@@ -197,7 +229,7 @@ export interface DateHistogramAggregationGroup<
 export interface DatePartAggregationGroup<
   FIELDS extends string = string,
 > extends AggregationGroupBase<FIELDS> {
-  type: AggregationGroupType.DATE_PART;
+  type: typeof AggregationGroupType.DATE_PART;
   /** The calendar part each row is grouped by. */
   part: AggregationDatePart;
   /** The IANA zone the part is read in; `UTC` when absent. */

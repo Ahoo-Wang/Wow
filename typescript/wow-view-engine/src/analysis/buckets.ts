@@ -139,9 +139,9 @@ function advance(
   wall: WallClock,
   unit: Exclude<
     AggregationDateUnitName,
-    | `${AggregationDateUnit.SECOND}`
-    | `${AggregationDateUnit.MINUTE}`
-    | `${AggregationDateUnit.HOUR}`
+    | typeof AggregationDateUnit.SECOND
+    | typeof AggregationDateUnit.MINUTE
+    | typeof AggregationDateUnit.HOUR
   >,
 ): WallClock {
   switch (unit) {

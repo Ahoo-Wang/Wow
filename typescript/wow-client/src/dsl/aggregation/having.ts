@@ -19,23 +19,31 @@ import { ComparisonOperator } from './types.js';
  *
  * @experimental
  */
-export enum HavingExpressionType {
+export const HavingExpressionType = {
   /** A metric compared with a number; `aggregation.having.eq` … `lte`. */
-  CONDITION = 'condition',
+  CONDITION: 'condition',
   /** A metric within bounds, inclusive; `aggregation.having.between`. */
-  BETWEEN = 'between',
+  BETWEEN: 'between',
   /** A metric equal to one of the numbers; `aggregation.having.isIn`. */
-  IN = 'in',
+  IN: 'in',
   /**
    * A metric without a value, or with one when `negated`;
    * `aggregation.having.isNull`, `isNotNull`.
    */
-  IS_NULL = 'is-null',
+  IS_NULL: 'is-null',
   /** All operands hold; `aggregation.having.and`. */
-  AND = 'and',
+  AND: 'and',
   /** At least one operand holds; `aggregation.having.or`. */
-  OR = 'or',
-}
+  OR: 'or',
+} as const;
+
+/**
+ * A {@link HavingExpressionType} value.
+ *
+ * @experimental
+ */
+export type HavingExpressionType =
+  (typeof HavingExpressionType)[keyof typeof HavingExpressionType];
 
 /**
  * Filters grouped results by metric aliases, before sorting/limit; never an
@@ -45,25 +53,29 @@ export enum HavingExpressionType {
  */
 export type HavingExpression =
   | {
-      type: HavingExpressionType.CONDITION;
+      type: typeof HavingExpressionType.CONDITION;
       metric: string;
       operator: ComparisonOperator;
       value: number;
     }
   | {
-      type: HavingExpressionType.BETWEEN;
+      type: typeof HavingExpressionType.BETWEEN;
       metric: string;
       lower: number;
       upper: number;
     }
   | {
-      type: HavingExpressionType.IN;
+      type: typeof HavingExpressionType.IN;
       metric: string;
       values: [number, ...number[]];
     }
-  | { type: HavingExpressionType.IS_NULL; metric: string; negated?: boolean }
   | {
-      type: HavingExpressionType.AND | HavingExpressionType.OR;
+      type: typeof HavingExpressionType.IS_NULL;
+      metric: string;
+      negated?: boolean;
+    }
+  | {
+      type: typeof HavingExpressionType.AND | typeof HavingExpressionType.OR;
       operands: [HavingExpression, ...HavingExpression[]];
     };
 
@@ -174,7 +186,7 @@ function condition(
 }
 
 function logical(
-  type: HavingExpressionType.AND | HavingExpressionType.OR,
+  type: typeof HavingExpressionType.AND | typeof HavingExpressionType.OR,
   operands: readonly HavingExpression[],
 ): HavingExpression {
   const [first, ...rest] = operands;

@@ -564,7 +564,7 @@ describe('the applied badge in another language', () => {
    */
   it('says a range that is one period as the period, a week as a week', () => {
     const period = (
-      unit: `${AggregationDateUnit.DAY}` | `${AggregationDateUnit.WEEK}`,
+      unit: typeof AggregationDateUnit.DAY | typeof AggregationDateUnit.WEEK,
       from: string,
     ): FilterSummaryItem =>
       condition({

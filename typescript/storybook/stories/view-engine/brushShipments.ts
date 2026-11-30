@@ -73,7 +73,7 @@ const AMOUNT = {
 } satisfies ReturnType<typeof analysisConfig>['metrics'][number];
 
 const WAREHOUSE = {
-  type: AggregationGroupType.TERMS as const,
+  type: AggregationGroupType.TERMS,
   field: 'warehouse',
   alias: 'warehouse',
 };

@@ -16,22 +16,22 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | Symbol | Kind | Summary | Covered in |
 |---|---|---|---|
 | `AGGREGATION_LIMITS` | const | The sizes Wow's own `AggregationQuery` enforces by throwing. | — |
-| `AggregationDatePart` | enum | The calendar part a `DATE_PART` group takes of each instant, read in the group's `timeZone`. | — |
-| `AggregationDateUnit` | enum | The calendar unit of a `DATE_HISTOGRAM` bucket, cut in the group's `timeZone`. | — |
+| `AggregationDatePart` | type, const | A `AggregationDatePart` value. | — |
+| `AggregationDateUnit` | type, const | A `AggregationDateUnit` value. | — |
 | `AggregationElement` | interface | An array field whose elements the query aggregates over instead of the root documents; build it with `aggregation.element`. | — |
 | `AggregationExpression` | type | Per-row arithmetic over fields, time differences and numbers, which a metric aggregates, a TERMS or HISTOGRAM group groups by, and an `EXPRESSION` filter compares. | — |
-| `AggregationExpressionOperator` | enum | The arithmetic of a `BINARY` node, in an `AggregationExpression` or a `DerivedExpression`. | — |
-| `AggregationExpressionType` | enum | The kind of an `AggregationExpression` node, sent as its `type`. | — |
-| `AggregationFunction` | enum | What a `NUMERIC` metric computes over its expression; each has a builder, `aggregation.sum` through `aggregation.variance`. | — |
+| `AggregationExpressionOperator` | type, const | A `AggregationExpressionOperator` value. | — |
+| `AggregationExpressionType` | type, const | A `AggregationExpressionType` value. | — |
+| `AggregationFunction` | type, const | A `AggregationFunction` value. | — |
 | `AggregationGroup` | type | One dimension of an `AggregationQuery`'s `groupBy`: each result row is one combination of the groups' keys. | — |
 | `AggregationGroupInput` | type | What a TERMS or HISTOGRAM group groups by: a field, or a computed expression in its place (Wow 9.2 and later), never both. | — |
-| `AggregationGroupScope` | enum | What an `AggregationGroup`'s field is relative to when the query expands elements, sent as its `scope`. | — |
+| `AggregationGroupScope` | type, const | A `AggregationGroupScope` value. | — |
 | `AggregationGroupScopeOptions` | interface | The option every group builder takes. | — |
-| `AggregationGroupType` | enum | The kind of an `AggregationGroup`, sent as its `type`. | — |
+| `AggregationGroupType` | type, const | A `AggregationGroupType` value. | — |
 | `AggregationLimitsDescriptor` | interface | The fixed limits of an aggregation query. | — |
 | `AggregationMetric` | type | One column an `AggregationQuery` computes for each group; a query takes 1 to `AGGREGATION_LIMITS.MAX_METRICS` of them. | — |
 | `AggregationMetricOptions` | interface | The options every metric builder takes after its target and alias. | — |
-| `AggregationMetricType` | enum | The kind of an `AggregationMetric`, sent as its `type`. | — |
+| `AggregationMetricType` | type, const | A `AggregationMetricType` value. | — |
 | `AggregationQuery` | interface | An aggregation request: which documents, grouped how, computing which metrics. | — |
 | `AnalysisDescriptor` | interface | The aggregation features the model offers. | — |
 | `AnalysisSortDescriptor` | interface | What an aggregation's result rows may be sorted by. | — |
@@ -43,7 +43,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `CollectionFilter` | type | `IN`, `NOT_IN` or `CONTAINS_ALL` on a field against a non-empty list of non-null scalars. | — |
 | `ComparableFilterLiteral` | type | Non-null JSON scalar accepted by comparison, range and collection filters. | — |
 | `ComparisonFilter` | type | `GT`, `GTE`, `LT` or `LTE` on a field against a non-null scalar. | — |
-| `ComparisonOperator` | enum | The comparison of a `CONDITION` in a `HavingExpression`. | — |
+| `ComparisonOperator` | type, const | A `ComparisonOperator` value. | — |
 | `ConstantAggregationExpression` | interface | A number, as an operand; `aggregation.constant`. | — |
 | `ConstraintDescriptor` | interface | A rule about combinations that no single capability shows. | — |
 | `CountAggregationMetric` | interface | The number of rows in each group; `aggregation.count`. | — |
@@ -54,18 +54,18 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `CursorQueryOptions` | type | What `cursorQuery` takes: a cursor query whose `filter` may be absent. | — |
 | `DEFAULT_PAGINATION` | const | Default pagination configuration. | — |
 | `DateDiffAggregationExpression` | interface | The time from the instant in `from` to the instant in `to`, `to − from`, in `unit`, as a signed decimal: negative when `to` is earlier, and no value when either is absent. | — |
-| `DateDiffUnit` | enum | The unit a `DATE_DIFF` measures elapsed time in. | — |
+| `DateDiffUnit` | type, const | A `DateDiffUnit` value. | — |
 | `DateHistogramAggregationGroup` | interface | Calendar buckets over a time field in epoch milliseconds; `aggregation.dateHistogram`. | — |
 | `DateHistogramAggregationOptions` | interface | The options of `aggregation.dateHistogram`. | — |
 | `DatePartAggregationGroup` | interface | One calendar part of a time field in epoch milliseconds, such as the weekday or the hour; `aggregation.datePart`. | — |
 | `DatePartAggregationOptions` | interface | The options of `aggregation.datePart`. | — |
 | `DaysFilter` | type | `RECENT_DAYS` matches today and the `days - 1` previous calendar days; `EARLIER_DAYS` matches times before that window. | — |
 | `DeletionFilter` | type | Root-only filter on the deletion state of snapshots. | — |
-| `DeletionState` | enum | Deletion state enumeration | — |
+| `DeletionState` | type, const | A `DeletionState` value. | — |
 | `DerivedAggregationMetric` | interface | A metric computed from metrics declared before it in the same query, after aggregation; `aggregation.derived`. | — |
 | `DerivedExpression` | type | Post-aggregation arithmetic; references must name earlier metrics that are not `ANY`, `FIRST` or `LAST`. | — |
 | `DerivedExpressionDsl` | interface | The builders of a derived metric's arithmetic, handed to the callback of `aggregation.derived(d => …, alias)`: references to other metrics of the same row, numbers, and the four operators. | — |
-| `DerivedExpressionType` | enum | The kind of a `DerivedExpression` node, sent as its `type`. | — |
+| `DerivedExpressionType` | type, const | A `DerivedExpressionType` value. | — |
 | `DerivedWindow` | type | A window over the groups of the aggregation. | — |
 | `DescriptorResult` | type | A query model's capability descriptor and its version, the `ETag` of `GET …/query`; `notModified` when the version given is still current. | — |
 | `DistinctCountAggregationMetric` | interface | The number of distinct values of an expression; `aggregation.distinctCount`. | — |
@@ -92,11 +92,11 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `FilterCapable` | interface | Query that carries a filter expression. | — |
 | `FilterExpression` | type | Filter expression sent to the query API. | — |
 | `FilterLiteral` | type | JSON scalar accepted as a filter value. | — |
-| `FilterOperator` | enum | Discriminator sent as the `op` property of every filter expression. | — |
+| `FilterOperator` | type, const | A `FilterOperator` value. | — |
 | `HavingDescriptor` | interface | The metrics a `having` clause may test. | — |
 | `HavingDsl` | interface | The builders of a `having` expression, `aggregation.having.*`: conditions on the metric columns of the grouped rows, and their `and`/`or`. | — |
 | `HavingExpression` | type | Filters grouped results by metric aliases, before sorting/limit; never an `ANY`, `FIRST` or `LAST` metric. | — |
-| `HavingExpressionType` | enum | The kind of a `HavingExpression` node, sent as its `type`. | — |
+| `HavingExpressionType` | type, const | A `HavingExpressionType` value. | — |
 | `HistogramAggregationGroup` | type | Buckets of equal width over a number field, or over an expression; `aggregation.histogram`. | — |
 | `HistogramAggregationOptions` | interface | The options of `aggregation.histogram`. | — |
 | `KnownQueryErrorCode` | type | One of the codes this package knows; see `QueryErrorCodes`. | — |
@@ -115,7 +115,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `PagedList` | interface | A page of a paged query: `total` is exact when `exact`, a lower bound otherwise, and null for total `none`. | — |
 | `PagedQuery` | interface | The body of a `paged` query: a page, and how its total is counted; Kotlin's `PagedQuery`. | — |
 | `Pagination` | interface | Interface for pagination information. | — |
-| `PagingMode` | enum | The ways a model can be read page by page, listed in `record.paging`. | — |
+| `PagingMode` | type, const | A `PagingMode` value. | — |
 | `PercentileAggregationMetric` | interface | A percentile of an expression; `aggregation.percentile`. | — |
 | `PercentileAggregationOptions` | interface | The options of `aggregation.percentile`. | — |
 | `PickPaths` | type | `T` with only the dotted paths `P` (and the objects that lead to them): an included path keeps its descendants, an array its items' paths, and a nullable or optional value stays so. | — |
@@ -135,7 +135,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `QueryModels` | const | The query models Wow names in a descriptor's `model`. | — |
 | `QuerySemanticType` | type | What a field's value means beyond its type, sent as its `semantic`: one of the three temporal kinds, which the relative time filters (`TODAY`, `RECENT_DAYS`, …) and date histograms need; one of the two numeric formats, which say how a number is read and displayed; a duration; or a reference to an aggregate. | — |
 | `QuerySemanticTypes` | const | The semantics Wow names in a field's `semantic.type`, one per member of `QuerySemanticType`: read a descriptor's semantic by these rather than by its spelling. | — |
-| `QueryValueKind` | enum | The structural shape of a field's value, sent as its `kind`. | — |
+| `QueryValueKind` | type, const | A `QueryValueKind` value. | — |
 | `QueryValueType` | type | A field's value type: one of `QueryValueTypes`, or one a server added. | — |
 | `QueryValueTypes` | const | The value types Wow names in a field's `types`. | — |
 | `QueryViolation` | interface | Why the server rejected a query: one violation of its `wow.query.invalid` problem, which rule failed, where, and the server's words: a `Violation` whose `code` is a query's. | — |
@@ -143,29 +143,29 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `RecordDescriptor` | interface | What holds for the model's records as a whole. | — |
 | `ReferenceSemantic` | type | A field whose value is the id of an aggregate, to look it up and link to it, as the model declares it (`@QueryReference`): the aggregate, `contextName` and `aggregateName`. | — |
 | `RelativeTimeFilterOptions` | interface | Options shared by relative time filters. | — |
-| `RunningFunction` | enum | What a `RUNNING` window computes over its frame. | — |
+| `RunningFunction` | type, const | A `RunningFunction` value. | — |
 | `SearchBuilder` | interface | The overloads of `filter.search`: naming at least one field, as an array literal, types the result as an `ElementSearchFilter`, which `ELEMENT_MATCH` takes; otherwise it is a `SearchFilter`, root-only when its `fields` are empty. | — |
 | `SearchDescriptor` | interface | Full-text search in one scope: the record's (`record.search`) or an element's (`elements[].search`). | — |
 | `SearchFilter` | type | Full-text search. | — |
 | `SearchFilterOptions` | interface | Options for `filter.search`. | — |
-| `SearchMode` | enum | Matching mode of a full-text `SEARCH` filter. | — |
+| `SearchMode` | type, const | A `SearchMode` value. | — |
 | `SensitivityDescriptor` | interface | How a sensitive field is protected. | — |
-| `SensitivityLevel` | enum | How much Wow protects a sensitive field's raw value, sent as its `sensitivity.level`. | — |
+| `SensitivityLevel` | type, const | A `SensitivityLevel` value. | — |
 | `SingleQuery` | interface | The body of a `single` query: the first match of the filter, or nothing; Kotlin's `SingleQuery`. | — |
 | `SortCapable` | interface | Interface for objects that support sorting. | — |
-| `SortDirection` | enum | Enumeration of sort directions. | — |
-| `StringComparison` | enum | Case handling for `CONTAINS`, `STARTS_WITH` and `ENDS_WITH`. | — |
+| `SortDirection` | type, const | A `SortDirection` value. | — |
+| `StringComparison` | type, const | A `StringComparison` value. | — |
 | `StringFilter` | type | Literal substring, prefix or suffix match on a string field. | — |
 | `TemporalDate` | interface | A field that holds a calendar date. | — |
 | `TemporalEpoch` | interface | A field that holds a number of time units since the epoch. | — |
 | `TemporalFormatted` | interface | A field that holds a time written as text in a `java.time` pattern. | — |
 | `TermsAggregationGroup` | type | One group per distinct value of a field, or of an expression; `aggregation.terms`. | — |
 | `TermsAggregationOptions` | interface | The options of `aggregation.terms`. | — |
-| `TimeUnit` | enum | The unit a number counts in, as the capability descriptor names it: a `temporal-epoch` field's epoch (`TemporalEpoch`) or a `duration` field's length (`DurationSemantic`). | — |
+| `TimeUnit` | type, const | A `TimeUnit` value. | — |
 | `TotalMode` | type | How a paged query counts its total (`TotalMode`). | — |
 | `VariantDescriptor` | interface | One variant of an element: the value of its discriminator and the fields that variant has. | — |
 | `VariantsDescriptor` | interface | An element of every record whose fields differ by variant: an event stream record's `body` holds events whose payload fields depend on `bodyType`. | — |
-| `WindowFunction` | enum | The window functions of derived expressions, as a storage declares them in `analysis.windows` of its descriptor. | — |
+| `WindowFunction` | type, const | A `WindowFunction` value. | — |
 | `aggregation` | const | Builders of an `AggregationQuery`: its elements, groups, metrics and the arithmetic expressions metrics compute over. | — |
 | `asc` | function | Creates a sort object with ascending direction for the specified field. | — |
 | `cursorQuery` | function | Builds the body of a cursor query, with the defaults filled in: every record, all fields, no sort, from the start. | — |

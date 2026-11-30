@@ -153,10 +153,7 @@ describe('the summary row', () => {
               field.name === 'amount'
                 ? {
                     ...field,
-                    summary: [
-                      AggregationFunction.SUM as const,
-                      AggregationFunction.AVG as const,
-                    ],
+                    summary: [AggregationFunction.SUM, AggregationFunction.AVG],
                   }
                 : field,
             ),

@@ -107,7 +107,7 @@ export const COMPARISON_SIGN: Readonly<Record<ComparisonOperatorName, string>> =
   };
 
 /** The three answers of a deletion condition, as the reader chose them. */
-export const DELETION_TEXT: Readonly<Record<`${DeletionState}`, string>> = {
+export const DELETION_TEXT: Readonly<Record<DeletionState, string>> = {
   [DeletionStates.ACTIVE]: 'Not deleted',
   [DeletionStates.DELETED]: 'Deleted only',
   [DeletionStates.ALL]: 'Deleted included',

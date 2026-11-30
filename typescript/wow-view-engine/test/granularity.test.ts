@@ -219,7 +219,7 @@ describe('rangeSpan', () => {
     // filter or a host's own kind writes them — but a span read off the
     // applied range has to count them all the same.
     const after = (
-      operator: `${FilterOperator.GT}` | `${FilterOperator.GTE}`,
+      operator: typeof FilterOperator.GT | typeof FilterOperator.GTE,
     ) =>
       rangeSpan(
         tree([

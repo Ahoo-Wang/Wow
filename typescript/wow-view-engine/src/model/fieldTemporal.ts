@@ -53,7 +53,8 @@ export interface DateTemporal {
 }
 
 /** The units of `TimeUnit` an epoch time is kept in, as Wow spells them. */
-export type EpochTimeUnit = `${TimeUnit.MILLISECONDS | TimeUnit.SECONDS}`;
+export type EpochTimeUnit =
+  `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`;
 
 export const EPOCH_TIME_UNITS: readonly EpochTimeUnit[] = [
   TimeUnits.MILLISECONDS,

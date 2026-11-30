@@ -16,19 +16,22 @@
  *
  * Represents the different states of deletion for entities.
  */
-export enum DeletionState {
+export const DeletionState = {
   /**
    * Active state - entity is not deleted
    */
-  ACTIVE = 'active',
+  ACTIVE: 'active',
 
   /**
    * Deleted state - entity is deleted
    */
-  DELETED = 'deleted',
+  DELETED: 'deleted',
 
   /**
    * All state - includes both active and deleted entities
    */
-  ALL = 'all',
-}
+  ALL: 'all',
+} as const;
+
+/** A {@link DeletionState} value. */
+export type DeletionState = (typeof DeletionState)[keyof typeof DeletionState];

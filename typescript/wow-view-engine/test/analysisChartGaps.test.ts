@@ -216,7 +216,7 @@ describe('shapeChart', () => {
       overrides: Partial<
         Extract<
           AnalysisGroup,
-          { type: `${AggregationGroupType.DATE_HISTOGRAM}` }
+          { type: typeof AggregationGroupType.DATE_HISTOGRAM }
         >
       > = {},
     ): AnalysisGroup => ({

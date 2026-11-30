@@ -276,7 +276,7 @@ describe('validateRecord', () => {
     expect(maxSortFields(definition())).toBe(definition().fields.length);
     const sort = Array.from({ length: MAX_CURSOR_SORT_FIELDS }, () => ({
       field: 'createdAt',
-      direction: SortDirection.ASC as const,
+      direction: SortDirection.ASC,
     }));
     expect(
       codes(validateRecord(def, config({ sort }), builtinFieldKindRegistry)),

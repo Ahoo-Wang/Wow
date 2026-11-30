@@ -322,12 +322,12 @@ describe('derived series', () => {
     expect(movingWindow(config(), { window: 5 })).toBe(5);
     const monthly = config(
       {},
-      { groups: [{ ...daily, unit: AggregationDateUnit.MONTH as const }] },
+      { groups: [{ ...daily, unit: AggregationDateUnit.MONTH }] },
     );
     expect(movingWindow(monthly, {})).toBe(3);
     const yearly = config(
       {},
-      { groups: [{ ...daily, unit: AggregationDateUnit.YEAR as const }] },
+      { groups: [{ ...daily, unit: AggregationDateUnit.YEAR }] },
     );
     expect(movingWindow(yearly, {})).toBe(3);
   });

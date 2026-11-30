@@ -112,12 +112,12 @@ function conditions(count: number): FilterNode[] {
     children: [
       {
         field: 'warehouse',
-        operator: ComparisonOperator.EQ as const,
+        operator: ComparisonOperator.EQ,
         value: `W${index}`,
       },
       {
         field: 'status',
-        operator: ComparisonOperator.EQ as const,
+        operator: ComparisonOperator.EQ,
         value: `S${index}`,
       },
     ],

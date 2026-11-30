@@ -31,7 +31,7 @@ import { memoryRecords } from './fixtures/wowTck.js';
 const HOUR = 3_600_000;
 
 const field = (name: string) => ({
-  type: AggregationExpressionType.FIELD as const,
+  type: AggregationExpressionType.FIELD,
   field: name,
 });
 const count = (alias = 'count'): AggregationMetric => ({
@@ -158,7 +158,7 @@ describe('memorySource: filters and readings', () => {
       timeUnits: { inSeconds: TimeUnit.SECONDS },
     });
     const ids = async (
-      op: FilterOperator.BEFORE_NOW | FilterOperator.AFTER_NOW,
+      op: typeof FilterOperator.BEFORE_NOW | typeof FilterOperator.AFTER_NOW,
       rest: Record<string, unknown> = {},
     ) =>
       (

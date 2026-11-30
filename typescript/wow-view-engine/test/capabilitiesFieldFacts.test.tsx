@@ -193,12 +193,12 @@ describe('the storage facts of #3515', () => {
       children: [
         {
           field: 'warehouse',
-          operator: FilterOperator.IS_NOT_NULL as const,
+          operator: FilterOperator.IS_NOT_NULL,
           value: null,
         },
         {
           field: 'status',
-          operator: FilterOperator.IS_NULL as const,
+          operator: FilterOperator.IS_NULL,
           value: null,
         },
       ],

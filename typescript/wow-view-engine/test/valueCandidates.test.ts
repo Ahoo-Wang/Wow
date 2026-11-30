@@ -407,10 +407,7 @@ describe('a view runtime offers value candidates', () => {
         field.name === 'warehouse'
           ? {
               ...field,
-              operators: [
-                FilterOperator.EQ as const,
-                FilterOperator.IN as const,
-              ],
+              operators: [FilterOperator.EQ, FilterOperator.IN],
             }
           : field,
       ),

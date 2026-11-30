@@ -291,7 +291,7 @@ export function clusterMetrics(): AnalysisViewConfig["metrics"] {
   const failedAt = (
     alias: string,
     label: Text,
-    fn: AggregationFunction.MIN | AggregationFunction.MAX,
+    fn: typeof AggregationFunction.MIN | typeof AggregationFunction.MAX,
   ) => ({
     type: "numeric" as const,
     alias,

@@ -181,7 +181,7 @@ function kept(
 export function derivedRefs(
   expression: Extract<
     AnalysisMetric,
-    { type: `${AggregationMetricType.DERIVED}` }
+    { type: typeof AggregationMetricType.DERIVED }
   >['expression'],
 ): string[] {
   switch (expression?.type) {

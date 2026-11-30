@@ -172,10 +172,10 @@ describe('4.4 the analysis rows that need a member of their own', () => {
     const dated = {
       groups: [
         {
-          type: AggregationGroupType.DATE_HISTOGRAM as const,
+          type: AggregationGroupType.DATE_HISTOGRAM,
           field: 'createdAt',
           alias: 'month',
-          unit: AggregationDateUnit.MONTH as const,
+          unit: AggregationDateUnit.MONTH,
           dense: true,
         },
       ],
@@ -252,13 +252,13 @@ describe('4.4 the analysis rows that need a member of their own', () => {
 
     const summed: Pick<AnalysisViewConfig, 'metrics'> = {
       metrics: [
-        { type: AggregationMetricType.COUNT as const, alias: 'orders' },
+        { type: AggregationMetricType.COUNT, alias: 'orders' },
         {
-          type: AggregationMetricType.NUMERIC as const,
+          type: AggregationMetricType.NUMERIC,
           alias: 'total',
-          function: AggregationFunction.SUM as const,
+          function: AggregationFunction.SUM,
           expression: {
-            type: AggregationExpressionType.FIELD as const,
+            type: AggregationExpressionType.FIELD,
             field: 'amount',
           },
         },
