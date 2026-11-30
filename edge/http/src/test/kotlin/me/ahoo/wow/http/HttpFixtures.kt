@@ -95,6 +95,8 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
 import org.springframework.http.HttpHeaders
@@ -395,6 +397,9 @@ class HttpNode(
     )
     val snapshots = InMemorySnapshotStore()
 
+    /** The loads of [snapshots] by the state reads. */
+    val snapshotsLoaded = AtomicInteger()
+
     /** The node's waits, which a test reads the count of. */
     val registry = WaitRegistry()
     private val origin = Origin("shop-service", "node-1", "127.0.0.1:9090")
@@ -459,7 +464,15 @@ class HttpNode(
     )
     val reads = KernelStateReads(
         models,
-        mapOf(CONTEXT to KernelStateReads.ContextReads(kernel, snapshots)),
+        mapOf(
+            CONTEXT to KernelStateReads.ContextReads(
+                kernel,
+                object : SnapshotStore by snapshots {
+                    override suspend fun load(ref: AggregateRef): SnapshotRecord? =
+                        snapshots.load(ref).also { snapshotsLoaded.incrementAndGet() }
+                },
+            ),
+        ),
         replayGate,
         maxReplay,
         minVersionWait,

@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * A row the query policies hide from the snapshot queries is hidden from the reads by id too (review A3-11): the
- * state, a version of it and its trace. The policy here hides a cart of two items from every caller but the admin.
+ * state, a version of it, its trace and a read of a minimum version. The policy here hides a cart of two items from every caller but the admin.
  */
 class StateVisibilityRoutesTest {
     private val hideTwoItems = QueryPolicy { caller, _ ->
@@ -64,12 +64,14 @@ class StateVisibilityRoutesTest {
         node.http.get("/shop/cart/c-one/state", user, tenantLevel).status.assert().isEqualTo(200)
         node.http.get("/shop/cart/c-one/state?version=1", user, tenantLevel).status.assert().isEqualTo(200)
         node.http.get("/shop/cart/c-one/state/trace", user, tenantLevel).status.assert().isEqualTo(200)
+        node.http.get("/shop/cart/c-one/state?minVersion=1", user, tenantLevel).status.assert().isEqualTo(200)
 
         node.http.streamsRead.set(0)
         node.http.get("/shop/cart/c-two/state", user, tenantLevel).assertNotFound()
         node.http.get("/shop/cart/c-two/state?version=1", user, tenantLevel).assertNotFound()
         node.http.get("/shop/cart/c-two/state?at=2100-01-01T00:00:00Z", user, tenantLevel).assertNotFound()
         node.http.get("/shop/cart/c-two/state/trace", user, tenantLevel).assertNotFound()
+        node.http.get("/shop/cart/c-two/state?minVersion=1", user, tenantLevel).assertNotFound()
         // The policies refuse the caller on the snapshot, before the log is replayed (review R4-Q, Q-1).
         node.http.streamsRead.get().assert().isZero()
         // The caller the policy lets through reads it.
