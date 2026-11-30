@@ -107,9 +107,9 @@ class QueryStorageFacts @InternalWowApi constructor(
         val admitted = bindings.filterKeys { capability ->
             when (capability) {
                 QueryCapability.CURSOR_SORT -> path.segments.none { it == QueryPathSegment.Item } && !value.hasArrayBranch()
-                QueryCapability.AGGREGATE_TEMPORAL -> value.sharedTemporal().encodesInstant
+                QueryCapability.AGGREGATE_TEMPORAL -> value.sharedTemporal().encodesInstant && !value.hasArrayBranch()
                 QueryCapability.ELEMENT_SCOPE -> value.isElementScope()
-                QueryCapability.AGGREGATE_NUMERIC, QueryCapability.AGGREGATE_TEMPORAL -> !value.hasArrayBranch()
+                QueryCapability.AGGREGATE_NUMERIC -> !value.hasArrayBranch()
                 else -> true
             }
         }
