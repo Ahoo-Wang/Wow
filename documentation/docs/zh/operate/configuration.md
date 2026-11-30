@@ -42,12 +42,22 @@ wow:
 
 ## 键会被检查 {#keys-are-checked}
 
-Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地保留默认值。宿主在启动时把每个 `wow.*` 键与类路径上的配置元数据比较：
+Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地保留默认值。宿主在启动时，按它随后绑定的方式，绑定类路径上配置元数据里的每个键和提供者声明的每个选项；这次绑定没有读到的 `wow.*` 键都会阻止启动：
 
 - 未知的键会阻止启动，并指明它；它所属的模块不在类路径上时给出那个模块；消息还指向迁移指南的配置页，那里列出更早版本的键对应的现在的键。
-- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条命令。
+- 一个按单值读取的键之下的键是未知的。`wow.kafka.bootstrap-servers` 是一个逗号分隔的字符串，所以 `wow.kafka.bootstrap-servers[0]` 会被拒绝，而不是让 Kafka 处于未配置状态。
+- 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条命令。store 的设置只在有 `type` 的 store 之下才会被读取。
+- 无法转换的值（`wow.peers.ordering.timeout: soon`）是被读取的，由 Spring 的绑定拒绝，并指明这个键。
 
-以 Wow 分组命名的环境变量（`WOW_KAFKA_…`、`WOW_CLUSTER_…`：键的第一个词）按 Spring 的映射检查：下划线视为点、忽略连字符（`WOW_COSEC_TENANTLEVEL_ROLES`），或者按 Spring 的旧形式把连字符也写成下划线（`WOW_COSEC_TENANT_LEVEL_ROLES`），所以拼错的 `WOW_CLUSTER_FORWARDTIMOUT` 和 `wow.cluster.forward-timout` 一样会拒绝启动；你自己的变量请起在这些分组之外的名字。第一个词不是分组的变量不受检查，无论后面的词是什么（`WOW_APP_KAFKA_URL`）。
+以 Wow 分组命名的环境变量（`WOW_KAFKA_…`、`WOW_CLUSTER_…`：键的第一个词）也这样检查。Spring 按它的两种形式之一把它读作某个键时，它就是已知的：下划线视为点、省略连字符（`WOW_COSEC_TENANTLEVEL_ROLES`），或者旧形式，把连字符也写成下划线（`WOW_COSEC_TENANT_LEVEL_ROLES`）。所以拼错的 `WOW_CLUSTER_FORWARDTIMOUT` 和 `wow.cluster.forward-timout` 一样会拒绝启动；你自己的变量请起在这些分组之外的名字。第一个词不是分组的变量不受检查，无论后面的词是什么（`WOW_APP_KAFKA_URL`）。
+
+环境变量写不出映射项名字里的连字符或点，因为 Spring 把映射之后的第一个词当作那一项：
+
+- 名字带点的项（`wow.aggregates.[shop.cart]`、订阅、带点的错误码）只能在配置中设置。为它写的变量（`WOW_AGGREGATES_SHOP_CART_TENANT`）会被拒绝。
+- 名字带连字符的项（`wow.peers.eshop-ordering`）在配置中定义，或写在 chart 的 `settings` 下。之后变量可以把名字的连字符写成下划线来覆盖它的设置（`WOW_PEERS_ESHOP_ORDERING_URL`）。没有这一项时，变量什么也读不到，会被拒绝，并说明原因。
+- 省略连字符写成的变量（`WOW_PEERS_ESHOPORDERING_URL`）会在配置的那一项之外给映射添加第二项 `eshopordering`；在 `wow.stores` 下就是第二个 store。它会被拒绝，并给出应当改写成的变量。单独出现时，它给映射添加一项 `eshopordering`，任何名为 `eshop-ordering` 的 peer 都不会匹配它。
+
+Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（[Kubernetes](./kubernetes#service-links)）。
 
 ## 哪些必须在各节点间一致 {#what-must-match-across-nodes}
 

@@ -1,0 +1,177 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spring.boot.config
+
+import me.ahoo.wow.spi.config.ProviderOption
+import org.springframework.boot.context.properties.bind.AbstractBindHandler
+import org.springframework.boot.context.properties.bind.BindContext
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.boot.context.properties.source.ConfigurationPropertySource
+import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
+import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertySource
+import org.springframework.core.env.SystemEnvironmentPropertySource
+
+/**
+ * What Spring's binder reads of an environment's `wow.*` configuration (#7515): every key of [keys] bound as its
+ * type, as the host binds it, and under each entry of `wow.stores` the [storeOptions] as the host reads a store's
+ * own settings, each read recorded by name ([Reads]). A key of a property source, or an environment variable, is read
+ * when, alone in a source of its kind, it gives one of those names as the binder asks for it
+ * ([ConfigurationPropertySource.getConfigurationProperty]: Spring's own mapping of a name to a variable, in both its
+ * forms, and its relaxed names), or when it is an element of a list another source gives whole, as Spring's own unbound
+ * check takes it.
+ */
+internal class BoundKeys private constructor(private val reads: Reads, val entries: Map<String, Set<String>>) {
+    /** The names the binder read under the entry [entry] of the map [map]. */
+    fun namesUnder(map: ConfigurationPropertyName, entry: String): List<ConfigurationPropertyName> =
+        reads.names.filter { name ->
+            map.isAncestorOf(name) && name.getElement(map.numberOfElements, ConfigurationPropertyName.Form.ORIGINAL) ==
+                entry
+        }
+
+    /** Whether the binder read [key] of [source]: it gives a name the binder read, or is an [isOverriddenElement]. */
+    fun isRead(source: PropertySource<*>, key: String): Boolean =
+        gives(source, key, reads.names) || isOverriddenElement(source, key)
+
+    /**
+     * Whether [key] of [source], alone in a source of its kind, gives one of [names] as the binder asks for it: the
+     * key as written or in any form Spring relaxes, a variable in either of Spring's forms.
+     */
+    fun gives(source: PropertySource<*>, key: String, names: Collection<ConfigurationPropertyName>): Boolean {
+        val single = single(source, key)
+        return names.any { single.getConfigurationProperty(it) != null }
+    }
+
+    /**
+     * Whether [key] of [source] is an element of a list the binder read from another source, which Spring then reads
+     * whole: `wow.callers.basket.commands[0]` of the application's file under the variable
+     * `WOW_CALLERS_BASKET_COMMANDS=a,b`. An element under a key read as one value is no such element.
+     */
+    private fun isOverriddenElement(source: PropertySource<*>, key: String): Boolean {
+        val name = nameOf(source, key) ?: return false
+        val last = name.numberOfElements - 1
+        if (last > 0 && name.isLastElementIndexed) {
+            return name.chop(last) in reads.lists
+        }
+        val index = (1 until name.numberOfElements).firstOrNull { name.isNumericIndex(it) } ?: return false
+        val list = name.chop(index)
+        if (list !in reads.lists || index + 1 >= name.numberOfElements) {
+            return false
+        }
+        val nested = name.getElement(index + 1, ConfigurationPropertyName.Form.UNIFORM)
+        return ConfigurationPropertyName.of("$list[0].$nested") in reads.attempted
+    }
+
+    /** What the binder read: the names it bound, or failed to convert, the lists among them, and every name it tried. */
+    private class Reads : AbstractBindHandler() {
+        val names = LinkedHashSet<ConfigurationPropertyName>()
+        val lists = HashSet<ConfigurationPropertyName>()
+        val attempted = HashSet<ConfigurationPropertyName>()
+
+        override fun <T : Any> onStart(
+            name: ConfigurationPropertyName,
+            target: Bindable<T>,
+            context: BindContext,
+        ): Bindable<T>? {
+            attempted += name
+            return super.onStart(name, target, context)
+        }
+
+        override fun onSuccess(
+            name: ConfigurationPropertyName,
+            target: Bindable<*>,
+            context: BindContext,
+            result: Any,
+        ): Any? {
+            names += name
+            val type = target.type.resolve(Any::class.java)
+            if (Collection::class.java.isAssignableFrom(type) || type.isArray) {
+                lists += name
+            }
+            return super.onSuccess(name, target, context, result)
+        }
+
+        /**
+         * A value the binder found and could not convert is still read: the host's own binding refuses it, naming the
+         * value. Nothing else is bound in its place.
+         */
+        override fun onFailure(
+            name: ConfigurationPropertyName,
+            target: Bindable<*>,
+            context: BindContext,
+            error: Exception,
+        ): Any? {
+            names += name
+            return null
+        }
+    }
+
+    companion object {
+        private val STRING: Bindable<String> = Bindable.of(String::class.java)
+        private val STRING_MAP: Bindable<Map<String, String>> =
+            Bindable.mapOf(String::class.java, String::class.java)
+
+        /** How the host reads [option], a provider's setting: one value, or a map's entries one by one. */
+        fun bindableOf(option: ProviderOption<*>): Bindable<*> = if (option.isMap) STRING_MAP else STRING
+
+        /** Binds [keys] (each by name, as its type) and the [storeOptions] of each store over [environment]. */
+        fun of(
+            environment: ConfigurableEnvironment,
+            keys: Map<ConfigurationPropertyName, Bindable<*>>,
+            storeOptions: Collection<ProviderOption<*>>,
+        ): BoundKeys {
+            val binder = Binder.get(environment)
+            val reads = Reads()
+            val entries = LinkedHashMap<String, Set<String>>()
+            keys.forEach { (name, bindable) ->
+                val bound = binder.bind(name, bindable, reads).orElse(null)
+                if (bound is Map<*, *>) {
+                    entries[name.toString()] = bound.keys.mapTo(LinkedHashSet()) { it.toString() }
+                }
+            }
+            // A store's own settings, read by their full keys as the host reads them.
+            entries[STORES].orEmpty().forEach { store ->
+                storeOptions.forEach { option ->
+                    runCatching { ConfigurationPropertyName.of("$STORES.$store.${option.key}") }.getOrNull()?.let {
+                        binder.bind(it, bindableOf(option), reads)
+                    }
+                }
+            }
+            return BoundKeys(reads, entries)
+        }
+
+        private const val STORES = "wow.stores"
+
+        /**
+         * The name Spring gives [key] of [source]: for an environment variable as the binder maps it (lower case,
+         * an underscore a dot, a number an index), for any other key as written.
+         */
+        fun nameOf(source: PropertySource<*>, key: String): ConfigurationPropertyName? =
+            single(source, key).firstOrNull()?.takeUnless { it.isEmpty }
+
+        /** [key] alone, in a source of [source]'s kind, as Spring reads it. */
+        fun single(source: PropertySource<*>, key: String): IterableConfigurationPropertySource {
+            val alone = mapOf<String, Any>(key to "")
+            val single = if (source is SystemEnvironmentPropertySource) {
+                SystemEnvironmentPropertySource(source.name, alone)
+            } else {
+                MapPropertySource(source.name, alone)
+            }
+            return ConfigurationPropertySource.from(single) as IterableConfigurationPropertySource
+        }
+    }
+}

@@ -14,11 +14,17 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.http.PeerTargetProperties
 import me.ahoo.wow.spring.boot.transport.PortProviders
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -120,6 +126,120 @@ class ConfigurationKeysBindingTest {
         bound(environment).service.assert().isNull()
         keys.unknown(environment).assert()
             .containsExactlyInAnyOrder("wow.kafka.bootstrap-servers[0]", "wow.kafka.bootstrap-servers[1]", "WOW_SERVICE_NAME")
+    }
+
+    @Test
+    fun `a refused variable under a map says how a variable writes an entry, and the way it names binds`() {
+        val environment = environment(mapOf("WOW_PEERS_ESHOP_ORDERING_URL" to "http://ordering:9090"))
+        val failure = assertThrows<WowConfigurationException> { keys.check(environment) }
+        failure.message.assert().contains("WOW_PEERS_ESHOP_ORDERING_URL", ConfigurationKeys.ENTRIES)
+        // A key in the configuration, or a variable under no map, is told nothing of entries.
+        assertThrows<WowConfigurationException> { keys.check(environment(mapOf("WOW_KAFKA_LINGER" to "5"))) }
+            .message.assert().doesNotContain(ConfigurationKeys.ENTRIES)
+        assertThrows<WowConfigurationException> { keys.check(environment(files = mapOf("wow.peers.x.uri" to "u"))) }
+            .message.assert().doesNotContain(ConfigurationKeys.ENTRIES)
+        // As the note says: the entry in the configuration, the variable over it with the name's dashes as underscores.
+        val written = environment(
+            mapOf("WOW_PEERS_ESHOP_ORDERING_URL" to "http://ordering:9090"),
+            mapOf("wow.peers.eshop-ordering.url" to "http://localhost:9090"),
+        )
+        bound(written).peers.mapValues { it.value.url.toString() }.assert()
+            .isEqualTo(mapOf("eshop-ordering" to "http://ordering:9090"))
+        keys.unknown(written).assert().isEmpty()
+    }
+
+    @Test
+    fun `a variable that writes a dashed entry without its dashes makes a second entry, and is refused`() {
+        val files = mapOf("wow.stores.main-store.type" to "postgres", "wow.peers.eshop-ordering.url" to "http://l:9090")
+        val environment = environment(
+            mapOf("WOW_STORES_MAINSTORE_TYPE" to "memory", "WOW_PEERS_ESHOPORDERING_URL" to "http://o:9090"),
+            files,
+        )
+        // Spring reads each into the configuration's entry, and into a second one of the variable's own: a second store.
+        bound(environment).stores.mapValues { it.value.type }.assert()
+            .isEqualTo(mapOf("mainstore" to "memory", "main-store" to "memory"))
+        bound(environment).peers.keys.assert().containsExactlyInAnyOrder("eshopordering", "eshop-ordering")
+        keys.unknown(environment).assert()
+            .containsExactlyInAnyOrder("WOW_STORES_MAINSTORE_TYPE", "WOW_PEERS_ESHOPORDERING_URL")
+        assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().contains(
+            "WOW_STORES_MAINSTORE_TYPE (makes wow.stores.mainstore beside wow.stores.main-store: write the variable " +
+                "WOW_STORES_MAIN_STORE_TYPE, the entry's dashes as underscores)",
+            "write the variable WOW_PEERS_ESHOP_ORDERING_URL",
+        )
+        // The variables it names reach the configuration's entries alone.
+        val written = environment(
+            mapOf("WOW_STORES_MAIN_STORE_TYPE" to "memory", "WOW_PEERS_ESHOP_ORDERING_URL" to "http://o:9090"),
+            files,
+        )
+        bound(written).stores.mapValues { it.value.type }.assert().isEqualTo(mapOf("main-store" to "memory"))
+        bound(written).peers.keys.assert().containsExactly("eshop-ordering")
+        keys.unknown(written).assert().isEmpty()
+        // Two such entries in the configuration: the one without its dashes is refused, naming the other.
+        val twice = environment(files = files + ("wow.stores.mainstore.type" to "memory"))
+        keys.unknown(twice).assert().containsExactly("wow.stores.mainstore.type")
+        assertThrows<WowConfigurationException> { keys.check(twice) }.message.assert()
+            .contains("wow.stores.mainstore.type (makes wow.stores.mainstore beside wow.stores.main-store: write the entry as wow.stores.main-store)")
+    }
+
+    @Test
+    fun `the elements of a list another source gives whole are read, an index under one value is not`() {
+        val environment = environment(
+            mapOf("WOW_CALLERS_BASKET_COMMANDS" to "c,d", "WOW_KAFKA_BOOTSTRAPSERVERS" to "a:9092"),
+            mapOf(
+                "wow.callers.basket.commands[0]" to "a",
+                "wow.callers.basket.commands[1]" to "b",
+                "wow.kafka.bootstrap-servers[0]" to "b:9092",
+            ),
+        )
+        bound(environment).callers.getValue("basket").commands.assert().containsExactly("c", "d")
+        kafka(environment)["bootstrap-servers"].assert().isEqualTo("a:9092")
+        keys.unknown(environment).assert().containsExactly("wow.kafka.bootstrap-servers[0]")
+        // A list of beans: a lower source's element is read when the property it names is one the binder tried.
+        val items = ConfigurationPropertyName.of("wow.items")
+        val beans = ConfigurationKeys(mapOf(items to Bindable.listOf(PeerTargetProperties::class.java)))
+        val listed = environment().apply {
+            propertySources.addFirst(MapPropertySource("commandLineArgs", mapOf("wow.items[0].url" to "http://a")))
+            propertySources.addLast(
+                MapPropertySource(
+                    "defaults",
+                    mapOf("wow.items[0].url" to "http://b", "wow.items[1].url" to "http://c", "wow.items[1].urll" to "x"),
+                ),
+            )
+        }
+        Binder.get(listed).bind(items, Bindable.listOf(PeerTargetProperties::class.java)).get()
+            .map { it.url.toString() }.assert().containsExactly("http://a")
+        beans.unknown(listed).assert().containsExactly("wow.items[1].urll")
+    }
+
+    @Test
+    fun `a value the binder cannot convert is read, and the host's binding refuses it, naming the key`() {
+        val environment = environment(files = mapOf("wow.peers.ordering.timeout" to "soon"))
+        keys.unknown(environment).assert().isEmpty()
+        assertThrows<BindException> { bound(environment) }.message.assert().contains("wow.peers.ordering.timeout")
+    }
+
+    @Test
+    fun `a key of the metadata is bound as its type, and as one value when the type names no class`() {
+        val loader = javaClass.classLoader
+        ConfigurationKeys.bindableOf("java.util.Map<java.lang.String,java.util.List<java.time.Duration>>", loader)
+            .type.toString().assert().isEqualTo("java.util.Map<java.lang.String, java.util.List<java.time.Duration>>")
+        val missing = ConfigurationKeys.bindableOf("com.example.Missing", loader)
+        missing.type.resolve().assert().isEqualTo(Any::class.java)
+        ConfigurationKeys.bindableOf(null, loader).type.resolve().assert().isEqualTo(Any::class.java)
+        val keys = ConfigurationKeys(mapOf(ConfigurationPropertyName.of("wow.acme.region") to missing))
+        keys.unknown(environment(files = mapOf("wow.acme.region" to "eu", "wow.acme.region[0]" to "us")))
+            .assert().containsExactly("wow.acme.region[0]")
+    }
+
+    @Test
+    fun `a key under another bean's prefix is known in any form, a variable of another group left alone`() {
+        val keys = ConfigurationKeys.of(javaClass.classLoader, listOf("wow.acme"))
+        val environment = environment(
+            mapOf("WOW_ACME_REGION" to "eu", "WOW_ACME" to "on", "WOW_ACMEX_REGION" to "eu"),
+            mapOf("wow.acme" to "on", "wow.acme.zone" to "a"),
+        )
+        keys.unknown(environment).assert().isEmpty()
+        keys.unknown(environment(files = mapOf("wow.acmex.zone" to "a"))).assert().containsExactly("wow.acmex.zone")
     }
 
     /**

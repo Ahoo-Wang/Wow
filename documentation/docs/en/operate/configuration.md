@@ -42,12 +42,22 @@ Such a failure, and any other value the host cannot start with, is a `WowConfigu
 
 ## Keys are checked
 
-Spring ignores a key no property binds, so a misspelled key would leave its default in place without a word. The host compares every `wow.*` key with the configuration metadata on the class path when it starts:
+Spring ignores a key no property binds, so a misspelled key would leave its default in place without a word. When the host starts, it binds every key of the configuration metadata on the class path, and every option a provider declares, the way it then binds them. It stops on any `wow.*` key that this binding does not read:
 
 - An unknown key stops the start, naming it, and the module that declares it when that module is not on the class path; the message points at the migration guide's configuration page, which maps the keys of earlier versions to today's.
-- Under a map of settings (`wow.aggregates`, `wow.stores`, `wow.subscriptions`, `wow.schedules`, `wow.callers`, `wow.peers`, `wow.http.errors`), each entry's own keys are checked to their leaves: a mistyped `commands` would otherwise leave a service allowed to call every command.
+- A key under one read as a single value is unknown. `wow.kafka.bootstrap-servers` is one comma-separated string, so `wow.kafka.bootstrap-servers[0]` is refused rather than leaving Kafka unconfigured.
+- Under a map of settings (`wow.aggregates`, `wow.stores`, `wow.subscriptions`, `wow.schedules`, `wow.callers`, `wow.peers`, `wow.http.errors`), each entry's own keys are checked to their leaves: a mistyped `commands` would otherwise leave a service allowed to call every command. A store's settings are read only under a store that has its `type`.
+- A value that cannot be converted (`wow.peers.ordering.timeout: soon`) is read, and Spring's binding refuses it, naming the key.
 
-An environment variable named after a Wow group (`WOW_KAFKA_…`, `WOW_CLUSTER_…`: the first word of a key) is checked as Spring maps it, with underscores as dots and dashes left out (`WOW_COSEC_TENANTLEVEL_ROLES`) or, Spring's legacy form, written as underscores too (`WOW_COSEC_TENANT_LEVEL_ROLES`), so a mistyped `WOW_CLUSTER_FORWARDTIMOUT` refuses the start like `wow.cluster.forward-timout`; give a variable of your own a name outside these groups. A variable whose first word is not a group is left alone, whatever its later words (`WOW_APP_KAFKA_URL`).
+An environment variable named after a Wow group (`WOW_KAFKA_…`, `WOW_CLUSTER_…`: the first word of a key) is checked the same way. It is known when Spring reads it for a key in either of Spring's forms: underscores as dots with dashes left out (`WOW_COSEC_TENANTLEVEL_ROLES`), or the legacy form with dashes written as underscores too (`WOW_COSEC_TENANT_LEVEL_ROLES`). So a mistyped `WOW_CLUSTER_FORWARDTIMOUT` refuses the start like `wow.cluster.forward-timout`; give a variable of your own a name outside these groups. A variable whose first word is not a group is left alone, whatever its later words (`WOW_APP_KAFKA_URL`).
+
+A variable cannot write the dash or the dot of a map entry's name, because Spring takes its first word after the map as the entry:
+
+- An entry whose name holds a dot (`wow.aggregates.[shop.cart]`, a subscription, a dotted error code) is set in the configuration alone. A variable written for it (`WOW_AGGREGATES_SHOP_CART_TENANT`) is refused.
+- An entry whose name holds a dash (`wow.peers.eshop-ordering`) is defined in the configuration, or under the chart's `settings`. A variable then overrides its settings with the name's dashes as underscores (`WOW_PEERS_ESHOP_ORDERING_URL`). Without that entry the variable reaches nothing, and it is refused, saying so.
+- Written with the dashes left out (`WOW_PEERS_ESHOPORDERING_URL`), the variable gives the map a second entry, `eshopordering`, beside the configuration's; under `wow.stores` that is a second store. It is refused, naming the variable to write instead. Alone, it gives the map an entry `eshopordering`, which no peer named `eshop-ordering` matches.
+
+The variables Kubernetes gives a pod for a Service named `wow-<group>` are left alone ([Kubernetes](./kubernetes#service-links)).
 
 ## What must match across nodes
 

@@ -13,11 +13,11 @@
 
 package me.ahoo.wow.spring.boot.config
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.http.CallerPermitsProperties
 import me.ahoo.wow.spring.boot.http.HttpProperties
 import me.ahoo.wow.spring.boot.http.PeerTargetProperties
@@ -25,226 +25,226 @@ import me.ahoo.wow.spring.boot.node.AggregateProperties
 import me.ahoo.wow.spring.boot.node.ScheduleProperties
 import me.ahoo.wow.spring.boot.node.SubscriptionSettingsProperties
 import me.ahoo.wow.spring.boot.store.StoreProperties
-import org.springframework.beans.BeanUtils
+import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.boot.context.properties.source.ConfigurationPropertyState
+import org.springframework.core.ResolvableType
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
+import org.springframework.util.ClassUtils
 
 /**
- * The `wow.*` keys of the environment that no property names: Spring binds what it knows and ignores the
- * rest, so `wow.cluster.forward-timout` would be a silent no-op. A key is known when a property of the configuration
- * metadata on the class path ([METADATA], the host's and any module's) is the key or holds it (a map or list
- * property, such as `wow.aggregates`), or when it is under the prefix of another `@ConfigurationProperties` bean of the
- * application that no metadata describes (its `owned` prefixes), whose keys this check cannot tell. Names compare as
- * Spring's relaxed binding does (`laneCapacity` is `lane-capacity`); only property sources that list their names are
- * read.
+ * The `wow.*` keys of the environment that nothing reads: Spring binds what it knows and ignores the rest, so
+ * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are those of the configuration metadata on
+ * the class path ([METADATA], the host's and any module's), each with its type, and the options the node's providers
+ * declare; whether a key or a variable is read is decided by binding (#7515): the check binds each of them as its type
+ * over the environment, as the host does, and under each entry of `wow.stores` the options the store providers declare
+ * ([BoundKeys]). A key of a property source is known when it gives a name the binder read, asked as the binder asks
+ * for it (as written or relaxed: `laneCapacity` is `lane-capacity`), and an environment variable the same way, in
+ * Spring's mapping of a variable to a name, both its forms (`WOW_KAFKA_COMMANDINTAKE_ENABLED` and the legacy
+ * `WOW_COSEC_TENANT_LEVEL_ROLES`). So a key under one read as one value is unknown (`wow.kafka.bootstrap-servers[0]`),
+ * and so is a variable for a map's entry whose name it cannot write: Spring takes a variable's first element after the
+ * map as the entry, so `WOW_AGGREGATES_SHOP_CART_TENANT` names no entry `[shop.cart]`, and `WOW_PEERS_ESHOP_ORDERING_URL`
+ * reaches `eshop-ordering` only when the configuration defines that peer ([ENTRIES]). A key under the prefix of another
+ * `@ConfigurationProperties` bean of the application that no metadata describes (its `owned` prefixes) is known in any
+ * form: this check cannot tell its keys. Only property sources that list their names are read.
  *
- * Environment variables are checked too, those named `WOW_<GROUP>_…` ([ENV_PREFIX]) whose group is one of Wow's (the
- * first element of a known key or a [MODULES] prefix, so `WOW_BENCH_…` or a user's
- * `WOW_PG_PASSWORD` is left alone), as Spring maps them: lower case,
- * an underscore a dot, a number an index (`WOW_CALLERS_BASKET_COMMANDS_0` is `wow.callers.basket.commands[0]`), and
- * dashes lost, which the comparison ignores (`WOW_KAFKA_COMMANDINTAKE_ENABLED` is `wow.kafka.command-intake.enabled`),
- * or, Spring's legacy form, a key's dashes written as underscores too (`WOW_COSEC_TENANT_LEVEL_ROLES` is
- * `wow.cosec.tenant-level.roles`): a variable is known when either reading names a key ([namesOf]).
- * An entry of a checked map may span several elements there, since a variable cannot write its brackets or dashes:
- * one is known when the elements after some part of it name a property of the value.
+ * Environment variables are checked when named for one of Wow's groups (`WOW_<GROUP>_…`, [ENV_PREFIX]: the first
+ * element of a key or a [MODULES] prefix, in either of Spring's forms), so `WOW_BENCH_…` or a user's
+ * `WOW_PG_PASSWORD` is left alone; so are the variables Kubernetes gives a pod for a Service named `wow-<group>`, told
+ * from settings by their names and values together ([ServiceLinks]), unless the binder reads one of them.
  *
  * [check] refuses the startup for every unknown key: a mistyped `wow.cosec.authorizer.enabled` would otherwise leave
- * the authorizer that allows all in place, and a key of an earlier version would do nothing. The refusal points at
- * the migration guide's configuration page ([MIGRATION]), which maps the keys of earlier versions to today's.
- *
- * A map whose values are beans ([CHECKED_MAPS]: `wow.callers`, `wow.peers`, `wow.aggregates`, `wow.stores`, ...) is
- * checked to its leaves: a key under one of its entries is known only when it names a property of the
- * value, down its nested settings, so `wow.callers.basket.command` is unknown, and refused, instead of leaving
- * `commands` empty, which lets the service call every domain command, and so is an aggregate's
- * `snapshot.store` of an earlier version.
+ * the authorizer that allows all in place, and a key of an earlier version would do nothing. It refuses two entries of a
+ * map that are one name to Spring, as a variable writing a dashed entry without its dashes makes
+ * (`WOW_STORES_MAINSTORE_TYPE` beside `wow.stores.main-store`, a second store), and a Service's variable the binder
+ * reads (`WOW_INTERNAL_PORT` of a Service `wow-internal`). The refusal points at the migration guide's configuration
+ * page ([MIGRATION]), which maps the keys of earlier versions to today's.
  */
 @InternalWowApi
 class ConfigurationKeys(
-    private val known: List<ConfigurationPropertyName>,
+    private val keys: Map<ConfigurationPropertyName, Bindable<*>>,
     private val owned: List<ConfigurationPropertyName> = emptyList(),
-    storeOptions: Collection<ProviderOption<*>> = emptyList(),
+    private val storeOptions: Collection<ProviderOption<*>> = emptyList(),
 ) {
-    /** The options the store providers declare, each as its key's elements and whether it is a map's prefix. */
-    private val storeOptions: List<Pair<List<String>, Boolean>> = storeOptions.map { option ->
-        val name = ConfigurationPropertyName.adapt(option.key, '.')
-        (0 until name.numberOfElements).map { name.getElement(it, ConfigurationPropertyName.Form.UNIFORM) } to option.isMap
-    }
+    /** The groups of Wow's keys: `wow.<first element>` of the keys and owned prefixes, and the [MODULES] prefixes. */
+    private val groups: Set<ConfigurationPropertyName> = (keys.keys + owned).filter { it.numberOfElements > 1 }
+        .map { it.chop(2) }
+        .toSet() + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
 
     /**
-     * The `wow.*` keys and `WOW_…` environment variables of [environment] no property names, in the order the
-     * environment lists them.
+     * The `wow.*` keys and `WOW_…` environment variables of [environment] the check refuses, in the order the
+     * environment lists them: those nothing reads, those that make a second entry of a map, and a Service's variables
+     * the binder reads.
      */
-    fun unknown(environment: ConfigurableEnvironment): List<String> = environment.propertySources
-        .filterIsInstance<EnumerablePropertySource<*>>()
-        .flatMap { source ->
-            source.propertyNames.filter {
-                it.startsWith(ROOT) || source is SystemEnvironmentPropertySource && isGroupVariable(it)
-            }
-        }
-        .distinct()
-        .filterNot { key -> isKnown(key) }
+    fun unknown(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
     /**
-     * Refuses the startup when [environment] has an unknown key, or an environment variable named for one of Wow's
-     * groups (`WOW_<group>_…`) that no key binds, naming the module of one whose module is not on the class path; a key
-     * of an earlier version is refused as any other, the message pointing at the migration guide.
+     * Refuses the startup when [environment] has a key or a variable [unknown] lists, naming the module of one whose
+     * module is not on the class path and saying how to write a variable for a map's entry; a key of an earlier
+     * version is refused as any other, the message pointing at the migration guide. The variables of Kubernetes'
+     * Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
-        val unknown = unknown(environment)
-        if (unknown.isEmpty()) {
+        val refusals = refusals(environment) { links ->
+            logger.info {
+                "Wow leaves alone the variables Kubernetes gives for the Services ${links.keys}: " +
+                    "${links.values.flatten().sorted()}. A pod that sets enableServiceLinks: false has none."
+            }
+        }
+        if (refusals.isEmpty()) {
             return
         }
-        val lines = unknown.map { key ->
-            val names = namesOf(key).map { it.toString() }
-            moduleOf(names.first())?.let { "$key ($it)" } ?: key
-        }
-        val variables = if (unknown.any { it.startsWith(ENV_PREFIX) }) " $VARIABLES" else ""
+        val lines = refusals.map { refusal -> refusal.note?.let { "${refusal.key} ($it)" } ?: refusal.key }
+        val variables = refusals.filter { it.key.startsWith(ENV_PREFIX) }
+        val notes = listOfNotNull(
+            VARIABLES.takeIf { variables.isNotEmpty() },
+            ENTRIES.takeIf { variables.any { isUnderMap(it.name) } },
+        ).joinToString("") { " $it" }
         throw WowConfigurationException(
-            unknown.first(),
+            refusals.first().key,
             null,
-            "Unknown Wow configuration keys: ${lines.joinToString("; ")}. Nothing reads them.$variables",
+            "Unknown Wow configuration keys: ${lines.joinToString("; ")}. Nothing reads them.$notes",
             "Fix their spelling; the configuration reference lists every key, and $MIGRATION maps the keys of earlier " +
                 "versions to today's.",
         )
     }
 
-    /** The first elements after `wow` of the known keys and the [MODULES] prefixes. */
-    private val groups: Set<String> = (known + owned).mapNotNull { name ->
-        name.takeIf { it.numberOfElements > 1 }?.getElement(1, ConfigurationPropertyName.Form.UNIFORM)
-    }.toSet() +
-        MODULES.keys.map { uniform(it.removePrefix(ROOT).trimEnd('.')) }
+    /** A key or variable refused, the [name] Spring gives it, and why when not that nothing reads it ([note]). */
+    private class Refusal(val key: String, val name: ConfigurationPropertyName?, val note: String? = null)
 
-    /** Whether [variable] is named `WOW_<group>_…` for one of Wow's [groups]. */
-    private fun isGroupVariable(variable: String): Boolean {
-        if (!variable.startsWith(ENV_PREFIX)) {
+    private fun refusals(
+        environment: ConfigurableEnvironment,
+        leftAlone: (Map<String, Set<String>>) -> Unit = {},
+    ): List<Refusal> {
+        val bound = BoundKeys.of(environment, keys, storeOptions)
+        val sources = environment.propertySources.filterIsInstance<EnumerablePropertySource<*>>()
+        val refused = sources.flatMap { source ->
+            val variables = source is SystemEnvironmentPropertySource
+            val checked = source.propertyNames.filter { key ->
+                key.startsWith(ROOT) || variables && key.startsWith(ENV_PREFIX) && isGroupVariable(source, key)
+            }
+            val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyList()
+            val unknown = checked.filterNot { key ->
+                key in links || bound.isRead(source, key) || isOwned(source, key)
+            }.map { key ->
+                val name = BoundKeys.nameOf(source, key)
+                Refusal(key, name, name?.let { moduleOf(it.toString()) })
+            }
+            val serviceLinks = links.filter { bound.isRead(source, it) }.map { key ->
+                Refusal(key, BoundKeys.nameOf(source, key), SERVICE_LINK)
+            }
+            unknown + serviceLinks + secondEntries(source, checked, bound)
+        }
+        return refused.distinctBy { it.key }
+    }
+
+    /**
+     * The variables of [checked], of the [source] of the environment's variables, that Kubernetes' Services give, each
+     * Service's group recognised among all of the source's `WOW_` variables (a Service named `wow` gives `WOW_PORT`,
+     * under no group); the Services the binder reads none of told to [leftAlone].
+     */
+    private fun linksOf(
+        source: EnumerablePropertySource<*>,
+        checked: List<String>,
+        bound: BoundKeys,
+        leftAlone: (Map<String, Set<String>>) -> Unit,
+    ): Set<String> {
+        val links = ServiceLinks.of(
+            source.propertyNames.filter { it.startsWith(ENV_PREFIX) }.associateWith { source.getProperty(it).toString() },
+        )
+        val ignored = links.services.filterValues { variables -> variables.none { bound.isRead(source, it) } }
+        if (ignored.isNotEmpty()) {
+            leftAlone(ignored)
+        }
+        return links.variables.intersect(checked.toSet())
+    }
+
+    /**
+     * The keys of [checked] that write an entry of a map that is another entry's name to Spring, dashes and case
+     * aside: a variable that writes `main-store` without its dash gives `wow.stores` a second store, `mainstore`,
+     * whose settings both entries read. The entry with the most dashes is kept, the keys that write the other refused,
+     * saying how to write the kept one.
+     */
+    private fun secondEntries(source: EnumerablePropertySource<*>, checked: List<String>, bound: BoundKeys): List<Refusal> =
+        bound.entries.flatMap { (map, entries) ->
+            val root = ConfigurationPropertyName.of(map)
+            val seconds = entries.filterNot { it.contains('.') }
+                .groupBy { it.lowercase().replace("-", "") }.values
+                .filter { it.size > 1 }
+                .flatMap { same ->
+                    val kept = same.maxBy { entry -> entry.count { it == '-' } }
+                    (same - kept).map { it to kept }
+                }.toMap()
+            checked.mapNotNull { key ->
+                val name = BoundKeys.nameOf(source, key)?.takeIf { seconds.isNotEmpty() && root.isAncestorOf(it) }
+                val second = name?.getElement(root.numberOfElements, ConfigurationPropertyName.Form.ORIGINAL)
+                seconds[second]?.let { kept ->
+                    Refusal(key, name, "makes $map.$second beside $map.$kept: write ${writing(name!!, root, kept, key)}")
+                }
+            }
+        }
+
+    /** How to write [key], whose [name] writes an entry of the map [root] without its dashes, to reach [kept]. */
+    private fun writing(name: ConfigurationPropertyName, root: ConfigurationPropertyName, kept: String, key: String): String {
+        if (!key.startsWith(ENV_PREFIX)) {
+            return "the entry as $root.$kept"
+        }
+        val variable = (0 until name.numberOfElements).joinToString("_") { index ->
+            val element = if (index == root.numberOfElements) kept else name.getElement(index, ConfigurationPropertyName.Form.ORIGINAL)
+            element.uppercase().replace('-', '_').replace('.', '_')
+        }
+        return "the variable $variable, the entry's dashes as underscores"
+    }
+
+    /** Whether [key] of [source], a variable, is named for one of Wow's [groups], in either of Spring's forms. */
+    private fun isGroupVariable(source: EnumerablePropertySource<*>, key: String): Boolean {
+        val single = BoundKeys.single(source, key)
+        return groups.any { group -> single.containsDescendantOf(group) == ConfigurationPropertyState.PRESENT }
+    }
+
+    /** Whether [key] of [source] is under an [owned] prefix, in any form Spring reads it. */
+    private fun isOwned(source: EnumerablePropertySource<*>, key: String): Boolean {
+        if (owned.isEmpty()) {
             return false
         }
-        return namesOf(variable).any { name ->
-            name.numberOfElements > 1 && name.getElement(1, ConfigurationPropertyName.Form.UNIFORM) in groups
+        val single = BoundKeys.single(source, key)
+        return owned.any { prefix ->
+            single.containsDescendantOf(prefix) == ConfigurationPropertyState.PRESENT ||
+                single.getConfigurationProperty(prefix) != null
         }
     }
 
-    private fun isKnown(key: String): Boolean {
-        val variable = key.startsWith(ENV_PREFIX)
-        return namesOf(key).any { name -> isKnown(name, variable) }
-    }
-
-    private fun isKnown(name: ConfigurationPropertyName, variable: Boolean): Boolean {
-        CHECKED_MAPS.entries.firstOrNull { (map, _) -> map.isAncestorOf(name) }?.let { (map, type) ->
-            return if (variable) isLeafOfAnyEntry(map, type, name) else isLeafOf(map, type, name)
-        }
-        return known.any { it == name || it.isAncestorOf(name) } || owned.any { it == name || it.isAncestorOf(name) }
-    }
-
-    /**
-     * Whether [name] is a property of an entry of [map], whose values are of [type]: `<map>.<entry>.<property>`, a
-     * nested setting's down to its leaf, or a key under a leaf that is itself a map or a list.
-     */
-    private fun isLeafOf(map: ConfigurationPropertyName, type: Class<*>, name: ConfigurationPropertyName): Boolean {
-        val elements = (map.numberOfElements + 1 until name.numberOfElements).map {
-            name.getElement(it, ConfigurationPropertyName.Form.UNIFORM)
-        }
-        return isPropertyOf(type, elements)
-    }
-
-    /**
-     * Whether [name], an environment variable's, is a property of an entry of [map] that spans one or more of its
-     * elements: the variable cannot tell where the entry ends.
-     */
-    private fun isLeafOfAnyEntry(
-        map: ConfigurationPropertyName,
-        type: Class<*>,
-        name: ConfigurationPropertyName,
-    ): Boolean {
-        val elements = (map.numberOfElements until name.numberOfElements).map {
-            name.getElement(it, ConfigurationPropertyName.Form.UNIFORM)
-        }
-        return (1 until elements.size).any { entry -> isPropertyOf(type, elements.drop(entry)) }
-    }
-
-    private fun isPropertyOf(type: Class<*>, elements: List<String>): Boolean {
-        if (type == StoreProperties::class.java && isStoreOption(elements)) {
-            return true
-        }
-        val property = elements.firstOrNull()?.let { propertiesOf(type)[it] } ?: return false
-        return !isSettings(property) || isPropertyOf(property, elements.drop(1))
-    }
-
-    /** Whether [elements], under a store's entry, name an option a store provider declares, or a key under a map's. */
-    private fun isStoreOption(elements: List<String>): Boolean = storeOptions.any { (option, map) ->
-        if (map) elements.size > option.size && elements.take(option.size) == option else elements == option
-    }
+    private fun isUnderMap(name: ConfigurationPropertyName?): Boolean =
+        name != null && MAPS.any { ConfigurationPropertyName.of(it.name).isAncestorOf(name) }
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         private const val ROOT = "wow."
 
         /** Why a variable of the application's own under a Wow group is refused too, and what to do. */
         const val VARIABLES: String = "An environment variable under a Wow group is read as configuration; rename a " +
             "variable of your own outside these groups."
 
+        /** How a variable writes a map's entry, when one under a map is refused. */
+        const val ENTRIES: String = "A variable cannot write the dash or the dot of a map entry's name: define the " +
+            "entry in the application's configuration, and a variable then overrides its settings with the name's " +
+            "dashes as underscores (WOW_PEERS_ESHOP_ORDERING_URL for wow.peers.eshop-ordering.url); an entry whose " +
+            "name holds a dot is set in the configuration alone."
+
+        /** Why a variable Kubernetes gives for a Service is refused, and what to do. */
+        const val SERVICE_LINK: String = "a variable Kubernetes gives for a Service named wow-<group>, which Spring " +
+            "reads as this key: set enableServiceLinks: false on the pod, or rename the Service"
+
         /** The migration guide's page of the configuration keys of earlier versions. */
         const val MIGRATION: String = "https://wow.ahoo.me/migrate/configuration"
 
         /** The prefix of the environment variables checked: Spring maps `WOW_X_Y` to `wow.x.y`. */
         const val ENV_PREFIX: String = "WOW_"
-
-        /**
-         * The property name [key] stands for: a `wow.*` key as written, an environment variable as Spring maps it
-         * (lower case, `_` a dot, a number an index).
-         */
-        fun nameOf(key: String): ConfigurationPropertyName {
-            if (!key.startsWith(ENV_PREFIX)) {
-                return ConfigurationPropertyName.adapt(key, '.')
-            }
-            val mapped = key.lowercase().split('_').filter { it.isNotEmpty() }.fold(StringBuilder()) { name, element ->
-                when {
-                    element.all { it.isDigit() } -> name.append('[').append(element).append(']')
-                    name.isEmpty() -> name.append(element)
-                    else -> name.append('.').append(element)
-                }
-            }
-            return ConfigurationPropertyName.adapt(mapped, '.')
-        }
-
-        /**
-         * The property names [key] may stand for: a `wow.*` key as written; an environment variable as [nameOf] maps
-         * it, and in Spring's legacy form too, each underscore between two words a dash or a dot
-         * (`WOW_COSEC_TENANT_LEVEL_ROLES` is `wow.cosec.tenant-level.roles`), as Spring's binder reads it. The one after
-         * `WOW` is always the dot under `wow`: no key starts `wow-`, and reading `WOW_BENCH_MONGO_CACHE_GB` as
-         * `wow-bench.mongo.cache.gb` would put a variable that is not Wow's under the group `mongo`.
-         */
-        fun namesOf(key: String): List<ConfigurationPropertyName> {
-            if (!key.startsWith(ENV_PREFIX)) {
-                return listOf(nameOf(key))
-            }
-            val elements = key.lowercase().split('_').filter { it.isNotEmpty() }
-            if (elements.size > MAX_LEGACY_ELEMENTS) {
-                return listOf(nameOf(key))
-            }
-            val root = elements.first()
-            var names = listOf(root)
-            elements.drop(1).forEach { element ->
-                names = if (element.all { it.isDigit() }) {
-                    names.map { "$it[$element]" }
-                } else {
-                    names.flatMap { name ->
-                        if (name == root || name.endsWith(']')) {
-                            listOf("$name.$element")
-                        } else {
-                            listOf("$name.$element", "$name-$element")
-                        }
-                    }
-                }
-            }
-            return names.map { ConfigurationPropertyName.adapt(it, '.') }
-        }
-
-        /** The most words of a variable read in the legacy form too: each underscore doubles the names to try. */
-        private const val MAX_LEGACY_ELEMENTS = 12
 
         /** The metadata Spring Boot's tooling reads, in the host's jar and any module's. */
         const val METADATA: String = "META-INF/spring-configuration-metadata.json"
@@ -265,7 +265,7 @@ class ConfigurationKeys(
             MODULES.entries.firstOrNull { key.startsWith(it.key) }?.let { "needs ${it.value} on the class path" }
 
         /**
-         * The maps of beans whose keys are checked to the value's properties ([MAPS]), by the map's name: the
+         * The maps of beans whose entries the reference lists to the value's properties, by the map's name: the
          * permits of the calling services, the peers this one calls, and each aggregate's, store's, subscription's,
          * schedule's and error code's settings.
          */
@@ -279,57 +279,80 @@ class ConfigurationKeys(
             CheckedMap("wow.http.errors", "[<code>]", HttpProperties.Error::class.java),
         )
 
-        private val CHECKED_MAPS: Map<ConfigurationPropertyName, Class<*>> =
-            MAPS.associate { ConfigurationPropertyName.of(it.name) to it.type }
-
-        private fun uniform(element: String): String =
-            ConfigurationPropertyName.adapt(element, '.').getElement(0, ConfigurationPropertyName.Form.UNIFORM)
-
         /**
-         * The settable properties of [type] by the uniform element of their names (`connect-timeout` is
-         * `connecttimeout`), each with its type.
-         */
-        private fun propertiesOf(type: Class<*>): Map<String, Class<*>> = BeanUtils.getPropertyDescriptors(type)
-            .filter { it.writeMethod != null }
-            .associate { uniform(it.name) to it.propertyType }
-
-        /** Whether [type] is a class of nested settings, walked to its leaves; a value, a map or a list is a leaf. */
-        private fun isSettings(type: Class<*>): Boolean =
-            type.name.startsWith(WowProperties::class.java.packageName + ".") && !type.isEnum
-
-        /**
-         * The keys of every [METADATA] and [ADDITIONAL_METADATA] resource of [classLoader], each module's, and the
-         * [declared] keys no metadata needs to list (the `wow.<type>.<key>` options the node's providers declare), with
-         * the prefixes of the application's other properties beans ([prefixes]) that no metadata describes, and the
+         * The keys of every [METADATA] and [ADDITIONAL_METADATA] resource of [classLoader], each module's, as their
+         * types; the [declared] options of the node's providers (`wow.<type>.<key>`), as the host reads them; the
+         * prefixes of the application's other properties beans ([prefixes]) that no metadata describes; and the
          * [storeOptions] the store providers declare, which a store sets as `wow.stores.<name>.<key>`.
          */
         fun of(
             classLoader: ClassLoader?,
             prefixes: Collection<String> = emptyList(),
-            declared: Collection<String> = emptyList(),
+            declared: Collection<Pair<String, ProviderOption<*>>> = emptyList(),
             storeOptions: Collection<ProviderOption<*>> = emptyList(),
         ): ConfigurationKeys {
             val resolver = PathMatchingResourcePatternResolver(classLoader)
             val resources = resolver.getResources("classpath*:$METADATA") +
                 resolver.getResources("classpath*:$ADDITIONAL_METADATA")
-            val names = resources.flatMap { resource ->
-                resource.inputStream.use { WowJson.mapper.readTree(it) }["properties"]
-                    ?.mapNotNull { it["name"]?.asString() }
-                    .orEmpty()
+            val keys = LinkedHashMap<ConfigurationPropertyName, Bindable<*>>()
+            resources.forEach { resource ->
+                resource.inputStream.use { WowJson.mapper.readTree(it) }["properties"]?.forEach { property ->
+                    val name = property["name"]?.asString()?.let { ConfigurationPropertyName.adapt(it, '.') }
+                    if (name != null && !name.isEmpty) {
+                        keys[name] = bindableOf(property["type"]?.asString(), classLoader)
+                    }
+                }
             }
-            val known = (names + declared).map { ConfigurationPropertyName.adapt(it, '.') }.filterNot { it.isEmpty }
+            declared.forEach { (key, option) -> keys[ConfigurationPropertyName.adapt(key, '.')] = BoundKeys.bindableOf(option) }
             val owned = prefixes
                 .filter { it.startsWith(ROOT) }
                 .map { ConfigurationPropertyName.adapt(it, '.') }
-                .filterNot { prefix -> known.any { prefix == it || prefix.isAncestorOf(it) } }
-            return ConfigurationKeys(known, owned, storeOptions)
+                .filterNot { prefix -> keys.keys.any { prefix == it || prefix.isAncestorOf(it) } }
+            return ConfigurationKeys(keys, owned, storeOptions)
+        }
+
+        /**
+         * How a key of the metadata's [type] is bound (`java.lang.String`, `java.util.Map<java.lang.String,…>`):
+         * a type no class of [classLoader] names is bound as one value of any type.
+         */
+        internal fun bindableOf(type: String?, classLoader: ClassLoader?): Bindable<*> = runCatching {
+            Bindable.of<Any>(resolvableTypeOf(type!!, classLoader))
+        }.getOrElse { Bindable.of(Any::class.java) }
+
+        private fun resolvableTypeOf(type: String, classLoader: ClassLoader?): ResolvableType {
+            val open = type.indexOf('<')
+            if (open < 0) {
+                return ResolvableType.forClass(ClassUtils.forName(type.trim(), classLoader))
+            }
+            val raw = ClassUtils.forName(type.substring(0, open).trim(), classLoader)
+            val arguments = topLevel(type.substring(open + 1, type.lastIndexOf('>')))
+                .map { resolvableTypeOf(it, classLoader) }
+            return ResolvableType.forClassWithGenerics(raw, *arguments.toTypedArray())
+        }
+
+        /** The comma-separated parts of [arguments] outside any nested `<…>`. */
+        private fun topLevel(arguments: String): List<String> {
+            val parts = mutableListOf<String>()
+            var depth = 0
+            var start = 0
+            arguments.forEachIndexed { index, char ->
+                when {
+                    char == '<' -> depth++
+                    char == '>' -> depth--
+                    char == ',' && depth == 0 -> {
+                        parts += arguments.substring(start, index)
+                        start = index + 1
+                    }
+                }
+            }
+            return parts + arguments.substring(start)
         }
     }
 }
 
 /**
- * A map of beans whose keys are checked to the value's properties: the map's [name], how the reference writes one of
- * its entries ([entry], `<name>` or `[<context>.<aggregate>]`), and the [type] of its values.
+ * A map of beans whose entries the reference lists to the value's properties: the map's [name], how the reference
+ * writes one of its entries ([entry], `<name>` or `[<context>.<aggregate>]`), and the [type] of its values.
  */
 @InternalWowApi
 class CheckedMap(val name: String, val entry: String, val type: Class<*>)

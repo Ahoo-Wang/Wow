@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.wait.UnknownContexts
+import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import org.junit.jupiter.api.Test
@@ -86,7 +87,10 @@ class KeyRulesTest {
         }
         val keys = ConfigurationKeys.of(
             javaClass.classLoader,
-            declared = listOf("wow.kafka.topics.partition-refresh-interval"),
+            declared = listOf(
+                "wow.kafka.topics.partition-refresh-interval" to
+                    ProviderOption.string("topics.partition-refresh-interval", "the refresh."),
+            ),
         )
         keys.unknown(environment).assert().containsExactlyInAnyOrder(
             "wow.timers.claim-timeout",
