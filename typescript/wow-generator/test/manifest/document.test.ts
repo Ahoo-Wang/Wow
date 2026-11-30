@@ -123,6 +123,10 @@ describe('a Manifest of a malformed shape', () => {
 
   it('reads what an earlier version read, the members it reads as far as they go', () => {
     // Each of these was generated with exit 0 before the shape was checked: refusing one would break its build.
+    // An access attribute's and a route parameter's required members are
+    // refused (manifestRuns.test.ts, #7513): an access attribute without
+    // them crashed the run, and a parameter without a location was guessed
+    // a query parameter.
     expect(
       problemsOf({
         aggregates: [
@@ -143,7 +147,6 @@ describe('a Manifest of a malformed shape', () => {
               },
             ],
             queries: [{}, 'snapshot'],
-            access: [{ name: 'tenant' }, { type: 'string' }, 'owner'],
           },
         ],
         commands: [{}, 'x', { name: 'wow.schedule.EnableJob', routes: {} }],
@@ -152,7 +155,6 @@ describe('a Manifest of a malformed shape', () => {
           {
             name: 'find',
             route: { method: 'GET', path: '/c/find' },
-            parameters: [{ name: 'q' }, { in: 'query' }, 'r'],
           },
         ],
       }),

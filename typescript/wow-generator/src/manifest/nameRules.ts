@@ -12,7 +12,7 @@
  */
 
 import { GeneratorError } from '../api/errors';
-import type { ManifestDocument } from './document';
+import type { ManifestCommand, ManifestDocument } from './document';
 
 /**
  * The naming rules of a Manifest, as the Kotlin `NameRules`
@@ -161,7 +161,10 @@ export function checkContexts(manifest: ManifestDocument): void {
  * framework's own apart), each part of a subscription's (`processor.handler`),
  * or an error code. Nothing is generated from such a name: no identifier
  * guessed for it, and no directory named after it. A context's name is
- * {@link checkContexts}'.
+ * {@link checkContexts}'. A command named in the framework's namespace
+ * (`wow.…`) that is not a system command is refused too, as the Manifest
+ * merger refuses it (`ManifestMerger`, "takes a name the framework
+ * reserves"): so a domain command's name has no dot (#7513).
  *
  * @param manifest - The Manifest
  * @throws GeneratorError of kind `specification` naming the entry and the rule
@@ -174,20 +177,32 @@ export function checkNames(manifest: ManifestDocument): void {
         refuseName(`The ${kind} ${JSON.stringify(name)} ${owner}`);
       }
     };
+    const commandName = (
+      command: Pick<ManifestCommand, 'name' | 'system'>,
+      owner: string,
+    ) => {
+      typeName('command', command.name, owner);
+      if (isFrameworkName(command.name) && command.system !== true) {
+        throw new GeneratorError(
+          'specification',
+          `The command ${JSON.stringify(command.name)} ${owner} takes a name the framework reserves (wow.*), which only a system command may. ${NOT_COMPILED}`,
+        );
+      }
+    };
     for (const aggregate of context.aggregates ?? []) {
       if (!isName(aggregate.name)) {
         refuseName(`The aggregate ${JSON.stringify(aggregate.name)} ${of}`);
       }
       const owner = `of the aggregate ${aggregate.name} ${of}`;
       for (const command of aggregate.commands ?? []) {
-        typeName('command', command.name, owner);
+        commandName(command, owner);
       }
       for (const event of aggregate.events ?? []) {
         typeName('event', event.name, owner);
       }
     }
     for (const command of context.commands ?? []) {
-      typeName('command', command.name, of);
+      commandName(command, of);
     }
     for (const subscription of context.subscriptions ?? []) {
       if (!subscription.name.split('.').every(isName)) {

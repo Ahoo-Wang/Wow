@@ -307,9 +307,22 @@ function aggregateProblems(
         );
     }
   });
-  // A query's or an access attribute's members are read as far as they go, as before.
+  // A query's members are read as far as they go, as before.
   listOf(aggregate.queries, `${owner}.queries`, problems);
-  listOf(aggregate.access, `${owner}.access`, problems);
+  // An access attribute's name and type, which the schema requires, decide
+  // the generated access type; neither has a default (#7513).
+  listOf(aggregate.access, `${owner}.access`, problems).forEach(
+    (attribute, at) => {
+      for (const member of ['name', 'type'])
+        if (!hasText(attribute, member))
+          problems.push(`${owner}.access[${at}] has no ${member}`);
+    },
+  );
+}
+
+/** Whether `value` is an object whose member `member` is a string. */
+function hasText(value: unknown, member: string): boolean {
+  return isObject(value) && typeof value[member] === 'string';
 }
 
 /**
@@ -391,8 +404,15 @@ function routeProblems(
   if (!isRoute(route.route)) {
     problems.push(`${named} has no route of a method and a path`);
   }
-  // A parameter's members are read as far as they go, as before.
-  listOf(route.parameters, `${named}: parameters`, problems);
+  // A parameter's name and location, which the schema requires, decide how
+  // the generated client sends it; neither has a default (#7513).
+  listOf(route.parameters, `${named}: parameters`, problems).forEach(
+    (parameter, at) => {
+      for (const member of ['name', 'in'])
+        if (!hasText(parameter, member))
+          problems.push(`${named}: parameters[${at}] has no ${member}`);
+    },
+  );
 }
 
 /** The JSON types a schema names: its `type`, a string or an array of them. */

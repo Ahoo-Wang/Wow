@@ -32,7 +32,7 @@ description: '生成产物与重新生成 — @ahoo-wang/wow-generator'
 | `<aggregate>/aggregate.ts` | `<Aggregate>Aggregate`，聚合的描述符；`<Aggregate>StateField`，查询能指明的 `state.*` 字段，即 Kotlin 契约列出的那些，包括数组和可空对象之内的字段；`<Aggregate>Access`，它的访问属性；`<Aggregate>Event`，它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出（单独的名字属于本聚合，完整的名字照原样），其事件体和精确数字与改名后的事件相同 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个答出每一跳的 `…Stream` 孪生方法，以及聚合列出的生命周期命令；经由它的 `commands`（基于上下文 `manifest.ts` 的 `CommandClient`）发送 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
-| `index.ts` | 本次生成的 .ts 文件及非空子目录的递归导出 |
+| `index.ts` | 本次生成的 .ts 文件及非空子目录的递归导出。两个上下文都导出的名字（例如两者都有的聚合名对应的类型）不进入根索引，也不产生警告（`--strict` 可以通过）：从它所在上下文的 `index.ts` 导入 |
 | `.wow-generator.json` | 版本 1 所有权清单，记录生成 .ts 文件的 SHA-256 |
 
 ### 从 OpenAPI 文档
