@@ -64,7 +64,11 @@ class VaultModels : ModelProvider {
             initial { Locker() }
             lifecycle()
             decide<RentLocker>(Creation.REQUIRED) { _, body ->
-                schedule("open", ScheduleRule.after(1.hours), OpenLocker("rented by ${body.owner}", body.pin, body.card))
+                schedule(
+                    "open",
+                    ScheduleRule.after(1.hours),
+                    OpenLocker("rented by ${body.owner}", body.pin, body.card)
+                )
                 Decision.events(LockerRented(body.owner))
             }
             decide<OpenLocker> { _, _ -> Decision.events(LockerOpened()) }

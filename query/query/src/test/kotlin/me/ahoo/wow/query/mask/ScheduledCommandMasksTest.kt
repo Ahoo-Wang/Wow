@@ -161,7 +161,8 @@ class ScheduledCommandMasksTest {
                 """"command":{"note":"call","pin":"1234","card":"4111111111111111"}}""",
         )
         listOf(false, true).forEach { revealsDisplay ->
-            val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay))
+            val published =
+                checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay))
             listOf(read(body(), revealsDisplay), published(body())["command"]).forEach { command ->
                 command.properties().map { it.key }.assert().containsExactly("note")
             }

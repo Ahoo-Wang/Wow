@@ -183,7 +183,10 @@ class ComputedAggregateIdTest {
             ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
 
             eventually { topics.messages(COMMANDS).size == 2 }
-            sentRefs().toSet().assert().containsExactlyInAnyOrder(ITEM.ref(TENANT, "w-1-s-1"), ITEM.ref(TENANT, "w-1-s-2"))
+            sentRefs().toSet().assert().containsExactlyInAnyOrder(
+                ITEM.ref(TENANT, "w-1-s-1"),
+                ITEM.ref(TENANT, "w-1-s-2")
+            )
         }
 
     @Test

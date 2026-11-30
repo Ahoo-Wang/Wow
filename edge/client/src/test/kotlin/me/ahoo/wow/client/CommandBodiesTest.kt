@@ -14,9 +14,9 @@
 package me.ahoo.wow.client
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.decide.Misuse
 import org.junit.jupiter.api.Test
 

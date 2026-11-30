@@ -110,7 +110,11 @@ class CommandBodyReadersTest {
     data class Build(val a: String, val built: Built)
 
     /** A class its delegating creator reads, the whole object as a map. */
-    class Tagged @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(private val entries: Map<String, String>) {
+    class Tagged
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(
+        private val entries: Map<String, String>
+    ) {
         val name: String get() = entries.getValue("name")
 
         override fun equals(other: Any?): Boolean = other is Tagged && other.entries == entries
@@ -158,7 +162,10 @@ class CommandBodyReadersTest {
     data class Link(val a: String, val node: Node)
 
     /** A write-only `private val`: read into its field, written from it. */
-    data class Locked(val a: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private val pin: String)
+    data class Locked(
+        val a: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private val pin: String
+    )
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
@@ -194,8 +201,16 @@ class CommandBodyReadersTest {
                 Tip("a", Coin(5)),
                 """{"a":"a","token":{"cents":5},"kind":"coin"}""",
             ),
-            BodyRow("a value its builder reads", Build("a", Built.Builder().withName("x").build()), """{"a":"a","built":{"name":"x"}}"""),
-            BodyRow("a value its delegating creator reads", Tag("a", Tagged(mapOf("name" to "x"))), """{"a":"a","tagged":{"name":"x"}}"""),
+            BodyRow(
+                "a value its builder reads",
+                Build("a", Built.Builder().withName("x").build()),
+                """{"a":"a","built":{"name":"x"}}"""
+            ),
+            BodyRow(
+                "a value its delegating creator reads",
+                Tag("a", Tagged(mapOf("name" to "x"))),
+                """{"a":"a","tagged":{"name":"x"}}"""
+            ),
             BodyRow("a value a deserializer of its own reads", Ship("a", Box(3)), """{"a":"a","box":{"value":3}}"""),
             BodyRow(
                 "a value merged into the list its getter gives",

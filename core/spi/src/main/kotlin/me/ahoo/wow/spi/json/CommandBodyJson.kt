@@ -216,7 +216,12 @@ object CommandBodyJson {
         }
 
         // The type id is an existing property of the value, written with it: nothing to add around it.
-        override fun serializeWithType(value: Any, gen: JsonGenerator, ctxt: SerializationContext, typeSer: TypeSerializer) {
+        override fun serializeWithType(
+            value: Any,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: TypeSerializer
+        ) {
             serialize(value, gen, ctxt)
         }
     }

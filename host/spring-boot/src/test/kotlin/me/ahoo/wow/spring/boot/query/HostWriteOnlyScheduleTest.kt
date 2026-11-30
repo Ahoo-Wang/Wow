@@ -65,7 +65,8 @@ class HostWriteOnlyScheduleTest {
     private fun rent(id: String) {
         val rented = host.post("/vault/locker/$id/rent-locker", """{"owner":"mona","pin":"$PIN","card":"$CARD"}""")
         rented.status.assert().describedAs("${rented.body}").isEqualTo(200)
-        val stored = runBlocking { host.node.context(VAULT).backends.log.read(LOCKER.ref(Caller.DEFAULT_TENANT, id)).toList() }
+        val log = host.node.context(VAULT).backends.log
+        val stored = runBlocking { log.read(LOCKER.ref(Caller.DEFAULT_TENANT, id)).toList() }
         stored.single().events.first { it.name == Schedules.SCHEDULE_SET }.body.assert().contains(PIN, CARD)
     }
 

@@ -35,7 +35,12 @@ class CommandDiffSpecTest {
     data class OrderPaid(val amount: Int)
 
     /** A command with a write-only PIN, which travels with it, and a computed label, which does not. */
-    data class Unlock(val locker: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String) {
+    data class Unlock(
+        val locker: String,
+        @param:JsonProperty(
+            access = JsonProperty.Access.WRITE_ONLY
+        ) val pin: String
+    ) {
         @Suppress("unused")
         val instance: Int get() = System.identityHashCode(this)
     }
