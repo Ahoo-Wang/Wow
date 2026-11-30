@@ -18,15 +18,18 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.time.Year
 
 /**
- * The gate's table of number formats ([SchemaCompatibility], [WireTypes.holds]): each number Wow's JSON writes, as the
- * schema describes it, changed to each other, and what the change is for an input, a stored record and an output.
+ * The gate's table of number ranges ([SchemaCompatibility], [WireTypes.holds]): each number Wow's JSON writes, as the
+ * generator describes it, changed to each other, and what the change is for an input, a stored record and an output.
  */
 class NumberFormatCompatibilityTest {
     @ParameterizedTest(name = "{0} to {1}")
     @MethodSource("table")
-    fun `a number format changed should break the directions that cannot read it`(
+    fun `a number changed should break the directions that cannot read it`(
         old: String,
         new: String,
         expected: List<String>,
@@ -41,31 +44,39 @@ class NumberFormatCompatibilityTest {
     }
 
     @Test
-    fun `a broken number format should say what its reader refuses or reads as another value`() {
+    fun `a broken number should name both ranges, and what its reader refuses or reads as another value`() {
         fun described(old: Map<String, Any?>, new: String, direction: SchemaDirection) =
             changes(old, SCHEMAS.getValue(new))[COLUMNS.indexOf(direction)].description
         fun described(old: String, new: String, direction: SchemaDirection) =
             described(SCHEMAS.getValue(old), new, direction)
 
         described("Double", "BigDecimal", SchemaDirection.INPUT).assert().isEqualTo(
-            "format changed from any to decimal: Wow's JSON writes a Double's NaN and infinities as strings, which " +
-                "no BigDecimal reads",
+            "range changed from no format (a Double) to decimal (a BigDecimal): Wow's JSON writes a Double's NaN and " +
+                "infinities as strings, which no BigDecimal reads",
         )
         described("Double", "BigDecimal", SchemaDirection.OUTPUT).assert().isEqualTo(
-            "format changed from any to decimal: a Double rounds a BigDecimal's digits, and reads one past its range " +
-                "as an infinity",
+            "range changed from no format (a Double) to decimal (a BigDecimal): a Double rounds a BigDecimal's " +
+                "digits, and reads one past its range as an infinity",
         )
         described("Long", "Double", SchemaDirection.STORED).assert()
-            .isEqualTo("format changed from int64 to any: a Double rounds a Long past 2^53")
+            .isEqualTo("range changed from int64 (a Long) to no format (a Double): a Double rounds a Long past 2^53")
         described("Int", "Float", SchemaDirection.INPUT).assert()
-            .isEqualTo("format changed from int32 to float: a Float rounds an Int past 2^24")
-        described("BigDecimal", "Long", SchemaDirection.INPUT).assert()
-            .isEqualTo("format changed from decimal to int64: a Long reads no BigDecimal with a fraction")
+            .isEqualTo("range changed from int32 (an Int) to float (a Float): a Float rounds an Int past 2^24")
+        described("BigDecimal", "Long", SchemaDirection.INPUT).assert().isEqualTo(
+            "range changed from decimal (a BigDecimal) to int64 (a Long): a Long reads no BigDecimal with a fraction",
+        )
         described("Long", "Int", SchemaDirection.INPUT).assert()
-            .isEqualTo("format changed from int64 to int32: an Int cannot hold every Long")
-        described(emptyMap(), "Long", SchemaDirection.INPUT).assert()
-            .isEqualTo("format changed from any to int64: a Long cannot hold every value of no type")
-        described("Int", "Long", SchemaDirection.INPUT).assert().isEqualTo("format changed from int32 to int64")
+            .isEqualTo("range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long")
+        // #7669: a Short, a Byte and a Year are written as int32, and read as narrower ranges.
+        described("Int", "Short", SchemaDirection.INPUT).assert()
+            .isEqualTo("range changed from int32 (an Int) to int32 (a Short): a Short cannot hold every Int")
+        described("Year", "Int", SchemaDirection.OUTPUT).assert()
+            .isEqualTo("range changed from int32 (a Year) to int32 (an Int): a Year cannot hold every Int")
+        described(emptyMap(), "Long", SchemaDirection.INPUT).assert().isEqualTo(
+            "range changed from no type (any value) to int64 (a Long): a Long cannot hold every value of no type",
+        )
+        described("Int", "Long", SchemaDirection.INPUT).assert()
+            .isEqualTo("range changed from int32 (an Int) to int64 (a Long)")
     }
 
     @Test
@@ -78,61 +89,163 @@ class NumberFormatCompatibilityTest {
             .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
     }
 
-    /** The format's change from [old] to [new] in each of [COLUMNS]. */
-    private fun changes(old: Map<String, Any?>, new: Map<String, Any?>): List<ManifestChange> {
-        val compatibility = SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
-        return COLUMNS.map { direction ->
-            compatibility.compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-                .single { it.description.startsWith("format changed") }
+    @Test
+    fun `one range under two spellings should be no change`() {
+        val pairs = listOf(
+            NUMBER to NUMBER + ("format" to "double"),
+            INTEGER to INTEGER + ("format" to "bigint"),
+        )
+        pairs.forEach { (old, new) ->
+            COLUMNS.forEach { direction ->
+                compare(old, new, direction).assert().describedAs("$old to $new").isEmpty()
+                compare(new, old, direction).assert().describedAs("$new to $old").isEmpty()
+            }
         }
     }
 
+    @Test
+    fun `an integer and a number of no format should be compared by their ranges, not their types alone`() {
+        // A Double rounds an integer past 2^53, and an integer reader reads no fraction: breaking every way.
+        changes(INTEGER, NUMBER).map { it.toString() }.assert().containsExactly(
+            "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a " +
+                "BigInteger past 2^53",
+            "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a " +
+                "BigInteger past 2^53",
+            "BREAKING s: range changed from no format (any integer) to no format (a Double): a BigInteger reads no " +
+                "Double with a fraction",
+        )
+        changes(NUMBER, INTEGER).map { it.kind.name }.assert().containsExactly("BREAKING", "BREAKING", "BREAKING")
+    }
+
+    @Test
+    fun `an integer of no format should be any integer, and double a Double's format`() {
+        changes(INTEGER, SCHEMAS.getValue("Long")).map { it.kind.name }.assert()
+            .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
+        changes(INTEGER, SCHEMAS.getValue("BigDecimal")).map { it.kind.name }.assert()
+            .containsExactly("ADDITIVE", "ADDITIVE", "BREAKING")
+        val double = NUMBER + ("format" to "double")
+        changes(double, SCHEMAS.getValue("BigDecimal")).map { it.description }.assert().contains(
+            "range changed from double (a Double) to decimal (a BigDecimal): Wow's JSON writes a Double's NaN and " +
+                "infinities as strings, which no BigDecimal reads",
+        )
+        changes(double, SCHEMAS.getValue("Float")).map { it.kind.name }.assert()
+            .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
+    }
+
+    /** Every change from [old] to [new] in [direction]. */
+    private fun compare(old: Map<String, Any?>, new: Map<String, Any?>, direction: SchemaDirection) =
+        SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
+
+    /** The range's change from [old] to [new] in each of [COLUMNS]. */
+    private fun changes(old: Map<String, Any?>, new: Map<String, Any?>): List<ManifestChange> =
+        COLUMNS.map { direction -> compare(old, new, direction).single { it.description.startsWith("range changed") } }
+
+    /** One property of each number Wow's JSON writes. */
+    @Suppress("unused")
+    class Numbers(
+        val byte: Byte,
+        val short: Short,
+        val year: Year,
+        val int: Int,
+        val long: Long,
+        val bigInteger: BigInteger,
+        val float: Float,
+        val double: Double,
+        val bigDecimal: BigDecimal,
+    )
+
     companion object {
         private val COLUMNS = listOf(SchemaDirection.INPUT, SchemaDirection.STORED, SchemaDirection.OUTPUT)
+        private val NUMBER: Map<String, Any?> = mapOf("type" to "number")
+        private val INTEGER: Map<String, Any?> = mapOf("type" to "integer")
 
-        /** The schema of each number Wow's JSON writes ([WireTypes.SCALARS]): a `Double` is a number of no format. */
-        private val SCHEMAS = mapOf(
-            "Int" to mapOf("type" to "integer", "format" to "int32"),
-            "Long" to mapOf("type" to "integer", "format" to "int64"),
-            "BigInteger" to mapOf("type" to "integer", "format" to "bigint"),
-            "Float" to mapOf("type" to "number", "format" to "float"),
-            "Double" to mapOf("type" to "number"),
-            "BigDecimal" to mapOf("type" to "number", "format" to "decimal"),
-        )
+        /** The schema of each number as the generator describes it ([SchemaIntrospector]), by its Kotlin class. */
+        @Suppress("UNCHECKED_CAST")
+        private val SCHEMAS: Map<String, Map<String, Any?>> by lazy {
+            val defs = SchemaIntrospector(Numbers::class.java.classLoader)
+                .complete(QueryKeywordsTest.fragment(Numbers::class.java)).defs
+            val properties = (defs.getValue(Numbers::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+            properties.entries.associate { (name, schema) ->
+                (name as String).replaceFirstChar(Char::uppercase) to schema as Map<String, Any?>
+            }
+        }
 
         /**
-         * Old, new, then the change as an input, a stored record and an output ([COLUMNS]). A change
-         * is additive where the reader takes every value of the writer as it is (an `Int` in a `Double`), and breaking
-         * where one is refused or read as another value: a `Long` past 2^53 rounded in a `Double`, a decimal's digits
-         * rounded in a `Float` or a `Double`, and the `NaN` and infinities of a `Float` or a `Double`, which Wow's JSON
-         * writes as strings, that no `BigDecimal` reads.
+         * Old, new, then the change as an input, a stored record and an output ([COLUMNS]). A change is additive where
+         * the reader takes every value of the writer as it is (an `Int` in a `Double`, a `Short` in a `Float`), and
+         * breaking where one is refused or read as another value: a `Long` past 2^53 rounded in a `Double`, an `Int`
+         * past a `Short`'s range or a `Year`'s, a decimal's digits rounded in a `Float` or a `Double`, and the `NaN`
+         * and infinities of a `Float` or a `Double`, which Wow's JSON writes as strings, that no `BigDecimal` reads.
          */
         private val TABLE = """
+            Byte       Short       ADDITIVE ADDITIVE BREAKING
+            Byte       Year        ADDITIVE ADDITIVE BREAKING
+            Byte       Int         ADDITIVE ADDITIVE BREAKING
+            Byte       Long        ADDITIVE ADDITIVE BREAKING
+            Byte       BigInteger  ADDITIVE ADDITIVE BREAKING
+            Byte       Float       ADDITIVE ADDITIVE BREAKING
+            Byte       Double      ADDITIVE ADDITIVE BREAKING
+            Byte       BigDecimal  ADDITIVE ADDITIVE BREAKING
+            Short      Byte        BREAKING BREAKING ADDITIVE
+            Short      Year        ADDITIVE ADDITIVE BREAKING
+            Short      Int         ADDITIVE ADDITIVE BREAKING
+            Short      Long        ADDITIVE ADDITIVE BREAKING
+            Short      BigInteger  ADDITIVE ADDITIVE BREAKING
+            Short      Float       ADDITIVE ADDITIVE BREAKING
+            Short      Double      ADDITIVE ADDITIVE BREAKING
+            Short      BigDecimal  ADDITIVE ADDITIVE BREAKING
+            Year       Byte        BREAKING BREAKING ADDITIVE
+            Year       Short       BREAKING BREAKING ADDITIVE
+            Year       Int         ADDITIVE ADDITIVE BREAKING
+            Year       Long        ADDITIVE ADDITIVE BREAKING
+            Year       BigInteger  ADDITIVE ADDITIVE BREAKING
+            Year       Float       BREAKING BREAKING BREAKING
+            Year       Double      ADDITIVE ADDITIVE BREAKING
+            Year       BigDecimal  ADDITIVE ADDITIVE BREAKING
+            Int        Byte        BREAKING BREAKING ADDITIVE
+            Int        Short       BREAKING BREAKING ADDITIVE
+            Int        Year        BREAKING BREAKING ADDITIVE
             Int        Long        ADDITIVE ADDITIVE BREAKING
             Int        BigInteger  ADDITIVE ADDITIVE BREAKING
             Int        Float       BREAKING BREAKING BREAKING
             Int        Double      ADDITIVE ADDITIVE BREAKING
             Int        BigDecimal  ADDITIVE ADDITIVE BREAKING
+            Long       Byte        BREAKING BREAKING ADDITIVE
+            Long       Short       BREAKING BREAKING ADDITIVE
+            Long       Year        BREAKING BREAKING ADDITIVE
             Long       Int         BREAKING BREAKING ADDITIVE
             Long       BigInteger  ADDITIVE ADDITIVE BREAKING
             Long       Float       BREAKING BREAKING BREAKING
             Long       Double      BREAKING BREAKING BREAKING
             Long       BigDecimal  ADDITIVE ADDITIVE BREAKING
+            BigInteger Byte        BREAKING BREAKING ADDITIVE
+            BigInteger Short       BREAKING BREAKING ADDITIVE
+            BigInteger Year        BREAKING BREAKING ADDITIVE
             BigInteger Int         BREAKING BREAKING ADDITIVE
             BigInteger Long        BREAKING BREAKING ADDITIVE
             BigInteger Float       BREAKING BREAKING BREAKING
             BigInteger Double      BREAKING BREAKING BREAKING
             BigInteger BigDecimal  ADDITIVE ADDITIVE BREAKING
+            Float      Byte        BREAKING BREAKING ADDITIVE
+            Float      Short       BREAKING BREAKING ADDITIVE
+            Float      Year        BREAKING BREAKING BREAKING
             Float      Int         BREAKING BREAKING BREAKING
             Float      Long        BREAKING BREAKING BREAKING
             Float      BigInteger  BREAKING BREAKING BREAKING
             Float      Double      ADDITIVE ADDITIVE BREAKING
             Float      BigDecimal  BREAKING BREAKING BREAKING
+            Double     Byte        BREAKING BREAKING ADDITIVE
+            Double     Short       BREAKING BREAKING ADDITIVE
+            Double     Year        BREAKING BREAKING ADDITIVE
             Double     Int         BREAKING BREAKING ADDITIVE
             Double     Long        BREAKING BREAKING BREAKING
             Double     BigInteger  BREAKING BREAKING BREAKING
             Double     Float       BREAKING BREAKING ADDITIVE
             Double     BigDecimal  BREAKING BREAKING BREAKING
+            BigDecimal Byte        BREAKING BREAKING ADDITIVE
+            BigDecimal Short       BREAKING BREAKING ADDITIVE
+            BigDecimal Year        BREAKING BREAKING ADDITIVE
             BigDecimal Int         BREAKING BREAKING ADDITIVE
             BigDecimal Long        BREAKING BREAKING ADDITIVE
             BigDecimal BigInteger  BREAKING BREAKING ADDITIVE
@@ -146,8 +259,9 @@ class NumberFormatCompatibilityTest {
             Arguments.of(cells[0], cells[1], cells.drop(2))
         }.also { rows ->
             // Every ordered pair of two numbers, once.
+            val numbers = listOf("Byte", "Short", "Year", "Int", "Long", "BigInteger", "Float", "Double", "BigDecimal")
             rows.map { it.get()[0] to it.get()[1] }.toSet().assert()
-                .isEqualTo(SCHEMAS.keys.flatMap { old -> SCHEMAS.keys.filter { it != old }.map { old to it } }.toSet())
+                .isEqualTo(numbers.flatMap { old -> numbers.filter { it != old }.map { old to it } }.toSet())
         }
     }
 }
