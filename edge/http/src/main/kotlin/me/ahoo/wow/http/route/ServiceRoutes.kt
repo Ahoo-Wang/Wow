@@ -264,8 +264,8 @@ internal class ServiceRouteHandling(
     /**
      * A call as its handler sees it: the authenticated [caller], and beside it the tenant and scope the call acts in,
      * [acting]'s. Its reads run as [acting], the caller in that tenant and scope. Its commands are sent as [caller] in
-     * the [target] its `Wow-Scope` named ([InTarget]): admission records the caller as their operator, in its own
-     * tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526).
+     * the [target] its `Wow-Scope` named ([RouteCallCommands]): admission records the caller as their operator, in its
+     * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526).
      */
     private class Call(
         override val caller: Caller,
@@ -281,7 +281,7 @@ internal class ServiceRouteHandling(
 
         override val commands: CommandClient
             get() = checkNotNull(client) { "This node gives its service routes no command client." }.of(caller)
-                .let { sender -> target?.let { InTarget(sender, caller, it) } ?: sender }
+                .let { sender -> target?.let { RouteCallCommands(sender, caller, it) } ?: sender }
 
         override val queries: Queries
             get() = checkNotNull(queryApi) { "This node gives its service routes no query API." }.of(acting)
@@ -296,7 +296,7 @@ internal class ServiceRouteHandling(
      * the same caller ([of]) is this one, and a client of another is the node's client of it, in its own tenant and
      * scope, as [CommandClient.of] gives one everywhere else.
      */
-    private class InTarget(
+    private class RouteCallCommands(
         private val client: CommandClient,
         private val caller: Caller,
         private val target: TargetScope,
