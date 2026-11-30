@@ -50,7 +50,8 @@ class StructuralDiffTest {
 
     @Test
     fun `a command against none should show the command as its target reads it`() {
-        StructuralDiff.ofCommands(null, Other("a")).assert().containsExactly("the value: expected null, was {\"id\":\"a\"}")
+        StructuralDiff.ofCommands(null, Other("a"))
+            .assert().containsExactly("the value: expected null, was {\"id\":\"a\"}")
     }
 
     @Test

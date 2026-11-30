@@ -21,6 +21,8 @@ import org.junit.jupiter.params.provider.MethodSource
  * named, a property its constructor reads, a record's components, and neither one's computed getter. A property a bean reads through a setter it has no getter for cannot be written.
  */
 class CommandBodyJavaTest {
+    data class Hold(val a: String, val token: JavaToken)
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `a Java body is written as its class reads it`(row: BodyRow) = assertCarries(row)
@@ -60,6 +62,11 @@ class CommandBodyJavaTest {
                 """{"sku":"s-1"}""",
                 carried = false,
                 why = "Nothing reads it from the object to write it: it stays where it was set.",
+            ),
+            BodyRow(
+                "a Java polymorphic value whose type id is a read-only field",
+                Hold("a", JavaToken.Badge().apply { label = "gold" }),
+                """{"a":"a","token":{"kind":"badge","label":"gold"}}""",
             ),
             BodyRow(
                 "a Java bean's read-only flag, read through an is getter, given a value in code",

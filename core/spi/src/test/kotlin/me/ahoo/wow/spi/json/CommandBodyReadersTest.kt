@@ -276,7 +276,10 @@ class CommandBodyReadersTest {
 
     companion object {
         @JvmStatic
-        fun rows(): List<BodyRow> = listOf(
+        fun rows(): List<BodyRow> = typeIds() + readers()
+
+        /** A type id or an external one, each a property its reader reads as the type. */
+        private fun typeIds(): List<BodyRow> = listOf(
             BodyRow(
                 "a polymorphic value whose type id is a read-only getter it reads as its type",
                 Award("a", Pin(1)),
@@ -307,6 +310,10 @@ class CommandBodyReadersTest {
                 Tip("a", Coin(5)),
                 """{"a":"a","token":{"cents":5},"kind":"coin"}""",
             ),
+        )
+
+        /** A class read otherwise than property by property, a merged getter, an identity, a write-only private val. */
+        private fun readers(): List<BodyRow> = listOf(
             BodyRow(
                 "a value its builder reads",
                 Build("a", Built.Builder().withName("x").build()),
@@ -330,8 +337,16 @@ class CommandBodyReadersTest {
                 carried = false,
                 why = "Its class reads the getter's value into nothing (@JsonMerge(FALSE)): it stays where it was set.",
             ),
-            BodyRow("a value read as the one class its type names", Field("a", Plain(2)), """{"a":"a","plot":{"width":2}}"""),
-            BodyRow("a value whose identity a sequence generates", Deal("a", Card("c")), """{"a":"a","card":{"@id":1,"name":"c"}}"""),
+            BodyRow(
+                "a value read as the one class its type names",
+                Field("a", Plain(2)),
+                """{"a":"a","plot":{"width":2}}"""
+            ),
+            BodyRow(
+                "a value whose identity a sequence generates",
+                Deal("a", Card("c")),
+                """{"a":"a","card":{"@id":1,"name":"c"}}"""
+            ),
             BodyRow("a write-only private val", Locked("a", "1234"), """{"a":"a","pin":"1234"}"""),
         )
     }
