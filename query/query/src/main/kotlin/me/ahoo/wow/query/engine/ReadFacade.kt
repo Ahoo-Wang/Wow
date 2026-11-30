@@ -139,12 +139,12 @@ class ReadFacade(
      * rule of every entry's read of a minimum version:
      *
      * 1. The caller is checked on the latest state first. One it may see that has reached [minVersion] is the answer.
-     * 2. A latest state that hides the aggregate from it and is a snapshot below [minVersion] is caught up with the
-     *    log once, without waiting ([CommittedStates.caughtUp]), and the caller is checked on the state reached: what
-     *    the commits after the snapshot let it see, it sees. Hidden there, hidden on a latest state at [minVersion] or
-     *    on one that is its log already (no snapshot), or with a catch-up longer than the node replays, it is not
-     *    found at once: a caller who may not see the aggregate never waits, is never told how long a replay would be,
-     *    and makes the node read at most one bounded catch-up beyond the latest state.
+     * 2. A latest state that hides the aggregate from it and is below [minVersion] is caught up with the log, and the
+     *    caller is checked on the aggregate at its log's head ([head]): what the commits after the snapshot let it see,
+     *    it sees. Hidden there, hidden on a latest state at [minVersion] or on one that is its log already (no
+     *    snapshot), or with a catch-up longer than the node replays, it is not found at once: a caller who may not
+     *    see the aggregate never waits, is never told how long a replay would be, and makes the node read at most one
+     *    bounded catch-up beyond the latest state.
      * 3. A caller who may see a state below [minVersion] waits for it ([CommittedStates.committed] of a version), and
      *    so does every caller of an aggregate with no commit yet, so the time a not-found takes tells a missing
      *    aggregate from a hidden one. The caller is checked on the state the wait ends at, the one whose version it
@@ -178,14 +178,14 @@ class ReadFacade(
      * admitted on, since the history is read as the aggregate is now, whatever it recorded then ([history]). The one
      * rule of every entry's read of a state at a version or a time and of a trace:
      *
-     * 1. The latest state is caught up with the log once, without waiting ([CommittedStates.caughtUp]), whoever the
-     *    caller: a snapshot that lags its log does not decide who reads the commits after it. With no snapshot to catch
-     *    up from, the latest state is the log at its head already.
-     * 2. The caller is checked on that state: hidden there, it is not found, whatever the snapshot let it see; shown
-     *    there, it reads the history, whatever the snapshot hid. The entry reads no version after that state's.
-     * 3. A catch-up longer than the node replays reaches no head to check the caller on: a caller the latest state hides
-     *    is not found, never told how far the log runs; one it shows is refused with the catch-up's
-     *    [InvalidStateReadException] (`replay-too-long`), never answered on the snapshot's word.
+     * 1. The caller is checked on the aggregate at its log's head ([head]), whoever it is: a snapshot that lags its
+     *    log does not decide who reads the commits after it. Hidden there, it is not found, whatever the snapshot let
+     *    it see; shown there, it reads the history, whatever the snapshot hid. The entry reads no version after that
+     *    state's.
+     * 2. A catch-up longer than the node replays reaches no head the node can read, so the caller is checked on the
+     *    latest state as stored, the one state it can: hidden there, it is not found, never told how far the log runs;
+     *    shown there, it is refused with the catch-up's [InvalidStateReadException] (`replay-too-long`, the bound in
+     *    its detail), never answered on the snapshot's word.
      *
      * A caller who may not see the aggregate makes the node read at most one bounded catch-up beyond the latest state.
      */
@@ -195,24 +195,15 @@ class ReadFacade(
         states: CommittedStates,
         check: (Snapshot<JsonNode>) -> Unit,
     ): Read.Visible<Snapshot<JsonNode>> {
-        val head = try {
-            states.caughtUp(ref)
-        } catch (tooLong: InvalidStateReadException) {
-            if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
-            visible(caller, latest(states, ref), check)
-            throw tooLong
-        }
-        return visible(caller, head ?: latest(states, ref), check)
+        val head = head(states, ref) { states.committed(ref) ?: throw StateNotFoundException(ref, Reason.MISSING) }
+        return visible(caller, head.state, check).also { head.beyond?.let { throw it } }
     }
-
-    /** [ref]'s latest state from [states]: [StateNotFoundException] when it has none. */
-    private suspend fun latest(states: CommittedStates, ref: AggregateRef): Snapshot<JsonNode> =
-        states.committed(ref) ?: throw StateNotFoundException(ref, Reason.MISSING)
 
     /**
      * The [latest] state as [caller] sees it, the first two steps of [reached]: one that hides the aggregate from it and
-     * is below [minVersion] caught up with the log once by [states], without waiting, and seen as it stands then;
-     * [StateNotFoundException] when it hides the aggregate still, or when the catch-up is longer than the node replays.
+     * is below [minVersion] caught up with the log by [states] ([head]), and seen as it stands then;
+     * [StateNotFoundException] when it hides the aggregate still, when it has no snapshot to catch up from, or when
+     * the catch-up is longer than the node replays.
      */
     private suspend fun latestSeen(
         caller: QueryCaller,
@@ -223,8 +214,37 @@ class ReadFacade(
     ): Read.Visible<Snapshot<JsonNode>> = try {
         visible(caller, latest, check)
     } catch (hidden: StateNotFoundException) {
-        val head = if (latest.version < minVersion) caughtUp(states, latest.ref) else null
-        visible(caller, head ?: throw hidden, check)
+        if (latest.version >= minVersion) throw hidden
+        // With no snapshot to catch up from, or past the bound, the head is the latest state, which hides it already.
+        visible(caller, head(states, latest.ref) { throw hidden }.state, check)
+    }
+
+    /**
+     * The aggregate at its log's head as the node can read it for a verdict on a caller: its [state], and the refusal
+     * a caller it shows is answered when the catch-up reached no head within the bound ([beyond]).
+     */
+    private class Head(val state: Snapshot<JsonNode>, val beyond: InvalidStateReadException?)
+
+    /**
+     * The aggregate [ref] at its log's head, the one statement of it that [current] and [reached] read: its latest
+     * state caught up with the log once, without waiting and within the bound the node replays
+     * ([CommittedStates.caughtUp]); with no snapshot to catch up from, its latest state as [stored], which is its log
+     * at its head already. A catch-up longer than the node replays reaches no head the node can read: the head is
+     * then the latest state as [stored], the one state it can read, [Head.beyond] the catch-up's
+     * [InvalidStateReadException] (`replay-too-long`). Any other failure of the catch-up is thrown as it is.
+     */
+    private suspend fun head(
+        states: CommittedStates,
+        ref: AggregateRef,
+        stored: suspend () -> Snapshot<JsonNode>,
+    ): Head {
+        val caughtUp = try {
+            states.caughtUp(ref)
+        } catch (tooLong: InvalidStateReadException) {
+            if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
+            return Head(stored(), tooLong)
+        }
+        return Head(caughtUp ?: stored(), null)
     }
 
     /** [state] after the entry's [check], as [caller] sees it: [StateNotFoundException] when its policies hide it. */
@@ -235,17 +255,6 @@ class ReadFacade(
     ): Read.Visible<Snapshot<JsonNode>> {
         check(state)
         return Read.Visible(state, admitted(caller, state) ?: throw StateNotFoundException(state.ref, Reason.HIDDEN))
-    }
-
-    /**
-     * [ref]'s state caught up once by [states], or null when the catch-up is longer than the node replays: a caller
-     * the latest state hides learns that the aggregate is not found, never how far its log runs.
-     */
-    private suspend fun caughtUp(states: CommittedStates, ref: AggregateRef): Snapshot<JsonNode>? = try {
-        states.caughtUp(ref)
-    } catch (tooLong: InvalidStateReadException) {
-        if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
-        null
     }
 
     /**
