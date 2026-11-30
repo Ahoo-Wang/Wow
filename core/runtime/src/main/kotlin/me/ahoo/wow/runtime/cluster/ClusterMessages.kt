@@ -379,7 +379,7 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * result is read as `UNKNOWN` ([WowJson.readerBuilder]), so a node of the minor version before reads a newer one's.
  * A command's body is the domain's, not the message's: [wire] writes it with exactly what its class reads
  * ([CommandBodyJson]); [command] reads one that comes from outside its context as admission reads a port's, strictly,
- * but for a property it lacks that holds `null`, which is absent; [storedCommand] reads the context's own stored one as
+ * but for a property it lacks that holds `null`, which is absent ([command] says where not); [storedCommand] reads the context's own stored one as
  * its stored events are read.
  *
  * Each reader compares the formats a message carries, its own and its results' ([CommandResult.format]), with the one
@@ -479,8 +479,8 @@ object ClusterCodec {
             actingTenant = actingTenant,
         )
 
-    /** How a command's body is read: as admission reads a port's ([CommandBodies]). */
-    private val bodies = CommandBodies(mapper, nullIsAbsent = true)
+    /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
+    private val bodies = CommandBodies(mapper, unknownNullIsAbsent = true)
 
     /**
      * The command [wire] holds, its body read as [model]'s command type of that name by the rule admission reads a
@@ -488,10 +488,12 @@ object ClusterCodec {
      * it ([WireCommand.Malformed], with the error a port refuses it with). A body that reaches the context from
      * outside it, on its command topic or in a forward from another node, is input, and the owner of the command type
      * refuses what it does not declare, as on its ports (#7303). A property the type does not have that holds `null` is
-     * absent, at any depth (#7534): the body was written by a node from an object whose class has the property, or read
-     * by a port with such a class, and the `null` gives nothing this node's class could keep; a port, where it can be a
-     * client's misspelt "clear it", refuses it. [WireCommand.UnknownType] when the model has no command type of that
-     * name. One read of the tree, as before: the reader differs from [mapper]'s only in refusing an unknown property.
+     * absent, at any depth but within an object whose class has a `@JsonUnwrapped` property and is read through its
+     * constructor, where Jackson refuses it ([CommandBodies]) (#7534): the body was written by a node from an object
+     * whose class has the property, or read by a port with such a class, and the `null` gives nothing this node's class
+     * could keep; a port, where it can be a client's misspelt "clear it", refuses it. [WireCommand.UnknownType] when the
+     * model has no command type of that name. One read of the tree: the reader differs from [mapper]'s in refusing an
+     * unknown property, but for one that holds `null`.
      */
     fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
         val type = model.findCommandType(wire.type) ?: return WireCommand.UnknownType

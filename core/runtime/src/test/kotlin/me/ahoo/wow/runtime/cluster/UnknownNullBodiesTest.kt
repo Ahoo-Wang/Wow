@@ -31,7 +31,8 @@ import org.junit.jupiter.api.Test
 /**
  * #7534: a command's body read for a forward or from the command topic ([ClusterCodec.command]) takes a property its
  * command type does not have, holding `null`, as absent, at any depth: a nested object, a list's element, a polymorphic
- * subtype. It gives nothing this node's class could keep. A property it lacks holding a value is refused as before, and
+ * subtype, but within an object whose class has an unwrapped value and is read through its constructor, where Jackson
+ * refuses it. It gives nothing this node's class could keep. A property it lacks holding a value is refused as before, and
  * a port keeps refusing a `null` one too, since there it can be a client's misspelt "clear it" (D500 ②).
  */
 class UnknownNullBodiesTest {
@@ -81,14 +82,16 @@ class UnknownNullBodiesTest {
     }
 
     @Test
-    fun `an unknown property holding null is absent in an object with an unwrapped value, read through its constructor`() {
+    fun `an unknown property holding null beside an unwrapped value of a class read through its constructor is refused`() {
+        // The one depth the rule does not reach: Jackson refuses an unknown property there without asking the handler.
         val move = Move("n", Address("s", "c"))
         val wire = ClusterCodec.wire(model, Command("c-2", "r-2", model.type.ref("t", "o-2"), move))
             .copyWith(body = ClusterCodec.mapper.readTree("""{"name":"n","street":"s","city":"c","note":null}"""))
 
-        val read = ClusterCodec.command(model, wire) as WireCommand.Of
+        val read = ClusterCodec.command(model, wire) as WireCommand.Malformed
 
-        read.command.body.assert().isEqualTo(move)
+        read.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        read.error.violations.assert().containsExactly(unknown("note"))
     }
 
     @Test

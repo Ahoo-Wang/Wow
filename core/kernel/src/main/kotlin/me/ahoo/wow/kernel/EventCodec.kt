@@ -109,9 +109,9 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         records.mapNotNull { decodeUnlessRetired(model, it) }
 
     /**
-     * [command] as the JSON object a schedule stores and its timer sends when it is due, read back by its type then.
-     * It is read from the text this codec writes, so its numbers are exactly as written. A command written as anything
-     * but an object is refused.
+     * [command] as the JSON object a schedule stores and its timer sends when it is due, read back by its type then:
+     * the text [CommandBodyJson] writes, with what the command's class reads, its write-only values among them, read as
+     * a tree, so its numbers are exactly as written. A command written as anything but an object is refused.
      */
     fun commandBody(command: Any): ObjectNode {
         val body = mapper.readTree(CommandBodyJson.text(command))
