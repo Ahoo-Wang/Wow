@@ -307,6 +307,31 @@ class PeerReadsTest {
     }
 
     @Test
+    fun `a service whose name has entries only as Spring's binding compares names should be refused its reads`() {
+        // Basket_Service is basket-service to Spring's binding: the caller has no entry of its own (#7515).
+        val routes = org.springframework.test.web.reactive.server.WebTestClient
+            .bindToRouterFunction(peerRoutes(CallPermits(emptyMap(), mapOf("Basket_Service" to listOf("shop.cart.*")))))
+            .build()
+        val root = CallHeaders.format(
+            CallContext.of("c", TENANT, Scope("alice"), me.ahoo.wow.api.decide.Causation("c", "c")),
+        )
+        val read = routes.post().uri("/shop/cart/events/query").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(WowHeaders.CALL, root)
+        }.header("Content-Type", "application/json").bodyValue("""{"kind":"list","filter":{"op":"match-all"}}""")
+            .answer()
+        read.status.assert().isEqualTo(403)
+        read.problemCode().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        read.body!!["detail"].asString().assert()
+            .contains("Service basket-service may not read shop.cart.events", "Basket_Service")
+        // The Manifest, which any service reads, is not a model's read.
+        routes.get().uri("/wow/manifest").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(WowHeaders.CALL, root)
+        }.answer().status.assert().isEqualTo(200)
+    }
+
+    @Test
     fun `a peer read whose admission fails unexpectedly should be a 500 that says nothing of it`() {
         val failing = peerReadRoutes(
             manifest,

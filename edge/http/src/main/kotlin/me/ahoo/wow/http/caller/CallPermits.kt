@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.http.caller
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.config.bindingForm
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * The commands each service may call on the internal port's call routes, by service
  * name: `wow.callers.<service>.commands`, command names or patterns.
@@ -36,6 +40,14 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * by `context.aggregate.model` (`ordering.order.snapshot`, `ordering.order.events`, and
  * `ordering.order.state` for the state reads) or a dataset's `context.dataset`, `*` standing for any characters. A
  * service without entries reads every model the node serves; with entries, only those they match.
+ *
+ * A service without entries of its own, while an entry that is its name as Spring's binding compares names
+ * ([bindingForm]: letters in any case and digits) lists commands or reads, is refused every command it calls and every
+ * model it reads, the Manifest aside, and each such group of entries is warned of once: an environment variable cannot
+ * write a dash or a dot, so `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` writes `orderingservice`'s entries, which would
+ * otherwise leave `ordering-service` calling every domain command (#7515). An entry that lists nothing restricts no one,
+ * so it is no misspelt allow-list. A service with entries of its own takes its own, an empty one included, as two
+ * services really named so do.
  */
 @InternalWowApi
 class CallPermits @JvmOverloads constructor(
@@ -53,11 +65,36 @@ class CallPermits @JvmOverloads constructor(
     }
 
     /**
+     * The entries that list commands or reads, by their names as Spring's binding compares them, each such name warned
+     * of once: the configuration bounds them. An entry that lists nothing restricts no one, so it is left out.
+     */
+    private val spellings: Map<String, Spelling> =
+        (entries.filterValues { it.lists }.keys + this.reads.filterValues { it.isNotEmpty() }.keys)
+            .groupBy(::bindingForm)
+            .mapValues { (_, names) -> Spelling(names) }
+
+    /**
+     * Why [service] may not [act] [what] at all, when it has no entries of its own and some that list commands or
+     * reads are its name as Spring's binding compares names; null otherwise. Nothing is compared when there are no entries, and no text is built
+     * unless it is refused.
+     */
+    private fun misnamed(service: String?, act: String, what: String): String? {
+        if (service == null || spellings.isEmpty() || hasEntries(service)) {
+            return null
+        }
+        return spellings[bindingForm(service)]?.refusal(service, act, what)
+    }
+
+    /** Whether [service] has entries of its own, of commands or of reads. */
+    private fun hasEntries(service: String): Boolean = service in entries || service in reads
+
+    /**
      * Why [caller], a service, may not read [model] (`context.aggregate.model` or a dataset's `context.dataset`), or
      * null when it may.
      */
     fun readRefusal(caller: Caller, model: String): String? {
         val service = serviceOf(caller)
+        misnamed(service, "read", model)?.let { return it }
         val entries = service?.let { reads[it] }.orEmpty()
         return if (entries.isEmpty() || entries.any { it.matches(model) }) {
             null
@@ -73,6 +110,7 @@ class CallPermits @JvmOverloads constructor(
         val service = serviceOf(caller)
         val entries = service?.let { entries[it] } ?: NONE
         val qualified = "$context.$aggregate.$command"
+        misnamed(service, "call", qualified)?.let { return it }
         return if (command.startsWith(SYSTEM_PREFIX)) {
             if (entries.system.any { it.matches(command) || it.matches(qualified) }) {
                 null
@@ -89,13 +127,38 @@ class CallPermits @JvmOverloads constructor(
         }
     }
 
+    /** Entries that are one name to Spring's binding: a service of that name with none of its own is refused. */
+    private class Spelling(val names: List<String>) {
+        private val warned = AtomicBoolean()
+
+        fun refusal(service: String, act: String, what: String): String {
+            val key = if (service.contains('.')) "[$service]" else service
+            val reason = "Service $service has no entries in wow.callers, while it lists $names, its name as " +
+                "Spring's binding compares names, by their letters in any case and their digits, as an environment " +
+                "variable writes them: write its entries as wow.callers.$key in the configuration; two services so " +
+                "named write each one's in brackets, which Spring compares as written."
+            if (warned.compareAndSet(false, true)) {
+                logger.warn {
+                    "$reason Until then every command call and model read of a service so named without entries of " +
+                        "its own is refused; the Manifest stays readable."
+                }
+            }
+            return "Service $service may not $act $what. $reason"
+        }
+    }
+
     private class Entries(patterns: List<String>) {
         val system: List<Regex> = patterns.filter(::namesSystem).map(::regexOf)
         val domain: List<Regex> = patterns.filterNot(::namesSystem).map(::regexOf)
+
+        /** Whether these entries list any command. */
+        val lists: Boolean get() = system.isNotEmpty() || domain.isNotEmpty()
     }
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         /** The code of a call to a command the calling service may not call: answered 403. */
         const val COMMAND_FORBIDDEN: String = FrameworkCodes.CALL_COMMAND_FORBIDDEN
 

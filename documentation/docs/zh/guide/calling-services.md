@@ -77,6 +77,8 @@ peers:
     url: http://127.0.0.1:9093
 ```
 
+对端的条目按其上下文的名字原样书写。Spring 的绑定只按字母（不分大小写）和数字比较条目的名字，而环境变量写不出短横线或点，所以 `WOW_PEERS_ESHOPORDERING_URL` 列出的是 `eshopordering`。若某个条目没有类路径上的契约声明，而按这种比较它是本服务知道的上下文（本服务自己的、某个契约的，或由 Manifest 描述的），启动会被拒绝，并指出该上下文；一次拒绝列出所有这样的条目。请在应用的配置文件中定义这一条目：之后变量可以用旧形式覆盖它的设置，把键的每个连字符都写成下划线，条目名里的和设置名里的都是（`WOW_PEERS_ESHOP_ORDERING_URL`）。写在 chart 的 `settings` 下时，它以 `SPRING_APPLICATION_JSON` 给出，会覆盖所有变量。条目对应本服务自己的上下文时，请删除它：本服务从不通过 HTTP 调用自己的上下文。条目本身就是本服务知道的上下文，或由 `contract: manifest` 描述时，按写下的名字接受。
+
 没有 `url` 时，客户端按 DNS 找到对端的节点（`wow.peer.discovery: dns`，默认）：按 `wow.peer.dns.name-template` 以对端的服务名查 SRV 记录，即 `_internal._tcp.{service}-cluster.{namespace}.svc`，在 Kubernetes 上是其内部端口的 headless Service，`{service}` 是类路径上对端契约写明的服务，由它的域模块声明（`wow { service }`）；契约没有写明服务时，只能通过 `url` 访问对端。`{namespace}` 是节点自己的命名空间，即 `wow.peer.dns.namespace`（Wow 的 chart 用 Pod 的 `metadata.namespace` 设置它），未设置时取其服务账号的命名空间；运行在其他命名空间的对端按服务名指定所在的命名空间：
 
 ```yaml
