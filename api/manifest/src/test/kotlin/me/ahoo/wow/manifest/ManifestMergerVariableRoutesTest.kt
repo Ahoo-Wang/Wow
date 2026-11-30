@@ -18,14 +18,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * A service route whose first segment below its context is a variable (#7523): a request may fill it with an
- * aggregate's name, or with `schedule` in a context with jobs, and the edge answers those routes first, so
- * `DELETE /shop/{kind}/{id}` with `kind = cart` deletes the cart. The merger refuses it, as it refuses a first segment
- * that names an aggregate.
+ * Where a service route lies (#7523). Always below its own context; and in a context with aggregates or jobs, its
+ * first segment below the context is a literal, none of `{`, `*` and `?`: the edge mounts the aggregates' and the
+ * jobs' routes first, and a request may fill a pattern there with one of their names, so
+ * `DELETE /shop/{kind}/{id}` with `kind = cart` deleted the cart. The rule does not follow the edge's route table, so
+ * a route the framework adds later cannot begin to shadow a route that merged.
  */
 class ManifestMergerVariableRoutesTest {
     private fun fragment(
-        route: RouteManifest,
+        vararg routes: RouteManifest,
         aggregates: Boolean = true,
         jobs: Boolean = false,
     ): ManifestFragment = ManifestFragment(
@@ -35,44 +36,99 @@ class ManifestMergerVariableRoutesTest {
             fragment.copyWith(
                 contexts = listOf(
                     context.copyWith(
-                        aggregates = if (aggregates) context.aggregates else emptyList(),
+                        aggregates = if (aggregates) context.aggregates + WISHLIST else emptyList(),
                         subscriptions = if (aggregates) context.subscriptions else emptyList(),
                         published = if (aggregates) context.published else emptyList(),
                         commands = if (jobs) SystemCommands.jobs(context.name) else emptyList(),
-                        routes = listOf(ServiceRouteManifest("remove", route)),
+                        routes = routes.mapIndexed { index, route -> ServiceRouteManifest("r$index", route) },
                     ),
                 ),
             )
         },
     )
 
-    private fun conflicts(fragment: ManifestFragment): List<String> =
-        assertThrows<ManifestConflictException> { ManifestMerger.merge(listOf(fragment)) }.conflicts
+    private fun conflicts(vararg fragments: ManifestFragment): List<String> =
+        assertThrows<ManifestConflictException> { ManifestMerger.merge(fragments.toList()) }.conflicts
+
+    private fun pattern(source: String, route: String, first: String, takes: String, rest: String) =
+        "service route shop.r0 ($source) begins, below its context, with the pattern $first, which a request may fill " +
+            "with $takes, whose routes may answer first: $route. Begin it with a literal segment of its own, such as " +
+            "/shop/<literal>/$rest"
 
     @Test
-    fun `a service route beginning with a variable should be refused, naming what the variable may take`() {
-        conflicts(fragment(RouteManifest("DELETE", "/shop/{kind}/{id}"))).assert().containsExactly(
-            "service route shop.remove (a.json) begins with a variable, which a request may fill with cart, whose " +
-                "routes are answered first: DELETE /shop/{kind}/{id}",
-        )
+    fun `a first segment below the context holding a pattern should be refused, naming what it may take`() {
+        listOf("{kind}/{id}", "{*rest}", "{kind:[a-z]+}/x", "c{rest}", "*/x", "x?").forEach { rest ->
+            val first = rest.substringBefore('/')
+            conflicts(fragment(RouteManifest("DELETE", "/shop/$rest"))).assert().containsExactly(
+                pattern("a.json", "DELETE /shop/$rest", first, "cart or wishlist", rest),
+            )
+        }
         // With jobs, the job aggregate's segment too; of any method and length.
         conflicts(fragment(RouteManifest("GET", "/shop/{kind}"), jobs = true)).assert().containsExactly(
-            "service route shop.remove (a.json) begins with a variable, which a request may fill with cart or " +
-                "schedule, whose routes are answered first: GET /shop/{kind}",
+            pattern("a.json", "GET /shop/{kind}", "{kind}", "cart or wishlist or schedule", "{kind}"),
         )
         conflicts(fragment(RouteManifest("POST", "/shop/{kind}/x"), aggregates = false, jobs = true)).assert()
-            .containsExactly(
-                "service route shop.remove (a.json) begins with a variable, which a request may fill with " +
-                    "schedule, whose routes are answered first: POST /shop/{kind}/x",
-            )
+            .containsExactly(pattern("a.json", "POST /shop/{kind}/x", "{kind}", "schedule", "{kind}/x"))
     }
 
     @Test
-    fun `a variable after the first segment, or in a context with no aggregate and no job, should merge`() {
+    fun `a route declared by a server fragment of its own should be refused the same`() {
+        // The production layout: the aggregates in the domain module's fragment, the route in the server's.
+        val server = ManifestFragment(
+            "server.json",
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        "shop",
+                        routes = listOf(ServiceRouteManifest("r0", RouteManifest("DELETE", "/shop/{kind}/{id}"))),
+                    ),
+                ),
+            ),
+        )
+        conflicts(fragment(), server).assert().containsExactly(
+            pattern("a.json and server.json", "DELETE /shop/{kind}/{id}", "{kind}", "cart or wishlist", "{kind}/{id}"),
+        )
+    }
+
+    @Test
+    fun `a route with two problems should be told of both`() {
+        conflicts(fragment(RouteManifest("GET", "/shop/{kind}/{id}/state"))).assert().containsExactly(
+            "service route shop.r0 (a.json) takes a segment an aggregate, the jobs or the framework reserves: " +
+                "GET /shop/{kind}/{id}/state",
+            pattern("a.json", "GET /shop/{kind}/{id}/state", "{kind}", "cart or wishlist", "{kind}/{id}/state"),
+        )
+    }
+
+    @Test
+    fun `a route outside its own context should be refused, with aggregates or without`() {
+        listOf(true, false).forEach { aggregates ->
+            // The context itself, with a slash or without, is not below it either: a route has a segment there.
+            conflicts(
+                fragment(
+                    RouteManifest("GET", "/other/x"),
+                    RouteManifest("GET", "/shop"),
+                    RouteManifest("GET", "/shop/"),
+                    aggregates = aggregates,
+                ),
+            ).assert().containsExactly(
+                "service route shop.r0 (a.json) does not lie below its context, /shop/…: GET /other/x",
+                "service route shop.r1 (a.json) does not lie below its context, /shop/…: GET /shop",
+                "service route shop.r2 (a.json) does not lie below its context, /shop/…: GET /shop/",
+            )
+        }
+    }
+
+    @Test
+    fun `a pattern after the first segment, or first in a context with no aggregate and no job, should merge`() {
         ManifestMerger.merge(listOf(fragment(RouteManifest("DELETE", "/shop/reports/{id}")))).contexts.single()
             .routes.map { it.route.path }.assert().containsExactly("/shop/reports/{id}")
-        // Nothing of the context answers below it first: no aggregate, no job.
+        // Nothing of the context is mounted below it first: no aggregate, no job.
         ManifestMerger.merge(listOf(fragment(RouteManifest("DELETE", "/shop/{kind}/{id}"), aggregates = false)))
             .contexts.single().routes.map { it.route.path }.assert().containsExactly("/shop/{kind}/{id}")
+    }
+
+    private companion object {
+        /** A second aggregate of the shop, so a refusal names every aggregate a pattern may take. */
+        val WISHLIST = AggregateManifest("wishlist", state = StateManifest(Manifest.schemaRef("sample.CartState")))
     }
 }

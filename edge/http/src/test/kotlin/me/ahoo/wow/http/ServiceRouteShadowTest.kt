@@ -30,9 +30,10 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Why the merger refuses a service route whose first segment is a variable (#7523): the edge mounts the aggregates'
- * routes before the service routes, so a request that fills the variable with an aggregate's name is answered by the
- * aggregate. `DELETE /shop/{kind}/{id}` with `kind = cart` deletes the cart, and the route's handler never sees it.
+ * What the edge does with a service route whose first segment below its context is a pattern, which the merger
+ * refuses (#7523): it mounts the aggregates' routes before the service routes, so a request that fills the pattern
+ * with an aggregate's name, for a method and shape an aggregate's route answers, is answered by the aggregate.
+ * `DELETE /shop/{kind}/{id}` with `kind = cart` deletes the cart, and the route's handler never sees it.
  */
 class ServiceRouteShadowTest {
     private val manifest: Manifest = cartManifest().let { manifest ->
@@ -57,7 +58,7 @@ class ServiceRouteShadowTest {
     }
 
     @Test
-    fun `a request filling the first segment with an aggregate's name should reach the aggregate, not the route`() {
+    fun `the edge answers an aggregate's route before a service route whose first segment a request fills with its name`() {
         // A Manifest not merged, as the edge would take one that skipped the merger.
         val node = HttpNode(manifest = manifest, serviceRoutes = ServiceRoutes(listOf(remove)))
         node.post("/$CONTEXT/cart/c-1/add-item", """{"sku":"apple"}""").status.assert().isEqualTo(200)
@@ -73,6 +74,8 @@ class ServiceRouteShadowTest {
         // So the merger refuses the route, in the build and when a node assembles its Manifest.
         assertThrows<ManifestConflictException> {
             ManifestMerger.merge(listOf(ManifestFragment("shop.json", manifest)))
-        }.conflicts.assert().anyMatch { it.startsWith("service route shop.remove (shop.json) begins with a variable") }
+        }.conflicts.assert().anyMatch {
+            it.startsWith("service route shop.remove (shop.json) begins, below its context, with the pattern {kind}")
+        }
     }
 }
