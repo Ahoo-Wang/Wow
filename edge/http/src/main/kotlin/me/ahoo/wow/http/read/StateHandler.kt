@@ -250,17 +250,11 @@ internal class StateHandler(
 
         /**
          * The latest state at [minVersion] or later, as [caller] sees it, by the read facade's rule of a minimum version
-         * ([ReadFacade.reached]); a state it may see that stays below [minVersion] through the wait is 409 with that
-         * state's version.
+         * ([ReadFacade.reached]); a state it may see that stays below [minVersion] through the wait is
+         * [MinVersionNotReachedException], which [answering] answers 409 with that state's version.
          */
-        suspend fun reached(minVersion: Int): Pair<Snapshot<JsonNode>, JsonNode> = try {
+        suspend fun reached(minVersion: Int): Pair<Snapshot<JsonNode>, JsonNode> =
             facade.reached(caller, ref, minVersion, states) { checkScope(it.scope) }.let { it.view to it.state }
-        } catch (behind: MinVersionNotReachedException) {
-            throw ProblemException(
-                statuses.problemOf(FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED, behind.message!!, ref.type.context)
-                    .copyWith(version = behind.version),
-            )
-        }
 
         fun checkScope(state: Scope) {
             if (!ScopeAccess.allows(rule, state)) {
@@ -328,9 +322,10 @@ internal class StateHandler(
     }
 
     /**
-     * What [read] answers; a state the caller may not see is 404 with nothing of why, and a query error (a policy that
-     * refuses the caller, a parameter the request got wrong, a bulkhead that is full) is that query error's problem,
-     * with its violations, as on the query routes.
+     * What [read] answers; a state the caller may not see is 404 with nothing of why, a state below the minimum version
+     * asked for is 409 with its version, and a query error (a policy that refuses the caller, a parameter the request
+     * got wrong, a bulkhead that is full) is that query error's problem, with its violations, as on the query routes.
+     * Each is mapped here, once the observed read has ended, so that the query log sees the read's own failure.
      */
     // QueryError is an interface of the query exceptions, which a catch cannot name: anything else propagates.
     @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
@@ -338,6 +333,11 @@ internal class StateHandler(
         read()
     } catch (notFound: StateNotFoundException) {
         throw problem(notFound.errorCode, notFound.message!!, type)
+    } catch (behind: MinVersionNotReachedException) {
+        throw ProblemException(
+            statuses.problemOf(FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED, behind.message!!, type.context)
+                .copyWith(version = behind.version),
+        )
     } catch (refused: Exception) {
         if (refused !is QueryError) throw refused
         val problem = statuses.problemOf(refused.errorCode, refused.message, type.context).copyWith(
