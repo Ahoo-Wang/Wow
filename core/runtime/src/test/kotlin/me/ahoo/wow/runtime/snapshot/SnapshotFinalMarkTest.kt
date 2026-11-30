@@ -110,6 +110,10 @@ class SnapshotFinalMarkTest {
         @Volatile
         var gone = false
 
+        /** Whether a mark of the table rebuilding fails, as a store that is down. */
+        @Volatile
+        var downForRebuildingMarks = false
+
         override val rebuilds = object : SnapshotRebuildStore by memory {
             override suspend fun mark(
                 type: AggregateType,
@@ -121,6 +125,9 @@ class SnapshotFinalMarkTest {
                     val hook = beforeRebuiltMark
                     beforeRebuiltMark = {}
                     hook()
+                }
+                if (rebuilding == true && downForRebuildingMarks) {
+                    throw StorageUnavailableException("The store is down for the mark.")
                 }
                 return memory.mark(type, revision, rebuilding, backfilled)
                     ?.let { if (gone) it.copyWith(removed = true) else it }
@@ -325,6 +332,22 @@ class SnapshotFinalMarkTest {
         }
         assertThrows<StorageUnavailableException> { runBlocking { raised.maintain() } }
         store.memory.table(type)!!.rebuilding.assert().isTrue()
+    }
+
+    @Test
+    fun `a mark again that fails too is told, and the check's own failure goes on`(): Unit = runBlocking {
+        val store = HookedStore()
+        stored(store, "a", 1, revision = 1)
+        val raised = maintenance(model(2), store)
+        raised.prepare()
+        // The store fails the scan after the mark, and the mark again too.
+        store.beforeRebuiltMark = {
+            store.downForRebuildingMarks = true
+            store.beforePage = { after -> if (after == null) throw StorageUnavailableException("The store is down.") }
+        }
+        val failure = assertThrows<StorageUnavailableException> { runBlocking { raised.maintain() } }
+        failure.message.assert().isEqualTo("The store is down.")
+        failure.suppressed.single().message.assert().isEqualTo("The store is down for the mark.")
     }
 
     @Test
