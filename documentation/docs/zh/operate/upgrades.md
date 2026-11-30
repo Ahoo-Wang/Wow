@@ -304,6 +304,8 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 分析目录不再转发数据集行所引用服务的内部命令（`@InternalCommand`）：行不提供任何内部命令，发送内部命令的请求答以 `400 wow.command.unhandled`，以前目录会把它发往该服务的内部端口并被执行。直接调用内部命令在该服务的公开端口上是 `404`，转发也绕不过这一点。经由目录发送过内部命令的控制台或脚本，改为从拥有该命令的服务发送，或者把该命令改为公开命令。
 
+**停放 webhook 的 `at` 是纪元毫秒。** Wow 的 JSON（`wow.ops.webhook.format: generic`）把 `at`（条目停放或重试用尽的时间）写成纪元毫秒数，与 `entry` 中的每个时间一样，以前写的是 ISO-8601 字符串（`"2023-11-14T22:13:20Z"`）。读取 `at` 的接收方读一个数；服务的节点滚动更新期间它会收到两种形状，所以在前一版本的最后一个节点退出之前两种都要接受。Markdown 摘要 `text` 和企业微信格式仍把时间写给人读。
+
 ### Manifest 与构建 {#the-manifest-and-the-build}
 
 **Manifest 不再写出 Kotlin 视图名。** Manifest 里的状态只有 `schema` 与 `fingerprint`；生成的 `<State>View` 的二进制名 `state.view` 已从 Manifest、它的 JSON Schema、OpenAPI 文档与 `@ahoo-wang/wow-client` 的 `StateManifest` 中移除。api 模块的契约 jar 改为在 `META-INF/wow/contract.json` 旁的 `META-INF/wow/state-views.txt` 列出它的视图，`wow-cocache` 读这份清单。请用本版本重新构建每个 api 模块：早先 beta 构建的契约 jar 没有清单，`wow-cocache` 不会为其中的视图提供 `StateViewCache`。打成 shaded jar 时把各份清单拼接起来，与合并契约一样。
