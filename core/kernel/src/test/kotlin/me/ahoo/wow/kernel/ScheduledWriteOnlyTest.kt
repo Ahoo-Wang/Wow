@@ -23,6 +23,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
@@ -32,6 +33,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.id.IdGenerators
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * A schedule refuses a command that holds a write-only value that is not null: the event log would hold it for good,
@@ -105,6 +108,40 @@ class ScheduledWriteOnlyTest {
         events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
             .contains(""""command":{"note":"door","pin":null}""")
     }
+
+    @Test
+    fun `a SetSchedule whose command holds a write-only value is rejected, storing no schedule`() = runTest {
+        place(Place())
+        val before = log.read(ref).toList()
+        val command = JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", "1234")
+
+        val rejected = setSchedule(command) as CommandOutcome.Rejected
+
+        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        rejected.rejection.message.assert().contains("test.order.Unlock", "pin").doesNotContain("1234")
+        // No ScheduleSet, so no timer: a timer is set from the event alone.
+        log.read(ref).toList().assert().isEqualTo(before)
+    }
+
+    @Test
+    fun `a SetSchedule whose command does not read as its class is rejected when it is set, storing no schedule`() =
+        runTest {
+            place(Place())
+            val before = log.read(ref).toList()
+
+            // No note, which Unlock requires: it would be stored, and fail only when it fired.
+            val rejected = setSchedule(JsonNodeFactory.instance.objectNode().put("pin", null as String?))
+                as CommandOutcome.Rejected
+
+            rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            rejected.rejection.message.assert().contains("test.order.Unlock")
+            log.read(ref).toList().assert().isEqualTo(before)
+        }
+
+    private suspend fun setSchedule(command: ObjectNode) = kernel.execute(
+        model,
+        Command("c-2", "r-2", ref, SetSchedule("unlock", ScheduleRule.after(30.minutes), "test.order.Unlock", command)),
+    )
 
     @Test
     fun `a processor that schedules a write-only value fails its handling, recording no command`() {
