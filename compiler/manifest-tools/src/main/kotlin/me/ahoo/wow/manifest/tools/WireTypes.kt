@@ -45,6 +45,9 @@ internal object WireTypes {
     private const val FLOAT = "float"
     private const val BIGINT = "bigint"
     private const val DECIMAL = "decimal"
+
+    /** The range of a `Double`, a `number` of no format ([rangeOf]); as a format, OpenAPI's name of the same range. */
+    private const val DOUBLE = "double"
     private const val DATE_TIME = "date-time"
     private const val DATE = "date"
     private const val TIME = "time"
@@ -162,22 +165,41 @@ internal object WireTypes {
     }
 
     /**
-     * The numeric formats as ranges, by the formats each holds every value of, itself included: an `int32` is within
-     * an `int64`, both within a `bigint`, and every one of them and a `float` within a `decimal`. A number of no format
-     * is any number of its type, so it holds them all.
+     * The numeric formats as ranges, by the ranges each holds every value of exactly, itself included, as Wow's JSON
+     * writes and reads them ([SCALARS]). A `number` of no format is a `Double`'s ([DOUBLE]), and an `integer` of none
+     * any integer, as a `bigint` is ([rangeOf]).
+     * - The integers nest: an `int32` within an `int64`, both within a `bigint`, and each within a `decimal`.
+     * - A `Double` holds an `int32` and a `float`, not an `int64`: a `Long` past 2^53 reads rounded.
+     * - Neither a `float` nor a `Double` is within a `decimal`: Wow's JSON writes their `NaN` and infinities as strings,
+     *   which no `BigDecimal` reads; and a `decimal` is within neither, which rounds its digits and reads one past its
+     *   range as an infinity.
      */
     private val WITHIN: Map<String, Set<String>> = mapOf(
         INT32 to setOf(INT32),
         INT64 to setOf(INT32, INT64),
         BIGINT to setOf(INT32, INT64, BIGINT),
         FLOAT to setOf(FLOAT),
-        DECIMAL to setOf(INT32, INT64, BIGINT, FLOAT, DECIMAL),
+        DOUBLE to setOf(INT32, FLOAT, DOUBLE),
+        DECIMAL to setOf(INT32, INT64, BIGINT, DECIMAL),
     )
 
     /** Whether [format] is a numeric format: a range of the numbers of its type ([holds]). */
     fun isNumeric(format: Any?): Boolean = format in WITHIN
 
-    /** Whether every value of the numeric format [narrower] is one of [wider]; a null format is any number. */
+    /**
+     * The range of a number of the JSON [type] (one, or a list of them) written in [format], when it names one: with
+     * none, a `number`'s is a `Double`'s and an `integer`'s any integer; null for a value of no numeric type, any value.
+     */
+    fun rangeOf(type: Any?, format: String?): String? {
+        val types = type as? List<*> ?: listOf(type)
+        return format ?: when {
+            JsonType.NUMBER.keyword in types -> DOUBLE
+            JsonType.INTEGER.keyword in types -> BIGINT
+            else -> null
+        }
+    }
+
+    /** Whether every value of the numeric range [narrower] is one of [wider], exactly ([WITHIN]); null is any value. */
     fun holds(wider: String?, narrower: String?): Boolean =
         wider == null || narrower != null && narrower in WITHIN.getValue(wider)
 

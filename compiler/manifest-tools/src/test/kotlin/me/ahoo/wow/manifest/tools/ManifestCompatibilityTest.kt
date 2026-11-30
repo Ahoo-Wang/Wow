@@ -289,8 +289,8 @@ class ManifestCompatibilityTest {
             row(
                 "query field removed",
                 BASELINE.def("shop.CartState", schema()),
-                "BREAKING $CART.state.items: field removed: the snapshot query's clients and the subscribers of " +
-                    "its published stream read the state, which a new state revision does not change",
+                "BREAKING $CART.state.items: field removed: the state read's clients and the snapshot query's clients " +
+                    "and the subscribers of its published stream read the state, which a new state revision does not change",
             ),
             row(
                 "state field removed with a new state revision, of a queried and published aggregate",
@@ -299,8 +299,8 @@ class ManifestCompatibilityTest {
                     schema()
                 ).cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
                 "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the " +
-                    "snapshot query's clients and the subscribers of its published stream read the state",
+                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the state " +
+                    "read's clients and the snapshot query's clients and the subscribers of its published stream read the state",
             ),
             row(
                 "state revision raised alone",

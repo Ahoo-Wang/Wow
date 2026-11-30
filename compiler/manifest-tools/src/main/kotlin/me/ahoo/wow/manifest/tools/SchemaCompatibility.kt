@@ -70,15 +70,17 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
  * | a lower bound (`minLength`, `minItems`, `minProperties`, `minimum`, `exclusiveMinimum`) raised / lowered | breaking / additive |
  * | an upper bound (`maxLength`, `maxItems`, `maxProperties`, `maximum`, `exclusiveMaximum`) lowered / raised | breaking / additive |
- * | a numeric `format` (`int32`, `int64`, `bigint`, `float`, `decimal`) narrowed / widened | breaking / additive |
+ * | a numeric `format` (`int32`, `int64`, `bigint`, `float`, `decimal`, none) narrowed / widened | breaking / additive |
+ * | a numeric `format` changed to one neither holds the other of | breaking |
  * | any other validation keyword (`format`, `pattern`, …) changed | breaking |
  * | a validation keyword, a bound included, added / removed | breaking / additive |
  *
  * One rule decides each row: a change that refuses a value the old schema accepted (narrowed) breaks what is read, an
  * input and a stored record; a change that allows a value the old schema did not (widened) breaks what is written,
- * an output. A numeric `format` is a range of its `type` ([WireTypes.holds]): `int64` to `int32` (a `Long` to an
- * `Int`) refuses a number old clients sent, and `int32` to `int64` produces one an `Int` reader cannot hold; two
- * formats neither of which holds the other break both ways. A value of `oneOf` must match exactly one alternative, so
+ * an output. A numeric `format` is a range of its `type`, a `number` of none a `Double` ([WireTypes.holds]): `int64`
+ * to `int32` (a `Long` to an `Int`) refuses a number old clients sent, and `int32` to `int64` produces one an `Int`
+ * reader cannot hold; two formats neither of which holds the other break both ways, as a `Double` and a `BigDecimal`
+ * do (a `Double`'s `NaN` is written as a string no `BigDecimal` reads, and a `Double` rounds a decimal's digits). A value of `oneOf` must match exactly one alternative, so
  * an alternative added or widened that shares a JSON type with another (an `integer` is a `number`) may make a value
  * old clients sent match two, refused: breaking for what is read, unless a property both require holds values that
  * cannot coincide, a discriminator (`kind: {"const": "wallet"}` beside `"card"`), so a discriminated `oneOf` may grow.
@@ -471,7 +473,7 @@ internal class SchemaCompatibility(
                 when {
                     oldValue == newValue -> Unit
                     keyword == FORMAT && listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) ->
-                        compareRange(path, oldValue as String?, newValue as String?)
+                        compareRange(path, old, new)
                     keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
                     newValue == null -> widened(path, "$keyword $oldValue lifted")
                     oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
@@ -480,12 +482,19 @@ internal class SchemaCompatibility(
             }
         }
 
-        /** A numeric format changed: a range narrowed, widened, or neither holding the other ([WireTypes.holds]). */
-        private fun compareRange(path: String, old: String?, new: String?) {
-            val description = "format changed from ${old ?: "any"} to ${new ?: "any"}"
+        /**
+         * A numeric format of [old] or [new] changed: a range narrowed, widened, or neither holding the other, each of
+         * its type ([WireTypes.rangeOf], [WireTypes.holds]).
+         */
+        private fun compareRange(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            val oldFormat = old[FORMAT] as String?
+            val newFormat = new[FORMAT] as String?
+            val oldRange = WireTypes.rangeOf(old[TYPE], oldFormat)
+            val newRange = WireTypes.rangeOf(new[TYPE], newFormat)
+            val description = "format changed from ${oldFormat ?: "any"} to ${newFormat ?: "any"}"
             when {
-                WireTypes.holds(new, old) -> widened(path, description)
-                WireTypes.holds(old, new) -> narrowed(path, description)
+                WireTypes.holds(newRange, oldRange) -> widened(path, description)
+                WireTypes.holds(oldRange, newRange) -> narrowed(path, description)
                 else -> breaking(path, description)
             }
         }

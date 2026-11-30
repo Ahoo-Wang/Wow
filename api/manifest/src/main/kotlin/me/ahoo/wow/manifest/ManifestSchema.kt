@@ -29,6 +29,11 @@ import me.ahoo.wow.api.wire.WireNames
  * reader of a newer writer's Manifest reads the keys it does not know past, and an enumeration's values are those of
  * this writer: a reader reads one it does not know leniently ([ManifestTree.read]).
  *
+ * It states the invariants [ManifestTree.read] refuses a Manifest on beyond its keys and types, so a tool that writes
+ * a Manifest the schema accepts writes one the reader reads: a state revision is at least 1, a path variable is always
+ * required, a written `retry` other than `none` gives its `retryAfter` and `none` gives none, and no declared access
+ * attribute takes a built-in one's name ([AccessAttributeName.BUILT_IN]).
+ *
  * It is the one description of the format: the OpenAPI document's `wow.Manifest` is this schema, and the TypeScript
  * types of the Manifest are checked against its published copy, [RESOURCE].
  */
@@ -99,6 +104,12 @@ object ManifestSchema {
                 "in" to enumOf(RouteParameterManifest.Location.entries, "Where the parameter is read from."),
                 "schema" to obj("type" to "object", "description" to "An inline JSON Schema of a scalar."),
                 "required" to boolean(),
+            ) + obj(
+                // A path variable is always required.
+                "if" to obj(
+                    "properties" to obj("in" to obj("const" to WireNames.of(RouteParameterManifest.Location.PATH))),
+                ),
+                "then" to obj("properties" to obj("required" to obj("const" to true))),
             ),
             AGGREGATE to objectOf(
                 "An aggregate type: its state, snapshots, commands, events and query models.",
@@ -124,6 +135,7 @@ object ManifestSchema {
                     "type" to "string",
                     "pattern" to "^${AccessAttributeName.PATTERN.pattern}$",
                     "maxLength" to AccessAttributeName.MAX_LENGTH,
+                    "not" to obj("enum" to AccessAttributeName.BUILT_IN.toList()),
                 ),
                 "type" to enumOf(AccessAttributeManifest.Type.entries),
                 "multiple" to boolean("Whether it holds several values; one when absent."),
@@ -134,7 +146,7 @@ object ManifestSchema {
             ),
             SNAPSHOT to objectOf(
                 "Whether an aggregate keeps snapshots, and the revision of their state.",
-                listOf("enabled"), "enabled" to boolean(), "stateRevision" to integer()
+                listOf("enabled"), "enabled" to boolean(), "stateRevision" to obj("type" to "integer", "minimum" to 1)
             ),
             QUERY to objectOf(
                 "A query model of an aggregate (snapshot, events) and its routes.",
@@ -190,6 +202,15 @@ object ManifestSchema {
                     "type" to "integer",
                     "minimum" to 1,
                     "description" to "The seconds to wait before a retry, the problem's Retry-After; given with retry.",
+                ),
+            ) + obj(
+                // A retry written other than none gives its Retry-After, and none gives none; one beside no retry is
+                // not read.
+                "if" to obj("required" to listOf("retry")),
+                "then" to obj(
+                    "if" to obj("properties" to obj("retry" to obj("const" to WireNames.of(RetryAdvice.NONE)))),
+                    "then" to obj("not" to obj("required" to listOf("retryAfter"))),
+                    "else" to obj("required" to listOf("retryAfter")),
                 ),
             ),
             PUBLISHED to objectOf(

@@ -186,6 +186,20 @@
         "required" : {
           "type" : "boolean"
         }
+      },
+      "if" : {
+        "properties" : {
+          "in" : {
+            "const" : "path"
+          }
+        }
+      },
+      "then" : {
+        "properties" : {
+          "required" : {
+            "const" : true
+          }
+        }
       }
     },
     "Aggregate" : {
@@ -272,7 +286,10 @@
         "name" : {
           "type" : "string",
           "pattern" : "^[a-z][A-Za-z0-9]*$",
-          "maxLength" : 40
+          "maxLength" : 40,
+          "not" : {
+            "enum" : [ "owner", "space" ]
+          }
         },
         "type" : {
           "type" : "string",
@@ -308,7 +325,8 @@
           "type" : "boolean"
         },
         "stateRevision" : {
-          "type" : "integer"
+          "type" : "integer",
+          "minimum" : 1
         }
       }
     },
@@ -462,6 +480,26 @@
           "type" : "integer",
           "minimum" : 1,
           "description" : "The seconds to wait before a retry, the problem's Retry-After; given with retry."
+        }
+      },
+      "if" : {
+        "required" : [ "retry" ]
+      },
+      "then" : {
+        "if" : {
+          "properties" : {
+            "retry" : {
+              "const" : "none"
+            }
+          }
+        },
+        "then" : {
+          "not" : {
+            "required" : [ "retryAfter" ]
+          }
+        },
+        "else" : {
+          "required" : [ "retryAfter" ]
         }
       }
     },

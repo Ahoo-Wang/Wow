@@ -53,9 +53,9 @@ object ManifestTools {
      * [serviceOf] names: the one the contracts of its contexts and its own [serviceName] agree on; fails on a conflict, on
      * a schema reference no fragment resolves, on another context's event a handler takes whose aggregate the peer
      * contracts on the [classpath] do not say ([PeerSources], naming the entry its class is in), on a contract whose
-     * classes its types lack ([ContractClasses]), on a command a saga derives by its class that neither a context of
-     * the service nor a peer contract on the [classpath] decides ([undecidedCommands]), or on two fragments of one
-     * name ([fragmentsOf]). A peer contract holding a value this version does not know, from a peer on the next minor
+     * classes its types lack ([ContractClasses]), on a command a saga derives or calls by its class that neither a
+     * context of the service nor a peer contract on the [classpath] decides ([undecidedCommands]), or on two fragments
+     * of one name ([fragmentsOf]). A peer contract holding a value this version does not know, from a peer on the next minor
      * version, is read as a node reads it, and what it leaves out is told to [warn] ([ManifestJson.contract]). Returns the
      * number of fragments merged.
      */
@@ -95,7 +95,7 @@ object ManifestTools {
         check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
         val undecided = undecidedCommands(manifest, contracts.map { it.manifest })
         check(undecided.isEmpty()) {
-            "The Manifest's sagas derive commands no context decides:\n" +
+            "The Manifest's sagas derive or call commands no context decides:\n" +
                 undecided.joinToString("\n") { "- $it" } + "\nDepend on the api module of the context that decides " +
                 "each command (its jar carries the context's contract), or name a command of the service."
         }
@@ -205,10 +205,10 @@ object ManifestTools {
     }
 
     /**
-     * What a subscription of [manifest] derives by its class's schema reference (`#/$defs/<binary name>`, a command
-     * no module of its context decides) that no context of [manifest] or of the peer [contracts] decides, the system
-     * commands left out ([SystemCommandGroups.ALL]: the framework decides each somewhere): one line per subscription
-     * and command.
+     * What a subscription of [manifest] derives or calls by its class's schema reference (`#/$defs/<binary name>`, a
+     * command no module of its context decides) that no context of [manifest] or of the peer [contracts] decides, the
+     * system commands left out ([SystemCommandGroups.ALL]: the framework decides each somewhere): one line per
+     * subscription and command. A node refuses to start on either (`NodeChecks`), so the build refuses it first.
      */
     internal fun undecidedCommands(manifest: Manifest, contracts: List<Manifest>): List<String> {
         val decided = (listOf(manifest) + contracts).flatMap { it.contexts }.flatMap { it.aggregates }
@@ -216,8 +216,10 @@ object ManifestTools {
             SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }
         return manifest.contexts.flatMap { context ->
             context.subscriptions.flatMap { subscription ->
-                subscription.derives.orEmpty().filter { Manifest.isSchemaRef(it) && it !in decided }.map {
-                    "${context.name}/${subscription.name} derives ${Manifest.schemaKey(it)}"
+                listOf("derives" to subscription.derives, "calls" to subscription.calls).flatMap { (verb, commands) ->
+                    commands.orEmpty().filter { Manifest.isSchemaRef(it) && it !in decided }.map {
+                        "${context.name}/${subscription.name} $verb ${Manifest.schemaKey(it)}"
+                    }
                 }
             }
         }

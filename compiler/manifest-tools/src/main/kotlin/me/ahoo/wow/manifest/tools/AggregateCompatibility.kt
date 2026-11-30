@@ -92,11 +92,11 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
 }
 
 /**
- * The state schema: a breaking change keeps the contract only when the aggregate's
- * state revision was raised, so the stored snapshots are rebuilt from the log, and no one else reads the state
- * ([Exposure.state]): the snapshot query's clients do, whenever the aggregate keeps snapshots. A lowered revision
- * breaks. The stored snapshots are compared as [SchemaDirection.STORED], so a constraint counts for the readers
- * alone ([readerBreaks]).
+ * The state schema, compared as the service's stored snapshots ([SchemaDirection.STORED]) and as what its readers read
+ * ([readerBreaks]). Every aggregate's state has readers besides the service ([Exposure.state]): the state read's
+ * clients at least. So a breaking change breaks whatever the state revision: a raised one rebuilds the stored
+ * snapshots from the log, not what the readers were built against. A lowered revision breaks. A constraint counts
+ * for the readers alone, as no stored snapshot is checked against one.
  */
 private fun Changes.compareState(
     path: String,
@@ -113,6 +113,7 @@ private fun Changes.compareState(
     )
     val old = baseline.snapshot.stateRevision
     val new = current.snapshot.stateRevision
+    val readers = exposure.state.joinToString(" and ")
     when {
         new < old -> {
             breaking("$path.snapshot.stateRevision", "state revision lowered from $old to $new")
@@ -121,30 +122,25 @@ private fun Changes.compareState(
 
         new > old -> {
             additive("$path.snapshot.stateRevision", "state revision raised from $old to $new")
-            val readers = exposure.state
             list += schemaChanges.map {
-                when {
-                    it.kind != ChangeKind.BREAKING -> it
-                    readers.isEmpty() -> it.copy(
-                        kind = ChangeKind.ADDITIVE,
-                        description = "${it.description} (snapshots rebuilt at state revision $new)",
-                    )
-
-                    else -> it.copy(
+                if (it.kind != ChangeKind.BREAKING) {
+                    it
+                } else {
+                    it.copy(
                         description = "${it.description}: snapshots are rebuilt at state revision $new, but " +
-                            "${readers.joinToString(" and ")} read the state",
+                            "$readers read the state",
                     )
                 }
             }
         }
 
         else -> list += schemaChanges.map {
-            when {
-                it.kind != ChangeKind.BREAKING -> it
-                exposure.state.isEmpty() -> it.copy(description = "${it.description} without a new state revision")
-                else -> it.copy(
-                    description = "${it.description}: ${exposure.state.joinToString(" and ")} read the state, " +
-                        "which a new state revision does not change",
+            if (it.kind != ChangeKind.BREAKING) {
+                it
+            } else {
+                it.copy(
+                    description = "${it.description}: $readers read the state, which a new state revision " +
+                        "does not change",
                 )
             }
         }
@@ -413,10 +409,11 @@ private fun Changes.compareQuery(path: String, baseline: QueryManifest, current:
 }
 
 /**
- * Who besides the service reads an aggregate's state and events, in the baseline or now: the
- * clients of its snapshot and events query models, and the subscribers of its published stream,
- * which carries its events and, unless it leaves it out, its state, on [topics]. [eventsQuery] is whether the
- * events query's clients are among the readers of its [events].
+ * Who besides the service reads an aggregate's state and events, in the baseline or now: the clients of its state read
+ * (`GET …/{id}/state`, which every aggregate has, answering the state as its schema describes it), of its snapshot
+ * and events query models, and the subscribers of its published stream, which carries its events and, unless it
+ * leaves it out, its state, on [topics]. So [state] is never empty. [eventsQuery] is whether the events query's
+ * clients are among the readers of its [events].
  */
 internal class Exposure(
     val state: List<String>,
@@ -436,6 +433,7 @@ internal class Exposure(
             val eventsQuery = QueryRoutes.EVENTS in queries
             return Exposure(
                 state = listOfNotNull(
+                    "the state read's clients",
                     "the snapshot query's clients".takeIf { QueryRoutes.SNAPSHOT in queries },
                     stateStream,
                 ),

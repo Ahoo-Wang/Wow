@@ -93,8 +93,8 @@ class NumberFormatCompatibilityTest {
 
         @JvmStatic
         fun table(): List<Arguments> = TABLE.lines().map { line ->
-            val (old, new, input, stored, output) = line.split(Regex("\\s+"))
-            Arguments.of(old, new, listOf(input, stored, output))
+            val cells = line.split(Regex("\\s+"))
+            Arguments.of(cells[0], cells[1], cells.drop(2))
         }.also { rows ->
             // Every ordered pair of two numbers, once.
             rows.map { it.get()[0] to it.get()[1] }.toSet().assert()

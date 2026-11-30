@@ -44,7 +44,7 @@ class StateFieldRenameCompatibilityTest {
             .compare("s", "#/\$defs/t", "#/\$defs/t", queryRoot)
             .map { it.toString() }
 
-    private fun Manifest.withoutReaders() = cart { it.copyWith(queries = emptyList()) }
+    private fun Manifest.withoutQueriesOrStream() = cart { it.copyWith(queries = emptyList()) }
         .context { it.copyWith(published = emptyList()) }
 
     @Test
@@ -87,31 +87,33 @@ class StateFieldRenameCompatibilityTest {
     @Test
     fun `a renamed state field should break the state's readers, whatever its revision`() {
         changes(named, titled).assert().containsExactlyInAnyOrder(
-            "BREAKING $CART.state.name: $renamed: the snapshot query's clients and the subscribers of its published " +
-                "stream read the state, which a new state revision does not change",
+            "BREAKING $CART.state.name: $renamed: the state read's clients and the snapshot query's clients and the " +
+                "subscribers of its published stream read the state, which a new state revision does not change",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
         changes(named, titled.cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) }).assert()
             .containsExactlyInAnyOrder(
                 "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-                "BREAKING $CART.state.name: $renamed: snapshots are rebuilt at state revision 2, but the snapshot " +
-                    "query's clients and the subscribers of its published stream read the state",
+                "BREAKING $CART.state.name: $renamed: snapshots are rebuilt at state revision 2, but the state read's " +
+                    "clients and the snapshot query's clients and the subscribers of its published stream read the state",
                 "ADDITIVE $CART.state.title: query alias state.name added",
             )
     }
 
     @Test
-    fun `a renamed state field no one else reads should break only the snapshots kept at their revision`() {
-        changes(named.withoutReaders(), titled.withoutReaders()).assert().containsExactlyInAnyOrder(
-            "BREAKING $CART.state.name: $renamed without a new state revision",
+    fun `a renamed state field of an aggregate with no query model or stream should break the state read's clients`() {
+        changes(named.withoutQueriesOrStream(), titled.withoutQueriesOrStream()).assert().containsExactlyInAnyOrder(
+            "BREAKING $CART.state.name: $renamed: the state read's clients read the state, which a new state " +
+                "revision does not change",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
         changes(
-            named.withoutReaders(),
-            titled.withoutReaders().cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
+            named.withoutQueriesOrStream(),
+            titled.withoutQueriesOrStream().cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
         ).assert().containsExactlyInAnyOrder(
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-            "ADDITIVE $CART.state.name: $renamed (snapshots rebuilt at state revision 2)",
+            "BREAKING $CART.state.name: $renamed: snapshots are rebuilt at state revision 2, but the state read's " +
+                "clients read the state",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
     }

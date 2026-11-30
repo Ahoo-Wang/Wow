@@ -92,13 +92,21 @@ class ManifestSchemaInvariantsTest {
             example("a path variable not required", manifest(parameter = parameter("path", required = false)), false),
             example("a query parameter not required", manifest(parameter = parameter("query", required = false)), true),
             example("retry none", manifest(error = error("retry" to "none")), true),
-            example("retry none with a Retry-After", manifest(error = error("retry" to "none", "retryAfter" to 5)), false),
+            example(
+                "retry none with a Retry-After",
+                manifest(error = error("retry" to "none", "retryAfter" to 5)),
+                false,
+            ),
             example(
                 "retry same-request with a Retry-After",
                 manifest(error = error("retry" to "same-request", "retryAfter" to 5)),
                 true,
             ),
-            example("retry new-request without a Retry-After", manifest(error = error("retry" to "new-request")), false),
+            example(
+                "retry new-request without a Retry-After",
+                manifest(error = error("retry" to "new-request")),
+                false,
+            ),
             // As the reader has read it since the format began: a Retry-After beside no retry is not read.
             example("no retry with a Retry-After", manifest(error = error("retryAfter" to 5)), true),
             example("an access attribute named region", manifest(access = access("region")), true),

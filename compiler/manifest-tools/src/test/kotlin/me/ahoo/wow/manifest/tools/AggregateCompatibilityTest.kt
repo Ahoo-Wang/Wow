@@ -120,17 +120,9 @@ class AggregateCompatibilityTest {
     }
 
     @Test
-    fun `a revision should exempt a schema break only of an aggregate no one else reads`() {
+    fun `a revision should exempt an event's schema break only of an aggregate no one else reads`() {
         fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
 
-        changes(
-            UNEXPOSED.def("shop.CartState", schema())
-                .cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
-        )
-            .assert().containsExactlyInAnyOrder(
-                "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-                "ADDITIVE $CART.state.items: field removed (snapshots rebuilt at state revision 2)",
-            )
         changes(UNEXPOSED.def("shop.ItemAdded", schema()).itemAdded { it.copyWith(revision = 2) })
             .assert().containsExactlyInAnyOrder(
                 "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
@@ -146,7 +138,8 @@ class AggregateCompatibilityTest {
         ).assert().containsExactlyInAnyOrder(
             "ADDITIVE $CONTEXT.published[cart]: published stream added",
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-            "ADDITIVE $CART.state.items: field removed (snapshots rebuilt at state revision 2)",
+            "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the state " +
+                "read's clients read the state",
             "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
             "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
                 "from revision 1, but the subscribers of its published stream read the event at its current revision",
@@ -169,7 +162,7 @@ class AggregateCompatibilityTest {
             "ADDITIVE $CONTEXT.published[cart]: published stream added",
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
             "BREAKING $CART.state.items: type narrowed from [array] to [string]: snapshots are rebuilt at state " +
-                "revision 2, but the subscribers of its published stream read the state",
+                "revision 2, but the state read's clients and the subscribers of its published stream read the state",
             "ADDITIVE $CART.state.items[]: type widened from [string] to any",
         )
     }
@@ -251,15 +244,13 @@ class AggregateCompatibilityTest {
     }
 
     @Test
-    fun `a structural change of an unread state or event should ask for a new revision`() {
+    fun `a structural change of an unread event should ask for a new revision`() {
         fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
 
         changes(UNEXPOSED.def("shop.ItemAdded", NARROWED_EVENT)).assert().containsExactly(
             "BREAKING $CART.events[ItemAdded].schema.quantity: required field added without a new revision and its " +
                 "@Upgrade",
         )
-        changes(UNEXPOSED.def("shop.CartState", schema())).assert()
-            .containsExactly("BREAKING $CART.state.items: field removed without a new state revision")
         // The events query, which every aggregate lists, is a reader that a new revision does not keep.
         val queried = UNEXPOSED.cart { it.copyWith(queries = listOf(QueryManifest("events"))) }
         ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", NARROWED_EVENT)).changes
@@ -352,7 +343,10 @@ class AggregateCompatibilityTest {
     }
 
     private companion object {
-        /** The baseline of an aggregate no one but the service reads: no query model, no published stream. */
+        /**
+         * The baseline of an aggregate whose events no one but the service reads, and whose state only the state read's
+         * clients read: no query model, no published stream.
+         */
         private val UNEXPOSED: Manifest
             get() = BASELINE.cart { it.copyWith(queries = emptyList()) }
                 .context { it.copyWith(published = emptyList()) }
