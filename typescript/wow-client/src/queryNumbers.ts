@@ -131,7 +131,8 @@ export function rowNumbers(
         ? [group.alias]
         : [],
     ),
-    ...query.metrics.flatMap(metric => {
+    // A caller without types may leave `metrics` out: the service answers it.
+    ...(query.metrics ?? []).flatMap(metric => {
       const field = storedField(metric);
       return field !== undefined && marksNumberAt(records, `${inner}${field}`)
         ? [metric.alias]

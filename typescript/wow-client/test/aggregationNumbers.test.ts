@@ -14,13 +14,18 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AggregateType, SnapshotQueryClient } from '../src/index.js';
+import {
+  type AggregateType,
+  FrameworkErrorCodes,
+  SnapshotQueryClient,
+} from '../src/index.js';
 import {
   aggregation,
   type AggregationQuery,
   AggregationGroupScope,
   filter,
 } from '../src/dsl.js';
+import { problemResponse } from './fixtures/clients';
 import { stubFetch, testFetcher } from './fixtures/fetchStub';
 
 /**
@@ -263,6 +268,21 @@ describe("an aggregation's exact numbers", () => {
       }),
     );
     expect(line).toEqual({ sku: KEY, line: Number(KEY) });
+  });
+
+  it('sends an aggregation without metrics, as a caller without types may write it, and rejects with the problem the service answers', async () => {
+    const { requests } = stubFetch(() =>
+      problemResponse(400, FrameworkErrorCodes.QUERY_MALFORMED),
+    );
+    await expect(
+      orders().aggregate({
+        groupBy: [aggregation.terms('state.customerId', 'customer')],
+      } as unknown as AggregationQuery<string, string>),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: FrameworkErrorCodes.QUERY_MALFORMED,
+    });
+    expect(requests).toHaveLength(1);
   });
 
   it('is what json-values.md says the client reads exactly and what it rounds', () => {
