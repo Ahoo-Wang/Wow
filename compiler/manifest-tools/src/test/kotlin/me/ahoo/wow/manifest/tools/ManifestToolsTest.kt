@@ -396,21 +396,8 @@ class ManifestToolsTest {
             .doesNotContain(TransferOwner::class.java.name)
             .doesNotContain("Local")
 
-        val inventory = Manifest(
-            contexts = listOf(
-                ContextManifest(
-                    name = "inventory",
-                    aggregates = listOf(
-                        AggregateManifest(
-                            name = "stock",
-                            state = StateManifest(schemaRef(AccountState::class.java.name)),
-                            commands = listOf(CommandManifest("Reserve", schema = reserve)),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val peers = classpath + listOf(contractJar("inventory-api", inventory), File(directory, "inventory-classes"))
+        val inventory = contractJar("inventory-api", inventory(reserve))
+        val peers = classpath + listOf(inventory, File(directory, "inventory-classes"))
         val output = File(directory, "manifest.json")
         ManifestTools.merge(peers, emptyMap(), "store", "fallback", null, output).assert().isEqualTo(1)
         // The merged Manifest names each by its wire name, and leaves the peer's schema to the peer (D484 ⑦).
@@ -419,6 +406,46 @@ class ManifestToolsTest {
             .containsExactly("inventory.stock.Reserve", "shop.aggregate.Local", "wow.lifecycle.TransferOwner")
         merged.defs.keys.assert().doesNotContain(CreateCart::class.java.name, TransferOwner::class.java.name)
     }
+
+    @Test
+    fun `merging should refuse a called command no context or peer contract decides`() {
+        val reserve = schemaRef(CreateCart::class.java.name)
+        val derived = deriving("shop", reserve)
+        val shop = derived.copyWith(
+            contexts = derived.contexts.map { context ->
+                context.copyWith(
+                    subscriptions = context.subscriptions.map { it.copyWith(derives = null, calls = listOf(reserve)) },
+                )
+            },
+        )
+        val classpath = listOf(classesDirectory("classes", "shop" to shop))
+        val output = File(directory, "manifest.json")
+        assertThrows<IllegalStateException> {
+            ManifestTools.merge(classpath, emptyMap(), "store", "fallback", null, output)
+        }.message.assert().contains("- shop/CartSaga.onEvent calls ${CreateCart::class.java.name}")
+
+        val inventory = contractJar("inventory-api", inventory(reserve))
+        val peers = classpath + listOf(inventory, File(directory, "inventory-classes"))
+        ManifestTools.merge(peers, emptyMap(), "store", "fallback", null, output).assert().isEqualTo(1)
+        ManifestJson.read(output).contexts.single().subscriptions.single().calls.assert()
+            .containsExactly("inventory.stock.Reserve")
+    }
+
+    /** A peer's contract whose context `inventory` decides [reserve], the class of its command `Reserve`. */
+    private fun inventory(reserve: String) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                name = "inventory",
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = "stock",
+                        state = StateManifest(schemaRef(AccountState::class.java.name)),
+                        commands = listOf(CommandManifest("Reserve", schema = reserve)),
+                    ),
+                ),
+            ),
+        ),
+    )
 
     /** The service a merge of the shop's fragment and the [contracts] describes, unnamed, with "fallback" by default. */
     private fun derivedService(vararg contracts: Pair<String, Manifest>, own: String? = null): String {
