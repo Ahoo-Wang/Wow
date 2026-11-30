@@ -265,6 +265,13 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     "${held.simpleName} itself, or a value class that is not generic."
             )
         }
+        valuesOf(scope.type).keys.firstOrNull { it.sensitiveValueType() != null }?.let { key ->
+            error(
+                "$field keys a map by the sensitive value type ${key.name}, and a key is a name no mask reaches: key " +
+                    "the map by a value that is not sensitive, or hold its entries as a list of objects, the value a " +
+                    "property."
+            )
+        }
         val valueType = scope.valueType()
         val inherited = valueType.sensitiveValueType()
         val declared = sensitivityOf(annotations, overridden, field)
@@ -349,8 +356,14 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         }
     }
 
-    /** The class of a property's values ([valuesOf]), and whether a map holds them at any depth. */
-    private data class Values(val type: Class<*>, val inMap: Boolean)
+    /**
+     * The class of a property's values ([valuesOf]), and the classes of the keys of the maps that hold them, at any
+     * depth.
+     */
+    private data class Values(val type: Class<*>, val keys: List<Class<*>>) {
+        /** Whether a map holds the values at any depth. */
+        val inMap: Boolean get() = keys.isNotEmpty()
+    }
 
     /** The annotations of one kind a property inherits as a whole: its aliases, its semantic type or its text. */
     private class InheritedKind(val label: String, private val types: List<Class<out Annotation>>) {
@@ -394,27 +407,28 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
 
         /**
          * The values of [type], unwrapped as [valueClass] unwraps a Kotlin type, a nullable argument as its own type:
-         * their class, and whether a map holds them at any depth. A collection that holds itself
+         * their class, and the keys of the maps that hold them at any depth. A collection that holds itself
          * (`class Chain : ArrayList<Chain>()`) is its own values.
          */
         private fun valuesOf(type: ResolvedType): Values {
             var current = TypeArguments.nullableValue(type) ?: type
-            var inMap = false
+            val keys = mutableListOf<Class<*>>()
             val unwrapped = mutableSetOf<ResolvedType>()
             while (unwrapped.add(current)) {
                 val container = current.erasedType.takeIf { it in CONTAINERS }
                     ?: Collection::class.java.takeIf { current.isInstanceOf(it) }
-                val map = current.isInstanceOf(Map::class.java)
-                inMap = inMap || map
+                val map = current.takeIf { it.isInstanceOf(Map::class.java) }
+                    ?.typeParametersFor(Map::class.java)
+                map?.firstOrNull()?.let { key -> keys += (TypeArguments.nullableValue(key) ?: key).erasedType }
                 val contained = when {
                     current.isArray -> current.arrayElementType
-                    map -> current.typeParametersFor(Map::class.java).lastOrNull()
+                    map != null -> map.lastOrNull()
                     container != null -> current.typeParametersFor(container).singleOrNull()
                     else -> null
                 } ?: break
                 current = TypeArguments.nullableValue(contained) ?: contained
             }
-            return Values(current.erasedType, inMap)
+            return Values(current.erasedType, keys)
         }
 
         /** Whether a value declared as [type] is written as its elements: a collection, or one of [CONTAINERS]. */

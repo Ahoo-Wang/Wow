@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The build's check of the `@Sensitive` values a masked read cannot reach, in the payloads Wow masks: each
@@ -31,6 +32,10 @@ import me.ahoo.wow.manifest.Manifest
  * nullable references, `allOf`, `anyOf` and `oneOf` (a sealed type's alternatives) whose values hold a sensitive one,
  * naming the payload, the cycle and the value ([recursions]); the reader fails rather than answer one it meets.
  *
+ * Nor can a read mask a sensitive value whose values are not strings, or alternatives of one type that mask one path by
+ * two rules ([SensitiveSchemas], which the reader asks too): the build refuses each, naming the payload and the path
+ * ([unmasked]).
+ *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
  * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
  * property of such a name that holds nothing sensitive is left out of the queries and answered as stored.
@@ -41,6 +46,7 @@ internal object UnmaskableSensitives {
     private const val WRITE_ONLY = "writeOnly"
     private val NESTED = listOf("items", "additionalProperties")
     private val BRANCHES = listOf("allOf", "anyOf", "oneOf", "prefixItems")
+    private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private const val STATE = "state"
     private const val BODY = "body"
 
@@ -74,6 +80,24 @@ internal object UnmaskableSensitives {
             "${problems.joinToString("; ")}. Wow masks a value by its path, and no path reaches one below a recursive " +
             "reference: hold the tree flat (its nodes in a list or a map keyed by id, each naming its parent), or keep " +
             "the sensitive value out of the recursive type."
+
+    /**
+     * Where the payloads of [contexts] hold a sensitive value no read can mask ([SensitiveSchemas]): one whose values are
+     * not strings (alone, in arrays, as a map's values or as alternatives), or alternatives that mask one path by two
+     * rules; each by its payload and path.
+     */
+    fun unmasked(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        payloads(contexts).forEach { payload ->
+            Masks(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
+        }
+    }.distinct()
+
+    /** The failure of [unmasked]: each place, and what a read masks. */
+    fun unmaskedProblem(problems: List<String>): String =
+        "Sensitive values no read can mask, which every masked read would refuse: ${problems.joinToString("; ")}. " +
+            "Wow masks a sensitive value as a string: hold it as a String, or a value type written as one, alone, in a " +
+            "list, as a map's values or in an Optional, not as a number or in a list of maps; and let the alternatives " +
+            "of one type mask each path by one rule."
 
     /** A payload Wow masks: its [label] (`<context>.<aggregate> state`), the [root] of its paths, its schema's [ref]. */
     private data class Payload(val label: String, val root: String, val ref: String)
@@ -136,6 +160,32 @@ internal object UnmaskableSensitives {
                     walked += key
                 }
             }
+            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
+                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true) walk(property, "$path.$name")
+            }
+            NESTED.forEach { walk(schema[it], path) }
+            BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+        }
+    }
+
+    /**
+     * A walk of one payload's schema through [defs] that asks [SensitiveSchemas] of each sensitive value and each set of
+     * alternatives, each place [found] by the first path that reaches it: a definition is entered once.
+     */
+    private class Masks(private val defs: Map<String, Any?>, private val found: (String) -> Unit) {
+        private val entered = mutableSetOf<String>()
+
+        fun walk(node: Any?, path: String) {
+            val schema = node as? Map<*, *> ?: return
+            if (SensitiveSchemas.SENSITIVE in schema) {
+                SensitiveSchemas.unmaskable(schema, defs)?.let { found("$path $it") }
+            }
+            ALTERNATIVES.forEach { key ->
+                (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>()?.takeIf { it.size > 1 }?.let { branches ->
+                    SensitiveSchemas.conflict(branches, defs)?.let { found("$path: its alternatives $it") }
+                }
+            }
+            refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
                 if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true) walk(property, "$path.$name")
             }
