@@ -14,6 +14,7 @@
 import { join } from 'node:path';
 import { relativeModuleSpecifier } from '../../emit/imports';
 import type { ModuleBuilder, ModuleSet } from '../../emit/moduleBuilder';
+import { fullName } from '../../manifest/document';
 import type {
   AggregateModel,
   CommandModel,
@@ -97,11 +98,11 @@ function commandMethods(
         '  ',
       )
     : commandDoc(command, own);
-  const fullName = quoteStringLiteral(
+  const commandName = quoteStringLiteral(
     `${aggregate.context}.${aggregate.name}.${command.name}`,
   );
   const request = (id: string) =>
-    `{ ...options, command: ${fullName}, body${id} }`;
+    `{ ...options, command: ${commandName}, body${id} }`;
   // Of an aggregate whose id is its owner's, one method by id and one by no id; else one by the routes it has.
   const byId = own === undefined ? command.byIdPath : !own;
   const unaddressed = own === undefined ? command.unaddressedPath : own;
@@ -154,16 +155,13 @@ export function textNumbersOption(
     if (marked.length === 0) return [];
     const constant = `${aggregate.typeName}Aggregate`;
     module.imports.add(specifier(aggregate), [constant]);
+    const owner = `${aggregate.context}.${aggregate.name}`;
     return marked.flatMap(command => {
-      const full = command.name.includes('.')
-        ? command.name
-        : `${aggregate.context}.${aggregate.name}.${command.name}`;
-      const marks = `${constant}.textNumbers.commands[${quoteStringLiteral(full)}]`;
+      const marks = `${constant}.textNumbers.commands[${quoteStringLiteral(fullName(owner, command.name))}]`;
       // A former name the Manifest lists as a full type name is what a
       // caller sends as it is; one listed alone takes the aggregate's prefix.
       return [command.name, ...command.aliases].map(
-        name =>
-          `      ${quoteStringLiteral(name.includes('.') ? name : `${aggregate.context}.${aggregate.name}.${name}`)}: ${marks},`,
+        name => `      ${quoteStringLiteral(fullName(owner, name))}: ${marks},`,
       );
     });
   });

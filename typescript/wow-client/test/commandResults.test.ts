@@ -156,9 +156,12 @@ describe('CommandClient', () => {
       waited: commands.wait({ command: 'c.a.X' }),
       sent: commands.send({ command: 'c.a.X' }),
     });
-    type Answers = ReturnType<typeof answers>;
-    expectTypeOf<Answers['waited']>().toEqualTypeOf<Promise<CommandResult>>();
-    expectTypeOf<Answers['sent']>().toEqualTypeOf<Promise<CommandResult>>();
+    expectTypeOf(answers)
+      .returns.toHaveProperty('waited')
+      .toEqualTypeOf<Promise<CommandResult>>();
+    expectTypeOf(answers)
+      .returns.toHaveProperty('sent')
+      .toEqualTypeOf<Promise<CommandResult>>();
     expectTypeOf<CommandResult['ref']['id']>().toEqualTypeOf<string>();
     expectTypeOf<RefusedResult['ref']['id']>().toEqualTypeOf<string | null>();
     expectTypeOf<

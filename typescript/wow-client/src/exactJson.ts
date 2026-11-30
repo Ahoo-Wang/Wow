@@ -482,9 +482,10 @@ function replace(
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
  * (internal): the path's members in turn, through an array's items (`*`),
- * a lazy mark followed, the object side of a {@link textNumbersOr}. A path
- * through a {@link textNumbersBy}, whose case only a value names, is not
- * known to be marked.
+ * a lazy mark followed, the object side of a {@link textNumbersOr}, and
+ * every case of a {@link textNumbersBy}: a path names no case, so it is
+ * marked where any case marks it (#7615), as the server reads an event body
+ * path in every event that declares it.
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -493,33 +494,42 @@ export function marksNumberAt(
   marks: TextNumbers | undefined,
   path: string,
 ): boolean {
-  let at: TextNumbers | undefined = marks;
+  let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
   for (const name of path.split('.')) {
-    at = memberOf(at, name);
-    if (at === undefined) return false;
+    at = at.flatMap(each => membersOf(each, name));
+    if (at.length === 0) return false;
   }
-  for (;;) {
-    // A field of numbers, an array of them, is marked by its items.
-    const items = memberOf(at, '*');
-    if (items === undefined) return kind(at, false) === true;
-    at = items;
-  }
+  return at.some(numberAt);
 }
 
-/** The marks of the member `name` of a value marked `marks`, through array items. */
-function memberOf(
+/** Whether `marks` mark a number: a field of numbers, an array of them, by its items. */
+function numberAt(marks: TextNumbers): boolean {
+  const items = membersOf(marks, '*');
+  return items.length === 0
+    ? kind(marks, false) === true
+    : items.some(numberAt);
+}
+
+/**
+ * The marks of the member `name` of a value marked `marks`, through array
+ * items, and of that member in each case of a {@link textNumbersBy}.
+ */
+function membersOf(
   marks: TextNumbers | undefined,
   name: string,
-): TextNumbers | undefined {
+): TextNumbers[] {
   let at = kind(marks, true);
   for (;;) {
-    if (at === undefined || at === true || BY in at) return undefined;
+    if (at === undefined || at === true) return [];
+    if (BY in at) {
+      return Object.values(at[BY].cases).flatMap(each => membersOf(each, name));
+    }
     const members = at as Readonly<Record<string, TextNumbers>>;
     if (Object.prototype.hasOwnProperty.call(members, name)) {
-      return members[name];
+      return [members[name]!];
     }
     if (name === '*' || !Object.prototype.hasOwnProperty.call(members, '*')) {
-      return undefined;
+      return [];
     }
     at = kind(members['*'], true);
   }

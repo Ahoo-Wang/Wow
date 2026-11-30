@@ -72,8 +72,7 @@ describe('projected records (review R4-Q, Q-14)', () => {
           include: ['aggregateId', 'state.name', 'state.lines.sku'],
         },
       });
-    type Narrowed = Awaited<ReturnType<typeof listed>>[number];
-    expectTypeOf<Narrowed>().toEqualTypeOf<{
+    expectTypeOf(listed).returns.resolves.items.toEqualTypeOf<{
       readonly aggregateId: string;
       readonly state: { name: string; lines: { sku: string }[] };
     }>();
@@ -83,28 +82,26 @@ describe('projected records (review R4-Q, Q-14)', () => {
         filter: filter.eq('state.name', 'a'),
         projection: { include: ['state.name', 'aggregateId'] },
       });
-    expectTypeOf<
-      Awaited<ReturnType<typeof inline>>['list'][number]
-    >().toEqualTypeOf<{
-      readonly aggregateId: string;
-      readonly state: { name: string };
-    }>();
+    expectTypeOf(inline)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly state: { name: string };
+      }>();
     // An exclusion alone, or a query the DSL built, answers whole records.
     const excluded = () =>
       client.single({
         filter: filter.matchAll(),
         projection: { exclude: ['state.note'] },
       });
-    expectTypeOf<Awaited<ReturnType<typeof excluded>>>().toEqualTypeOf<
+    expectTypeOf(excluded).returns.resolves.toEqualTypeOf<
       Snapshot<Cart> | undefined
     >();
     const built = () =>
       client.list(
         listQuery({ projection: projection({ include: ['state.name'] }) }),
       );
-    expectTypeOf<Awaited<ReturnType<typeof built>>[number]>().toEqualTypeOf<
-      Snapshot<Cart>
-    >();
+    expectTypeOf(built).returns.resolves.items.toEqualTypeOf<Snapshot<Cart>>();
     type Whole = Awaited<ReturnType<typeof client.single>>;
     expectTypeOf<Whole>().toEqualTypeOf<Snapshot<Cart> | undefined>();
   });
