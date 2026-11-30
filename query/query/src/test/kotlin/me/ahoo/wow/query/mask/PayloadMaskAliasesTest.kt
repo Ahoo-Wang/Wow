@@ -24,10 +24,12 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 
 /**
- * A mask reads what masks a payload, never the query model's own facts (#7577): an alias (`x-wow-alias`, a full query
- * path written on its class's property) and a deprecation decide what a query may name, and a mask names nothing. So
- * an alias on a class a state or an event holds at two places, under a map's values, or that names no query path,
- * which a query model refuses, leaves every masked read and publish of the payload as it was.
+ * A payload's mask reads what masks it, never the query model's own facts (#7577): an alias (`x-wow-alias`, a full
+ * query path written on its class's property) and a deprecation decide what a query may name, and a mask names
+ * nothing. So an alias on a class a state or an event holds at two places, under a map's values, or that names no
+ * query path, and a deprecated property under a map's values, which a query model refuses, leave the payload's mask
+ * (`PayloadMasks`: a state, an event, a command) built and applied as its schema says. A state read through the query
+ * engine is masked by its snapshot model instead, which still refuses them; the build refuses such an alias first.
  */
 class PayloadMaskAliasesTest {
     private val sensitivePhone = mapOf(
@@ -88,6 +90,23 @@ class PayloadMaskAliasesTest {
             address["city"].asString().assert().isEqualTo("x")
         }
         masked["name"].asString().assert().isEqualTo("n")
+    }
+
+    @Test
+    fun `a deprecated property under a map's values, which a query model refuses, is masked as its schema says`() {
+        val entry = mapOf(
+            "type" to "object",
+            "properties" to mapOf("memo" to mapOf("type" to "string", "deprecated" to true), "phone" to sensitivePhone),
+        )
+        val ledger = mapOf(
+            "type" to "object",
+            "properties" to mapOf("entries" to mapOf("type" to "object", "additionalProperties" to entry)),
+        )
+        val manifest = ManifestFixtures.manifest(mapOf("Ledger" to ledger), "Ledger")
+        val masked = PayloadMasks(manifest, ManifestFixtures.STRATEGIES)
+            .state(ManifestFixtures.ORDER, tree("""{"entries":{"a":{"memo":"m","phone":"13812345678"}}}"""))
+        masked["entries"]["a"]["phone"].asString().assert().isEqualTo("138****5678")
+        masked["entries"]["a"]["memo"].asString().assert().isEqualTo("m")
     }
 
     @Test
