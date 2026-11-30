@@ -396,7 +396,7 @@ internal class TailBatch(
     val missing: Long?,
     val again: Boolean,
     /** Whether [missing] is a seal's placeholder not final yet: a seal begun that did not reach every collection. */
-    val sealing: Boolean = false,
+    val sealing: Boolean,
 )
 
 // The log's category, which the head's line on a collection another node registered keeps.

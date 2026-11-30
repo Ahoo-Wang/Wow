@@ -63,7 +63,7 @@ internal class MongoMissingSequences(
      * resolved once it has been missing for the grace, and sealed whoever's block holds it when it is a seal's
      * placeholder not final yet ([sealing], #7597). True when it was closed at once: the tail reads again unpaced.
      */
-    suspend fun met(missing: Long?, sealing: Boolean = false): Boolean {
+    suspend fun met(missing: Long?, sealing: Boolean): Boolean {
         if (missing != null && closedAtOnce(missing)) {
             stalled = 0L
             unheld = 0
