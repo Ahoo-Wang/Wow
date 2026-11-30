@@ -162,7 +162,7 @@ Size the heap for what a node holds at its peak, not for its average: the state 
 
 ## Shared settings
 
-Every node of a service gets the same configuration from the ConfigMap, as environment variables that Spring Boot binds relaxed: `config` in the values, as the ordering's above shows, in the canonical form (`wow.log.partitions` is `WOW_LOG_PARTITIONS`). A variable cannot write the dash or the dot of a map entry's name, so such an entry (`wow.peers.eshop-ordering`, `wow.aggregates.[shop.cart]`) goes under `settings` as a tree, which the chart renders as `SPRING_APPLICATION_JSON`. A variable may then override a dashed entry's settings, with the name's dashes as underscores (`WOW_PEERS_ESHOP_ORDERING_URL`); the host refuses one that reaches no entry, or that gives the map a second one ([Keys are checked](./configuration#keys-are-checked)). The database's connection comes from a Secret, through `envFrom`. The internal port needs no secret: the network is its boundary.
+Every node of a service gets the same configuration from the ConfigMap, as environment variables that Spring Boot binds relaxed: `config` in the values, as the ordering's above shows, in the canonical form (`wow.log.partitions` is `WOW_LOG_PARTITIONS`). A variable cannot write the dash or the dot of a map entry's name, so such an entry (`wow.peers.eshop-ordering`, `wow.aggregates.[shop.cart]`) goes under `settings` as a tree, which the chart renders as `SPRING_APPLICATION_JSON`. That overrides every variable, so a variable cannot change a setting the tree holds; it can only add one the tree leaves out, in the legacy form, every dash of the key written as an underscore (`WOW_PEERS_ESHOP_ORDERING_TIMEOUT` beside the tree's `eshop-ordering`). The host refuses a variable that reaches no entry, or that gives the map a second one ([Keys are checked](./configuration#keys-are-checked)). The database's connection comes from a Secret, through `envFrom`. The internal port needs no secret: the network is its boundary.
 
 ## Service links {#service-links}
 
@@ -172,7 +172,7 @@ The chart sets `enableServiceLinks: false`, so its pods have none. A pod outside
 
 - The host leaves a Service's variables alone when all of them are there and agree with one another, as Kubernetes writes them. It logs once which Services it left alone.
 - A variable of their shape whose value does not agree (`WOW_KAFKA_PORT=9092`) is configuration, checked as any other, so a mistyped setting cannot pass for a service link.
-- A Service whose variable Spring reads as a key refuses the start: `wow-internal` gives `WOW_INTERNAL_PORT=tcp://10.96.0.5:9090`, which Spring would read as `wow.internal.port`. Set `enableServiceLinks: false` on such a pod, or name the Service otherwise.
+- A Service whose variable Spring reads as a key refuses the start: `wow-internal` gives `WOW_INTERNAL_PORT=tcp://10.96.0.5:9090`, which Spring reads as `wow.internal.port`. Spring Boot binds that setting before the configuration key check runs, so the log carries its failure analysis, `Failed to bind properties under 'wow.internal.port' to int`, with `Origin: System Environment Property "WOW_INTERNAL_PORT"`. A variable of a Service that no binding before the check meets is refused by the check, under `Wow configuration keys read wrongly`, naming the Service. Set `enableServiceLinks: false` on such a pod, or name the Service otherwise.
 
 ## The nodes
 
