@@ -113,8 +113,9 @@ class QueryAliasPlacesTest {
 
     @Test
     fun `an alias a command holds at two places fails the generation`() {
-        refusal(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java))).assert()
-            .contains("shop.plan command Relocate: the alias [state.shipping.town] names body.from.city and body.to.city")
+        refusal(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java))).assert().contains(
+            "shop.plan command Relocate: the alias [state.shipping.town] names body.from.city and body.to.city",
+        )
     }
 
     @Test
@@ -122,7 +123,8 @@ class QueryAliasPlacesTest {
         complete(stateFragment(OneAddressState::class.java))
         complete(stateFragment(AddressListState::class.java))
         complete(stateFragment(AliasedBranch::class.java))
-        val events = complete(aggregate(OneAddressState::class.java, events = listOf(Shipped::class.java, Reshipped::class.java)))
+        val sameName = listOf(Shipped::class.java, Reshipped::class.java)
+        val events = complete(aggregate(OneAddressState::class.java, events = sameName))
         events.defs.keys.assert().contains(OneAddressState::class.java.name, Shipped::class.java.name)
     }
 }
