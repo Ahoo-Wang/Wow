@@ -24,6 +24,7 @@ class SensitiveSchemasTest {
         "Code" to string,
         "Pin" to mapOf("type" to "integer"),
         "Tree" to mapOf("type" to "object", "properties" to mapOf("child" to mapOf("\$ref" to Manifest.schemaRef("Tree")))),
+        "Nested" to mapOf("type" to "array", "items" to mapOf("\$ref" to Manifest.schemaRef("Nested"))),
     )
 
     private fun ref(key: String) = mapOf("\$ref" to Manifest.schemaRef(key))
@@ -44,6 +45,13 @@ class SensitiveSchemasTest {
             mapOf("anyOf" to listOf(mapOf("type" to "null"), ref("Code"))),
             mapOf("oneOf" to listOf(string, mapOf("type" to "array", "items" to string))),
             mapOf("anyOf" to listOf(string, mapOf("type" to "object", "additionalProperties" to string))),
+            mapOf("prefixItems" to listOf(string)),
+            mapOf("additionalProperties" to string),
+            mapOf("allOf" to listOf(mapOf("type" to listOf("string", "integer")), mapOf("const" to "a"))),
+            mapOf("allOf" to listOf(mapOf("type" to "array", "items" to string), mapOf("items" to ref("Code")))),
+            mapOf("allOf" to listOf(mapOf("type" to "object"), mapOf("additionalProperties" to string))),
+            mapOf("allOf" to listOf(mapOf("type" to "null"), string)),
+            mapOf("allOf" to listOf(string, mapOf("type" to "null"))),
         ).forEach { schema -> unmaskable(schema).assert().describedAs("$schema").isNull() }
     }
 
@@ -62,6 +70,10 @@ class SensitiveSchemasTest {
             mapOf("anyOf" to listOf(string, mapOf("type" to "number"))) to "alternatives of string values and number values",
             mapOf("type" to "array") to "an array of values of no known type",
             mapOf("type" to "null") to "nulls",
+            mapOf("enum" to listOf(true, 1.5, null)) to "boolean or number or null values",
+            ref("Missing") to "values of no known type",
+            mapOf("\$ref" to "https://example.com/Code") to "values of no known type",
+            ref("Nested") to "an array of values of no known type",
             emptyMap<String, Any?>() to "values of no known type",
         ).forEach { (schema, held) ->
             unmaskable(schema).assert().describedAs("$schema")
@@ -93,5 +105,11 @@ class SensitiveSchemasTest {
         SensitiveSchemas.conflict(listOf(string + rule, string + display), defs).assert()
             .contains("mask the value by two rules")
         SensitiveSchemas.conflict(listOf(ref("Tree"), ref("Tree")), defs).assert().isNull()
+        val objects = mapOf("type" to "object", "properties" to mapOf("a" to string))
+        SensitiveSchemas.conflict(listOf(holding("o", objects + rule), holding("o", objects + display)), defs)
+            .assert().contains("mask o by two rules")
+        val either = mapOf("anyOf" to listOf(string, mapOf("type" to "array", "items" to string)))
+        SensitiveSchemas.conflict(listOf(holding("e", either + rule), holding("e", either + display)), defs)
+            .assert().contains("mask e by two rules")
     }
 }

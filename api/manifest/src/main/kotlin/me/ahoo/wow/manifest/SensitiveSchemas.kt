@@ -134,9 +134,7 @@ object SensitiveSchemas {
         override fun isStrings() = types == setOf("string")
 
         /** This and [other], parts of one schema: what `type` names narrowed by what a `const` or `enum` does. */
-        fun merge(other: ScalarShape) = ScalarShape(
-            if (types.isEmpty() || other.types.isEmpty()) types + other.types else types intersect other.types,
-        )
+        fun merge(other: ScalarShape) = ScalarShape(types intersect other.types)
 
         override fun describe() = "${types.joinToString(" or ")} values"
     }

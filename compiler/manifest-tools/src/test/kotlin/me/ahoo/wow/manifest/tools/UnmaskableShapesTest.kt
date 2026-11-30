@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Sensitive
@@ -44,6 +45,9 @@ class UnmaskableShapesTest {
     value class Code(val value: String)
 
     data class Pins(val pin: IntPin)
+
+    /** A property never answered (`writeOnly`), so never masked: not looked into. */
+    data class WrittenPins(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: IntPin, val name: String)
 
     data class MapLists(val maps: List<Map<String, Code>>)
 
@@ -92,6 +96,7 @@ class UnmaskableShapesTest {
         refusal(stateFragment(Pins::class.java)).assert().contains("shop.plan state: state.pin", "integer")
         refusal(held(Pins::class.java)).assert()
             .contains("shop.plan event Changed: body.pin", "shop.plan command Set: body.pin", "integer")
+        complete(stateFragment(WrittenPins::class.java)).defs.assert().containsKey(WrittenPins::class.java.name)
     }
 
     @Test
