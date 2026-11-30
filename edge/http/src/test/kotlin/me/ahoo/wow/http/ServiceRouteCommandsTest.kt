@@ -68,7 +68,10 @@ class ServiceRouteCommandsTest {
             contexts = listOf(
                 context.copyWith(
                     routes = listOf(
-                        ServiceRouteManifest(name = "relay", route = RouteManifest("POST", "/$CONTEXT/relay/{how}/{id}")),
+                        ServiceRouteManifest(
+                            name = "relay",
+                            route = RouteManifest("POST", "/$CONTEXT/relay/{how}/{id}"),
+                        ),
                         ServiceRouteManifest(name = "read", route = RouteManifest("GET", "/$CONTEXT/read")),
                     ),
                 ),
