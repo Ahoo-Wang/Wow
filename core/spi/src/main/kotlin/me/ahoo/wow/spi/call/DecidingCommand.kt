@@ -83,12 +83,18 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
         return requestIdOf(ref.type, ref.tenantId, requestId, index)
     }
 
-    private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State = Misuse.State(
-        "$ref, decided again for request $requestId, sent ${describe(call)} as its call #${index + 1}, where an " +
-            "earlier attempt sent ${describe(first)}: a call decided again takes the same request id, and its target " +
-            "answers it with the first call's commit. Undo a call that may change in onAppendFailure and send it " +
-            "with requestId = attemptKey(), or give it a business request id.",
-    )
+    private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State {
+        val sent = describe(call)
+        val earlier = describe(first)
+        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
+        val hidden = if (sent == earlier) " (the two differ in a write-only value, which is not shown)" else ""
+        return Misuse.State(
+            "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
+                "attempt sent $earlier$hidden: a call decided again takes the same request id, and its target " +
+                "answers it with the first call's commit. Undo a call that may change in onAppendFailure and send " +
+                "it with requestId = attemptKey(), or give it a business request id.",
+        )
+    }
 
     /**
      * This command, kept on whichever thread runs the coroutine it is added to, for a decide function that blocks its
