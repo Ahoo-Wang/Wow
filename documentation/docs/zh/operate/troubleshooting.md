@@ -19,7 +19,8 @@ outline: deep
 | 未知的 Wow 配置键 | `wow` 之下拼错的键（无论根或变量怎样书写：`Wow.…`、`wow_…`）、更早版本的键，或不在类路径上的模块的键 | 修正这个键、按消息链接的迁移指南配置页改用现在的键，或加上那个模块（[配置服务](./configuration#keys-are-checked)） |
 | 无法读取的 Wow 配置值 | 键接受不了、配置键检查之前也没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值 | 按说明写成该键接受的值；说明里指出设置这个值的属性源（[配置服务](./configuration#keys-are-checked)） |
 | 被读错的 Wow 配置键 | 给映射添加了 Spring 视为同名的第二项的键或变量（与 `wow.stores.main-store` 并存的 `WOW_STORES_MAINSTORE_TYPE`），或 Kubernetes 为某个 Service 给出、被 Spring 读作键的变量 | 改写成说明里指出的变量或项；若是 Service 的变量，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字（[Kubernetes](./kubernetes#service-links)） |
-| 值为空的项之下的 Wow 配置键 | 某个来源把映射的一项写成空值（`basket: {}`，或冒号后什么也没写的 `basket:`），Spring 按默认设置绑定它，不再从任何来源读取它之下的键 | 删除说明里指出的空值；其他来源在这一项之下给出的键随后会设置它（[配置服务](./configuration#keys-are-checked)） |
+| 值为空的项之下的 Wow 配置键 | 某个来源把映射的一项写成空值（`basket: {}`，或冒号后什么也没写的 `basket:`），Spring 按默认设置绑定它，不再从任何来源读取它之下的键 | 按说明处理：键能写出这一项的名字时，删除空值；变量写不出这个名字时（`ordering-service`），保留这一项，改为在应用的文件里给它一个自己的键，变量再以旧形式覆盖它（[配置服务](./configuration#keys-are-checked)） |
+| 值为空的 Wow 配置分组 | 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`），没有任何东西读取它，而它可能让所有来源中这个分组的键都不被读取 | 删除这个空值，设置这个分组的键（[配置服务](./configuration#keys-are-checked)） |
 | Failed to bind properties under 'wow.…' | 宿主的某个设置接受不了的值，Spring Boot 在绑定宿主的设置时、配置键检查之前就拒绝了它：`wow.peers.ordering.timeout: soon`，或名为 `wow-internal` 的 Service 给出的 `WOW_INTERNAL_PORT=tcp://…` | 写成该属性接受的值；来源是某个 Service 的变量时，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字 |
 | 节点不提供的订阅、聚合或上下文 | `wow.subscriptions`、`wow.aggregates` 或 `wow.contexts` 下有一个什么都不匹配的名字 | 修正名字，或删除这一项 |
 | 没有命令传输 | 某个 Saga 向另一个上下文发命令，而节点既没有 Kafka 也没有内存主题 | 设置 `wow.kafka.bootstrap-servers`，或在开发中运行，主题保存在它的 JVM 里（`wow.transport`） |
