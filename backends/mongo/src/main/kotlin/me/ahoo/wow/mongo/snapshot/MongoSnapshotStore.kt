@@ -40,6 +40,7 @@ import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
@@ -520,7 +521,8 @@ class MongoSnapshotStore(
             MongoFormat.claim(database, TABLES, FORMAT, ddl)
             return database.getCollection(name).also { collection ->
                 SCOPE_INDEXES.forEach { (index, field) ->
-                    MongoFormat.index(collection, Indexes.ascending(TENANT_ID, field), scopeIndexOptions(index), ddl)
+                    val scope = MongoIndexDefinition(Indexes.ascending(TENANT_ID, field), scopeIndexOptions(index))
+                    MongoFormat.index(collection, scope, ddl)
                 }
             }
         }

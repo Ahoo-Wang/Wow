@@ -20,8 +20,6 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.IndexOptions
-import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
@@ -43,6 +41,7 @@ import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.isDuplicateKey
@@ -147,34 +146,18 @@ class MongoTimerStore(
     }
 
     /**
-     * Claims the format of [aggregate]'s collection, creates its indexes, shards it on a sharded cluster and records
-     * it in the registry. Each step is idempotent, so nodes creating one collection at once agree; two aggregates that
-     * take one name are refused.
+     * Claims the format of [aggregate]'s collection, creates its indexes ([MongoTimerIndexes]), or under `ddl: none`
+     * looks for its key ([MongoUniqueKeys]), shards it on a sharded cluster and records it in the registry. Each step
+     * is idempotent, so nodes creating one collection at once agree; two aggregates that take one name are refused.
      */
     private fun ensure(aggregate: String): TimerCollection {
         val collection = TimerCollection(aggregate, database.getCollection(collectionName(aggregate)))
         val timers = collection.timers
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
-        // The key leads with the partition, so it stays unique on a collection sharded by it.
-        MongoFormat.index(
-            timers,
-            Indexes.ascending(PARTITION, OWNER_TENANT_ID, OWNER_AGGREGATE_ID, KEY),
-            IndexOptions().unique(true).name(TIMER_KEY),
-            ddl,
-        )
-        MongoFormat.index(
-            timers,
-            Indexes.ascending(PARTITION, DUE_AT, TIMER_ID),
-            IndexOptions().name(DUE_INDEX).partialFilterExpression(Filters.`in`(STATUS, DUE_STATUSES)),
-            ddl,
-        )
-        MongoFormat.index(
-            timers,
-            Indexes.ascending(TARGET_CONTEXT, TARGET_AGGREGATE, TARGET_TENANT_ID, TARGET_ID),
-            IndexOptions().name(PARKED_INDEX)
-                .partialFilterExpression(Filters.eq(STATUS, WireNames.of(TimerStatus.PARKED))),
-            ddl,
-        )
+        MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
+        // Under ddl none nothing above ran, and the first put would create the collection without its key (#7545):
+        // this use is once a collection a process ([ensured]), so the check is too.
+        MongoUniqueKeys(timers, MongoTimerIndexes.ALL, ddl).beforeWrite()
         if (sharded) {
             MongoShards.shardTimers(client, database, timers, partitions)
         }
@@ -186,8 +169,7 @@ class MongoTimerStore(
      * Records [collection], [aggregate]'s, in the registry, under every `ddl` (#6768): the record is data, not schema,
      * and the due read reads the collections it lists, dropping one this store knows that the registry's count leaves
      * out, so a collection that exists without one (a database restored without the registry's documents, collections
-     * made by hand) would never come due. A collection that does not exist yet is recorded too: MongoDB reads a missing
-     * collection as empty, and under `ddl: none` the first timer creates it.
+     * made by hand) would never come due.
      *
      * The record is read first and written only when missing, as on PostgreSQL: MongoDB checks an account's privilege
      * before the key, so an insert of a record already there by an account that may only read the registry is refused
