@@ -38,6 +38,14 @@ import java.util.Properties
 class ConfigurationKeysSpellingTest {
     private val keys = ConfigurationKeys.of(javaClass.classLoader)
 
+    private companion object {
+        /** The heading of a value at `wow` itself. */
+        const val ROOT = "A value at wow itself, which nothing reads:"
+
+        /** What clears it. */
+        const val REMOVE_ROOT = "Remove the value at wow: Wow's settings are the keys under it"
+    }
+
     /** An environment of [variables], as the operating system gives them, over the application's [files]. */
     private fun environment(
         variables: Map<String, String> = emptyMap(),
@@ -114,13 +122,25 @@ class ConfigurationKeysSpellingTest {
 
     @Test
     fun `a value at wow itself, written as a key in any source, is refused naming its source`() {
-        val note = "a value where settings go: set the keys under wow, as the configuration reference lists them"
         // Alone, and beside a variable the bean reads under it: nothing reads the value at wow itself (#7663).
         keys.refused(environment(files = mapOf("wow" to "x"))).assert().containsExactly("wow")
         val beside = environment(mapOf("WOW_CLUSTER_FORWARDTIMEOUT" to "7s"), mapOf("Wow" to "x"))
         keys.refused(beside).assert().containsExactly("Wow")
-        refusal(beside).assert().contains("Wow (from application.yaml: $note)")
-        // A system property and the command line.
+        refusal(beside).assert().contains("$ROOT Wow (from application.yaml).")
+        // Beside a key under wow in another source: the value is refused as itself, and the key is read.
+        val besideKey = environment(files = mapOf("wow" to "x")).apply {
+            propertySources.addFirst(MapPropertySource("application-second.yaml", mapOf("wow.cluster.forward-timeout" to "7s")))
+        }
+        keys.refused(besideKey).assert().containsExactly("wow")
+        refusal(besideKey).assert().contains("$ROOT wow (from application.yaml).", REMOVE_ROOT)
+            .doesNotContain("Give each value that cannot be read", "a value where settings go")
+        // A properties file's root in brackets, a system property, the command line and SPRING_APPLICATION_JSON.
+        val bracketed = environment().apply {
+            propertySources.addLast(
+                PropertiesPropertySource("application.properties", Properties().apply { setProperty("[wow]", "x") }),
+            )
+        }
+        refusal(bracketed).assert().contains("$ROOT [wow] (from application.properties).")
         val property = environment().apply {
             propertySources.addFirst(
                 PropertiesPropertySource(
@@ -129,14 +149,14 @@ class ConfigurationKeysSpellingTest {
                 ),
             )
         }
-        refusal(property).assert().contains("wow (from systemProperties: $note)")
+        refusal(property).assert().contains("$ROOT wow (from systemProperties).")
         val commandLine = environment().apply { propertySources.addFirst(SimpleCommandLinePropertySource("--wow=x")) }
-        refusal(commandLine).assert().contains("wow (from commandLineArgs: $note)")
+        refusal(commandLine).assert().contains("$ROOT wow (from commandLineArgs).")
         val json = environment().apply {
             propertySources.addFirst(MapPropertySource("json", mapOf("spring.application.json" to """{"wow":"x"}""")))
             SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(this, SpringApplication())
         }
-        refusal(json).assert().contains("wow (from spring.application.json: $note)")
+        refusal(json).assert().contains("$ROOT wow (from spring.application.json).")
         // An empty value there hides nothing, and the variable WOW may be another tool's: both left alone.
         keys.refused(environment(files = mapOf("wow" to ""))).assert().isEmpty()
         keys.refused(environment(mapOf("WOW" to "x", "wow" to "x"))).assert().isEmpty()

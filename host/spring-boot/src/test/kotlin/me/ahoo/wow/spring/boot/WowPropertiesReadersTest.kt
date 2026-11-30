@@ -77,5 +77,14 @@ class WowPropertiesReadersTest {
             WowProperties.of(environment).cluster.forwardTimeout.assert().isNull()
             WowProperties.ofOrNull(environment).assert().isNotNull()
         }
+        // The variable WOW, or wow, another tool's: neither reader reads it, and the key check leaves it alone.
+        listOf("WOW", "wow").forEach { variable ->
+            readers("", mapOf(variable to "x")) { bean, environment ->
+                bean.cluster.forwardTimeout.assert().describedAs(variable).isNull()
+                WowProperties.of(environment).cluster.forwardTimeout.assert().describedAs(variable).isNull()
+                WowProperties.ofOrNull(environment).assert().describedAs(variable).isNotNull()
+                ConfigurationKeys.of(javaClass.classLoader).refused(environment).assert().describedAs(variable).isEmpty()
+            }
+        }
     }
 }
