@@ -22,12 +22,14 @@ package me.ahoo.wow.api.query.annotation
  * descriptor lists the aliases under the canonical field. A field kept only for old callers is marked
  * with Kotlin's deprecation annotation instead.
  *
- * An alias names one field, and it holds wherever its class is held. Two query models read it: each state's snapshot
- * model, the state at `state`, and each aggregate's `events` model, every event's body at `events.body` (so two events
- * may hold the class under one name). The build refuses an alias on a class one of them holds at two places or below a
- * map's values, one that is the path of a field (another one's, its own, or a system field's such as `tenantId`), and
- * one that is no query path, naming the places. A command's alias is not checked: no query model holds a command, and
- * a payload's mask reads no alias.
+ * An alias names one field, and it holds wherever its class is held. Two query models read it, whatever its root:
+ * each state's snapshot model, the state at `state`, and each aggregate's `events` model, every event's body at
+ * `events.body` (so two events may hold the class under one name). The build refuses, naming the places, an alias on a
+ * class one of them holds at two places (two properties of a state or of one event, or two events under different
+ * names), so a `state.` alias on a class two events hold under different names is refused too; one below a map's
+ * values; and one that is the path of a field of that model (another one's, its own, or a system field's such as
+ * `tenantId`). Every alias, a command's too, must be a query path; nothing else is checked of a command's, which no
+ * query model holds and whose mask reads no alias.
  *
  * An alias is a query's input alone. The stored snapshots, a query's answers and the published stream carry the
  * field's own name, so renaming a state field still breaks whoever reads that JSON, and the Manifest's compatibility

@@ -49,8 +49,9 @@ private const val CLASS = "x-wow-class"
  * @param contextName the bounded context of the model, the one an `x-wow-reference` without `context` names.
  * @param strategies resolves the custom mask strategies `x-wow-mask` names.
  * @param queryFacts whether the query model's own facts are read: an alias (`x-wow-alias`) and a deprecation, which
- * decide what a query may name. A payload's mask names nothing, so it reads neither, and an alias a query model refuses
- * leaves every masked read and publish as it was.
+ * decide what a query may name. A payload's mask (`PayloadMasks`) names nothing, so it reads neither, and is built
+ * whatever they are. A state read through the query engine is masked by its snapshot model, which reads them and
+ * still refuses an alias it cannot hold; the build refuses that alias first.
  */
 internal class ManifestSchemaReader(
     private val defs: Map<String, Any?>,
