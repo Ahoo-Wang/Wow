@@ -104,6 +104,17 @@ class RouteCallsTest {
     }
 
     @Test
+    fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =
+        runBlocking {
+            val commands = answeringCommandClient { it.committed() }
+            val call = routeCall(caller = mary, commands = commands)
+            call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+            val sent = commands.calls.single()
+            sent.caller.assert().isEqualTo(mary)
+            sent.ref.assert().isEqualTo(stock.ref("t1", "mug"))
+        }
+
+    @Test
     fun `a call's result takes its ref from the request, else from the test, else says what to give`(): Unit =
         runBlocking {
             // No type, or no id: the request names no aggregate.
