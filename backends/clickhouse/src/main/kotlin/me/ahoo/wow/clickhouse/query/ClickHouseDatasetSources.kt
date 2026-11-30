@@ -45,11 +45,19 @@ import java.util.concurrent.ConcurrentHashMap
  * | `_events` | `body` | the event's document, whole |
  *
  * A column of a whole document is [QueryDatasetSource.Opaque] when its source protects a path in it, as is
- * `state_numbers` when the state protects a top-level value. Another table, or a table of another database, is
- * unknown (null), as is a table name two aggregates of the Manifest share.
+ * `state_numbers` when the state protects a top-level value. Each of these tables holds one aggregate's rows, its id in
+ * `aggregate_id`, and each row's tenant in `tenant_id` ([QueryDatasetSource.aggregate], [QueryDatasetSource.tenant]),
+ * as the Sink writes them ([ClickHouseSinkSchema]), and says whether the Manifest's aggregate declares access
+ * attributes ([QueryDatasetSource.declaresAccess]). Another table, or a table of another database, is unknown (null),
+ * as is a table name two aggregates of the Manifest share.
  */
 @InternalWowApi
 class ClickHouseDatasetSources(manifest: Manifest, private val database: String) : QueryDatasetSources {
+    /** The aggregates of [manifest] that declare access attributes. */
+    private val declaringAccess: Set<AggregateType> = manifest.contexts.flatMap { context ->
+        context.aggregates.filter { it.access.isNotEmpty() }.map { AggregateType(context.name, it.name) }
+    }.toSet()
+
     private val tables: Map<String, QueryDatasetSource> = SinkTables(manifest, ClickHouseSinkOptions(database))
         .let { sink -> sink.types.flatMap { sourcesOf(sink, it) } }
         .groupBy({ it.first }, { it.second })
@@ -65,8 +73,14 @@ class ClickHouseDatasetSources(manifest: Manifest, private val database: String)
         val schema = sink.schemaOf(type)
         val entries = sink.catalogOf(schema).associateBy { it.role }
         val flat = flatOf(schema, entries[CatalogEntries.STATE_FLAT])
-        fun source(table: String, columns: Map<String, QueryDatasetSource.Column>) =
-            table to QueryDatasetSource("$database.$table, the ClickHouse Sink's table of $type", columns)
+        fun source(table: String, columns: Map<String, QueryDatasetSource.Column>) = table to QueryDatasetSource(
+            "$database.$table, the ClickHouse Sink's table of $type",
+            columns,
+            aggregate = type,
+            id = AGGREGATE_ID,
+            declaresAccess = type in declaringAccess,
+            tenant = TENANT_ID,
+        )
         return listOfNotNull(
             source(schema.stateFlat, flat),
             source(schema.state, flat + documentsOf(entries[CatalogEntries.STATE])),
@@ -108,6 +122,12 @@ class ClickHouseDatasetSources(manifest: Manifest, private val database: String)
     internal companion object {
         const val STATE = "state"
         const val STATE_NUMBERS = "state_numbers"
+
+        /** The column of each row's aggregate id in every table of the Sink ([ClickHouseSinkSchema.BASE_COLUMNS]). */
+        const val AGGREGATE_ID = "aggregate_id"
+
+        /** The column of each row's tenant in every table of the Sink ([ClickHouseSinkSchema.BASE_COLUMNS]). */
+        const val TENANT_ID = "tenant_id"
         private val logger = KotlinLogging.logger {}
 
         /** The levels this JVM's sources read that this version does not know, each warned of once. */

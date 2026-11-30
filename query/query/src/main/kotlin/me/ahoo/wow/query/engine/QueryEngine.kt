@@ -293,14 +293,6 @@ class QueryEngine private constructor(
 
         fun build(): QueryEngine {
             val masks = masks ?: PayloadMasks(manifest, strategies)
-            // Each dataset is served with its source's protection, as its backend tells the source of its table.
-            datasetBackend?.let { backend ->
-                val sources = backend as? QueryDatasetSources ?: QueryDatasetSources.NONE
-                datasets.resolveLineage(DatasetLineages(sources, strategies)::resolve)
-            }
-            val catalog = catalog()
-            val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
-            val ownerships = QueryOwnership.of(manifest)
             val access = AccessPolicies.of(
                 manifest,
                 contexts,
@@ -309,6 +301,14 @@ class QueryEngine private constructor(
                 strictAccess,
                 missingAccessAtRead,
             )
+            // Each dataset is served with its source's protection, and held to its table, as its backend tells them.
+            datasetBackend?.let { backend ->
+                val sources = backend as? QueryDatasetSources ?: QueryDatasetSources.NONE
+                datasets.resolveLineage(DatasetLineages(sources, strategies, access::governs)::resolve)
+            }
+            val catalog = catalog()
+            val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
+            val ownerships = QueryOwnership.of(manifest)
             val scope = scopePolicies(ownerships, access)
             val gatewayPolicies = scope + accessPolicy(access) + policies
             datasets.requireAccess(access)
