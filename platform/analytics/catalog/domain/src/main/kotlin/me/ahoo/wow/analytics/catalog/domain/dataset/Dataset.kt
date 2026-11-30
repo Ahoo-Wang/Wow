@@ -279,16 +279,45 @@ class Dataset(private val state: DatasetState) {
         return DatasetPublished(artifact.copy(columns = columns), definition)
     }
 
-    @OnCommand(schedules = [DropDatasetViews::class])
+    /**
+     * Serves an earlier version again only as a publication of it would be served today: its definition is compiled
+     * against the sources as they are now, as [onPublish] compiles one. A definition that no longer compiles is
+     * refused, a source the catalog may not read among its reasons. One whose publication would take an approver is
+     * requested of one, who then publishes it as the next version. One that compiles to what the version was published
+     * as is served again as that version, its view created again if it went. Any other is published as the next
+     * version, with the protection its sources give today. So a rollback never serves a value or a row that a
+     * publication of the same definition would not.
+     */
+    // Decision: the version served again, its definition published or requested of an approver, three kinds of event.
+    @OnCommand(
+        produces = [DatasetRolledBack::class, DatasetPublished::class, DatasetPublicationRequested::class],
+        schedules = [DropDatasetViews::class],
+    )
     suspend fun onRollback(
         command: RollbackDataset,
+        sources: DatasetSources,
         warehouse: DatasetWarehouse,
-        scope: DecideScope
-    ): DatasetRolledBack? {
+        policy: DatasetPolicy,
+        scope: DecideScope,
+    ): Decision {
         val version = state.version(command.version)
             ?: reject(SourceRejections.INVALID, "Version ${command.version} of ${state.context}.${state.name} was never published.")
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
-            return null
+            return Decision.NoOp
+        }
+        val artifact = when (val compiled = compiled(version.definition, sources, policy)) {
+            is DatasetCompilation.Invalid ->
+                return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
+
+            is DatasetCompilation.Compiled -> compiled.artifact
+        }
+        val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
+        if (reasons.isNotEmpty()) {
+            if (state.requested == version.definition) return Decision.NoOp
+            return Decision.events(DatasetPublicationRequested(version.definition, reasons))
+        }
+        if (!same(version.artifact, artifact.copy(title = version.artifact.title))) {
+            return Decision.events(published(artifact, version.definition, warehouse, scope))
         }
         try {
             warehouse.create(version.artifact)
@@ -296,7 +325,7 @@ class Dataset(private val state: DatasetState) {
             failedView(version.artifact, failed)
         }
         scope.cancelSchedule(DROP_VIEWS)
-        return DatasetRolledBack(command.version, state.current)
+        return Decision.events(DatasetRolledBack(command.version, state.current))
     }
 
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.

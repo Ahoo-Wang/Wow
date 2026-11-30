@@ -102,7 +102,7 @@ export class DatasetCommandClient {
   /**
    * Switch a dataset back to an earlier version
    * `RollbackDataset`: `POST /analytics-catalog/dataset/{id}/rollback-dataset`.
-   * Produces `DatasetRolledBack`.
+   * Produces `DatasetPublicationRequested`, `DatasetPublished`, `DatasetRolledBack`.
    */
   rollbackDataset(id: string, body: RollbackDataset, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.RollbackDataset', body, aggregateId: id });

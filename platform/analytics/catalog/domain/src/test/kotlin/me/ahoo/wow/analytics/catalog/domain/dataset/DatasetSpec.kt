@@ -242,6 +242,9 @@ class DatasetSpec {
         }
         warehouse.failing = "gone"
         givenCommands(RetireDataset)
+        // A version whose definition no longer compiles is not served again (DatasetRollbackSpec).
+        whenCommand(RollbackDataset(1)) { expectRejected(DatasetRejections.DEFINITION_INVALID) }
+        catalog[REGIONS_ID] = SOURCES[REGIONS_ID]
         whenCommand(RollbackDataset(1)) { expectRejected(DatasetRejections.VIEW_FAILED) }
     }
 

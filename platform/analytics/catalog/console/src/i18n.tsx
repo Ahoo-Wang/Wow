@@ -120,9 +120,13 @@ const SHELL = {
     serving: "Serving",
     rollBackTo: "Roll back to v{version}",
     rollBackAsk:
-      "Queries will read v{version} again; its view is created again if it is gone.",
+      "Queries will read v{version} again if its definition compiles today as it was published, its view created again if it is gone; otherwise its definition is published as the next version, or awaits an approver.",
     rollBack: "Roll back",
     rolledBack: "Switched back to v{version}.",
+    rollbackPublished:
+      "v{version}'s definition no longer compiles as it was published: it is published as v{current}, with the protection its sources give today.",
+    rollbackRequested:
+      "Publishing v{version}'s definition takes an approver: it awaits one.",
     view: "View",
     sources: "Sources",
     fields: "Fields",
@@ -245,9 +249,13 @@ const SHELL = {
     version: "v{version}",
     serving: "服务中",
     rollBackTo: "回滚到 v{version}",
-    rollBackAsk: "查询将再次读取 v{version}；其视图如已不在会重新创建。",
+    rollBackAsk:
+      "若 v{version} 的定义今天编译出的结果与发布时相同，查询将再次读取 v{version}，其视图如已不在会重新创建；否则其定义将作为下一个版本发布，或等待审批者。",
     rollBack: "回滚",
     rolledBack: "已切回 v{version}。",
+    rollbackPublished:
+      "v{version} 的定义今天编译出的结果已与发布时不同：它已作为 v{current} 发布，采用其数据源当前给出的保护。",
+    rollbackRequested: "发布 v{version} 的定义需要审批者：它正在等待审批。",
     view: "视图",
     sources: "数据源",
     fields: "字段",

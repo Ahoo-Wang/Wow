@@ -302,11 +302,18 @@ export const APPROVER: CatalogCaller = {
   roles: ["analytics.catalog.approver"],
 };
 
-/** The console's engine over memory sources, with the orders dataset when one is `served`. */
-export function catalogEngine(served: readonly DatasetResource[] = []) {
+/**
+ * The console's engine over memory sources, with the orders dataset when one
+ * is `served`; its datasets are `datasets`, which a test may change between
+ * queries.
+ */
+export function catalogEngine(
+  served: readonly DatasetResource[] = [],
+  datasets: readonly (typeof DATASET_ROWS)[number][] = DATASET_ROWS,
+) {
   const engine = createCatalogEngine({
     sources: memorySource(SOURCE_ROWS),
-    datasets: memorySource(DATASET_ROWS),
+    datasets: memorySource(datasets),
     store: new MemoryViewStore(),
   });
   if (served.length)

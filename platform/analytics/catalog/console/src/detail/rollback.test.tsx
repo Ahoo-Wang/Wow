@@ -1,0 +1,94 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import {
+  catalogEngine,
+  DATASET_ROWS,
+  EDITOR,
+  FIRST_RENDER,
+  renderConsole,
+} from "@/app/testing.tsx";
+
+/**
+ * A rollback serves the version again only when its definition compiles as it
+ * was published; otherwise the catalog publishes the definition as the next
+ * version, or asks an approver. The detail says which, from the dataset as it
+ * reads afterwards. The dataset awaits an approver already, for another
+ * revision: what it says comes from what the rollback changed.
+ */
+describe("a rollback's outcome", () => {
+  const ID = DATASET_ROWS[2].aggregateId;
+
+  async function rollBack(change: (state: { current: number }) => void) {
+    const rows = structuredClone(DATASET_ROWS);
+    const { commands } = renderConsole(EDITOR, {
+      path: `/datasets?id=${encodeURIComponent(ID)}`,
+      engine: catalogEngine([], rows),
+    });
+    commands.rollback.mockImplementation(async () => {
+      change(rows[2].state);
+      return {};
+    });
+    const versions = await screen.findByRole(
+      "region",
+      { name: "Versions" },
+      FIRST_RENDER,
+    );
+    await userEvent.click(
+      within(versions).getByRole("button", { name: "Roll back to v1" }),
+    );
+    const asked = within(versions).getByRole("form", {
+      name: "Roll back to v1",
+    });
+    expect(asked).toHaveTextContent(
+      "Queries will read v1 again if its definition compiles today as it was published",
+    );
+    await userEvent.click(
+      within(asked).getByRole("button", { name: "Roll back" }),
+    );
+    await waitFor(() => expect(commands.rollback).toHaveBeenCalledWith(ID, 1));
+    return versions;
+  }
+
+  it("says the version is served again when it is", async () => {
+    const versions = await rollBack((state) => {
+      state.current = 1;
+    });
+    expect(
+      await within(versions).findByText("Switched back to v1."),
+    ).toBeVisible();
+  });
+
+  it("says the definition is published as the next version when it compiles otherwise", async () => {
+    const versions = await rollBack((state) => {
+      state.current = 3;
+    });
+    expect(
+      await within(versions).findByText(
+        /v1's definition no longer compiles as it was published: it is published as v3/,
+      ),
+    ).toBeVisible();
+  });
+
+  it("says the definition awaits an approver when publishing it takes one", async () => {
+    const versions = await rollBack(() => {});
+    expect(
+      await within(versions).findByText(
+        "Publishing v1's definition takes an approver: it awaits one.",
+      ),
+    ).toBeVisible();
+  });
+});

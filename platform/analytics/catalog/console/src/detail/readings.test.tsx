@@ -254,15 +254,13 @@ describe("a dataset's detail", () => {
     await userEvent.click(
       within(asked).getByRole("button", { name: "Roll back" }),
     );
+    // What came of it is read from the dataset afterwards (rollback.test.tsx).
     await waitFor(() =>
       expect(commands.rollback).toHaveBeenCalledWith(
         DATASET_ROWS[2].aggregateId,
         1,
       ),
     );
-    expect(
-      await within(versions).findByText("Switched back to v1."),
-    ).toBeVisible();
   });
 
   it("offers no way back to a caller whose roles rule it out", async () => {

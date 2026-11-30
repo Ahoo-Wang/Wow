@@ -77,7 +77,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 | --- | --- |
 | `PublishDataset` | 把定义发布为下一个版本 |
 | `ApproveDatasetPublication`、`RefuseDatasetPublication` | 决定需要审批人的发布 |
-| `RollbackDataset` | 重新提供一个较早的版本，如果它的视图已被删除，就重新创建 |
+| `RollbackDataset` | 较早版本的定义今天编译出的结果与发布时相同时，重新提供该版本，如果它的视图已被删除就重新创建；否则把这个定义作为下一个版本发布，或像发布一样请审批者批准。不再能编译的定义会被拒绝 |
 | `RetireDataset` | 停止查询；视图在保留期（默认 7 天）之后删除，在此之前再次发布会让数据集恢复 |
 
 当发布由敏感值计算或降低了保护级别时，需要审批人；设置 `wow.analytics.catalog.require-publication-approval` 后，每次发布都需要审批人；`require-source-approval` 让每个源都要等到 `ApproveSource` 之后，数据集才能读取它。两个开关默认都关闭。
