@@ -26,6 +26,7 @@ import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
+import org.springframework.util.ObjectUtils
 
 /**
  * What Spring's binder reads of an environment's `wow.*` configuration (#7515): every key of [keys] bound as its
@@ -99,6 +100,11 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
             return super.onStart(name, target, context)
         }
 
+        /**
+         * A name the binder bound is read. When it built settings or a map from the keys under the name, a value at the
+         * name itself, which the binder passed over, goes where settings go, and is recorded as a failure with its
+         * source, as one the binder could not convert; an empty one is none, as the binder takes it.
+         */
         override fun onSuccess(
             name: ConfigurationPropertyName,
             target: Bindable<*>,
@@ -109,8 +115,30 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
             val type = target.type.resolve(Any::class.java)
             if (Collection::class.java.isAssignableFrom(type) || type.isArray) {
                 lists += name
+            } else if (context.configurationProperty?.name != name) {
+                context.sources.forEach { source ->
+                    source.getConfigurationProperty(name)?.takeUnless { ObjectUtils.isEmpty(it.value) }?.let {
+                        failures += Failure(name, source.underlyingSource, target)
+                    }
+                }
             }
             return super.onSuccess(name, target, context, result)
+        }
+
+        /**
+         * A value the binder found and converted to none (an empty text, for a duration, a number or an enumeration)
+         * is read: the key's default applies.
+         */
+        override fun onFinish(
+            name: ConfigurationPropertyName,
+            target: Bindable<*>,
+            context: BindContext,
+            result: Any?,
+        ) {
+            if (result == null && context.configurationProperty?.name == name) {
+                names += name
+            }
+            super.onFinish(name, target, context, result)
         }
 
         /**

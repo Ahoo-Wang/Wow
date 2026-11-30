@@ -38,7 +38,7 @@ import org.springframework.util.ClassUtils
 
 /**
  * The `wow.*` keys of the environment that nothing reads: Spring binds what it knows and ignores the rest, so
- * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are those of the configuration metadata on
+ * `wow.cluster.forward-timout` would be a silent no-op. The keys that exist are the `wow.*` keys of the configuration metadata on
  * the class path ([METADATA], the host's and any module's), each with its type, and the options the node's providers
  * declare; whether a key or a variable is read is decided by binding (#7515): the check binds each of them as its type
  * over the environment, as the host does, and under each entry of `wow.stores` the options the store providers declare
@@ -308,6 +308,9 @@ class ConfigurationKeys(
 
         private const val ROOT = "wow."
 
+        /** The root of Wow's keys: only the metadata's keys under it are bound, never Spring Boot's own. */
+        private val WOW = ConfigurationPropertyName.of("wow")
+
         /** The package of Wow's nested settings, which take keys under them, not a value. */
         private const val SETTINGS = "me.ahoo.wow."
 
@@ -365,8 +368,8 @@ class ConfigurationKeys(
         )
 
         /**
-         * The keys of every [METADATA] and [ADDITIONAL_METADATA] resource of [classLoader], each module's, as their
-         * types; the [declared] options of the node's providers (`wow.<type>.<key>`), as the host reads them; the
+         * The `wow.*` keys of every [METADATA] and [ADDITIONAL_METADATA] resource of [classLoader], each module's, as
+         * their types; the [declared] options of the node's providers (`wow.<type>.<key>`), as the host reads them; the
          * prefixes of the application's other properties beans ([prefixes]) that no metadata describes; and the
          * [storeOptions] the store providers declare, which a store sets as `wow.stores.<name>.<key>`.
          */
@@ -383,7 +386,7 @@ class ConfigurationKeys(
             resources.forEach { resource ->
                 resource.inputStream.use { WowJson.mapper.readTree(it) }["properties"]?.forEach { property ->
                     val name = property["name"]?.asString()?.let { ConfigurationPropertyName.adapt(it, '.') }
-                    if (name != null && !name.isEmpty) {
+                    if (name != null && WOW.isAncestorOf(name)) {
                         keys[name] = bindableOf(property["type"]?.asString(), classLoader)
                     }
                 }

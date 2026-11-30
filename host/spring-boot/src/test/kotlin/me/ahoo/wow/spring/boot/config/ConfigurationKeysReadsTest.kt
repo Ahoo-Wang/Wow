@@ -118,9 +118,14 @@ class ConfigurationKeysReadsTest {
             .assert().containsExactly("wow.peers.ordering")
         val map = environment(files = mapOf("wow.kafka.properties" to "x", "wow.kafka.properties.linger.ms" to "5"))
         keys.refused(map).assert().containsExactly("wow.kafka.properties")
-        // An empty value there is none, and a list's whole value under another source's elements is overridden.
-        keys.refused(environment(files = mapOf("wow.peers.ordering" to "", "wow.peers.ordering.timeout" to "5s")))
+        // An empty value there is none: beside a map's entries it is passed over; for settings, Spring takes their
+        // defaults, so nothing reads the keys under it.
+        keys.refused(environment(files = mapOf("wow.kafka.properties" to "", "wow.kafka.properties.linger.ms" to "5")))
             .assert().isEmpty()
+        val empty = environment(files = mapOf("wow.peers.ordering" to "", "wow.peers.ordering.timeout" to "5s"))
+        bound(empty).peers.getValue("ordering").timeout.assert().isNull()
+        keys.refused(empty).assert().containsExactly("wow.peers.ordering.timeout")
+        // A list's whole value under another source's elements is overridden.
         val list = environment(
             mapOf("WOW_CALLERS_BASKET_COMMANDS_0" to "shop.cart.Add"),
             mapOf("wow.callers.basket.commands" to "shop.cart.Remove"),
