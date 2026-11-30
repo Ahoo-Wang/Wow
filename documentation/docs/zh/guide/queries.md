@@ -225,6 +225,10 @@ sms.send(customer.state.phone, text)
 - 只要任何一个被覆盖的成员声明了 `@Sensitive`，它就成立，覆盖它的属性去不掉它。属性可以声明自己的 `@Sensitive`，用来选择掩码或收紧级别（`DISPLAY` 到 `CONFIDENTIAL`）；声明更宽松的级别会使构建失败。
 - 其余注解（`@QueryTemporal`、`@QueryDecimal`、`@QueryMoney`、`@QueryDuration`、`@QueryReference`、`@QueryAlias`、`@QueryText`、`@QueryIndex`）以属性自己声明的为准，自己没有才取被覆盖成员声明的。两个被覆盖的成员声明了不同的值时，构建失败并点名两处：在属性上声明它，说明哪一个成立。
 
+### 敏感的值类型 {#a-sensitive-value-type}
+
+Wow 的 JSON 写成一个字符串的值类型，即 Kotlin 值类或带 `@JsonValue` 成员的类（成员是它自己的、超类的，或它所实现接口的 getter），只需声明一次 `@Sensitive`，就保护每个以它声明的属性：在列表或集合里、作为 map 的值、在 `Optional` 或 `Sequence` 里、经由类型参数（`Page<PhoneNumber>`），状态、事件和命令都一样。它声明在类上（`@Sensitive value class PhoneNumber(val value: String)`，或经由带 `@Sensitive` 的注解类），或声明在写出该类型的成员上：值类的属性（`value class Card(@get:Sensitive(CONFIDENTIAL) val number: String)`）、`@JsonValue` 成员，或该成员所覆盖的 getter。成员持有敏感值类型（直接持有，或在容器里：`value class Codes(val items: List<Code>)`）的值类型也是敏感的，级别与之相同，或是它自己声明的更严格的级别；更宽松的级别会让构建失败。类和它的成员都声明时必须相同，否则构建失败并点名两处。值类型的其他成员上的 `@Sensitive`（Jackson 并不写出它），以及经由类型参数持有敏感值类型的泛型值类型（`value class Wrapper<T>(val value: T)` 的 `Wrapper<PhoneNumber>`，schema 把它描述为任意值），也会让构建失败。只是实现了 `Iterable` 的类不是容器：Jackson 按它的属性写出它，这些属性各自带着自己的敏感性。该类型的属性可以重复或收紧它的级别，不能放宽；值类类型属性的 getter 与其他 getter 一样被读取（`@get:Sensitive val phone: PhoneNumber`：属性自己的、接口的或超类的，覆盖泛型成员时也一样）。
+
 ## 在哪些存储上 {#on-which-stores}
 
 快照在 PostgreSQL 和 MongoDB 上原地查询；某个类型的快照被索引到 Elasticsearch 时，也在那里查询。在内存后端上，快照从内存中查询，用于本地运行和测试；`wow.query.memory.enabled: false` 关闭它，此时快照路由返回 404。

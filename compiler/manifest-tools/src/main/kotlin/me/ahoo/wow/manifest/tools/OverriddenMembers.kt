@@ -15,11 +15,13 @@ package me.ahoo.wow.manifest.tools
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import kotlin.reflect.KVisibility
+import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.jvm.javaGetter
 
 /**
  * A member of a supertype that a property overrides: its getter, and the field of the property when the supertype is a
@@ -48,16 +50,35 @@ internal object OverriddenMembers {
      * when it has a non-private, non-static getter of the same name, which the field of that name in a class joins.
      */
     fun of(scope: MemberScope<*, *>): List<OverriddenMember> {
-        val getter = (if (scope is FieldScope) scope.findGetter()?.rawMember else (scope as MethodScope).rawMember)
-            ?: return emptyList()
-        val field = (scope as? FieldScope)?.declaredName
-        val name = KotlinMembers.nameOf(scope)
-        return supertypes(scope.declaringType.erasedType).mapNotNull { type ->
-            val overridden = getterAmong(type.declaredMethods.asList(), getter.name) ?: return@mapNotNull null
-            val backing = field?.let { name -> runCatching { type.getDeclaredField(name) }.getOrNull() }
+        val getter = KotlinMembers.getterOf(scope) ?: return emptyList()
+        return of(
+            scope.declaringType.erasedType,
+            getter,
+            (scope as? FieldScope)?.declaredName,
+            KotlinMembers.nameOf(scope),
+        )
+    }
+
+    /**
+     * The members that [getter], of the property [name] of [declaring] backed by [field], overrides, nearest supertype
+     * first: in a Kotlin supertype, its non-private property of that name, which Kotlin's override relation says
+     * however the JVM names the two getters (an override of a generic member, `Model<T>.phone`, by a property of a
+     * value class's type has the mangled `getPhone-<hash>` where the supertype has `getPhone`); in any other, a
+     * getter of the same name. The supertype's field of [field]'s name joins it.
+     */
+    fun of(declaring: Class<*>, getter: Method, field: String?, name: String): List<OverriddenMember> =
+        supertypes(declaring).mapNotNull { type ->
+            val overridden = kotlinGetterOf(type, name) ?: getterAmong(type.declaredMethods.asList(), getter.name)
+                ?: return@mapNotNull null
+            val backing = field?.let { runCatching { type.getDeclaredField(it) }.getOrNull() }
             OverriddenMember(type, name, listOfNotNull(backing, overridden))
         }
-    }
+
+    /** The getter of the non-private property [name] that the Kotlin class [type] declares; null when it has none. */
+    private fun kotlinGetterOf(type: Class<*>, name: String): Method? = runCatching {
+        type.takeIf { it.isAnnotationPresent(Metadata::class.java) }?.kotlin?.declaredMemberProperties
+            ?.firstOrNull { it.name == name && it.visibility != KVisibility.PRIVATE }?.javaGetter
+    }.getOrNull()
 
     /**
      * The getter named [name] among [methods], the declared methods of one type, in any order: non-private, non-static,
@@ -71,7 +92,7 @@ internal object OverriddenMembers {
     }
 
     /** The superclasses and interfaces of [type], the nearest first, each once; [Any] is none. */
-    private fun supertypes(type: Class<*>): List<Class<*>> {
+    fun supertypes(type: Class<*>): List<Class<*>> {
         val found = linkedSetOf<Class<*>>()
         val queue = ArrayDeque(listOf(type))
         while (queue.isNotEmpty()) {

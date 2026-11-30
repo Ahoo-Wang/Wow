@@ -138,6 +138,26 @@ internal object ManifestFixtures {
     }
     const val WRAPPER_OBJECT_STATE = "me.ahoo.wow.manifest.tools.NamedObjectShapes"
 
+    /**
+     * The `$defs` of `ValueClassSensitivesTest`'s `ValueClassShapes`, the shapes in which a value class or a type
+     * parameter hid a `@Sensitive` value from the generator (#7503): `manifest/value-class-sensitives.defs.json`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    val VALUE_CLASS_DEFS: Map<String, Any?> by lazy {
+        val resource = javaClass.classLoader.getResource("manifest/value-class-sensitives.defs.json")
+        val text = checkNotNull(resource).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+
+    /** One state of [VALUE_CLASS_DEFS], as Wow's state JSON writes it: `manifest/value-class-sensitives.samples.json`. */
+    @Suppress("UNCHECKED_CAST")
+    val VALUE_CLASS_SAMPLES: Map<String, Any?> by lazy {
+        val resource = javaClass.classLoader.getResource("manifest/value-class-sensitives.samples.json")
+        val text = checkNotNull(resource).readText()
+        WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
+    }
+    const val VALUE_CLASS_STATE = "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest\$ValueClassShapes"
+
     /** A Manifest of one aggregate `shop.order` with the state [state] (a `$defs` key) among [defs]. */
     fun manifest(
         defs: Map<String, Any?> = ORDER_DEFS,

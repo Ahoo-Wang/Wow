@@ -65,9 +65,16 @@ enum class SensitivityLevel {
  *
  * It can also annotate an annotation class, which then declares the same sensitivity wherever it is used.
  *
- * On a value type — a Kotlin value class or a type with a `@JsonValue` member, serialized as a string — it protects
- * every property declared with that type (or a collection of it), in states and event payloads alike, so one value
- * keeps one level everywhere. A property may repeat or tighten the type's level, never loosen it:
+ * On a value type — a Kotlin value class or a type with a `@JsonValue` member (its own, a superclass's or an
+ * interface's getter), serialized as a string — it protects every property declared with that type, in a collection,
+ * a map's values, an `Optional`, a `Sequence` or through a type parameter (`Page<PhoneNumber>`) alike, in states,
+ * events and commands, so one value keeps one level everywhere. It is declared on the class, or on the member the type
+ * is written by (the value class's property, the `@JsonValue` member, or a getter that member overrides). A value type
+ * whose member holds a sensitive one, itself or in a container, is sensitive too, at that level or a stricter one it
+ * declares, never a looser one. A class and its member that both declare it declare the same, or the build fails; so
+ * does a `@Sensitive` on another member of the type, which is not written, and a generic value type holding a
+ * sensitive one through its type parameter, which the schema describes as any value. A property may repeat or tighten
+ * the type's level, never loosen it:
  *
  * ```kotlin
  * @JvmInline
