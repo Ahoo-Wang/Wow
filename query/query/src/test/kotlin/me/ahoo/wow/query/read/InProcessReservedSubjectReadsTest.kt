@@ -84,14 +84,22 @@ class InProcessReservedSubjectReadsTest {
         storage(rows.put("rows", listOf(row)))
         listOf("row_id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
+
     /** The callers the read authorizer was asked about: the first thing a read asks of a caller, once admitted. */
     private val authorized = mutableListOf<Caller>()
+
+    /** Records each caller it is asked about, and allows it. */
+    private val recording = ReadAuthorizer { caller, _ ->
+        authorized += caller
+        ReadAuthorization.Allowed
+    }
+
     private val api = InProcessQueryApi(
         QueryEngine.Builder(MANIFEST)
             .snapshots(InMemoryQueryStorage())
             .events { type -> InMemoryEventQueryStorage({ emptyList() }).binding(type) }
             .datasets(QueryDatasets(listOf(dataset)), rows)
-            .readAuthorizers(listOf(ReadAuthorizer { caller, _ -> authorized += caller; ReadAuthorization.Allowed }))
+            .readAuthorizers(listOf(recording))
             .build(),
         ReadModels.NONE,
     )
