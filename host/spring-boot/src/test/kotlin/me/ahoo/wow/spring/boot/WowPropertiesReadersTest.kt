@@ -83,7 +83,8 @@ class WowPropertiesReadersTest {
                 bean.cluster.forwardTimeout.assert().describedAs(variable).isNull()
                 WowProperties.of(environment).cluster.forwardTimeout.assert().describedAs(variable).isNull()
                 WowProperties.ofOrNull(environment).assert().describedAs(variable).isNotNull()
-                ConfigurationKeys.of(javaClass.classLoader).refused(environment).assert().describedAs(variable).isEmpty()
+                val refused = ConfigurationKeys.of(javaClass.classLoader).refused(environment)
+                refused.assert().describedAs(variable).isEmpty()
             }
         }
     }

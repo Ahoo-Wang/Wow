@@ -129,7 +129,8 @@ class ConfigurationKeysSpellingTest {
         refusal(beside).assert().contains("$ROOT Wow (from application.yaml).")
         // Beside a key under wow in another source: the value is refused as itself, and the key is read.
         val besideKey = environment(files = mapOf("wow" to "x")).apply {
-            propertySources.addFirst(MapPropertySource("application-second.yaml", mapOf("wow.cluster.forward-timeout" to "7s")))
+            val second = mapOf<String, Any>("wow.cluster.forward-timeout" to "7s")
+            propertySources.addFirst(MapPropertySource("application-second.yaml", second))
         }
         keys.refused(besideKey).assert().containsExactly("wow")
         refusal(besideKey).assert().contains("$ROOT wow (from application.yaml).", REMOVE_ROOT)

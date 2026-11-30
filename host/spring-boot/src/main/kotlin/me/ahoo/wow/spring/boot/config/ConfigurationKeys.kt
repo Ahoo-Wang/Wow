@@ -92,8 +92,8 @@ class ConfigurationKeys(
     /**
      * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
      * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, a Service's
-     * variables the binder reads, those under an entry a source gives an empty value, and an empty value at the name
-     * of a group of settings.
+     * variables the binder reads, those under an entry a source gives an empty value, an empty value at the name of a
+     * group of settings, and a value at `wow` itself written as a key ([rootValues]).
      */
     fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
@@ -132,6 +132,7 @@ class ConfigurationKeys(
                     "it can hide the group's keys from every source: Spring binds settings given an empty value as " +
                     "their defaults."
             },
+            kinds[Kind.ROOT]?.let { "A value at wow itself, which nothing reads: ${linesOf(it)}." },
             VARIABLES.takeIf { kinds[Kind.UNKNOWN].orEmpty().any { it.variable } },
             ENTRIES.takeIf { refusals.any { it.entries } },
         ).joinToString(" ")
@@ -164,6 +165,12 @@ class ConfigurationKeys(
 
         /** An empty value at the name of a group of settings, which nothing reads and which can hide the group. */
         EMPTY("Remove the empty value at each group named (written {} or with nothing after it), and set its keys."),
+
+        /** A value at `wow` itself, which nothing reads. */
+        ROOT(
+            "Remove the value at wow: Wow's settings are the keys under it, as the configuration reference lists " +
+                "them.",
+        ),
     }
 
     /**
@@ -331,19 +338,15 @@ class ConfigurationKeys(
         return when {
             type.isEnum -> "one of " + valuesOf(type)
             BoundKeys.takesKeys(failure.target) ->
-                settingsGo(failure.name)
+                "a value where settings go: set the keys under ${failure.name}, as the configuration reference lists them"
             element?.isEnum == true -> "one or more of " + valuesOf(element)
             else -> "cannot be read as ${type.simpleName}"
         }
     }
 
-    /** What a value where settings go, at [name], is told. */
-    private fun settingsGo(name: ConfigurationPropertyName): String =
-        "a value where settings go: set the keys under $name, as the configuration reference lists them"
-
     /**
-     * The keys of [source] that give `wow` itself a value (`wow: x`), refused as a value where settings go: nothing
-     * reads it, since Spring binds Wow's settings, as their bean, from the keys under `wow` alone, and so does
+     * The keys of [source] that give `wow` itself a value (`wow: x`), each with the source's name: nothing reads it,
+     * since Spring binds Wow's settings, as their bean, from the keys under `wow` alone, and so does
      * `WowProperties.of` (#7663). Only keys are refused, never a variable (`WOW` may be another tool's), and never an
      * empty value, which hides nothing.
      */
@@ -351,7 +354,7 @@ class ConfigurationKeys(
         source.propertyNames.filter { key ->
             !isVariable(source, key) && BoundKeys.single(source, key).any { it == WOW } &&
                 !ObjectUtils.isEmpty(source.getProperty(key))
-        }.map { key -> Refusal(key, WOW, "from ${source.name}: ${settingsGo(WOW)}", Kind.UNREADABLE) }
+        }.map { key -> Refusal(key, WOW, "from ${source.name}", Kind.ROOT) }
 
     /** The constants of the enumeration [type] as the reference writes them: `auto, validate, none`. */
     private fun valuesOf(type: Class<*>): String =
