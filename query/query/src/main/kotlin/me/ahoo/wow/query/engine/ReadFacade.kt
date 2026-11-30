@@ -157,14 +157,7 @@ class ReadFacade(
         states: CommittedStates,
         check: (Snapshot<JsonNode>) -> Unit = {},
     ): Read.Visible<Snapshot<JsonNode>> {
-        val seen = states.committed(ref)?.let { latest ->
-            try {
-                visible(caller, latest, check)
-            } catch (hidden: StateNotFoundException) {
-                val head = if (latest.version < minVersion) caughtUp(states, ref) else null
-                visible(caller, head ?: throw hidden, check)
-            }
-        }
+        val seen = states.committed(ref)?.let { latestSeen(caller, it, minVersion, states, check) }
         if (seen != null && seen.view.version >= minVersion) {
             return seen
         }
@@ -174,6 +167,24 @@ class ReadFacade(
             throw MinVersionNotReachedException(ref, minVersion, last.version)
         }
         return reached
+    }
+
+    /**
+     * The [latest] state as [caller] sees it, the first two steps of [reached]: one that hides the aggregate from it and
+     * is below [minVersion] caught up with the log once by [states], without waiting, and seen as it stands then;
+     * [StateNotFoundException] when it hides the aggregate still, or when the catch-up is longer than the node replays.
+     */
+    private suspend fun latestSeen(
+        caller: QueryCaller,
+        latest: Snapshot<JsonNode>,
+        minVersion: Int,
+        states: CommittedStates,
+        check: (Snapshot<JsonNode>) -> Unit,
+    ): Read.Visible<Snapshot<JsonNode>> = try {
+        visible(caller, latest, check)
+    } catch (hidden: StateNotFoundException) {
+        val head = if (latest.version < minVersion) caughtUp(states, latest.ref) else null
+        visible(caller, head ?: throw hidden, check)
     }
 
     /** [state] after the entry's [check], as [caller] sees it: [StateNotFoundException] when its policies hide it. */

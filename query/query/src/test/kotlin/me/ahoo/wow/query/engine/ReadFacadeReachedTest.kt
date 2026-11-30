@@ -112,25 +112,25 @@ class ReadFacadeReachedTest {
     @Test
     fun `a caller the latest state hides is caught up once, never waits, and sees what the commits since show it`():
         Unit = runBlocking {
-            val shown = States(state(3, owner = "bob"), head = state(4))
-            reached(shown).view.version.assert().isEqualTo(4)
-            shown.asked.assert().containsExactly("latest", "catch-up")
-            // Shown below the version, it waits as any caller who may see it.
-            val waits = States(state(2, owner = "bob"), head = state(3), waited = state(4))
-            reached(waits).view.version.assert().isEqualTo(4)
-            waits.asked.assert().containsExactly("latest", "catch-up", "wait:4")
-            listOf(
-                States(state(3, owner = "bob"), head = state(4, owner = "bob")),
-                States(state(3, owner = "bob")),
-                States(
-                    state(3, owner = "bob"),
-                    failure = InvalidStateReadException("Too long.", QueryErrorCodes.REPLAY_TOO_LONG, "minVersion"),
-                ),
-            ).forEach { hidden ->
-                assertThrows<StateNotFoundException> { reached(hidden) }.reason.assert().isEqualTo(Reason.OUT_OF_SCOPE)
-                hidden.asked.assert().containsExactly("latest", "catch-up")
-            }
+        val shown = States(state(3, owner = "bob"), head = state(4))
+        reached(shown).view.version.assert().isEqualTo(4)
+        shown.asked.assert().containsExactly("latest", "catch-up")
+        // Shown below the version, it waits as any caller who may see it.
+        val waits = States(state(2, owner = "bob"), head = state(3), waited = state(4))
+        reached(waits).view.version.assert().isEqualTo(4)
+        waits.asked.assert().containsExactly("latest", "catch-up", "wait:4")
+        listOf(
+            States(state(3, owner = "bob"), head = state(4, owner = "bob")),
+            States(state(3, owner = "bob")),
+            States(
+                state(3, owner = "bob"),
+                failure = InvalidStateReadException("Too long.", QueryErrorCodes.REPLAY_TOO_LONG, "minVersion"),
+            ),
+        ).forEach { hidden ->
+            assertThrows<StateNotFoundException> { reached(hidden) }.reason.assert().isEqualTo(Reason.OUT_OF_SCOPE)
+            hidden.asked.assert().containsExactly("latest", "catch-up")
         }
+    }
 
     @Test
     fun `a latest state at the version that hides the aggregate is not found with nothing more read`(): Unit =

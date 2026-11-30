@@ -35,7 +35,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * (#7538): one engine, one node's state reads, the same caller, and each case answered as the rule says.
  */
 class StateMinVersionAgreementTest {
-    private val engine = QueryEngine.Builder(queryManifest()).snapshots(InMemoryQueryStorage()) { it == cartType }.build()
+    private val engine = QueryEngine.Builder(queryManifest())
+        .snapshots(InMemoryQueryStorage()) { it == cartType }
+        .build()
     private val node = HttpNode(manifest = queryManifest(), maxReplay = 3, minVersionWait = 50.milliseconds) {
         HttpQueries.of(engine, displayShared = true)
     }
