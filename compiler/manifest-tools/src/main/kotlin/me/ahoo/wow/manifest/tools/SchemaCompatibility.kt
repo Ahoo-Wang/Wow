@@ -483,8 +483,10 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * A numeric format of [old] or [new] changed: a range narrowed, widened, or neither holding the other, each of
-         * its type ([WireTypes.rangeOf], [WireTypes.holds]).
+         * A numeric format of [old] or [new] changed, each a range of its type ([WireTypes.rangeOf]): it breaks when the
+         * reader does not hold every value the writer writes ([WireTypes.holds]), and says what the reader loses
+         * ([WireTypes.lossOf]). An input's and a stored record's reader is the new schema, reading what the old one
+         * took; an output's readers are the old schema's, reading what the new one writes.
          */
         private fun compareRange(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
             val oldFormat = old[FORMAT] as String?
@@ -492,10 +494,11 @@ internal class SchemaCompatibility(
             val oldRange = WireTypes.rangeOf(old[TYPE], oldFormat)
             val newRange = WireTypes.rangeOf(new[TYPE], newFormat)
             val description = "format changed from ${oldFormat ?: "any"} to ${newFormat ?: "any"}"
-            when {
-                WireTypes.holds(newRange, oldRange) -> widened(path, description)
-                WireTypes.holds(oldRange, newRange) -> narrowed(path, description)
-                else -> breaking(path, description)
+            val (reader, writer) = if (direction == SchemaDirection.OUTPUT) oldRange to newRange else newRange to oldRange
+            if (WireTypes.holds(reader, writer)) {
+                additive(path, description)
+            } else {
+                breaking(path, "$description: ${WireTypes.lossOf(reader, writer)}")
             }
         }
 

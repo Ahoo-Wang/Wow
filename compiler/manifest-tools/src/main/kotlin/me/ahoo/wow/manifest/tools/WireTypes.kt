@@ -203,6 +203,42 @@ internal object WireTypes {
     fun holds(wider: String?, narrower: String?): Boolean =
         wider == null || narrower != null && narrower in WITHIN.getValue(wider)
 
+    /**
+     * What a reader of the numeric range [reader] refuses or reads as another value of what [writer] writes, when it
+     * does not hold it ([holds]): the reason a description of the change gives.
+     */
+    fun lossOf(reader: String?, writer: String?): String {
+        val read = named(reader)
+        val written = named(writer)
+        return when {
+            writer == null -> "$read cannot hold every value of no type"
+            writer in FLOATS && reader == DECIMAL ->
+                "Wow's JSON writes $written's NaN and infinities as strings, which no BigDecimal reads"
+            reader in INTEGERS && writer !in INTEGERS -> "$read reads no ${CLASSES[writer]} with a fraction"
+            reader in FLOATS && writer !in INTEGERS ->
+                "$read rounds $written's digits, and reads one past its range as an infinity"
+            reader == FLOAT -> "$read rounds $written past 2^24"
+            reader == DOUBLE -> "$read rounds $written past 2^53"
+            else -> "$read cannot hold every ${CLASSES[writer]}"
+        }
+    }
+
+    /** The class a numeric range reads back as, with its article: `an Int`, `a Double`. */
+    private fun named(range: String?): String =
+        CLASSES[range]?.let { if (it.first() in "AEIOU") "an $it" else "a $it" } ?: "any value"
+
+    /** The class each numeric range reads back as ([SCALARS]); an `integer` of no format is any integer. */
+    private val CLASSES = mapOf(
+        INT32 to "Int",
+        INT64 to "Long",
+        BIGINT to "BigInteger",
+        FLOAT to "Float",
+        DOUBLE to "Double",
+        DECIMAL to "BigDecimal",
+    )
+    private val INTEGERS = setOf(INT32, INT64, BIGINT)
+    private val FLOATS = setOf(FLOAT, DOUBLE)
+
     /** The Kotlin type each format reads back as, by its qualified name, as generated code names it. */
     val TYPES: Map<String, String> = mapOf(
         INT32 to "kotlin.Int",

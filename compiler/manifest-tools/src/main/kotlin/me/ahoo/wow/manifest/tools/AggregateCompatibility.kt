@@ -261,17 +261,17 @@ private fun Changes.compareInternal(path: String, baseline: Boolean, current: Bo
 }
 
 /**
- * An event: a breaking schema change keeps the contract only when its revision was
- * raised, so the service's own old records are upgraded, and no one else reads the event ([Exposure.events]).
- * Every aggregate lists the events query, whose clients read its events, so a structural change of a service's
- * event breaks within its line, its revision raised or not: the revision and its `@Upgrade` keep the service's own
- * history readable, and a new event beside the old one keeps the contract. The stored records are compared as
- * [SchemaDirection.STORED], so a constraint counts for the readers alone ([readerBreaks]).
+ * An event, compared as the service's stored records ([SchemaDirection.STORED]) and as what its readers read
+ * ([readerBreaks]). Every aggregate's events have readers besides the service ([Exposure.events]): the state trace's
+ * clients at least. So a structural change of an event breaks within its line, its revision raised or not: the
+ * revision and its `@Upgrade` keep the service's own history readable, and a new event beside the old one keeps the
+ * contract. A constraint counts for the readers alone, as no stored record is checked against one.
  */
 private fun Changes.compareEvent(path: String, baseline: EventManifest, current: EventManifest, exposure: Exposure) {
     compareAliases("$path.aliases", baseline.aliases, current.aliases)
     val schemaChanges =
         schemas.compare("$path.schema", baseline.schema, current.schema, direction = SchemaDirection.STORED)
+    val readers = exposure.events.joinToString(" and ")
     when {
         current.revision < baseline.revision -> {
             breaking("$path.revision", "revision lowered from ${baseline.revision} to ${current.revision}")
@@ -281,34 +281,24 @@ private fun Changes.compareEvent(path: String, baseline: EventManifest, current:
         current.revision > baseline.revision -> {
             additive("$path.revision", "revision raised from ${baseline.revision} to ${current.revision}")
             // The compiler requires an @Upgrade from each earlier revision: the old records still read.
-            val readers = exposure.events
             list += schemaChanges.map {
-                when {
-                    it.kind != ChangeKind.BREAKING -> it
-                    // Only a Manifest whose aggregate lists no events query and publishes no stream.
-                    readers.isEmpty() -> it.copy(
-                        kind = ChangeKind.ADDITIVE,
-                        description = "${it.description} (upgraded from revision ${baseline.revision})",
-                    )
-
-                    else -> it.copy(
+                if (it.kind != ChangeKind.BREAKING) {
+                    it
+                } else {
+                    it.copy(
                         description = "${it.description}: the service upgrades its records from revision " +
-                            "${baseline.revision}, but ${readers.joinToString(" and ")} read the event at its " +
-                            "current revision",
+                            "${baseline.revision}, but $readers read the event at its current revision",
                     )
                 }
             }
         }
 
         else -> list += schemaChanges.map {
-            when {
-                it.kind != ChangeKind.BREAKING -> it
-                exposure.events.isEmpty() ->
-                    it.copy(description = "${it.description} without a new revision and its @Upgrade")
-
-                else -> it.copy(
-                    description = "${it.description}: ${exposure.events.joinToString(" and ")} read the event, " +
-                        "which a new revision does not change",
+            if (it.kind != ChangeKind.BREAKING) {
+                it
+            } else {
+                it.copy(
+                    description = "${it.description}: $readers read the event, which a new revision does not change",
                 )
             }
         }
@@ -352,23 +342,22 @@ private fun Changes.sensitiveAdded(
 /**
  * An event renamed with its former name kept as an alias (`@Alias`). The alias keeps the service's own log readable:
  * a record stored under the former name is read as the event. It does nothing for the aggregate's readers outside the
- * service ([Exposure]), which read the event by its name, so the rename breaks them, and is additive only without them:
+ * service ([Exposure]), which read the event by its name, so the rename breaks them, and every aggregate has some:
  * - the published stream carries each event under its current name, a record stored under the former one too, and a
  *   subscriber on the earlier contract knows the event by the former name alone: it decodes the new one as an event
  *   of no class of its contract, and its handler of the event passes the commit over;
  * - the events query answers each event under its current name, its history included, which a client generated from
- *   the earlier contract does not know.
+ *   the earlier contract does not know;
+ * - the state trace, which every aggregate has, answers each commit's events by their names, those committed after
+ *   the rename under the new one.
  */
 private fun Changes.renamedEvent(path: String, baseline: EventManifest, current: EventManifest, exposure: Exposure) {
     val renamed = renamedText("event", baseline.name, current.name)
     val lost = listOfNotNull(
         STREAM_RENAMED.takeIf { exposure.topics.isNotEmpty() },
         QUERY_RENAMED.takeIf { exposure.eventsQuery },
+        TRACE_RENAMED,
     )
-    if (lost.isEmpty()) {
-        additive(path, renamed)
-        return
-    }
     breaking(
         path,
         "$renamed: the alias keeps the service's own log readable, not its readers'. ${lost.joinToString(" ")} Each " +
@@ -382,6 +371,9 @@ private const val STREAM_RENAMED = "The published stream carries it under the ne
 
 private const val QUERY_RENAMED = "The events query answers it, its history included, under the new name, which a " +
     "client on the earlier contract does not know."
+
+private const val TRACE_RENAMED = "The state trace answers each event committed from now on under the new name, " +
+    "which a client on the earlier contract does not know."
 
 /**
  * An event the current Manifest no longer has: retired when each name its records
@@ -409,11 +401,11 @@ private fun Changes.compareQuery(path: String, baseline: QueryManifest, current:
 }
 
 /**
- * Who besides the service reads an aggregate's state and events, in the baseline or now: the clients of its state read
- * (`GET …/{id}/state`, which every aggregate has, answering the state as its schema describes it), of its snapshot
- * and events query models, and the subscribers of its published stream, which carries its events and, unless it
- * leaves it out, its state, on [topics]. So [state] is never empty. [eventsQuery] is whether the events query's
- * clients are among the readers of its [events].
+ * Who besides the service reads an aggregate's state and events, in the baseline or now: the clients of its state
+ * read (`GET …/{id}/state`) and of its state trace (`GET …/{id}/state/trace`, each commit's events), which every
+ * aggregate has, of its snapshot and events query models, and the subscribers of its published stream, which carries
+ * its events and, unless it leaves it out, its state, on [topics]. So neither [state] nor [events] is ever empty.
+ * [eventsQuery] is whether the events query's clients are among the readers of its [events].
  */
 internal class Exposure(
     val state: List<String>,
@@ -437,7 +429,11 @@ internal class Exposure(
                     "the snapshot query's clients".takeIf { QueryRoutes.SNAPSHOT in queries },
                     stateStream,
                 ),
-                events = listOfNotNull("the events query's clients".takeIf { eventsQuery }, stream),
+                events = listOfNotNull(
+                    "the state trace's clients",
+                    "the events query's clients".takeIf { eventsQuery },
+                    stream,
+                ),
                 topics = published.map { it.topic }.distinct(),
                 eventsQuery = eventsQuery,
             )

@@ -79,10 +79,12 @@ class NumberFormatCompatibilityTest {
     }
 
     /** The format's change from [old] to [new] in each of [COLUMNS]. */
-    private fun changes(old: Map<String, Any?>, new: Map<String, Any?>): List<ManifestChange> = COLUMNS.map { direction ->
-        SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
-            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-            .single { it.description.startsWith("format changed") }
+    private fun changes(old: Map<String, Any?>, new: Map<String, Any?>): List<ManifestChange> {
+        val compatibility = SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+        return COLUMNS.map { direction ->
+            compatibility.compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
+                .single { it.description.startsWith("format changed") }
+        }
     }
 
     companion object {
