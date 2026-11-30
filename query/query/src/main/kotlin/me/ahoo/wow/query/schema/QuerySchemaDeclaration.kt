@@ -122,8 +122,8 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     val text: DeclarationValue<Boolean> = DeclarationValue.Unset,
     /**
      * Set when this object's schema closes it ([ManifestSchemaReader]): it holds no property but its [properties] and
-     * these names, which the schema declares and no query path names (one that is no path segment, a `writeOnly` one),
-     * so a masked read answers no other. Unset for an open object, and where a declaration says nothing of it.
+     * these names, which the schema declares and no query path names (one that is no path segment), so a masked read
+     * answers no other, a `writeOnly` one among them. Unset for an open object, and where a declaration says nothing of it.
      */
     val closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
 ) {

@@ -73,7 +73,9 @@ import java.util.concurrent.ConcurrentHashMap
  * the Manifest does not know is. A writer's mask answers only what that schema declares of the command, as a read
  * does: the command is the serialisation of whichever node scheduled it, of a type with no revision, so a node of an
  * older version publishes one a newer node scheduled without the properties its own schema does not declare, a
- * `@Sensitive` one among them.
+ * `@Sensitive` one among them. A write-only property of the command (`writeOnly`), which the command was stored with
+ * since its timer sends it with it, is one no schema declares to a read: every read and every writer's mask removes it,
+ * `@Sensitive` or not, so no response and no published record holds it.
  *
  * [NONE] masks nothing, not even what it knows no schema for ([masksUnknown] false): it is for a read that is not
  * masked at all.

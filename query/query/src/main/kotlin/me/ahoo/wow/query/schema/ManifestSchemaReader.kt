@@ -38,8 +38,11 @@ private const val CLASS = "x-wow-class"
  * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
  * `description`,
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
- * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
+ * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out, of the query paths and of
+ * the names a closed object holds: a read that answers only what the schema declares ([me.ahoo.wow.query.mask.DeclaredOnly])
+ * removes it from a value that holds it, a schedule's command, which runs with it. A property whose name is not a query
+ * path segment is left out of the query paths too, and held, unless it is sensitive, which fails rather than drop the
+ * protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -186,7 +189,6 @@ internal class ManifestSchemaReader(
             name as String
             val property = child.asSchema("$field.$name")
             if (property["writeOnly"] == true) {
-                unqueried += name
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
