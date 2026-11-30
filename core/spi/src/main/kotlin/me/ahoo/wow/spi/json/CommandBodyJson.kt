@@ -149,9 +149,17 @@ object CommandBodyJson {
          * [name], the implicit name of [member], as the naming strategy of [type] (`@JsonNaming`) renames it: Wow's
          * JSON names no strategy of its own, and an explicit name is never renamed.
          */
-        private fun renamed(config: MapperConfig<*>, type: AnnotatedClass, member: AnnotatedMember, name: String): String {
+        private fun renamed(
+            config: MapperConfig<*>,
+            type: AnnotatedClass,
+            member: AnnotatedMember,
+            name: String
+        ): String {
             val declared = config.annotationIntrospector.findNamingStrategy(config, type) as? Class<*> ?: return name
-            val strategy = ClassUtil.createInstance(declared, config.canOverrideAccessModifiers()) as PropertyNamingStrategy
+            val strategy = ClassUtil.createInstance(
+                declared,
+                config.canOverrideAccessModifiers()
+            ) as PropertyNamingStrategy
             return when (member) {
                 is AnnotatedMethod -> strategy.nameForGetterMethod(config, member, name)
                 is AnnotatedField -> strategy.nameForField(config, member, name)
@@ -219,7 +227,10 @@ object CommandBodyJson {
             val config = WowJson.mapper.deserializationConfig()
             val introspector = config.classIntrospectorInstance()
             val read = config.constructType(type.rawClass)
-            val creators = introspector.introspectForDeserialization(read, introspector.introspectClassAnnotations(read))
+            val creators = introspector.introspectForDeserialization(
+                read,
+                introspector.introspectClassAnnotations(read)
+            )
                 .potentialCreators
             return creators.hasDelegating() && !creators.hasPropertiesBased()
         }

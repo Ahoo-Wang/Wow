@@ -44,7 +44,10 @@ class WriteOnlySitesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("sites")
     fun `a write-only property's schema marks it so`(site: String, type: Class<*>) {
-        val properties = defOf(SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type)), type)["properties"]
+        val properties = defOf(
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type)),
+            type
+        )["properties"]
         ((properties as Map<*, *>)["pin"] as Map<*, *>)["writeOnly"].assert().describedAs(site).isEqualTo(true)
     }
 

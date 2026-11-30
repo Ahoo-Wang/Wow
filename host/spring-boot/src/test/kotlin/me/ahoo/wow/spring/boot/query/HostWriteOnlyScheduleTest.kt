@@ -120,7 +120,8 @@ class HostWriteOnlyScheduleTest {
     fun `no read and no published record answers the write-only value of a scheduled command of an open class`() {
         rent("l-4", owner = LABELLED)
         val topics = host.context.getBean(InMemoryTopics::class.java)
-        fun published() = topics.messages(TOPIC).map { EnvelopeCodec.stateEventOf(it.value) }.filter { it.ref.id == "l-4" }
+        fun published() = topics.messages(TOPIC).map { EnvelopeCodec.stateEventOf(it.value) }
+            .filter { it.ref.id == "l-4" }
 
         val query = host.post("/vault/locker/events/query", """{"kind":"list","filter":{"op":"id","value":"l-4"}}""")
         val trace = host.get("/vault/locker/l-4/state/trace")

@@ -49,7 +49,9 @@ class TimerTest {
 
     @Test
     fun `a timer's text names its command's type, and nothing of its body, which holds its write-only values`() {
-        timer().copyWith(body = """{"pin":"1234"}""").toString().assert().contains("shop.order.Cancel").doesNotContain("1234")
+        val text = timer().copyWith(body = """{"pin":"1234"}""").toString()
+
+        text.assert().contains("shop.order.Cancel").doesNotContain("1234")
     }
 
     @Test

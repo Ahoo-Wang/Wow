@@ -15,8 +15,8 @@ package me.ahoo.wow.test
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.schedule.ScheduleRule
