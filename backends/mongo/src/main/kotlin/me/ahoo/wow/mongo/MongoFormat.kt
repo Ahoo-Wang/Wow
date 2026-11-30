@@ -73,7 +73,7 @@ internal object MongoFormat {
             described(collection, definition),
             create = {
                 try {
-                    bounded.createIndex(definition.keys, definition.options)
+                    definition.createIn(bounded)
                 } catch (conflict: MongoCommandException) {
                     // An index of this name, or of these keys, with another definition: the check names it.
                     if (conflict.code !in INDEX_CONFLICTS) throw conflict
@@ -89,12 +89,15 @@ internal object MongoFormat {
      * order, `unique`, `sparse`, its partial filter and no collation ([MongoIndexDefinition]): false when no index has
      * its name. Refuses an index of its name that differs, naming each difference (#6748), and one that holds its keys
      * under another name, which Wow does not read: the log tells a duplicate request from a version conflict by the
-     * key's name in the server's refusal, and the failure ledger hints its due read by its key's name.
+     * key's name in the server's refusal, and the failure ledger hints its due read by its key's name. An index that
+     * differs is to be dropped and then, as [remedy] says, made again: `ddl: auto` does under `validate`, where the
+     * structures have their format records; under `none` they need not, and the operator creates it as Wow does.
      */
     fun holds(
         collection: MongoCollection<Document>,
         indexes: List<Document>,
         definition: MongoIndexDefinition,
+        remedy: String = "start once with ddl auto, which creates it, or create it as ${definition.specification}",
     ): Boolean {
         val described = described(collection, definition)
         val existing = indexes.firstOrNull { it.getString(NAME) == definition.name }
@@ -110,7 +113,7 @@ internal object MongoFormat {
         val differences = definition.differences(existing)
         check(differences.isEmpty()) {
             "$described is not the one this version of Wow creates: ${differences.joinToString("; ")}. Drop it " +
-                "and start once with ddl auto, which creates it, or create it as ${definition.specification}."
+                "and $remedy."
         }
         return true
     }

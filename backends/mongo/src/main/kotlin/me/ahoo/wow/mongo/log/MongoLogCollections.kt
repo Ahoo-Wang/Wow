@@ -96,8 +96,9 @@ internal class AggregateCollection(
 
 /**
  * The aggregate collections of one context's log on MongoDB and their registry ([MongoEventLog.REGISTRY]): each
- * collection is made sure of (format claimed, indexes created, or under `ddl: none` its keys looked for, sharded on a
- * sharded cluster, registered) once, on its first use, and the log reads across the ones it knows.
+ * collection is made sure of (format claimed, indexes created, sharded on a sharded cluster, registered) once, on its
+ * first use, and the log reads across the ones it knows. Under `ddl: none` a collection's unique keys are looked for
+ * before its first write ([writable]), not at its first use: a read or a node's start checks nothing.
  */
 internal class MongoLogCollections(
     private val client: MongoClient,
@@ -112,6 +113,9 @@ internal class MongoLogCollections(
 ) {
     /** The aggregate collections whose creation and registration this log has made sure of, each once. */
     private val ensured = EnsuredOnce<String, AggregateCollection>()
+
+    /** The unique keys an append stands on, looked for under `ddl: none` before a collection's first write. */
+    private val keys = MongoUniqueKeys(INDEXES, ddl)
 
     /** The access schema the node serves for each aggregate, recorded as its walk when its collection is registered. */
     @Volatile
@@ -128,6 +132,17 @@ internal class MongoLogCollections(
 
     /** The collection of [aggregate], created and registered when this log has not yet made sure it is. */
     fun of(aggregate: String): AggregateCollection = ensured.get(aggregate) { ensure(aggregate) }
+
+    /**
+     * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
+     * ([MongoUniqueKeys]), within the store's operation timeout. The keys come first, so a collection refused for
+     * them is not recorded in the registry.
+     */
+    fun writable(type: AggregateType): AggregateCollection {
+        require(type.context == context) { "$type is not in context $context." }
+        keys.beforeWrite(unensuredLogOf(type.name))
+        return of(type.name)
+    }
 
     /** The name of [aggregate]'s log collection, `wow_log__<context>__<aggregate>`. */
     fun logNameOf(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
@@ -155,9 +170,9 @@ internal class MongoLogCollections(
     )
 
     /**
-     * Claims the format of [aggregate]'s collection, creates its indexes ([INDEXES]), or under `ddl: none` looks for
-     * its keys ([MongoUniqueKeys]), and records it in the registry. Each step is idempotent, so nodes creating one
-     * collection at once agree; two aggregates that take one name are refused.
+     * Claims the format of [aggregate]'s collection, creates its indexes ([INDEXES]) and records it in the registry.
+     * Each step is idempotent, so nodes creating one collection at once agree; two aggregates that take one name are
+     * refused.
      */
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
@@ -168,9 +183,6 @@ internal class MongoLogCollections(
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }
-        // Under ddl none nothing above ran, and the first append would create the collection without its keys (#7545):
-        // this use is once a collection a process ([ensured]), so the check is too.
-        MongoUniqueKeys(log, INDEXES, ddl).beforeWrite()
         // The claims: the `_id`'s index alone, created with the collection by the first claim, after its record.
         MongoFormat.claim(database, collection.claimsName, FORMAT, ddl)
         if (sharded) {
@@ -188,6 +200,10 @@ internal class MongoLogCollections(
      * and a tail, `head` and `heads` read the collections it lists, beside those this node made sure of since it
      * started. A collection that exists without one (a database restored without the registry's documents, collections
      * made by hand) would take appends that no other node's tail reads, nor its own after a restart.
+     *
+     * Under `ddl: none` a collection that does not exist yet is recorded too, at a first use that writes nothing (a
+     * read, a node's start): MongoDB reads a missing collection as empty, so its record fails no read, and its first
+     * write is refused until it exists with its keys ([writable]).
      *
      * The record is read first and written only when missing ([insert]), as the timer store's is: MongoDB checks an
      * account's privilege before the key, so an insert of a record already there by an account that may only read the

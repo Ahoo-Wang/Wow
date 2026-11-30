@@ -97,7 +97,7 @@ class MongoFailureLedger(
     private val ledger: MongoCollection<Document> = database.getCollection(collection)
 
     /** The key a park stands on, made sure of before the first park under `ddl: none`. */
-    private val keys = MongoUniqueKeys(ledger, INDEXES, ddl)
+    private val keys = MongoUniqueKeys(INDEXES, ddl)
 
     /**
      * Claims the collection's format ([MongoFormat]) and creates its indexes when missing: the key index, which also
@@ -114,7 +114,7 @@ class MongoFailureLedger(
      * it has no [RECOVERABLE], which every stored entry has.
      */
     override suspend fun park(entry: ParkedAggregate): Boolean = dispatcher.mongo {
-        keys.beforeWrite()
+        keys.beforeWrite(ledger)
         val earlier = Filters.and(keyFilter(entry.subscription, entry.ref), Filters.gt(FROM_VERSION, entry.fromVersion))
         val inserting = Document("\$eq", listOf(Document("\$type", "\$$RECOVERABLE"), "missing"))
         fun either(onInsert: Any?, onReplace: Any?) = Document("\$cond", listOf(inserting, onInsert, onReplace))

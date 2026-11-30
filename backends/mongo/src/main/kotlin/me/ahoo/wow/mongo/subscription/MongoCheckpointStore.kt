@@ -63,7 +63,7 @@ class MongoCheckpointStore(
     private val checkpoints: MongoCollection<Document> = database.getCollection(COLLECTION)
 
     /** The key a save stands on, made sure of before the first save under `ddl: none`. */
-    private val keys = MongoUniqueKeys(checkpoints, listOf(CHECKPOINT_INDEX), ddl)
+    private val keys = MongoUniqueKeys(listOf(CHECKPOINT_INDEX), ddl)
 
     /** Creates the key index when missing. */
     fun createSchema() {
@@ -90,7 +90,7 @@ class MongoCheckpointStore(
 
     override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
         dispatcher.mongo {
-            keys.beforeWrite()
+            keys.beforeWrite(checkpoints)
             val guarded = Filters.and(keyFilter(group, subscription, partition), Filters.lt(POSITION, position))
             conditionalUpsert { upsert ->
                 checkpoints.updateOne(guarded, Updates.set(POSITION, position), UpdateOptions().upsert(upsert))
@@ -109,7 +109,7 @@ class MongoCheckpointStore(
         }
         val saves = this.checkpoints
         dispatcher.mongo {
-            keys.beforeWrite()
+            keys.beforeWrite(saves)
             fun write(upsert: Boolean, of: List<Checkpoint>) = saves.bulkWrite(
                 of.map {
                     UpdateOneModel<Document>(
