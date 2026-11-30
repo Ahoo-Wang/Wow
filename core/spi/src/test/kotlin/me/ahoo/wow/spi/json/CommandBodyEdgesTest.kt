@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.ValueDeserializer
@@ -117,9 +118,14 @@ class CommandBodyEdgesTest {
 
     data class Rack(val a: String, @param:JsonDeserialize(contentUsing = CrateReader::class) val crates: List<Crate>)
 
+    /** Converts a crate read as a tree: a map's converter would be asked of the map's own contents too. */
+    class CrateTreeConverter : StdConverter<JsonNode, Crate>() {
+        override fun convert(value: JsonNode): Crate = Crate(value.get("value").asInt())
+    }
+
     data class Pallet(
         val a: String,
-        @param:JsonDeserialize(contentConverter = CrateConverter::class) val crates: List<Crate>,
+        @param:JsonDeserialize(contentConverter = CrateTreeConverter::class) val crates: List<Crate>,
     )
 
     /** A map key a key deserializer of its own reads, from the text its class's `toString` writes. */
@@ -132,7 +138,8 @@ class CommandBodyEdgesTest {
     }
 
     class BinReader : KeyDeserializer() {
-        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = Bin(key.removePrefix("bin-").toInt())
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
+            Bin(key.removePrefix("bin-").toInt())
     }
 
     data class Stock(val a: String, @param:JsonDeserialize(keyUsing = BinReader::class) val counts: Map<Bin, Int>)
@@ -285,7 +292,10 @@ class CommandBodyEdgesTest {
 
     companion object {
         @JvmStatic
-        fun rows(): List<BodyRow> = listOf(
+        fun rows(): List<BodyRow> = readers() + typeIds()
+
+        /** A value its creators, deserializers or converters read, and one whose class declares its type id external. */
+        private fun readers(): List<BodyRow> = listOf(
             // Jackson takes EXTERNAL_PROPERTY on a class as PROPERTY: the id is written inside the value, and the
             // holder's computed getter of its name is a computed getter, which no reader needs.
             BodyRow(
@@ -338,6 +348,10 @@ class CommandBodyEdgesTest {
                 Haul("a", Crate(4)),
                 """{"a":"a","crate":{"value":4}}""",
             ),
+        )
+
+        /** A type id, renamed or external, and a value written whole that leaves its read-only property out. */
+        private fun typeIds(): List<BodyRow> = listOf(
             BodyRow(
                 "a polymorphic value whose read-only type id a naming strategy renames",
                 Toss("a", Dart(2)),

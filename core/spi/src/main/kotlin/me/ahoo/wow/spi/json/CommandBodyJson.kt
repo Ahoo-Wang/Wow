@@ -66,8 +66,10 @@ import tools.jackson.databind.util.Converter
  *   writes beside it (`EXTERNAL_PROPERTY`); an identity a property generator names (`@JsonIdentityInfo`); and a getter
  *   the class merges what it reads into (`@JsonMerge`).
  * - Where the writer cannot tell what a class reads, it leaves nothing out of it but a read-only property: a class read
- *   by a builder, a deserializer of its own or a delegating creator (`@JsonDeserialize(builder|using)`,
- *   `@JsonCreator(mode = DELEGATING)`), and a value whose holder declares its type id as an existing property of it
+ *   by a builder, a deserializer or a converter of its own (`@JsonDeserialize(builder|using|converter)`) or a creator
+ *   Jackson resolves as delegating, with a mode or without; a value its property's own deserializer or converter reads,
+ *   or, of a container, its values (`@JsonDeserialize(using|converter|contentUsing|contentConverter)` on the
+ *   property); and a value whose holder declares its type id as an existing property of it
  *   (`@JsonTypeInfo(include = EXISTING_PROPERTY)` on the property), whose class does not say which getter that is.
  * - A `null` is written as `null` and a default as its value, unless the class says otherwise (`@JsonInclude`): a
  *   nullable property whose default is not `null` reads a missing value as that default.
@@ -208,13 +210,14 @@ object CommandBodyJson {
 
         /**
          * Whether a reader of [description]'s class reads it otherwise than property by property, so the writer cannot
-         * tell what it reads: by a builder, a deserializer of its own or a delegating creator.
+         * tell what it reads: by a builder, a deserializer or a converter of its own, or a delegating creator.
          */
         private fun readWhole(description: BeanDescription): Boolean {
             val deserialize = description.classInfo.getAnnotation(JsonDeserialize::class.java)
             return deserialize != null && (
                 deserialize.builder.java != Void::class.java ||
-                    deserialize.using.java != ValueDeserializer.None::class.java
+                    deserialize.using.java != ValueDeserializer.None::class.java ||
+                    deserialize.converter.java != Converter.None::class.java
                 ) ||
                 delegated(description.type)
         }
@@ -235,9 +238,15 @@ object CommandBodyJson {
             return creators.hasDelegating() && !creators.hasPropertiesBased()
         }
 
-        /** Whether this property's value is read by a reader of its own, its deserializer or its converter. */
+        /**
+         * Whether this property's value, or a container's values, is read by a reader of its own: a deserializer or a
+         * converter, of the value or of its contents. A map's keys are written by their key serializers, which this
+         * writer leaves alone, so a key deserializer of its own changes nothing it writes.
+         */
         private fun BeanPropertyWriter.readByItsOwn(): Boolean = getAnnotation(JsonDeserialize::class.java)?.let {
-            it.using.java != ValueDeserializer.None::class.java || it.converter.java != Converter.None::class.java
+            it.using.java != ValueDeserializer.None::class.java || it.converter.java != Converter.None::class.java ||
+                it.contentUsing.java != ValueDeserializer.None::class.java ||
+                it.contentConverter.java != Converter.None::class.java
         } == true
 
         /** The type id this property's value carries beside it, which its holder writes (`EXTERNAL_PROPERTY`). */
@@ -251,8 +260,8 @@ object CommandBodyJson {
 
     /**
      * Writes a value whole ([whole]) where the writer cannot tell what reads it: a value whose holder declares its type
-     * id as an existing property of it, which the value's class does not say which getter holds, and a value its
-     * property's own deserializer or converter reads.
+     * id as an existing property of it, which the value's class does not say which getter holds, and a value, or a
+     * container's values, its property's own deserializer or converter reads.
      */
     private object WrittenWhole : ValueSerializer<Any>() {
         override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
