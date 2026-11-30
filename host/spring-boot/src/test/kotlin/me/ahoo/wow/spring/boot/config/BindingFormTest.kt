@@ -20,7 +20,9 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyN
 
 /**
  * [bindingForm], which the edge uses where it cannot ask Spring (the callers' and the peers' entries, #7515), against
- * Spring's own comparison of a map's entry: two names are one entry to it exactly when their binding forms are equal.
+ * Spring's own comparison of a map's entry written without brackets: two names are one entry to it exactly when their
+ * binding forms are equal. It compares single unbracketed elements; its separator `/` makes `ordering.service` one
+ * element, which no source gives (a dot separates a key's elements), so that row holds the rule for each character.
  */
 class BindingFormTest {
     private val names = listOf(

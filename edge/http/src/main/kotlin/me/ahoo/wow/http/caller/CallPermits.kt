@@ -41,12 +41,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * `ordering.order.state` for the state reads) or a dataset's `context.dataset`, `*` standing for any characters. A
  * service without entries reads every model the node serves; with entries, only those they match.
  *
- * A service without entries of its own, while there are entries under its name as Spring's binding compares names
- * ([bindingForm]: letters in any case and digits), is refused every command it calls and every model it reads, the
- * Manifest aside, and each such entry is warned of once: an environment variable cannot write a dash or a dot, so
- * `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` writes `orderingservice`'s entries, which would otherwise leave
- * `ordering-service` calling every domain command (#7515). A service with entries of its own takes its own, an empty
- * one included, as two services really named so do.
+ * A service without entries of its own, while an entry that is its name as Spring's binding compares names
+ * ([bindingForm]: letters in any case and digits) lists commands or reads, is refused every command it calls and every
+ * model it reads, the Manifest aside, and each such group of entries is warned of once: an environment variable cannot
+ * write a dash or a dot, so `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` writes `orderingservice`'s entries, which would
+ * otherwise leave `ordering-service` calling every domain command (#7515). An entry that lists nothing restricts no one,
+ * so it is no misspelt allow-list. A service with entries of its own takes its own, an empty one included, as two
+ * services really named so do.
  */
 @InternalWowApi
 class CallPermits @JvmOverloads constructor(
@@ -64,16 +65,17 @@ class CallPermits @JvmOverloads constructor(
     }
 
     /**
-     * The entries, of commands or of reads, by their names as Spring's binding compares them, each such name warned of
-     * once: the configuration bounds them.
+     * The entries that list commands or reads, by their names as Spring's binding compares them, each such name warned
+     * of once: the configuration bounds them. An entry that lists nothing restricts no one, so it is left out.
      */
-    private val spellings: Map<String, Spelling> = (entries.keys + this.reads.keys)
-        .groupBy(::bindingForm)
-        .mapValues { (_, names) -> Spelling(names) }
+    private val spellings: Map<String, Spelling> =
+        (entries.filterValues { it.lists }.keys + this.reads.filterValues { it.isNotEmpty() }.keys)
+            .groupBy(::bindingForm)
+            .mapValues { (_, names) -> Spelling(names) }
 
     /**
-     * Why [service] may not [act] [what] at all, when it has no entries of its own and some are its name as Spring's
-     * binding compares names; null otherwise. Nothing is compared when there are no entries, and no text is built
+     * Why [service] may not [act] [what] at all, when it has no entries of its own and some that list commands or
+     * reads are its name as Spring's binding compares names; null otherwise. Nothing is compared when there are no entries, and no text is built
      * unless it is refused.
      */
     private fun misnamed(service: String?, act: String, what: String): String? {
@@ -148,6 +150,9 @@ class CallPermits @JvmOverloads constructor(
     private class Entries(patterns: List<String>) {
         val system: List<Regex> = patterns.filter(::namesSystem).map(::regexOf)
         val domain: List<Regex> = patterns.filterNot(::namesSystem).map(::regexOf)
+
+        /** Whether these entries list any command. */
+        val lists: Boolean get() = system.isNotEmpty() || domain.isNotEmpty()
     }
 
     @InternalWowApi

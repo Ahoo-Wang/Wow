@@ -196,9 +196,12 @@ class CallPermitsTest {
             empty.allows(basket, "AddItem").assert().isTrue()
             empty.readRefusal(basket, "shop.cart.snapshot").assert().isNull()
         }.assert().isEmpty()
-        // An entry that lists reads alone does; the refusal names the entries that list something.
+        // An entry that lists reads alone does, or a system command alone; the refusal names the entries that list
+        // something.
         CallPermits(mapOf("basketservice" to emptyList()), mapOf("basketservice" to listOf("shop.cart.events")))
             .allows(basket, "AddItem").assert().isFalse()
+        CallPermits(mapOf("basketservice" to listOf(Lifecycle.DELETE_AGGREGATE))).allows(basket, "AddItem")
+            .assert().isFalse()
         CallPermits(mapOf("basketservice" to emptyList(), "Basket_Service" to listOf("Checkout")))
             .refusal(basket, "shop", "cart", "AddItem").assert().isNotNull()
             .contains("Basket_Service").doesNotContain("basketservice")

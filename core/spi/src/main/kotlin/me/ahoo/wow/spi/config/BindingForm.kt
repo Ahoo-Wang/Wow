@@ -16,11 +16,13 @@ package me.ahoo.wow.spi.config
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * [name], the name of a map's entry, as Spring Boot's binding compares it: its letters in lower case and its digits,
- * every other character left out. `ordering-service`, `Ordering_Service` and `orderingservice` are one entry to it,
- * and an environment variable, which can write neither a dash nor a dot, writes this form:
- * `WOW_CALLERS_ORDERINGSERVICE_…` gives the entry `orderingservice`. The host's tests hold it to Spring's own
- * comparison.
+ * [name], the name of a map's entry written without brackets, as Spring Boot's binding compares it: its letters in
+ * lower case and its digits, every other character left out. `ordering-service`, `Ordering_Service` and
+ * `orderingservice` are one entry to it, and an environment variable, which can write neither a dash nor a dot, writes
+ * this form: `WOW_CALLERS_ORDERINGSERVICE_…` gives the entry `orderingservice`. Spring compares a name written in
+ * brackets as written, and a map's key is the brackets' content, so whoever holds the key cannot tell how it was
+ * written: for a bracketed or a dotted name this form is the coarser of the two. The host's tests hold it to Spring's
+ * own comparison.
  */
 @InternalWowApi
 fun bindingForm(name: String): String = buildString(name.length) {
