@@ -302,8 +302,10 @@ export const dashboardZhCN = {
   'label.content.required': '这一项要填。',
   'label.content.submit-add': '添加',
   'label.content.submit-edit': '更新',
-  'dashboard.binding.global-duplicate': '{field} 在这个面板上映射了两次。',
-  'dashboard.binding.global-unknown': '{field} 不是这个仪表盘的筛选字段。',
+  'dashboard.binding.dashboard-field-duplicate':
+    '{field} 在这个面板上映射了两次。',
+  'dashboard.binding.dashboard-field-unknown':
+    '{field} 不是这个仪表盘的筛选字段。',
   'dashboard.binding.kind-mismatch': '{global} 字段无法筛选 {panel} 字段。',
   'dashboard.binding.missing':
     '这个面板没有带 {field} 筛选，所以不能和其他面板一起筛选。',

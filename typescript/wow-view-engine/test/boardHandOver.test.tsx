@@ -205,7 +205,7 @@ function Host({
       engine={engine}
       instanceId="board"
       interaction="interactive"
-      filterModes={{ region: 'locked' }}
+      filterModes={{ filters: { region: 'locked' } }}
       pageValues={{ values: { region: ['CN'] } }}
       defaultFilters={filters}
       onNavigate={go}

@@ -33,12 +33,14 @@ export function recordCapabilityOf(
 /**
  * A complete starting config, because `create` takes a config rather than
  * inventing one: a definition that `validateDefinition` accepted always has a
- * layout and a row key to build from.
+ * layout and a row key to build from. `limits` are the ones a host sets
+ * (`ViewEngineOptions.limits`), each the default where it is absent.
  */
 export function defaultRecordConfig(
   definition: DataViewDefinition,
-  limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
+  limits: Partial<RuntimeLimits> = {},
 ): RecordViewConfig {
+  const within: RuntimeLimits = { ...DEFAULT_RUNTIME_LIMITS, ...limits };
   const capability = definition.record;
   if (!capability)
     throw new Error(
@@ -57,9 +59,9 @@ export function defaultRecordConfig(
   const pageSize = Math.min(
     defaults.pageSize ??
       (layout === 'card'
-        ? nearestPageSize(limits.cardPageSizes, limits.defaultPageSize)
-        : limits.defaultPageSize),
-    limits.maxPageSize,
+        ? nearestPageSize(within.cardPageSizes, within.defaultPageSize)
+        : within.defaultPageSize),
+    within.maxPageSize,
   );
 
   return {
@@ -75,13 +77,13 @@ export function defaultRecordConfig(
     ...(defaults.summaries ? { summaries: defaults.summaries } : {}),
     layout,
     table: defaults.table ?? {
-      columns: names.slice(0, limits.defaultColumns).map(field => ({ field })),
+      columns: names.slice(0, within.defaultColumns).map(field => ({ field })),
     },
     card: defaults.card ?? {
       title: capability.rowKey,
       fields: names
         .filter(name => name !== capability.rowKey)
-        .slice(0, limits.defaultCardFields),
+        .slice(0, within.defaultCardFields),
     },
     // Only where the definition offers a kanban, like every half written
     // here: a view without one has nothing to say about lanes.

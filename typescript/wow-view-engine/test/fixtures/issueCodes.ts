@@ -14,7 +14,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { QueryErrorCodes } from '@ahoo-wang/wow-client/dsl';
-import { VIEW_STORE_ERROR_CODES } from '../../src/index.js';
+import { VIEW_STORE_ERROR_CODES, ViewStoreError } from '../../src/index.js';
+import { storeCodeWord } from '../../src/runtime/failure/issues.js';
 import { INSTANCE_ACTIONS } from '../../src/runtime/permissions.js';
 import { en } from '../../src/ui/messages/en.js';
 
@@ -39,8 +40,10 @@ const messages = join(src, 'ui/messages');
  */
 const TEMPLATED: Record<string, readonly string[]> = {
   action: INSTANCE_ACTIONS,
-  'error.code.toLowerCase()': VIEW_STORE_ERROR_CODES.map(code =>
-    code.toLowerCase(),
+  // A store failure's code as a code segment, `not-found`, by the source's
+  // own word for it.
+  'storeCodeWord(error)': VIEW_STORE_ERROR_CODES.map(code =>
+    storeCodeWord(new ViewStoreError(code, code)),
   ),
   // The rules a Wow service names a rejected query by (D40); an open list,
   // so the ones this package words are wow-client's, and a newer one falls
@@ -81,7 +84,7 @@ function codeKey(key: string): boolean {
  *   no call-site pattern can follow, so these are read off the other side:
  *   a string the source writes that the catalogue words as a code
  *   (`codeKey`). A failed command's code may carry what the store or the
- *   write said after a dot (`view.open.failed.not_found`, `issues.ts`'s
+ *   write said after a dot (`view.open.failed.not-found`, `issues.ts`'s
  *   `commandIssue`), so a catalogue key that extends a code so is one too.
  *
  * `unresolved` names a template this file has no set for — a code nobody

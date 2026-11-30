@@ -64,7 +64,7 @@ export interface AnalysisColumnView {
   alias: string;
   /**
    * The field this column is computed from, as the definition names it. For a
-   * metric it is half a header: the other half is `fn`, and only a catalogue
+   * metric it is half a header: the other half is `function`, and only a catalogue
    * can put the two in the reader's own order.
    */
   label: string;
@@ -74,10 +74,10 @@ export interface AnalysisColumnView {
    * rather than the alias `amount_1`. Two metrics over one field differ here
    * and nowhere else, which is exactly why the header cannot be the label.
    */
-  fn?: MetricFunction;
+  function?: MetricFunction;
   /**
    * The analyst named this column (`AnalysisNamed.label`): `label` is the
-   * whole title, and `fn` stays only for how the numbers read.
+   * whole title, and `function` stays only for how the numbers read.
    */
   named?: true;
   /**
@@ -230,7 +230,7 @@ export function measureColumns(
       .map(column => [
         column.alias,
         column.measure ??
-          metricMeasure(column.fn, column.numberFormat, column.alias),
+          metricMeasure(column.function, column.numberFormat, column.alias),
       ]),
   );
 }

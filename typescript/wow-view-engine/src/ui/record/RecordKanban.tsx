@@ -416,12 +416,12 @@ function LaneSummaries({ row }: { row: SummaryRow }) {
     <dl data-slot="kanban-lane-summaries" className="fve:flex fve:flex-col">
       {row.cells.map(cell => (
         <div
-          key={`${cell.field}:${cell.fn}`}
+          key={`${cell.field}:${cell.function}`}
           className="fve:flex fve:items-baseline fve:justify-between fve:gap-2"
         >
           <dt className={cn('fve:text-quiet-foreground fve:truncate', TEXT_UI)}>
             {messages.label('label.summary.of', {
-              fn: messages.label(summaryFunctionKey(cell.fn, cell.cell)),
+              fn: messages.label(summaryFunctionKey(cell.function, cell.cell)),
               field: messages.say(cell.label),
             })}
           </dt>

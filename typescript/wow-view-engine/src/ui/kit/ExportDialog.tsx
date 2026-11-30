@@ -52,7 +52,7 @@ import {
  * itself, plus the two things only the surface can say about the file.
  */
 export interface ExportOffer {
-  /** The two scopes, the one run and what it produced; see `useRecordExport`. */
+  /** The two extents, the one run and what it produced; see `useRecordExport`. */
   control: RecordExportController;
   /**
    * The conditions the rows came back under, as the applied band names
@@ -268,7 +268,7 @@ function ExportJourney({
   // open window as well as between two openings.
   const [scope, setScope] = useState<RecordExportExtent | null>(null);
   const picked =
-    control.scopes.selected === undefined ? 'all' : (scope ?? 'selected');
+    control.extents.selected === undefined ? 'all' : (scope ?? 'selected');
   // The name the file will carry, fixed as this opening begins and used by
   // every step of the one journey — the line that promises it, the line
   // that reports it, and the run that hands the file over (D14). Asked once,

@@ -123,7 +123,7 @@ describe('settle', () => {
     expect(settled.handle).toBeNull();
     expect(settled.state).toMatchObject({
       kind: 'rejected',
-      issue: { code: 'view.delete.failed.not_found' },
+      issue: { code: 'view.delete.failed.not-found' },
     });
   });
 

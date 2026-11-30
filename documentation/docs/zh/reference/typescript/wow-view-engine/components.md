@@ -225,9 +225,8 @@ export declare function EmbeddedView(given: EmbeddedViewProps): import('react').
 
 | 属性 | 作用 |
 |---|---|
-| `filterModes` | 每个筛选按名字怎样提供：`adjustable`（缺省，在条上，归读者）、`locked`（在条上显示它的值，固定）、`hidden`（不在条上，仍然收窄它接到的面板）。锁定或隐藏的筛选持有 `pageValues` 给的值，或它的缺省 |
-| `groupingMode` | 时间分组的模式，同上；缺省 `adjustable` |
-| `pageValues` | 页面持有的值：每个锁定或隐藏筛选的值，以及 `groupingMode` 锁定或隐藏时时间分组的单位。从第一次查询起生效，并随它变化——客户页翻到下一个客户。它属于页面，从不属于地址（读者能改地址） |
+| `filterModes` | 仪表盘的筛选怎样提供（`DashboardFilterModes`，与 `DashboardGrid` 的相同）：`filters` 按名字给出每个筛选，`adjustable`（缺省，在条上，归读者）、`locked`（在条上显示它的值，固定）、`hidden`（不在条上，仍然收窄它接到的面板）；`grouping` 是时间分组的模式，同上。锁定或隐藏的筛选持有 `pageValues` 给的值，或它的缺省 |
+| `pageValues` | 页面持有的值：每个锁定或隐藏筛选的值，以及 `filterModes.grouping` 锁定或隐藏时时间分组的单位。从第一次查询起生效，并随它变化——客户页翻到下一个客户。它属于页面，从不属于地址（读者能改地址） |
 | `defaultFilters`、`onFiltersChange` | 读者的筛选打开时的值（来自宿主地址），以及变化时告诉宿主——只有可调的筛选，锁定或隐藏的值属于页面 |
 | `defaultTab`、`onTabChange` | 打开在哪个页签，以及页签变化 |
 | `withPanelTitles` | 是否画面板标题，缺省开 |
@@ -238,8 +237,7 @@ export declare function EmbeddedView(given: EmbeddedViewProps): import('react').
 ```ts
 export interface EmbeddedDashboardProps extends EmbedBaseProps {
   caption?: import('react').ReactNode;
-  filterModes?: Readonly<Record<string, DashboardFilterMode>>;
-  groupingMode?: DashboardFilterMode;
+  filterModes?: DashboardFilterModes;
   defaultFilters?: DashboardFilters | null;
   defaultTab?: string | null;
   interaction?: EmbedInteraction;

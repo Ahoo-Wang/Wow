@@ -21,7 +21,7 @@ import {
   ChartPressHint,
   ChartSentence,
 } from '../charts/EChart.js';
-import { ChartImageTarget, type ChartImageSlot } from '../charts/image.js';
+import { ChartImageTarget } from '../charts/image.js';
 import { ChartReadingTable } from '../charts/ChartReading.js';
 import { useDateTicks } from '../charts/dateTicks.js';
 import {
@@ -86,12 +86,6 @@ export interface AnalysisChartProps {
    * (docs/design/analysis-echarts.md 2.2).
    */
   zoomGestures?: boolean;
-  /**
-   * Where the drawing hands itself over to be taken away as a picture
-   * (`useChartImage`, D33 Q58). A metric card is words, not a drawing, and
-   * hands nothing over.
-   */
-  image?: ChartImageSlot;
 }
 
 /**
@@ -118,7 +112,6 @@ export function AnalysisChart({
   menuOpen = false,
   pressHint = false,
   zoomGestures = false,
-  image,
 }: AnalysisChartProps) {
   const messages = useViewMessages();
   // What is drawn is said as it comes in (D2): a series, a line, a stage,
@@ -138,7 +131,10 @@ export function AnalysisChart({
   const dateTicks = useDateTicks(columns);
   const { locale } = useSurfaceDisplay();
   const [hidden, toggle] = useHiddenSeries(data);
-  // A panel hands its slot down around the body rather than through it.
+  // Where the drawing hands itself over to be taken away as a picture
+  // (`useChartImage`, D33 Q58): the slot a surface that offers the picture
+  // provides around the chart. A metric card is words, not a drawing, and
+  // hands nothing over.
   const around = useContext(ChartImageTarget);
   // The reading table says what is drawn: a series switched off in the
   // legend leaves it too.
@@ -175,7 +171,7 @@ export function AnalysisChart({
       <ChartSentence.Provider value={reading.sentence}>
         <ChartPressHint.Provider value={pressHint && onPick !== undefined}>
           <ChartImageTarget.Provider
-            value={data.type === 'metric' ? null : (image ?? around)}
+            value={data.type === 'metric' ? null : around}
           >
             {family(data, props)}
           </ChartImageTarget.Provider>

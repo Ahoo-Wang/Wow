@@ -74,7 +74,9 @@ export function OffscreenSummary({
 }: OffscreenSummaryProps) {
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
-  const fn = messages.label(summaryFunctionKey(hint.cell.fn, hint.cell.cell));
+  const fn = messages.label(
+    summaryFunctionKey(hint.cell.function, hint.cell.cell),
+  );
   const value = summaryText(hint.cell, messages, display);
   const field = messages.say(hint.column.label);
   const scopeWord = messages.label(`label.summary.scope.${scope}`);

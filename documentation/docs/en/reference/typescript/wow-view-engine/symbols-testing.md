@@ -19,7 +19,7 @@ Every name `@ahoo-wang/wow-view-engine/testing` exports — 17 — with its kind
 | `ActionHarnessOptions` | interface | — | [Testing Helpers](./testing#api-actionHarness) |
 | `ActionRefusedError` | class | A record the engine did not send the command to, because the action refused it when it came to its turn. | [Testing Helpers](./testing#api-actionHarness) |
 | `Admissible` | type | What `admit` takes one of: a definition, or a resource holding one — the shape a host registers (host-integration.md 4), so a host's list of resources is passed as it is, sources and all. | [Testing Helpers](./testing#api-admit) |
-| `AdmitFinding` | type | One finding, with the definition it is about. | [Testing Helpers](./testing#api-admit) |
+| `AdmitFinding` | type | One finding, with the id of the definition it is about. | [Testing Helpers](./testing#api-admit) |
 | `AdmitOptions` | interface | — | [Testing Helpers](./testing#api-admit) |
 | `HarnessBulk` | interface | One action over a selection, as the selection's bar and its dialog read it. | [Testing Helpers](./testing#api-actionHarness) |
 | `HarnessField` | interface | One field of an action's form, as the dialog draws it. | [Testing Helpers](./testing#api-actionHarness) |

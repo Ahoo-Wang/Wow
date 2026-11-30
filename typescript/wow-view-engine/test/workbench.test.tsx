@@ -193,7 +193,7 @@ describe('useWorkbench', () => {
 
     await waitFor(() =>
       expect(result.current.unopenable?.code).toBe(
-        'view.open.failed.not_found',
+        'view.open.failed.not-found',
       ),
     );
   });
@@ -668,7 +668,7 @@ describe('a workbench a host routes', () => {
 
   /**
    * A view that vanished from the store after having been open answers
-   * not_found for the rest of the session, so the pin is released — and the
+   * not-found for the rest of the session, so the pin is released — and the
    * host hears it, rather than being left with a route to nothing.
    */
   it('reports null when the open view is gone from the store', async () => {

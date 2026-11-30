@@ -495,17 +495,25 @@ function validateBindings(
 
     if (!global)
       issues.push(
-        issue('dashboard.binding.global-unknown', [...at, 'dashboardField'], {
-          field: binding.dashboardField,
-        }),
+        issue(
+          'dashboard.binding.dashboard-field-unknown',
+          [...at, 'dashboardField'],
+          {
+            field: binding.dashboardField,
+          },
+        ),
       );
     // One leaf can only become one condition: a global field mapped twice has
     // no defined boolean meaning.
     else if (bound.has(binding.dashboardField))
       issues.push(
-        issue('dashboard.binding.global-duplicate', [...at, 'dashboardField'], {
-          field: binding.dashboardField,
-        }),
+        issue(
+          'dashboard.binding.dashboard-field-duplicate',
+          [...at, 'dashboardField'],
+          {
+            field: binding.dashboardField,
+          },
+        ),
       );
     if (global) bound.add(binding.dashboardField);
 

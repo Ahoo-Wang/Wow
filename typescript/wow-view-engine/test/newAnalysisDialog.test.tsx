@@ -42,7 +42,10 @@ import {
   type DataViewDefinition,
   type ViewSource,
 } from '../src/index.js';
-import { NewAnalysisDialog, type NewAnalysis } from '../src/ui/index.js';
+import {
+  NewAnalysisDialog,
+  type NewAnalysis,
+} from '../src/ui/dashboard/NewAnalysisDialog.js';
 import { ordersDefinition, testSource, resourcesOf } from './fixtures.js';
 
 afterEach(cleanup);

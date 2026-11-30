@@ -108,7 +108,7 @@ const DAILY_COLUMNS = [
     alias: 'orders',
     label: 'Orders',
     role: 'metric' as const,
-    fn: AggregationMetricType.COUNT,
+    function: AggregationMetricType.COUNT,
   },
 ];
 

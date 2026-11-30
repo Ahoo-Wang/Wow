@@ -243,7 +243,7 @@ export function useAnalysisExportOffer({
   // The groups, the totals row not counted: 「已导出 12 组」 is about groups.
   const groups = view.rows.length;
   const control: RecordExportController = {
-    scopes: { all: groups },
+    extents: { all: groups },
     running: null,
     progress: null,
     ...answer,
@@ -251,7 +251,7 @@ export function useAnalysisExportOffer({
       try {
         downloadFile({ name, content: file.text, type: CSV_TYPE });
         setAnswer({
-          outcome: { scope: 'all', rows: groups, capped: false },
+          outcome: { extent: 'all', rows: groups, capped: false },
           error: null,
         });
       } catch (caught) {

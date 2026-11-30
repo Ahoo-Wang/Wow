@@ -557,7 +557,7 @@ describe('DashboardViewRuntime unavailable references', () => {
     const state = runtime.getSnapshot();
 
     expect(codes(state.panels[0].issues)).toEqual([
-      'dashboard.binding.global-unknown',
+      'dashboard.binding.dashboard-field-unknown',
     ]);
     expect(state.panels[0].runtime).toBeNull();
     expect(board.source.paged).not.toHaveBeenCalled();

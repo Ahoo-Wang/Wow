@@ -225,9 +225,8 @@ One saved dashboard inside a business page: the board, its filter bar with each 
 
 | Prop | Role |
 |---|---|
-| `filterModes` | How each of the board's filters is offered, by name: `adjustable` (the default, on the bar, the reader's), `locked` (on the bar as what it holds, fixed), `hidden` (not on the bar, still narrowing what it is wired to). A locked or hidden filter holds what `pageValues` gives it, or its default |
-| `groupingMode` | The time grouping's mode, likewise; `adjustable` when left out |
-| `pageValues` | What the page holds: the value of each locked or hidden filter and, with `groupingMode` locked or hidden, the time grouping's unit. In force from the first query and followed as it changes — a customer page moving to the next customer. It is the page's own, never the address's (a reader can edit an address) |
+| `filterModes` | How the board's filters are offered (`DashboardFilterModes`, as `DashboardGrid`'s): in `filters`, each by name, `adjustable` (the default, on the bar, the reader's), `locked` (on the bar as what it holds, fixed), `hidden` (not on the bar, still narrowing what it is wired to); in `grouping`, the time grouping's mode, likewise. A locked or hidden filter holds what `pageValues` gives it, or its default |
+| `pageValues` | What the page holds: the value of each locked or hidden filter and, with `filterModes.grouping` locked or hidden, the time grouping's unit. In force from the first query and followed as it changes — a customer page moving to the next customer. It is the page's own, never the address's (a reader can edit an address) |
 | `defaultFilters`, `onFiltersChange` | What the reader's filters open at, from the host's address, and told as they change — the adjustable filters only, since a locked or hidden value is the page's |
 | `defaultTab`, `onTabChange` | The tab it opens on, and told as it changes |
 | `withPanelTitles` | Whether the panels' titles are drawn; on by default |
@@ -238,8 +237,7 @@ One saved dashboard inside a business page: the board, its filter bar with each 
 ```ts
 export interface EmbeddedDashboardProps extends EmbedBaseProps {
   caption?: import('react').ReactNode;
-  filterModes?: Readonly<Record<string, DashboardFilterMode>>;
-  groupingMode?: DashboardFilterMode;
+  filterModes?: DashboardFilterModes;
   defaultFilters?: DashboardFilters | null;
   defaultTab?: string | null;
   interaction?: EmbedInteraction;

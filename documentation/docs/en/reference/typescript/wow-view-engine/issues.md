@@ -34,7 +34,7 @@ The tables below are `test/surface/issues.txt` — every code the engine can rai
 
 The list holds the codes `issue('…')` raises directly and those raised through a helper: `defineView`'s admission findings (`definition.field.undescribed`, `definition.field.unlabelled`, the `definition.field.*-wider` warnings and the rest), a board click's warnings, the base code of a failed command (`view.open.failed` and its kin).
 
-**A failed command's code may carry a suffix.** When the store or a write fails, the engine appends what happened to the command's base code: the store's outcome `.conflict`, `.not_found`, `.forbidden`, `.invalid`, `.unavailable`, `.unavailable.server`, `.unsupported`, or the write's state `.conflict`, `.unknown` — `view.open.failed.not_found`, for one. The tables list only the combinations the catalogue words on their own; the rest fall back along the dots to the base code's sentence. So branch on a failure by prefix: `issue.code.startsWith('view.open.failed')`.
+**A failed command's code may carry a suffix.** When the store or a write fails, the engine appends what happened to the command's base code: the store's outcome `.conflict`, `.not-found`, `.forbidden`, `.invalid`, `.unavailable`, `.unavailable.server`, `.unsupported`, or the write's state `.conflict`, `.unknown` — `view.open.failed.not-found`, for one. The tables list only the combinations the catalogue words on their own; the rest fall back along the dots to the base code's sentence. So branch on a failure by prefix: `issue.code.startsWith('view.open.failed')`.
 
 `{field}`, `{max}` and the like in the wording are `params` placeholders; plural forms such as `-one` are not codes, and a count picks them.
 
@@ -263,8 +263,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 
 | Code | Default wording |
 |---|---|
-| `dashboard.binding.global-duplicate` | {field} is mapped twice on this panel. |
-| `dashboard.binding.global-unknown` | {field} is not a filter field of this dashboard. |
+| `dashboard.binding.dashboard-field-duplicate` | {field} is mapped twice on this panel. |
+| `dashboard.binding.dashboard-field-unknown` | {field} is not a filter field of this dashboard. |
 | `dashboard.binding.kind-mismatch` | A {global} field cannot filter a {panel} field. |
 | `dashboard.binding.missing` | This panel does not carry the {field} filter, so it cannot be filtered with the others. |
 | `dashboard.binding.panel-unknown` | “{filter}” is wired to a field the view this panel shows does not have. |
@@ -602,7 +602,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.list.reserved-id` | The stored view {id} uses a reserved id and was skipped. |
 | `view.open.failed` | This view could not be opened. |
 | `view.open.failed.forbidden` | You do not have access to this view. Ask an administrator to grant it. |
-| `view.open.failed.not_found` | This view no longer exists. |
+| `view.open.failed.not-found` | This view no longer exists. |
 | `view.open.failed.unavailable` | This view could not be loaded: the server could not be reached. |
 | `view.open.failed.unavailable.server` | This view could not be loaded: the server could not handle it ({reason}). |
 | `view.open.failed.unsupported` | This view could not be loaded: this server has no view store. |
@@ -633,8 +633,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.write.in-flight` | This view is already being saved; wait for that to finish. |
 | `view.write.invalid` | The server refused this write: {reason} |
 | `view.write.not-a-conflict` | That write is {kind}, not a conflict. |
+| `view.write.not-found` | This view no longer exists. |
 | `view.write.not-pending` | That write is already settled. |
-| `view.write.not_found` | This view no longer exists. |
 | `view.write.storage` | This browser could not keep the change: its storage is full or turned off. |
 | `view.write.unavailable` | The server could not be reached. |
 | `view.write.unavailable.server` | The server could not handle this write: {reason} |

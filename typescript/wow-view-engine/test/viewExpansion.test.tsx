@@ -30,9 +30,9 @@ import {
   DataWorkbench,
   EmbeddedView,
   useViewExpansion,
-  WorkbenchShell,
   zhCN,
 } from '../src/ui/index.js';
+import { WorkbenchShell } from '../src/ui/workbench/WorkbenchShell.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import {
   analysisConfig,

@@ -169,7 +169,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
-    fn?: MetricFunction;
+    function?: MetricFunction;
     interval?: number;
     kind?: string;
     label: string;
@@ -3177,14 +3177,14 @@ export interface RecordDetailSectionContext {
 export interface RecordExportController {
     cancel(): void;
     error: Issue | null;
+    // (undocumented)
+    extents: RecordExportExtents;
     outcome: RecordExportOutcome | null;
     // (undocumented)
     progress: RecordExportProgress | null;
     reset(): void;
-    run(scope: RecordExportExtent, fileName: string): void;
+    run(extent: RecordExportExtent, fileName: string): void;
     running: RecordExportExtent | null;
-    // (undocumented)
-    scopes: RecordExportExtents;
 }
 
 // @public
@@ -3198,24 +3198,24 @@ export interface RecordExportExtents {
 
 // @public
 export interface RecordExportOptions {
-    deliver(rows: readonly RecordData[], scope: RecordExportExtent, fileName: string): void | Promise<void>;
+    deliver(rows: readonly RecordData[], extent: RecordExportExtent, fileName: string): void | Promise<void>;
     table: RecordExportTable;
 }
 
 // @public
 export interface RecordExportOutcome {
     capped: boolean;
-    rows: number;
     // (undocumented)
-    scope: RecordExportExtent;
+    extent: RecordExportExtent;
+    rows: number;
     total?: number;
 }
 
 // @public
 export interface RecordExportProgress {
-    fetched: number;
     // (undocumented)
-    scope: RecordExportExtent;
+    extent: RecordExportExtent;
+    fetched: number;
     total?: number;
 }
 
@@ -3782,7 +3782,7 @@ interface SummaryCell {
     // (undocumented)
     field: string;
     // (undocumented)
-    fn: SummaryFunction;
+    function: SummaryFunction;
     // (undocumented)
     label: string;
     // (undocumented)

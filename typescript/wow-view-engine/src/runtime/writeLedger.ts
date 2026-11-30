@@ -20,6 +20,7 @@ import {
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
+import { storeCodeWord } from './failure/issues.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -494,7 +495,7 @@ function refusalIssue(payload: WritePayload, error: ViewStoreError): Issue {
   )
     return issue('view.publish.forbidden', [], reason);
   if (payload.action !== 'changeAudience' || error.code !== 'INVALID')
-    return issue(`view.write.${error.code.toLowerCase()}`, [], reason);
+    return issue(`view.write.${storeCodeWord(error)}`, [], reason);
   const boards = error.boards ?? [];
   return boards.length > 0
     ? issue('view.changeAudience.invalid.shared-boards', [], {
