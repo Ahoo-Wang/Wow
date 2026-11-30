@@ -54,7 +54,7 @@ Some changes take an approver whatever the switches say:
 
 - **A publication that computes from sensitive values or lowers a protection** waits for an approver; the dataset's detail says why it waits.
 - **A lower protection of a Wow table's values**, which its `wow_catalog` row now asks for, applies only once an approver accepts it. A Wow table's protection can otherwise only be tightened.
-- **An analyst's source becomes reviewed** only by an approver (or an admin), once its tenant column, or its being a platform dimension, is declared and every string column's protection reviewed.
+- **An analyst's source becomes reviewed** only by an approver (or an admin), once its tenant column, or its being a shared dimension, is declared and every string column's protection reviewed.
 
 A publication that waits is in _Awaiting approval_, where an approver approves it, which compiles and publishes it, or refuses it. A refused or waiting publication changes nothing that queries read: the version serving goes on serving.
 
@@ -79,7 +79,7 @@ The console reads them once a caller is in force.
 
 ## Work with the console
 
-- **Sources** (the home page). The warehouse's tables and views: _All_, _To review_ (drafts), _Awaiting approval_ (only where sources take an approver), _Wow tables_, _Analysts' tables_, _Tables gone_ and _By status_. A source's detail shows its connection, table, status and scope, a Wow table's `wow_catalog` row, the lower protection pending an approver and the rows refused. For an analyst's table it edits the scope (the tenant, owner and space columns, or a platform dimension) and the references (`column=context.aggregate`), and for every source its columns' protection. Its actions: mark reviewed, approve for datasets, approve a lower protection.
+- **Sources** (the home page). The warehouse's tables and views: _All_, _To review_ (drafts), _Awaiting approval_ (only where sources take an approver), _Wow tables_, _Analysts' tables_, _Tables gone_ and _By status_. A source's detail shows its connection, table, status and scope, a Wow table's `wow_catalog` row, the lower protection pending an approver and the rows refused. For an analyst's table it edits the scope (the tenant, owner and space columns, or a shared dimension) and the references (`column=context.aggregate`), and for every source its columns' protection. Its actions: mark reviewed, approve for datasets, approve a lower protection.
 - **Datasets.** _All_, _Needs revision_ (with whether each still serves its published version), _Awaiting approval_, _Published_, _Drafts_, _Retired_ and _By status_. A dataset's detail says why it needs revision or an approver, edits its definition (JSON, a mistake said by its line and column) and title, and lists the published versions, the one serving first, each with its view, sources, fields and DDL. Its actions: publish, approve or refuse a publication, roll back to an earlier version (not the one serving, nor one never published), retire.
 - **Rows.** A served dataset's rows, as any reader of it reads them. A reference field offers the commands of the aggregate it holds the id of, each with a form of its body; a computed property of the body, which its service computes and never reads, has no field. A node without a dataset query backend, such as a local run on the memory backend, serves none, and the page says so.
 - **Dashboards.** Boards whose panels are views of any dataset served, side by side. They are kept in this browser: nobody else sees them.

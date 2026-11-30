@@ -57,7 +57,7 @@ describe("a source's detail", () => {
           tenantColumn: "tenant_id",
           ownerColumn: "buyer",
           spaceColumn: null,
-          platform: false,
+          tenantless: false,
           references: [
             { path: "customer_id", context: "crm", aggregate: "customer" },
           ],
@@ -67,7 +67,7 @@ describe("a source's detail", () => {
     expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
   });
 
-  it("declares a platform dimension without scope columns", async () => {
+  it("declares a shared dimension without scope columns", async () => {
     const { commands } = renderConsole(EDITOR, {
       path: open("sources", SOURCE_ROWS[0].aggregateId),
     });
@@ -77,7 +77,7 @@ describe("a source's detail", () => {
       FIRST_RENDER,
     );
     await userEvent.click(
-      within(form).getByRole("checkbox", { name: "Platform dimension" }),
+      within(form).getByRole("checkbox", { name: "Shared dimension" }),
     );
     expect(
       within(form).getByRole("combobox", { name: "Tenant column" }),
@@ -86,7 +86,7 @@ describe("a source's detail", () => {
     await waitFor(() =>
       expect(commands.reviseSource).toHaveBeenCalledWith(
         SOURCE_ROWS[0].aggregateId,
-        expect.objectContaining({ platform: true, tenantColumn: null }),
+        expect.objectContaining({ tenantless: true, tenantColumn: null }),
       ),
     );
   });

@@ -74,7 +74,7 @@ const SHELL = {
     type: "Type",
     scope: "Scope",
     scopeHint:
-      "The tenant column keeps each tenant's rows apart; a platform dimension, every tenant's, declares none. Revising a reviewed source takes it back to its draft.",
+      "The tenant column keeps each tenant's rows apart; a shared dimension declares none: any tenant's dataset joins it, and a dataset of it alone is the default tenant's. Revising a reviewed source takes it back to its draft.",
     references: "References",
     referencesHint:
       "Columns that hold an aggregate's id: a dataset's rows act on that aggregate through its owning service. One per line, as column=context.aggregate.",
@@ -136,7 +136,7 @@ const SHELL = {
     status: "Status",
     approved: "Approved",
     missing: "Table gone",
-    platform: "Platform dimension",
+    tenantless: "Shared dimension",
     tenantColumn: "Tenant column",
     ownerColumn: "Owner column",
     spaceColumn: "Space column",
@@ -200,7 +200,7 @@ const SHELL = {
     type: "类型",
     scope: "作用域",
     scopeHint:
-      "租户列使各租户的行互不相见；平台维度为所有租户共享，不声明租户列。修改已审查的数据源会使其回到草稿。",
+      "租户列使各租户的行互不相见；共享维度不声明租户列：任何租户的数据集都可关联它，而只以它为主体的数据集属于默认租户。修改已审查的数据源会使其回到草稿。",
     references: "引用",
     referencesHint:
       "存放聚合 ID 的列：数据集的行经其所属服务对该聚合执行操作。每行一个，格式为 列=上下文.聚合。",
@@ -261,7 +261,7 @@ const SHELL = {
     status: "状态",
     approved: "已审批",
     missing: "表已不在",
-    platform: "平台维度",
+    tenantless: "共享维度",
     tenantColumn: "租户列",
     ownerColumn: "所有者列",
     spaceColumn: "空间列",

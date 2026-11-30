@@ -155,7 +155,7 @@ object DatasetCompiler {
         val subject = dataset.subject
         val state = subject.state
         val columns = listOfNotNull(
-            state.tenantColumn.takeUnless { state.platform }?.let { DatasetBinder.TENANT to it },
+            state.tenantColumn.takeUnless { state.tenantless }?.let { DatasetBinder.TENANT to it },
             state.ownerColumn?.let { DatasetBinder.OWNER to it },
             state.spaceColumn?.let { DatasetBinder.SPACE to it },
         ).map { (name, column) -> name to DatasetExpression.Ref(subject.alias, column) }
@@ -165,7 +165,7 @@ object DatasetCompiler {
                 tenant = DatasetBinder.TENANT.takeIf { it in names },
                 owner = DatasetBinder.OWNER.takeIf { it in names },
                 space = DatasetBinder.SPACE.takeIf { it in names },
-                platform = dataset.platform,
+                tenantless = dataset.tenantless,
             ),
             columns,
         )

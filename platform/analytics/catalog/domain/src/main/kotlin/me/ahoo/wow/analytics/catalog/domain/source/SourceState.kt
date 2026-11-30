@@ -79,8 +79,8 @@ class SourceState {
     var approved: Boolean = false
         private set
 
-    /** Whether the source is a platform dimension: every tenant shares its rows, and it has no tenant column. */
-    var platform: Boolean = false
+    /** Whether the source is a shared dimension: it has no tenant column, and any tenant's dataset joins it. */
+    var tenantless: Boolean = false
         private set
     var references: List<SourceReference> = emptyList()
         private set
@@ -120,7 +120,7 @@ class SourceState {
         ownerColumn = event.ownerColumn
         spaceColumn = event.spaceColumn
         references = event.references
-        platform = event.platform
+        tenantless = event.tenantless
         status = SourceStatus.DRAFT
         approved = false
     }
@@ -168,7 +168,7 @@ class SourceState {
         tenantColumn = event.tenantColumn
         ownerColumn = event.ownerColumn
         spaceColumn = event.spaceColumn
-        platform = false
+        tenantless = false
         references = event.references
         sensitivity = event.sensitivity
         claimed = event.claimed

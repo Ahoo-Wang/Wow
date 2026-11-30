@@ -100,7 +100,7 @@ class DatasetCompilerTest {
     }
 
     @Test
-    fun `a platform dimension should compile to a view without a tenant column`() {
+    fun `a shared dimension should compile to a tenantless view, without a tenant column`() {
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("r", REGIONS_ID)),
             subject = "r",
@@ -108,7 +108,7 @@ class DatasetCompilerTest {
         )
         val artifact = DatasetCompiler.compile(bound(definition), "ops", "regions", 1, database = "bi")
         artifact.ddl.assert().isEqualTo(golden("regions"))
-        artifact.scope.assert().isEqualTo(DatasetScope(platform = true))
+        artifact.scope.assert().isEqualTo(DatasetScope(tenantless = true))
     }
 
     @Test

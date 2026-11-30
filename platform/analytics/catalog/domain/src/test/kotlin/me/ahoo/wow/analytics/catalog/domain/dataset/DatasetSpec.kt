@@ -476,7 +476,7 @@ class DatasetSpec {
                 me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity("code"),
                 me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity("name", SensitivityLevel.DISPLAY),
             ),
-            platform = true,
+            tenantless = true,
         )
         whenCommand(RecompileDataset) {
             expectEventTypes(DatasetNeedsRevision::class)

@@ -34,7 +34,7 @@ import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /**
- * The catalog a dataset is drafted over: an analyst's orders, the Wow state of the shop's members, a platform
+ * The catalog a dataset is drafted over: an analyst's orders, the Wow state of the shop's members, a shared
  * dimension of regions and a draft.
  */
 object DatasetFixtures {
@@ -110,12 +110,12 @@ object DatasetFixtures {
         )
     }
 
-    /** A platform dimension: the regions every tenant shares. */
+    /** A shared dimension: the regions, with no tenant column, which every tenant's dataset may join. */
     val REGIONS: SourceState = analyst(
         "regions",
         listOf(SourceColumn("code", "String"), SourceColumn("name", "String")),
         sensitivity = listOf(FieldSensitivity("code"), FieldSensitivity("name")),
-        platform = true,
+        tenantless = true,
     )
 
     val DRAFT: SourceState = SourceState().apply {
@@ -135,7 +135,7 @@ object DatasetFixtures {
     val SOURCES: Map<String, SourceState> =
         mapOf(ORDERS_ID to ORDERS, MEMBERS_ID to MEMBERS, REGIONS_ID to REGIONS, DRAFT_ID to DRAFT)
 
-    /** Orders with their member and region: the tenant joined on, the region a platform dimension. */
+    /** Orders with their member and region: the tenant joined on, the region a shared dimension. */
     val DEFINITION = DatasetDefinition(
         sources = listOf(
             DatasetSource("o", ORDERS_ID),
@@ -177,14 +177,14 @@ object DatasetFixtures {
         tenant: String? = null,
         owner: String? = null,
         sensitivity: List<FieldSensitivity> = emptyList(),
-        platform: Boolean = false,
+        tenantless: Boolean = false,
         connection: String = FakeCatalog.CONNECTION,
         references: List<me.ahoo.wow.analytics.catalog.api.source.SourceReference> = emptyList(),
     ): SourceState = SourceState().apply {
         onSourcing(
             SourceDrafted(connection, "clickhouse", FakeCatalog.DATABASE, table, "uuid-$table", "MergeTree", columns)
         )
-        onSourcing(SourceRevised(tenant, owner, references = references, platform = platform))
+        onSourcing(SourceRevised(tenant, owner, references = references, tenantless = tenantless))
         if (sensitivity.isNotEmpty()) onSourcing(SourceSensitivityReviewed(sensitivity))
         onSourcing(SourceReviewed)
     }
