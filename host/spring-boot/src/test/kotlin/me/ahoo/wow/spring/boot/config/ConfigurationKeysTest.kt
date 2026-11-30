@@ -389,7 +389,7 @@ class ConfigurationKeysTest {
         assertThrows<BindException> { Binder.get(scalar).bind(WowProperties.PREFIX, WowProperties::class.java) }
             .message.assert().contains("wow.callers.basket")
         assertThrows<WowConfigurationException> { keys.check(scalar) }.message.assert()
-            .contains("wow.callers.basket (a value where settings go")
+            .contains("wow.callers.basket (from mockProperties: a value where settings go")
     }
 
     @Test

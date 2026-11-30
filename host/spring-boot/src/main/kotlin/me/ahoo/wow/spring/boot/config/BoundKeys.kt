@@ -20,6 +20,7 @@ import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource
+import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
@@ -72,15 +73,11 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         return ConfigurationPropertyName.of("$list[0].$nested") in reads.attempted
     }
 
-    /**
-     * A value the binder found at [name] and could not bind as [target]: the property [source] it came from, and why
-     * ([error]).
-     */
+    /** A value the binder found at [name] and could not bind as [target], and the property [source] it came from. */
     class Failure(
         val name: ConfigurationPropertyName,
         val source: Any?,
         val target: Bindable<*>,
-        val error: Throwable,
     )
 
     /**
@@ -117,10 +114,9 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         }
 
         /**
-         * A value the binder found and could not convert is read, and recorded with its source, for the check to refuse
-         * it, saying how to write it; nothing is bound in its place, and the binding goes on with the next name. The
-         * value is the one the binder finds first among the context's sources, as it finds a property; the context's
-         * own property is no guide, since a bean's binder clears it.
+         * A value the binder found and could not convert is read, and recorded with its source ([sourceOf]), for the
+         * check to refuse it, saying how to write it; nothing is bound in its place, and the binding goes on with the
+         * next name.
          */
         override fun onFailure(
             name: ConfigurationPropertyName,
@@ -129,10 +125,23 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
             error: Exception,
         ): Any? {
             names += name
-            context.sources.firstNotNullOfOrNull { it.getConfigurationProperty(name) }?.let { property ->
-                failures += Failure(name, property.source?.underlyingSource, target, error)
-            }
+            sourceOf(name, target, context)?.let { failures += Failure(name, it, target) }
             return null
+        }
+
+        /**
+         * The property source the binder took [name]'s value from: the first of the context's that holds it, as the
+         * binder finds a property, or for a list or a map the first that holds it or keys under it, as the binder takes
+         * one whole from one source. The context's own property is no guide, since a bean's binder clears it.
+         */
+        private fun sourceOf(name: ConfigurationPropertyName, target: Bindable<*>, context: BindContext): Any? {
+            val type = target.type.resolve(Any::class.java)
+            val whole = Collection::class.java.isAssignableFrom(type) || type.isArray ||
+                Map::class.java.isAssignableFrom(type)
+            return context.sources.firstOrNull { source ->
+                source.getConfigurationProperty(name) != null ||
+                    whole && source.containsDescendantOf(name) == ConfigurationPropertyState.PRESENT
+            }?.underlyingSource
         }
     }
 

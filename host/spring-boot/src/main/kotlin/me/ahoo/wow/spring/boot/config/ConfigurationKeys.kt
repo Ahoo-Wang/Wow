@@ -87,9 +87,10 @@ class ConfigurationKeys(
     fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
     /**
-     * Refuses the startup when [environment] has a key or a variable [unknown] lists, naming the module of one whose
-     * module is not on the class path and saying how to write a variable for a map's entry; a key of an earlier
-     * version is refused as any other, the message pointing at the migration guide. The variables of Kubernetes'
+     * Refuses the startup when [environment] has a key or a variable [refused] lists, each kind under its own heading
+     * with what to do: of an unknown key, the module that declares it when that module is not on the class path; of
+     * an unknown variable under a map, how a variable writes a map's entry; a key of an earlier version is unknown as
+     * any other, the message pointing at the migration guide. It never prints a value. The variables of Kubernetes'
      * Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
@@ -103,7 +104,7 @@ class ConfigurationKeys(
             return
         }
         val kinds = refusals.groupBy { it.kind }
-        val variables = refusals.filter { it.key.startsWith(ENV_PREFIX) }
+        val variables = kinds[Kind.UNKNOWN].orEmpty().filter { it.key.startsWith(ENV_PREFIX) }
         val message = listOfNotNull(
             kinds[Kind.UNKNOWN]?.let { "Unknown Wow configuration keys: ${linesOf(it)}. Nothing reads them." },
             kinds[Kind.UNREADABLE]?.let { "Wow configuration values that cannot be read: ${linesOf(it)}." },
@@ -111,28 +112,26 @@ class ConfigurationKeys(
             VARIABLES.takeIf { variables.isNotEmpty() },
             ENTRIES.takeIf { variables.any { isUnderMap(it.name) } },
         ).joinToString(" ")
-        throw WowConfigurationException(
-            refusals.first().key,
-            null,
-            message,
-            "Fix their spelling; the configuration reference lists every key, and $MIGRATION maps the keys of earlier " +
-                "versions to today's.",
-        )
+        val fix = Kind.entries.filter { it in kinds }.joinToString(" ") { it.fix }
+        throw WowConfigurationException(refusals.first().key, null, message, fix)
     }
 
     private fun linesOf(refusals: List<Refusal>): String =
         refusals.joinToString("; ") { refusal -> refusal.note?.let { "${refusal.key} ($it)" } ?: refusal.key }
 
-    /** Why a key is refused. */
-    private enum class Kind {
+    /** Why a key is refused, and what to do about it ([fix]). */
+    private enum class Kind(val fix: String) {
         /** Nothing reads it. */
-        UNKNOWN,
+        UNKNOWN(
+            "Fix the spelling of the unknown keys; the configuration reference lists every key, and $MIGRATION maps " +
+                "the keys of earlier versions to today's.",
+        ),
 
         /** The binder reads it, and cannot convert its value. */
-        UNREADABLE,
+        UNREADABLE("Give each value that cannot be read one its key takes, as its note says."),
 
         /** The binder reads it into what it was not meant for. */
-        MISREAD,
+        MISREAD("Write each key read wrongly as its note says."),
     }
 
     /** A key or variable refused, the [name] Spring gives it, why ([kind]), and a [note] on it. */
@@ -154,15 +153,15 @@ class ConfigurationKeys(
             val checked = source.propertyNames.filter { key ->
                 key.startsWith(ROOT) || variables && key.startsWith(ENV_PREFIX) && isGroupVariable(source, key)
             }
-            val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyList()
+            val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyMap()
             val unknown = checked.filterNot { key ->
                 key in links || bound.isRead(source, key) || isOwned(source, key)
             }.map { key ->
                 val name = BoundKeys.nameOf(source, key)
                 Refusal(key, name, name?.let { moduleOf(it.toString()) })
             }
-            val serviceLinks = links.filter { bound.isRead(source, it) }.map { key ->
-                Refusal(key, BoundKeys.nameOf(source, key), SERVICE_LINK, Kind.MISREAD)
+            val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
+                Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
             }
             // A Service's variable or a second entry the binder cannot convert either is told as what it is.
             unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound)
@@ -172,22 +171,25 @@ class ConfigurationKeys(
 
     /**
      * The variables of [checked], of the [source] of the environment's variables, that Kubernetes' Services give, each
-     * Service's group recognised among all of the source's `WOW_` variables (a Service named `wow` gives `WOW_PORT`,
-     * under no group); the Services the binder reads none of told to [leftAlone].
+     * with the name of the Service that gives it, each Service's group recognised among all of the source's `WOW_`
+     * variables (a Service named `wow` gives `WOW_PORT`, under no group); the Services the binder reads none of told to
+     * [leftAlone].
      */
     private fun linksOf(
         source: EnumerablePropertySource<*>,
         checked: List<String>,
         bound: BoundKeys,
         leftAlone: (Map<String, Set<String>>) -> Unit,
-    ): Set<String> {
+    ): Map<String, String> {
         val variables = source.propertyNames.filter { it.startsWith(ENV_PREFIX) }
         val links = ServiceLinks.of(variables.associateWith { source.getProperty(it).toString() })
-        val ignored = links.services.filterValues { variables -> variables.none { bound.isRead(source, it) } }
+        val ignored = links.services.filterValues { group -> group.none { bound.isRead(source, it) } }
         if (ignored.isNotEmpty()) {
             leftAlone(ignored)
         }
-        return links.variables.intersect(checked.toSet())
+        val checkedNames = checked.toSet()
+        return links.services.flatMap { (service, group) -> group.filter { it in checkedNames }.map { it to service } }
+            .toMap()
     }
 
     /**
@@ -222,8 +224,8 @@ class ConfigurationKeys(
         }
 
     /**
-     * The keys of [checked] whose value, taken from [source], the binder could not convert, each with how to write it:
-     * the values of an enumeration, the type and Spring's reason, or the keys a map or nested settings take.
+     * The keys of [checked] whose value, taken from [source], the binder could not convert, each with the source's
+     * name and how to write it ([noteOf]).
      */
     private fun unreadable(
         source: EnumerablePropertySource<*>,
@@ -232,23 +234,25 @@ class ConfigurationKeys(
     ): List<Refusal> =
         bound.failures.filter { it.source === source }.flatMap { failure ->
             checked.filter { bound.gives(source, it, listOf(failure.name)) }.map { key ->
-                Refusal(key, BoundKeys.nameOf(source, key), noteOf(failure), Kind.UNREADABLE)
+                Refusal(key, BoundKeys.nameOf(source, key), "from ${source.name}: ${noteOf(failure)}", Kind.UNREADABLE)
             }
         }
 
+    /**
+     * How to write a value the binder could not convert, never the value, which may be a secret: the values of an
+     * enumeration, or of a list's, the keys a map or nested settings take, or the type.
+     */
     private fun noteOf(failure: BoundKeys.Failure): String {
         val type = failure.target.type.resolve(Any::class.java)
+        val element = failure.target.type.asCollection().getGeneric(0).resolve()
         return when {
             type.isEnum -> "one of " + valuesOf(type)
             Map::class.java.isAssignableFrom(type) || type.name.startsWith(SETTINGS) ->
                 "a value where settings go: set the keys under ${failure.name}, as the configuration reference lists them"
-            else -> "cannot be read as ${type.simpleName}: ${rootCause(failure.error).message}"
+            element?.isEnum == true -> "one or more of " + valuesOf(element)
+            else -> "cannot be read as ${type.simpleName}"
         }
     }
-
-    /** The deepest of [error]'s causes within [MAX_CAUSES], a cause that is its own ending the walk. */
-    private fun rootCause(error: Throwable): Throwable =
-        generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSES).last()
 
     /** The constants of the enumeration [type] as the reference writes them: `auto, validate, none`. */
     private fun valuesOf(type: Class<*>): String =
@@ -304,9 +308,6 @@ class ConfigurationKeys(
 
         private const val ROOT = "wow."
 
-        /** The most causes of a conversion's failure walked for its reason. */
-        private const val MAX_CAUSES = 8
-
         /** The package of Wow's nested settings, which take keys under them, not a value. */
         private const val SETTINGS = "me.ahoo.wow."
 
@@ -320,9 +321,9 @@ class ConfigurationKeys(
             "dashes as underscores (WOW_PEERS_ESHOP_ORDERING_URL for wow.peers.eshop-ordering.url); an entry whose " +
             "name holds a dot is set in the configuration alone."
 
-        /** Why a variable Kubernetes gives for a Service is refused, and what to do. */
-        const val SERVICE_LINK: String = "a variable Kubernetes gives for a Service named wow-<group>, which Spring " +
-            "reads as this key: set enableServiceLinks: false on the pod, or rename the Service"
+        /** Why a variable Kubernetes gives for the Service [service] is refused, and what to do. */
+        fun serviceLink(service: String): String = "a variable Kubernetes gives for the Service $service, which " +
+            "Spring reads as this key: set enableServiceLinks: false on the pod, or rename the Service"
 
         /** The migration guide's page of the configuration keys of earlier versions. */
         const val MIGRATION: String = "https://wow.ahoo.me/migrate/configuration"

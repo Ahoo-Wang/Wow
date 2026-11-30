@@ -150,7 +150,7 @@ class ServiceLinksTest {
         keys.refused(environment).assert().containsExactly("WOW_INTERNAL_PORT")
         val failure = assertThrows<WowConfigurationException> { keys.check(environment) }
         failure.message.assert()
-            .contains("Wow configuration keys read wrongly: WOW_INTERNAL_PORT (${ConfigurationKeys.SERVICE_LINK}).")
+            .contains("Wow configuration keys read wrongly: WOW_INTERNAL_PORT (${ConfigurationKeys.serviceLink("wow-internal")}).")
             .doesNotContain("Unknown Wow configuration keys")
         failure.message.assert().contains("enableServiceLinks: false")
     }

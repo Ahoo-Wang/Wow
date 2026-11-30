@@ -52,13 +52,14 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
                 .map { Port(it.groupValues[2], it.groupValues[3]) }
                 .filter { it.isLinked(prefix, ip, variables) }
             val first = variables["${prefix}_SERVICE_PORT"]
-            val firstPort = ports.firstOrNull { it.number == first && variables["${prefix}_PORT"] == it.url(ip) }
-                ?: return null
+            if (ports.none { it.number == first && variables["${prefix}_PORT"] == it.url(ip) }) {
+                return null
+            }
             val named = variables.filter { (name, value) ->
                 name.startsWith("${prefix}_SERVICE_PORT_") && ports.any { it.number == value }
             }.keys
             return setOf(prefix + HOST, "${prefix}_SERVICE_PORT", "${prefix}_PORT") + named +
-                ports.flatMap { it.variables(prefix) } + firstPort.variables(prefix)
+                ports.flatMap { it.variables(prefix) }
         }
 
         private fun isIp(value: String): Boolean = IPV4.matches(value) || value.contains(':') && IPV6.matches(value)

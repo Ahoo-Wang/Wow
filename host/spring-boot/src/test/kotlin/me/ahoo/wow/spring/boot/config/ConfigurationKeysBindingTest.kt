@@ -259,11 +259,11 @@ class ConfigurationKeysBindingTest {
         )
         assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().contains(
             "Wow configuration values that cannot be read: ",
-            "WOW_DDL (one of auto, validate, none)",
-            "wow.peers.ordering.timeout (cannot be read as Duration: 'soon' is not a valid duration)",
-            "wow.callers.basket (a value where settings go: set the keys under wow.callers.basket, as the " +
+            "WOW_DDL (from systemEnvironment: one of auto, validate, none)",
+            "wow.peers.ordering.timeout (from application.yaml: cannot be read as Duration)",
+            "wow.callers.basket (from application.yaml: a value where settings go: set the keys under wow.callers.basket, as the " +
                 "configuration reference lists them)",
-            "wow.kafka.properties (a value where settings go: set the keys under wow.kafka.properties",
+            "wow.kafka.properties (from application.yaml: a value where settings go: set the keys under wow.kafka.properties",
         ).doesNotContain("Unknown Wow configuration keys")
         // Only the value the binder took is refused: a variable over a file's wrong value, a file's under a right one.
         val over = environment(
