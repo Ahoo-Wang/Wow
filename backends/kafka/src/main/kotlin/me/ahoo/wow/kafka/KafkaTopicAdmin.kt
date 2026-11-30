@@ -51,6 +51,7 @@ import kotlin.time.toJavaDuration
  * closes the admin client, waiting at most [closeTimeout] ([KafkaOptions.CLOSE_TIMEOUT]) for its calls in flight; past
  * it, the client fails them, and a warning says so.
  */
+@InternalWowApi
 class KafkaTopicAdmin(
     private val admin: Admin,
     private val replicationFactor: Short? = null,
@@ -86,7 +87,6 @@ class KafkaTopicAdmin(
      * The id the broker gave [topic] when it was created (KIP-516), another once the topic is deleted and created again;
      * null from a broker that keeps none (the zero id). A topic the broker does not know fails, as a read of it does.
      */
-    @InternalWowApi
     suspend fun topicId(topic: String): String? = withContext(dispatcher) {
         try {
             admin.describeTopics(setOf(topic)).topicNameValues().getValue(topic).get().topicId()
@@ -121,7 +121,7 @@ class KafkaTopicAdmin(
      * The replication factor and `min.insync.replicas` of each of [topics] the broker knows: what an
      * `acks=all` write to it survives. A topic the broker does not know is left out.
      */
-    suspend fun durability(topics: Set<String>): Map<String, TopicDurability> {
+    internal suspend fun durability(topics: Set<String>): Map<String, TopicDurability> {
         if (topics.isEmpty()) {
             return emptyMap()
         }
@@ -164,6 +164,7 @@ class KafkaTopicAdmin(
         }
     }
 
+    @InternalWowApi
     companion object {
         /** The topic config an `acks=all` write waits for that many replicas by. */
         const val MIN_INSYNC_REPLICAS: String = "min.insync.replicas"
@@ -176,7 +177,6 @@ class KafkaTopicAdmin(
          * An admin of [options]' bootstrap servers and properties, creating topics with [replicationFactor] and
          * [configs].
          */
-        @InternalWowApi
         fun create(
             options: KafkaOptions,
             replicationFactor: Short? = null,
@@ -200,7 +200,7 @@ class KafkaTopicAdmin(
  * accepted on a topic is durable once acknowledged only when both are at least 2: then losing one broker loses no
  * acknowledged write.
  */
-class TopicDurability @InternalWowApi constructor(val replicationFactor: Int, val minInsyncReplicas: Int) {
+internal class TopicDurability(val replicationFactor: Int, val minInsyncReplicas: Int) {
     /** Whether an acknowledged write survives the loss of one broker. */
     val survivesOneBroker: Boolean get() = replicationFactor >= DURABLE && minInsyncReplicas >= DURABLE
 

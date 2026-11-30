@@ -69,7 +69,6 @@ public final class me/ahoo/wow/manifest/CommandRoutes {
 	public static final field DELETE Ljava/lang/String;
 	public static final field ID Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/manifest/CommandRoutes;
-	public static final field JOBS Ljava/lang/String;
 	public static final field POST Ljava/lang/String;
 	public static final field RESERVED_CONTEXT Ljava/lang/String;
 	public static final field SYSTEM_SEGMENT_PREFIX Ljava/lang/String;
@@ -381,6 +380,5 @@ public final class me/ahoo/wow/manifest/SystemCommands {
 	public static final field INSTANCE Lme/ahoo/wow/manifest/SystemCommands;
 	public static final field LIFECYCLE_PREFIX Ljava/lang/String;
 	public static final field REBUILD_SNAPSHOT Ljava/lang/String;
-	public final fun getJOBS ()Ljava/util/List;
 }
 

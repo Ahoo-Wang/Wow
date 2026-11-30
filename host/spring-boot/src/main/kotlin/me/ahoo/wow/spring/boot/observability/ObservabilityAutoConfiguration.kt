@@ -72,6 +72,7 @@ import org.springframework.context.annotation.Bean
 @EnableConfigurationProperties(ObservabilityProperties::class)
 class ObservabilityAutoConfiguration {
     @Bean
+    @InternalWowApi
     fun wowObserver(
         openTelemetry: ObjectProvider<OpenTelemetry>,
         meters: ObjectProvider<MeterRegistry>,
@@ -79,12 +80,14 @@ class ObservabilityAutoConfiguration {
     ): Observer = OtelObserver(openTelemetry.orGlobal(), meters.orGlobal(), messagingSystem = messagingSystem(beans))
 
     @Bean
+    @InternalWowApi
     fun wowOtelQueryObserver(
         openTelemetry: ObjectProvider<OpenTelemetry>,
         meters: ObjectProvider<MeterRegistry>,
     ): QueryObserver = OtelQueryObserver(openTelemetry.orGlobal(), meters.orGlobal())
 
     @Bean
+    @InternalWowApi
     fun wowParkedMetrics(meters: ObjectProvider<MeterRegistry>): ParkedNotifier = ParkedMetrics(meters.orGlobal())
 
     @Bean
@@ -117,6 +120,7 @@ class ObservabilityAutoConfiguration {
          */
         @Bean
         @JvmStatic
+        @InternalWowApi
         fun wowTracingTopicProducers(
             openTelemetry: ObjectProvider<OpenTelemetry>,
             beans: ObjectProvider<ListableBeanFactory>,

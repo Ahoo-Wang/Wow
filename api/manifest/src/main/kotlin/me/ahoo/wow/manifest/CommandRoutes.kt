@@ -77,7 +77,7 @@ object CommandRoutes {
     const val DELETE: String = "DELETE"
 
     /** The path segment a context's schedule jobs are routed under, its built-in job aggregate's name ([jobRoute]). */
-    const val JOBS: String = ScheduleJobs.AGGREGATE
+    internal const val JOBS: String = ScheduleJobs.AGGREGATE
 
     private val ACRONYM_END = Regex("([A-Z]+)([A-Z][a-z])")
     private val WORD_END = Regex("([a-z0-9])([A-Z])")

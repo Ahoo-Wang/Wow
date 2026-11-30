@@ -78,6 +78,7 @@ import kotlin.time.toJavaDuration
  * metadata call in flight is woken out of its wait, so the consumer closes under its lock once the call ends. The other
  * reads close their own. Every call after [close] is refused, and opens nothing.
  */
+@InternalWowApi
 class KafkaPartitionedSource(
     private val consumers: (String) -> Consumer<String, ByteArray>,
     private val pollTimeout: Duration = KafkaOptions.DEFAULT_POLL_TIMEOUT,
@@ -300,6 +301,7 @@ class KafkaPartitionedSource(
         }
     }
 
+    @InternalWowApi
     companion object {
         private val made = AtomicLong()
 
@@ -309,14 +311,12 @@ class KafkaPartitionedSource(
         private fun named(role: String) = "$role-${made.incrementAndGet()}"
 
         /** A source whose consumers have [options]' configuration ([KafkaOptions.consumerConfig]). */
-        @InternalWowApi
         fun create(options: KafkaOptions): KafkaPartitionedSource = create(options, OffsetGapPolicy.FAIL)
 
         /**
          * A source whose consumers have [options]' configuration, its reads meeting an offset gap as [offsetGap] says
          * and telling [observer] of it, each topic's incarnation the id [topicIds] gives.
          */
-        @InternalWowApi
         fun create(
             options: KafkaOptions,
             offsetGap: OffsetGapPolicy,

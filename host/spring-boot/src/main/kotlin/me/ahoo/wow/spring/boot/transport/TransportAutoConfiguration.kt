@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
@@ -137,14 +138,17 @@ class TransportAutoConfiguration {
         // The transport closes its ports itself: they are not closed again as beans.
         @Bean(destroyMethod = "")
         @ConditionalOnMissingBean(TopicProducer::class)
+        @InternalWowApi
         fun wowTopicProducer(transport: TopicTransport): TopicProducer = transport.producer
 
         @Bean(destroyMethod = "")
         @ConditionalOnMissingBean(PartitionedSource::class)
+        @InternalWowApi
         fun wowPartitionedSource(transport: TopicTransport): PartitionedSource = transport.source
 
         @Bean(destroyMethod = "")
         @ConditionalOnMissingBean(TopicAdmin::class)
+        @InternalWowApi
         fun wowTopicAdmin(transport: TopicTransport): TopicAdmin = transport.admin
 
         @Bean(TRANSPORT_SINKS)

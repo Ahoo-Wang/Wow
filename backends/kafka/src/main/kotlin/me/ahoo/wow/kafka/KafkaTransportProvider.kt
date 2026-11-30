@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.withTimeout
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
@@ -278,6 +279,7 @@ class KafkaTransportProvider : TransportProvider {
         private const val UNRESOLVABLE = "No resolvable bootstrap urls"
 
         /** The clients' options of [config]. */
+        @InternalWowApi
         fun options(config: TransportConfig): KafkaOptions = KafkaOptions(
             bootstrapServers = requireNotNull(config.settings.option(BOOTSTRAP_SERVERS)) {
                 "${config.key}.${BOOTSTRAP_SERVERS.key} is not set: set it to the Kafka brokers, host:port, " +

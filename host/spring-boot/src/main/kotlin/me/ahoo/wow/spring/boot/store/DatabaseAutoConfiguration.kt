@@ -19,6 +19,7 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import com.zaxxer.hikari.HikariDataSource
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.transport.PortProviders
@@ -55,6 +56,7 @@ import javax.sql.DataSource
 class DataSourceAutoConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(DataSource::class)
+    @InternalWowApi
     fun wowDataSource(environment: Environment): HikariDataSource {
         val binder = Binder.get(environment)
         val dataSource = HikariDataSource()
@@ -121,6 +123,7 @@ class DataSourceAutoConfiguration {
 class MongoClientAutoConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(MongoClient::class)
+    @InternalWowApi
     fun wowMongoClient(environment: Environment, gauges: ObjectProvider<MongoPoolGauge>): MongoClient {
         // The driver's refusal names no key: the analysis names it, never the value, which may hold a password.
         val uri = PortProviders.configured(URI) { ConnectionString(environment.getRequiredProperty(URI)) }
@@ -150,6 +153,7 @@ class MongoClientAutoConfiguration {
 class MongoPoolAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
+    @InternalWowApi
     fun wowMongoPoolGauge(): MongoPoolGauge = MongoPoolGauge()
 }
 

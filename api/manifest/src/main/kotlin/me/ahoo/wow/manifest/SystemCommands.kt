@@ -43,6 +43,7 @@ object SystemCommands {
     internal const val JOB_AGGREGATE: String = ScheduleJobs.AGGREGATE
 
     /** The commands of a context's schedule jobs, each to the job its route's id names. */
+    @InternalWowApi
     val JOBS: List<String> = listOf(ScheduleJobs.ENABLE_JOB, ScheduleJobs.RESCHEDULE_JOB, ScheduleJobs.DISABLE_JOB)
 
     /**
