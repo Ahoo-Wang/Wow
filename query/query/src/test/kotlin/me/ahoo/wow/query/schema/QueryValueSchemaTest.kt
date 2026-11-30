@@ -180,12 +180,22 @@ class QueryValueSchemaTest {
     fun `write-only names belong to an object, and a definition of other names or of a hidden one is another`() {
         val text = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING))
         assertThrows<IllegalArgumentException> {
-            QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING), writeOnlyNames = setOf("pin"))
+            QueryValueSchema(
+                QueryValueKind.SCALAR,
+                valueTypes = setOf(QueryValueType.STRING),
+                writeOnlyNames = setOf("pin")
+            )
         }
-        val holder = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("note" to text), writeOnlyNames = setOf("pin"))
+        val holder = QueryValueSchema(
+            QueryValueKind.OBJECT,
+            properties = mapOf("note" to text),
+            writeOnlyNames = setOf("pin")
+        )
         holder.sameDefinitionAs(QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("note" to text)))
             .assert().isFalse()
-        QueryValueSchema(QueryValueKind.UNKNOWN).sameDefinitionAs(QueryValueSchema(QueryValueKind.UNKNOWN, hidesWriteOnly = true))
+        QueryValueSchema(
+            QueryValueKind.UNKNOWN
+        ).sameDefinitionAs(QueryValueSchema(QueryValueKind.UNKNOWN, hidesWriteOnly = true))
             .assert().isFalse()
         holder.sameDefinitionAs(
             QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("note" to text), writeOnlyNames = setOf("pin")),

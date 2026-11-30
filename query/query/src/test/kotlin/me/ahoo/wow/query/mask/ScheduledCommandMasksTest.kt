@@ -230,7 +230,11 @@ class ScheduledCommandMasksTest {
     @Test
     fun `a scheduled command answers no write-only property of an open object, nor of any alternative of a union`() {
         answers { scheduled("shop.order.OpenBuyer", """{"note":"call","pin":"1234","tags":["a"],"extra":"x"}""") }
-            .forEach { it.properties().map { property -> property.key }.assert().containsExactly("note", "tags", "extra") }
+            .forEach { it.properties().map { property -> property.key }.assert().containsExactly(
+                "note",
+                "tags",
+                "extra"
+            ) }
         // A name any alternative marks write-only is removed, whichever alternative the value is.
         answers { scheduled("shop.order.PayBuyer", """{"number":"4111","pin":"1234"}""") }.forEach {
             it.properties().map { property -> property.key }.assert().containsExactly("number")
