@@ -36,6 +36,9 @@ import org.springframework.core.env.SystemEnvironmentPropertySource
  * check takes it.
  */
 internal class BoundKeys private constructor(private val reads: Reads, val entries: Map<String, Set<String>>) {
+    /** The values the binder found and could not convert, each with the property source it came from. */
+    val failures: List<Failure> get() = reads.failures
+
     /** The names the binder read under the entry [entry] of the map [map]. */
     fun namesUnder(map: ConfigurationPropertyName, entry: String): List<ConfigurationPropertyName> =
         reads.names.filter { name ->
@@ -76,11 +79,26 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         return ConfigurationPropertyName.of("$list[0].$nested") in reads.attempted
     }
 
-    /** What the binder read: the names it bound, or failed to convert, the lists among them, and every name it tried. */
+    /**
+     * A value the binder found at [name] and could not bind as [target]: the property [source] it came from, and why
+     * ([error]).
+     */
+    class Failure(
+        val name: ConfigurationPropertyName,
+        val source: Any?,
+        val target: Bindable<*>,
+        val error: Throwable,
+    )
+
+    /**
+     * What the binder read: the names it bound, or failed to convert ([failures]), the lists among them, and every name
+     * it tried.
+     */
     private class Reads : AbstractBindHandler() {
         val names = LinkedHashSet<ConfigurationPropertyName>()
         val lists = HashSet<ConfigurationPropertyName>()
         val attempted = HashSet<ConfigurationPropertyName>()
+        val failures = mutableListOf<Failure>()
 
         override fun <T : Any> onStart(
             name: ConfigurationPropertyName,
@@ -106,8 +124,10 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
         }
 
         /**
-         * A value the binder found and could not convert is still read: the host's own binding refuses it, naming the
-         * value. Nothing else is bound in its place.
+         * A value the binder found and could not convert is read, and recorded with its source, for the check to refuse
+         * it, saying how to write it; nothing is bound in its place, and the binding goes on with the next name. The
+         * value is the one the binder finds first among the context's sources, as it finds a property; the context's
+         * own property is no guide, since a bean's binder clears it.
          */
         override fun onFailure(
             name: ConfigurationPropertyName,
@@ -116,6 +136,9 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
             error: Exception,
         ): Any? {
             names += name
+            context.sources.firstNotNullOfOrNull { it.getConfigurationProperty(name) }?.let { property ->
+                failures += Failure(name, property.source?.underlyingSource, target, error)
+            }
             return null
         }
     }

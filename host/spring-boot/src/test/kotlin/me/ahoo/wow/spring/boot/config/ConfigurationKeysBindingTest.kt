@@ -14,10 +14,16 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.http.PeerDiscoveries
 import me.ahoo.wow.spring.boot.http.PeerTargetProperties
+import me.ahoo.wow.spring.boot.query.HostDatasets
+import me.ahoo.wow.spring.boot.store.ProviderOptionKeys
+import me.ahoo.wow.spring.boot.store.StoreProviders
 import me.ahoo.wow.spring.boot.transport.PortProviders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -29,6 +35,7 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
+import java.time.Duration
 
 /**
  * The configuration key check against what Spring's binder then reads (#7515): every key and variable here is bound
@@ -125,7 +132,11 @@ class ConfigurationKeysBindingTest {
         kafka(environment).assert().doesNotContainKey("bootstrap-servers")
         bound(environment).service.assert().isNull()
         keys.unknown(environment).assert()
-            .containsExactlyInAnyOrder("wow.kafka.bootstrap-servers[0]", "wow.kafka.bootstrap-servers[1]", "WOW_SERVICE_NAME")
+            .containsExactlyInAnyOrder(
+                "wow.kafka.bootstrap-servers[0]",
+                "wow.kafka.bootstrap-servers[1]",
+                "WOW_SERVICE_NAME"
+            )
     }
 
     @Test
@@ -159,10 +170,15 @@ class ConfigurationKeysBindingTest {
         bound(environment).stores.mapValues { it.value.type }.assert()
             .isEqualTo(mapOf("mainstore" to "memory", "main-store" to "memory"))
         bound(environment).peers.keys.assert().containsExactlyInAnyOrder("eshopordering", "eshop-ordering")
-        keys.unknown(environment).assert()
+        keys.unknown(environment).assert().isEmpty()
+        keys.refused(environment).assert()
             .containsExactlyInAnyOrder("WOW_STORES_MAINSTORE_TYPE", "WOW_PEERS_ESHOPORDERING_URL")
-        assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().contains(
-            "WOW_STORES_MAINSTORE_TYPE (makes wow.stores.mainstore beside wow.stores.main-store: write the variable " +
+        assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().doesNotContain(
+            "Unknown Wow configuration keys",
+        ).contains(
+            "Wow configuration keys read wrongly: ",
+            "WOW_STORES_MAINSTORE_TYPE (makes wow.stores.mainstore beside " +
+                "wow.stores.main-store: write the variable " +
                 "WOW_STORES_MAIN_STORE_TYPE, the entry's dashes as underscores)",
             "write the variable WOW_PEERS_ESHOP_ORDERING_URL",
         )
@@ -173,12 +189,14 @@ class ConfigurationKeysBindingTest {
         )
         bound(written).stores.mapValues { it.value.type }.assert().isEqualTo(mapOf("main-store" to "memory"))
         bound(written).peers.keys.assert().containsExactly("eshop-ordering")
-        keys.unknown(written).assert().isEmpty()
+        keys.refused(written).assert().isEmpty()
         // Two such entries in the configuration: the one without its dashes is refused, naming the other.
         val twice = environment(files = files + ("wow.stores.mainstore.type" to "memory"))
-        keys.unknown(twice).assert().containsExactly("wow.stores.mainstore.type")
+        keys.refused(twice).assert().containsExactly("wow.stores.mainstore.type")
         assertThrows<WowConfigurationException> { keys.check(twice) }.message.assert()
-            .contains("wow.stores.mainstore.type (makes wow.stores.mainstore beside wow.stores.main-store: write the entry as wow.stores.main-store)")
+            .contains(
+                "wow.stores.mainstore.type (makes wow.stores.mainstore beside wow.stores.main-store: write the entry as wow.stores.main-store)"
+            )
     }
 
     @Test
@@ -202,7 +220,11 @@ class ConfigurationKeysBindingTest {
             propertySources.addLast(
                 MapPropertySource(
                     "defaults",
-                    mapOf("wow.items[0].url" to "http://b", "wow.items[1].url" to "http://c", "wow.items[1].urll" to "x"),
+                    mapOf(
+                        "wow.items[0].url" to "http://b",
+                        "wow.items[1].url" to "http://c",
+                        "wow.items[1].urll" to "x"
+                    ),
                 ),
             )
         }
@@ -212,10 +234,44 @@ class ConfigurationKeysBindingTest {
     }
 
     @Test
-    fun `a value the binder cannot convert is read, and the host's binding refuses it, naming the key`() {
-        val environment = environment(files = mapOf("wow.peers.ordering.timeout" to "soon"))
+    fun `a value the binder cannot convert is refused by the check, saying how to write it`() {
+        val environment = environment(
+            mapOf("WOW_DDL" to "sometimes"),
+            mapOf(
+                "wow.peers.ordering.timeout" to "soon",
+                "wow.callers.basket" to "t",
+                "wow.kafka.properties" to "linger.ms=5",
+            ),
+        )
+        // The host's own binding refuses each too, as Spring words it.
+        assertThrows<BindException> { bound(environment) }
         keys.unknown(environment).assert().isEmpty()
-        assertThrows<BindException> { bound(environment) }.message.assert().contains("wow.peers.ordering.timeout")
+        keys.refused(environment).assert().containsExactlyInAnyOrder(
+            "WOW_DDL",
+            "wow.peers.ordering.timeout",
+            "wow.callers.basket",
+            "wow.kafka.properties",
+        )
+        assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert().contains(
+            "Wow configuration values that cannot be read: ",
+            "WOW_DDL (one of auto, validate, none)",
+            "wow.peers.ordering.timeout (cannot be read as Duration: 'soon' is not a valid duration)",
+            "wow.callers.basket (a value where settings go: set the keys under wow.callers.basket, as the " +
+                "configuration reference lists them)",
+            "wow.kafka.properties (a value where settings go: set the keys under wow.kafka.properties",
+        ).doesNotContain("Unknown Wow configuration keys")
+        // Only the value the binder took is refused: a variable over a file's wrong value, a file's under a right one.
+        val over = environment(
+            mapOf("WOW_PEERS_ORDERING_TIMEOUT" to "5s"),
+            mapOf("wow.peers.ordering.timeout" to "soon")
+        )
+        bound(over).peers.getValue("ordering").timeout.assert().isEqualTo(Duration.ofSeconds(5))
+        keys.refused(over).assert().isEmpty()
+        val under = environment(
+            mapOf("WOW_PEERS_ORDERING_TIMEOUT" to "soon"),
+            mapOf("wow.peers.ordering.timeout" to "5s")
+        )
+        keys.refused(under).assert().containsExactly("WOW_PEERS_ORDERING_TIMEOUT")
     }
 
     @Test
@@ -240,6 +296,61 @@ class ConfigurationKeysBindingTest {
         )
         keys.unknown(environment).assert().isEmpty()
         keys.unknown(environment(files = mapOf("wow.acmex.zone" to "a"))).assert().containsExactly("wow.acmex.zone")
+    }
+
+    /**
+     * The check binds each key of the metadata as its type there, which is the host's properties classes' own
+     * (`ConfigurationMetadataTest`): a type that named no class would be bound as one value of any type instead.
+     */
+    @Test
+    fun `every key of the host's metadata is bound as the type the host binds it`() {
+        val metadata = WowJson.mapper.readTree(javaClass.getResource("/" + ConfigurationKeys.METADATA)!!.readText())
+        val types = metadata["properties"].associate { it["name"].asString() to it["type"].asString() }
+        types.assert().isNotEmpty()
+        types.filter { (_, type) ->
+            ConfigurationKeys.bindableOf(type, javaClass.classLoader).type.toString().replace(" ", "") != type
+        }.assert().isEmpty()
+    }
+
+    /**
+     * The options the node's providers declare, each written as an operator writes it: the check accepts it exactly
+     * when the host reads it ([PortProviders.bound], for a type's options and a store's own), and refuses a key under
+     * an option read as one value, which the host does not read.
+     */
+    @Test
+    fun `each option a provider declares is accepted exactly when the host reads it`() {
+        val loader = javaClass.classLoader
+        val ports = PortProviders.load(loader)
+        val stores = StoreProviders.load(loader)
+        val providers = stores.stores.values.map { it.type to it.options } +
+            ports.transports.values.map { it.type to TopicTransportOptions.of(it) } +
+            ports.sinks.values.map { it.type to it.options } +
+            HostDatasets.providers(loader).map { it.type to it.options } +
+            PeerDiscoveries.load(loader).declared
+        val keys = ConfigurationKeys.of(
+            loader,
+            declared = ProviderOptionKeys.of(providers),
+            storeOptions = stores.options
+        )
+        val read = providers.flatMap { (type, options) ->
+            options.filter { it.scope == ProviderOption.Scope.TYPE }.map { "wow.$type" to it }
+        } + stores.stores.values.flatMap { store -> store.options.map { "wow.stores.${store.type}-store" to it } }
+        read.assert().isNotEmpty()
+        read.forEach { (prefix, option) ->
+            val key = "$prefix.${option.key}"
+            val store = prefix.removePrefix("wow.stores.").takeIf { it != prefix }?.removeSuffix("-store")
+            val files = listOfNotNull(store?.let { "$prefix.type" to it }).toMap()
+            val written = environment(files = files + ((if (option.isMap) "$key.a.b" else key) to "x"))
+            PortProviders.bound(written, prefix, listOf(option), ProviderOption.Scope.entries).assert().describedAs(key)
+                .isNotEmpty()
+            keys.refused(written).assert().describedAs(key).isEmpty()
+            if (!option.isMap) {
+                val child = environment(files = files + ("$key[0]" to "x"))
+                PortProviders.bound(child, prefix, listOf(option), ProviderOption.Scope.entries).assert()
+                    .describedAs(key).isEmpty()
+                keys.refused(child).assert().describedAs(key).containsExactly("$key[0]")
+            }
+        }
     }
 
     /**

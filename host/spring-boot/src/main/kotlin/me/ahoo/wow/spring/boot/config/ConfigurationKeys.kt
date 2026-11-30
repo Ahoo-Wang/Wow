@@ -27,6 +27,7 @@ import me.ahoo.wow.spring.boot.node.SubscriptionSettingsProperties
 import me.ahoo.wow.spring.boot.store.StoreProperties
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName.Form
 import org.springframework.boot.context.properties.source.ConfigurationPropertyState
 import org.springframework.core.ResolvableType
 import org.springframework.core.env.ConfigurableEnvironment
@@ -74,12 +75,16 @@ class ConfigurationKeys(
         .map { it.chop(2) }
         .toSet() + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
 
+    /** The `wow.*` keys and `WOW_…` environment variables of [environment] nothing reads, in the order it lists them. */
+    fun unknown(environment: ConfigurableEnvironment): List<String> =
+        refusals(environment).filter { it.kind == Kind.UNKNOWN }.map { it.key }
+
     /**
-     * The `wow.*` keys and `WOW_…` environment variables of [environment] the check refuses, in the order the
-     * environment lists them: those nothing reads, those that make a second entry of a map, and a Service's variables
-     * the binder reads.
+     * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
+     * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, and a Service's
+     * variables the binder reads.
      */
-    fun unknown(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
+    fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
     /**
      * Refuses the startup when [environment] has a key or a variable [unknown] lists, naming the module of one whose
@@ -97,23 +102,46 @@ class ConfigurationKeys(
         if (refusals.isEmpty()) {
             return
         }
-        val lines = refusals.map { refusal -> refusal.note?.let { "${refusal.key} ($it)" } ?: refusal.key }
+        val kinds = refusals.groupBy { it.kind }
         val variables = refusals.filter { it.key.startsWith(ENV_PREFIX) }
-        val notes = listOfNotNull(
+        val message = listOfNotNull(
+            kinds[Kind.UNKNOWN]?.let { "Unknown Wow configuration keys: ${linesOf(it)}. Nothing reads them." },
+            kinds[Kind.UNREADABLE]?.let { "Wow configuration values that cannot be read: ${linesOf(it)}." },
+            kinds[Kind.MISREAD]?.let { "Wow configuration keys read wrongly: ${linesOf(it)}." },
             VARIABLES.takeIf { variables.isNotEmpty() },
             ENTRIES.takeIf { variables.any { isUnderMap(it.name) } },
-        ).joinToString("") { " $it" }
+        ).joinToString(" ")
         throw WowConfigurationException(
             refusals.first().key,
             null,
-            "Unknown Wow configuration keys: ${lines.joinToString("; ")}. Nothing reads them.$notes",
+            message,
             "Fix their spelling; the configuration reference lists every key, and $MIGRATION maps the keys of earlier " +
                 "versions to today's.",
         )
     }
 
-    /** A key or variable refused, the [name] Spring gives it, and why when not that nothing reads it ([note]). */
-    private class Refusal(val key: String, val name: ConfigurationPropertyName?, val note: String? = null)
+    private fun linesOf(refusals: List<Refusal>): String =
+        refusals.joinToString("; ") { refusal -> refusal.note?.let { "${refusal.key} ($it)" } ?: refusal.key }
+
+    /** Why a key is refused. */
+    private enum class Kind {
+        /** Nothing reads it. */
+        UNKNOWN,
+
+        /** The binder reads it, and cannot convert its value. */
+        UNREADABLE,
+
+        /** The binder reads it into what it was not meant for. */
+        MISREAD,
+    }
+
+    /** A key or variable refused, the [name] Spring gives it, why ([kind]), and a [note] on it. */
+    private class Refusal(
+        val key: String,
+        val name: ConfigurationPropertyName?,
+        val note: String? = null,
+        val kind: Kind = Kind.UNKNOWN,
+    )
 
     private fun refusals(
         environment: ConfigurableEnvironment,
@@ -134,9 +162,10 @@ class ConfigurationKeys(
                 Refusal(key, name, name?.let { moduleOf(it.toString()) })
             }
             val serviceLinks = links.filter { bound.isRead(source, it) }.map { key ->
-                Refusal(key, BoundKeys.nameOf(source, key), SERVICE_LINK)
+                Refusal(key, BoundKeys.nameOf(source, key), SERVICE_LINK, Kind.MISREAD)
             }
-            unknown + serviceLinks + secondEntries(source, checked, bound)
+            // A Service's variable or a second entry the binder cannot convert either is told as what it is.
+            unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound)
         }
         return refused.distinctBy { it.key }
     }
@@ -152,9 +181,8 @@ class ConfigurationKeys(
         bound: BoundKeys,
         leftAlone: (Map<String, Set<String>>) -> Unit,
     ): Set<String> {
-        val links = ServiceLinks.of(
-            source.propertyNames.filter { it.startsWith(ENV_PREFIX) }.associateWith { source.getProperty(it).toString() },
-        )
+        val variables = source.propertyNames.filter { it.startsWith(ENV_PREFIX) }
+        val links = ServiceLinks.of(variables.associateWith { source.getProperty(it).toString() })
         val ignored = links.services.filterValues { variables -> variables.none { bound.isRead(source, it) } }
         if (ignored.isNotEmpty()) {
             leftAlone(ignored)
@@ -168,7 +196,11 @@ class ConfigurationKeys(
      * whose settings both entries read. The entry with the most dashes is kept, the keys that write the other refused,
      * saying how to write the kept one.
      */
-    private fun secondEntries(source: EnumerablePropertySource<*>, checked: List<String>, bound: BoundKeys): List<Refusal> =
+    private fun secondEntries(
+        source: EnumerablePropertySource<*>,
+        checked: List<String>,
+        bound: BoundKeys
+    ): List<Refusal> =
         bound.entries.flatMap { (map, entries) ->
             val root = ConfigurationPropertyName.of(map)
             val seconds = entries.filterNot { it.contains('.') }
@@ -180,29 +212,75 @@ class ConfigurationKeys(
                 }.toMap()
             checked.mapNotNull { key ->
                 val name = BoundKeys.nameOf(source, key)?.takeIf { seconds.isNotEmpty() && root.isAncestorOf(it) }
-                val second = name?.getElement(root.numberOfElements, ConfigurationPropertyName.Form.ORIGINAL)
+                    ?: return@mapNotNull null
+                val second = name.getElement(root.numberOfElements, Form.ORIGINAL)
                 seconds[second]?.let { kept ->
-                    Refusal(key, name, "makes $map.$second beside $map.$kept: write ${writing(name!!, root, kept, key)}")
+                    val note = "makes $map.$second beside $map.$kept: write ${writing(name, root, kept, key)}"
+                    Refusal(key, name, note, Kind.MISREAD)
                 }
             }
         }
 
+    /**
+     * The keys of [checked] whose value, taken from [source], the binder could not convert, each with how to write it:
+     * the values of an enumeration, the type and Spring's reason, or the keys a map or nested settings take.
+     */
+    private fun unreadable(
+        source: EnumerablePropertySource<*>,
+        checked: List<String>,
+        bound: BoundKeys
+    ): List<Refusal> =
+        bound.failures.filter { it.source === source }.flatMap { failure ->
+            checked.filter { bound.gives(source, it, listOf(failure.name)) }.map { key ->
+                Refusal(key, BoundKeys.nameOf(source, key), noteOf(failure), Kind.UNREADABLE)
+            }
+        }
+
+    private fun noteOf(failure: BoundKeys.Failure): String {
+        val type = failure.target.type.resolve(Any::class.java)
+        return when {
+            type.isEnum -> "one of " + valuesOf(type)
+            Map::class.java.isAssignableFrom(type) || type.name.startsWith(SETTINGS) ->
+                "a value where settings go: set the keys under ${failure.name}, as the configuration reference lists them"
+            else -> "cannot be read as ${type.simpleName}: ${rootCause(failure.error).message}"
+        }
+    }
+
+    /** The deepest of [error]'s causes within [MAX_CAUSES], a cause that is its own ending the walk. */
+    private fun rootCause(error: Throwable): Throwable =
+        generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSES).last()
+
+    /** The constants of the enumeration [type] as the reference writes them: `auto, validate, none`. */
+    private fun valuesOf(type: Class<*>): String =
+        type.enumConstants.joinToString(", ") { (it as Enum<*>).name.lowercase().replace('_', '-') }
+
     /** How to write [key], whose [name] writes an entry of the map [root] without its dashes, to reach [kept]. */
-    private fun writing(name: ConfigurationPropertyName, root: ConfigurationPropertyName, kept: String, key: String): String {
+    private fun writing(
+        name: ConfigurationPropertyName,
+        root: ConfigurationPropertyName,
+        kept: String,
+        key: String
+    ): String {
         if (!key.startsWith(ENV_PREFIX)) {
             return "the entry as $root.$kept"
         }
         val variable = (0 until name.numberOfElements).joinToString("_") { index ->
-            val element = if (index == root.numberOfElements) kept else name.getElement(index, ConfigurationPropertyName.Form.ORIGINAL)
+            val element = if (index == root.numberOfElements) kept else name.getElement(index, Form.ORIGINAL)
             element.uppercase().replace('-', '_').replace('.', '_')
         }
         return "the variable $variable, the entry's dashes as underscores"
     }
 
-    /** Whether [key] of [source], a variable, is named for one of Wow's [groups], in either of Spring's forms. */
+    /**
+     * Whether [key] of [source], a variable, is named for one of Wow's [groups], in either of Spring's forms: under
+     * one, or one itself (`WOW_DDL`).
+     */
     private fun isGroupVariable(source: EnumerablePropertySource<*>, key: String): Boolean {
         val single = BoundKeys.single(source, key)
-        return groups.any { group -> single.containsDescendantOf(group) == ConfigurationPropertyState.PRESENT }
+        return groups.any { group ->
+            single.containsDescendantOf(group) == ConfigurationPropertyState.PRESENT ||
+                single.getConfigurationProperty(group) != null
+        }
     }
 
     /** Whether [key] of [source] is under an [owned] prefix, in any form Spring reads it. */
@@ -225,6 +303,12 @@ class ConfigurationKeys(
         private val logger = KotlinLogging.logger {}
 
         private const val ROOT = "wow."
+
+        /** The most causes of a conversion's failure walked for its reason. */
+        private const val MAX_CAUSES = 8
+
+        /** The package of Wow's nested settings, which take keys under them, not a value. */
+        private const val SETTINGS = "me.ahoo.wow."
 
         /** Why a variable of the application's own under a Wow group is refused too, and what to do. */
         const val VARIABLES: String = "An environment variable under a Wow group is read as configuration; rename a " +

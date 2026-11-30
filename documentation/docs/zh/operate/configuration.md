@@ -47,7 +47,7 @@ Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地�
 - 未知的键会阻止启动，并指明它；它所属的模块不在类路径上时给出那个模块；消息还指向迁移指南的配置页，那里列出更早版本的键对应的现在的键。
 - 一个按单值读取的键之下的键是未知的。`wow.kafka.bootstrap-servers` 是一个逗号分隔的字符串，所以 `wow.kafka.bootstrap-servers[0]` 会被拒绝，而不是让 Kafka 处于未配置状态。
 - 在设置的映射之下（`wow.aggregates`、`wow.stores`、`wow.subscriptions`、`wow.schedules`、`wow.callers`、`wow.peers`、`wow.http.errors`），每一项自己的键会一直检查到叶子：否则拼错的 `commands` 会让一个服务可以调用每条命令。store 的设置只在有 `type` 的 store 之下才会被读取。
-- 无法转换的值（`wow.peers.ordering.timeout: soon`）是被读取的，由 Spring 的绑定拒绝，并指明这个键。
+- 键接受不了的值也会阻止启动，并说明它接受什么：`wow.peers.ordering.timeout: soon` 需要一个时长，枚举需要其中一个取值，映射或嵌套设置被给了单个值时需要其下的键。
 
 以 Wow 分组命名的环境变量（`WOW_KAFKA_…`、`WOW_CLUSTER_…`：键的第一个词）也这样检查。Spring 按它的两种形式之一把它读作某个键时，它就是已知的：下划线视为点、省略连字符（`WOW_COSEC_TENANTLEVEL_ROLES`），或者旧形式，把连字符也写成下划线（`WOW_COSEC_TENANT_LEVEL_ROLES`）。所以拼错的 `WOW_CLUSTER_FORWARDTIMOUT` 和 `wow.cluster.forward-timout` 一样会拒绝启动；你自己的变量请起在这些分组之外的名字。第一个词不是分组的变量不受检查，无论后面的词是什么（`WOW_APP_KAFKA_URL`）。
 

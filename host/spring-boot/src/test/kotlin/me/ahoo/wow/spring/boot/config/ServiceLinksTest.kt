@@ -81,7 +81,12 @@ class ServiceLinksTest {
         keys.unknown(environment).assert().isEmpty()
         val logged = lines.list.map { it.formattedMessage }.filter { it.contains("Kubernetes") }
         logged.assert().hasSize(1)
-        logged.single().assert().contains("wow-kafka", "wow-cosec", "wow-clickhouse-native", "WOW_KAFKA_PORT_9093_TCP_ADDR")
+        logged.single().assert().contains(
+            "wow-kafka",
+            "wow-cosec",
+            "wow-clickhouse-native",
+            "WOW_KAFKA_PORT_9093_TCP_ADDR"
+        )
     }
 
     @Test
@@ -107,9 +112,12 @@ class ServiceLinksTest {
             ServiceLinks.of(variables).variables.assert().isEmpty()
             keys.unknown(environment(variables)).assert().containsExactlyInAnyOrderElementsOf(variables.keys)
         }
-        // A group without one of its link variables is no group either.
+        // A group without one of its link variables is no group either, nor a lone _SERVICE_HOST.
         val incomplete = links - "WOW_KAFKA_PORT_9092_TCP_PROTO"
         keys.unknown(environment(incomplete)).assert().containsExactlyInAnyOrderElementsOf(incomplete.keys)
+        val lone = mapOf("WOW_KAFKA_SERVICE_HOST" to "10.96.0.12")
+        ServiceLinks.of(lone).variables.assert().isEmpty()
+        keys.unknown(environment(lone)).assert().containsExactly("WOW_KAFKA_SERVICE_HOST")
         // A variable of the shape beside a complete group is checked alone.
         val beside = links + ("WOW_KAFKA_PORT_9093_TCP" to "tcp://10.96.0.12:9093")
         keys.unknown(environment(beside)).assert().containsExactly("WOW_KAFKA_PORT_9093_TCP")
@@ -123,9 +131,12 @@ class ServiceLinksTest {
         assertThrows<BindException> {
             Binder.get(environment).bind(WowProperties.PREFIX, WowProperties::class.java)
         }.message.assert().contains("wow.internal.port")
-        keys.unknown(environment).assert().containsExactly("WOW_INTERNAL_PORT")
+        keys.unknown(environment).assert().isEmpty()
+        keys.refused(environment).assert().containsExactly("WOW_INTERNAL_PORT")
         val failure = assertThrows<WowConfigurationException> { keys.check(environment) }
-        failure.message.assert().contains("WOW_INTERNAL_PORT (${ConfigurationKeys.SERVICE_LINK})")
+        failure.message.assert()
+            .contains("Wow configuration keys read wrongly: WOW_INTERNAL_PORT (${ConfigurationKeys.SERVICE_LINK}).")
+            .doesNotContain("Unknown Wow configuration keys")
         failure.message.assert().contains("enableServiceLinks: false")
     }
 }

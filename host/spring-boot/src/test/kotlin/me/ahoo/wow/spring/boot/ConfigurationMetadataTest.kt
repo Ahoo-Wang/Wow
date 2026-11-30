@@ -25,6 +25,9 @@ import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.query.QueryStateProperties
 import org.junit.jupiter.api.Test
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider
+import org.springframework.core.type.filter.AnnotationTypeFilter
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Path
 import java.util.ServiceLoader
@@ -78,6 +81,24 @@ class ConfigurationMetadataTest {
             "wow.aggregates.[<context>.<aggregate>].routing",
             "wow.callers.<service>.commands",
         )
+    }
+
+    /**
+     * The configuration key check binds the keys of the metadata as their types (#7515), so the metadata is made of
+     * every properties class the host binds, at its prefix: a class left out would leave its keys refused, and one the
+     * host no longer binds would leave keys accepted that nothing reads.
+     */
+    @Test
+    fun `the properties classes the host binds should be the roots of the metadata, at their prefixes`() {
+        val scanner = ClassPathScanningCandidateComponentProvider(false).apply {
+            addIncludeFilter(AnnotationTypeFilter(ConfigurationProperties::class.java))
+        }
+        val bound = scanner.findCandidateComponents(WowProperties::class.java.packageName).map { definition ->
+            val type = Class.forName(definition.beanClassName)
+            val annotation = type.getAnnotation(ConfigurationProperties::class.java)
+            type to annotation.prefix.ifEmpty { annotation.value }
+        }
+        bound.toSet().assert().isEqualTo(ROOTS.toSet())
     }
 
     @Test

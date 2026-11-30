@@ -49,7 +49,10 @@ class ConfigurationKeysTest {
 
     /** The key Spring reads [variable], an environment variable, as. */
     private fun nameOf(variable: String): String = BoundKeys.nameOf(
-        SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, mapOf(variable to "")),
+        SystemEnvironmentPropertySource(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            mapOf(variable to "")
+        ),
         variable,
     ).toString()
 
@@ -120,7 +123,9 @@ class ConfigurationKeysTest {
         ).assert().containsExactly("WOW_STORES_MAIN_COLOUR")
         // A store's option is read under a store the configuration has: one without a type is no store, and its
         // options are read by nothing.
-        keys.unknown(environment("wow.stores.docs.client" to "mongo")).assert().containsExactly("wow.stores.docs.client")
+        keys.unknown(
+            environment("wow.stores.docs.client" to "mongo")
+        ).assert().containsExactly("wow.stores.docs.client")
     }
 
     @Test
@@ -377,11 +382,14 @@ class ConfigurationKeysTest {
         )
         val failure = assertThrows<IllegalStateException> { keys.check(mistyped) }
         failure.message.assert().contains("wow.callers.basket.command[0]")
-        // A value where a service's permits go is read, and Spring's binding refuses it, naming the key.
+        // A value where a service's permits go is read, and refused as one the binder cannot convert.
         val scalar = environment("wow.callers.basket" to "t")
         keys.unknown(scalar).assert().isEmpty()
+        keys.refused(scalar).assert().containsExactly("wow.callers.basket")
         assertThrows<BindException> { Binder.get(scalar).bind(WowProperties.PREFIX, WowProperties::class.java) }
             .message.assert().contains("wow.callers.basket")
+        assertThrows<WowConfigurationException> { keys.check(scalar) }.message.assert()
+            .contains("wow.callers.basket (a value where settings go")
     }
 
     @Test
