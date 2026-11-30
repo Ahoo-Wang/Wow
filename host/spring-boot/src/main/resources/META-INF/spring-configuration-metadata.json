@@ -745,7 +745,7 @@
   }, {
     "name" : "wow.kafka.offset-gap",
     "type" : "me.ahoo.wow.kafka.OffsetGapPolicy",
-    "description" : "What a read of another context's topic does when its partition no longer holds the offset to read from (the retention deleted it, or the topic was created again): fail fails the read, so the subscription stays where it is; earliest reads on from the earliest offset retained, and the skipped range is lost to that subscription. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
+    "description" : "What a read of another context's topic does when its partition no longer holds the offset to read from because the retention deleted it: fail fails the read, so the subscription stays where it is; earliest reads on from the earliest offset retained, and the skipped range is lost to that subscription. A partition that ends before the offset (the topic was created again, or truncated) ends the read whatever this says. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "fail"
   }, {

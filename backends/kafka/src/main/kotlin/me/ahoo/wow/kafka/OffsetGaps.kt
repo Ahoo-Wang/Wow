@@ -15,15 +15,22 @@ package me.ahoo.wow.kafka
 
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * What a read of a Kafka partition does when the offset it is to read from is not in the partition:
- * before its earliest retained offset (the topic's retention deleted what the checkpoint had yet to read), or past its
- * end (the topic was deleted and created again, or truncated). Either way messages were lost, and the read never steps
- * over them silently: whatever the policy, it logs an error, counts the gap ([KafkaPartitionedSource.offsetGaps]) and
- * tells the node's observer of it ([ObservedEvent.OffsetGap]).
+ * What a read of a Kafka partition does when the offset it is to read from is before the partition's earliest retained
+ * offset: the topic's retention deleted what the checkpoint had yet to read. Messages were lost, and the read never
+ * steps over them silently: whatever the policy, it logs an error, counts the gap ([KafkaPartitionedSource.offsetGaps])
+ * and tells the node's observer of it ([ObservedEvent.OffsetGap]).
+ *
+ * It decides nothing else. A partition that ends before the offset, which retention never makes (it moves a partition's
+ * start, not its end), and a record at a lower leader epoch than the one before it are another topic of the same name,
+ * deleted and created again (or truncated, by an unclean leader election): nothing of the topic the read read is left
+ * to go on from, so the read ends whatever the policy, counted and logged the same way ([OffsetGapException],
+ * [RecreatedTopicException]), and its next read is placed through the incarnation guard, which refuses an offset of the
+ * topic before (#7495).
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -42,7 +49,8 @@ enum class OffsetGapPolicy {
 
 /**
  * Partition [partition] of [topic] does not hold [offset], the offset a read is to start from: it holds [start] up to
- * [end] (exclusive). See [OffsetGapPolicy].
+ * [end] (exclusive). Before [start], [OffsetGapPolicy] decides whether it ends the read; past [end], it ends the read
+ * whatever the policy says.
  */
 class OffsetGapException(
     val topic: String,
@@ -64,7 +72,8 @@ class OffsetGapException(
  * epoch of the record the read took before it. A partition's leader epochs never decrease along its offsets, so the
  * topic was deleted and created again under its name while it was read, and the new partition already held the offset
  * (#7399). Whatever the [OffsetGapPolicy], the read ends: nothing of the topic it read is left to go on from, and the
- * topic it is now is read from its start once its subscriptions join it.
+ * topic it is now is read from its start once its subscriptions join it. Every read of a partition compares its
+ * epochs ([LeaderEpochs]).
  */
 class RecreatedTopicException(
     val topic: String,
@@ -89,7 +98,9 @@ internal class OffsetGaps(
 
     /**
      * The offset to read [partition] of [topic] from, asked for [from] when it holds [start] up to [end]: [from] itself
-     * when the partition holds it or it is the end; otherwise, by the policy, an [OffsetGapException] or [start].
+     * when the partition holds it or it is the end. Past the end, an [OffsetGapException] whatever the policy: the
+     * partition is another topic's, or truncated (#7495). Before the start, by the policy, an [OffsetGapException] or
+     * [start].
      */
     fun resolve(topic: String, partition: Int, from: Long, start: Long, end: Long): Long {
         if (from in start..end) {
@@ -98,6 +109,14 @@ internal class OffsetGaps(
         gaps.incrementAndGet()
         observer.observed(ObservedEvent.OffsetGap(topic, partition))
         val gap = OffsetGapException(topic, partition, from, start, end)
+        if (from > end) {
+            logger.error(
+                "{} The read ends, whatever wow.kafka.offset-gap says: nothing of the topic it read is left to go on " +
+                    "from, and the topic it is now is read once its subscriptions join it.",
+                gap.message,
+            )
+            throw gap
+        }
         return when (policy) {
             OffsetGapPolicy.FAIL -> {
                 logger.error(
@@ -114,6 +133,9 @@ internal class OffsetGaps(
             }
         }
     }
+
+    /** The leader epochs a read of [partition] of [topic] compares, counting here what they find ([LeaderEpochs]). */
+    fun epochsOf(topic: String, partition: Int): LeaderEpochs = LeaderEpochs(this, topic, partition)
 
     /**
      * A read of [partition] of [topic] met the record at [offset] at leader epoch [epoch], below [previous]: counted
@@ -132,5 +154,33 @@ internal class OffsetGaps(
 
     private companion object {
         val logger = LoggerFactory.getLogger(OffsetGaps::class.java)
+    }
+}
+
+/**
+ * The leader epochs one read of [partition] of [topic] meets, compared record by record. A partition's epochs never
+ * decrease along its offsets, so a record at a lower epoch than the one before it is of another topic of the same name,
+ * deleted and created again while it was read, whose new partition already held the read's offset (#7399): the client's
+ * own validation (KIP-320) finds only a new partition shorter than the offset, which [OffsetGaps.resolve] ends the read
+ * on. Those two are the rule by which every read of a partition, a topic's shared tail ([SharedTopicConsumer]) and a
+ * read of its own ([KafkaPartitionedSource]), finds that it reads another topic (#7495). A record that carries no epoch
+ * compares nothing. A read that is placed again goes on only forward, so the epochs it took before still count.
+ */
+internal class LeaderEpochs(private val gaps: OffsetGaps, private val topic: String, private val partition: Int) {
+    /** The epoch of the last record taken that carried one; null before any. */
+    private var last: Int? = null
+
+    /**
+     * Takes [record]: null when the read goes on with it, else the [RecreatedTopicException] that ends the read before
+     * it, counted and logged as a gap ([OffsetGaps.recreated]), whatever the policy.
+     */
+    fun recreatedAt(record: ConsumerRecord<*, *>): RecreatedTopicException? {
+        val epoch = record.leaderEpoch().orElse(null) ?: return null
+        val previous = last
+        if (previous != null && epoch < previous) {
+            return gaps.recreated(topic, partition, record.offset(), epoch, previous)
+        }
+        last = epoch
+        return null
     }
 }

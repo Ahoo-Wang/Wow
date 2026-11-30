@@ -65,9 +65,11 @@ import kotlin.time.toJavaDuration
  *   on the start fences the group after `wow.cluster.reconcile-timeout` and fails the node's liveness after
  *   `wow.health.liveness.stall-timeout`.
  *
- * Either way, an offset the partition does not hold, before its earliest retained offset or past its end, is a gap:
- * the read never steps over it silently, but logs an error, counts it in [offsetGaps] and does what
- * [offsetGap] says, by default failing with an [OffsetGapException].
+ * Either way, an offset before the partition's earliest retained offset is a gap: the read never steps over it
+ * silently, but logs an error, counts it in [offsetGaps] and does what [offsetGap] says, by default failing with an
+ * [OffsetGapException]. A partition that ends before the read's offset, and a record at a lower leader epoch than the
+ * one before it, are another topic of the same name: whatever [offsetGap] says, the read ends, counted and logged the
+ * same way ([OffsetGapPolicy]), the shared tail and a read of its own alike ([LeaderEpochs]).
  *
  * Each consumer is named after what it does ([consumers] takes the name, `client.id` with [KafkaOptions]): `metadata`
  * for [partitions] and [offsets], `tail.<topic>` for a topic's shared consumer and `read.<topic>-<partition>` for a
@@ -174,6 +176,7 @@ class KafkaPartitionedSource(
                 consumer.assign(listOf(target))
                 place(consumer, target, from)
             }
+            val epochs = gaps.epochsOf(topic, partition)
             val timeout = pollTimeout.toJavaDuration()
             var position = 0L
             while (position < until) {
@@ -181,7 +184,8 @@ class KafkaPartitionedSource(
                     try {
                         consumer.poll(timeout).also { position = consumer.position(target) }
                     } catch (_: OffsetOutOfRangeException) {
-                        // The retention deleted what was still to be read, while it was being read.
+                        // The retention deleted what was still to be read, or the topic was created again, while it
+                        // was being read: placed again forward, or ended ([OffsetGaps.resolve]).
                         next = place(consumer, target, next)
                         ConsumerRecords.empty<String, ByteArray>()
                     }
@@ -191,6 +195,8 @@ class KafkaPartitionedSource(
                         return@flow
                     }
                     if (record.offset() >= next) {
+                        // Another topic of the same name: ended after what came before, as the shared tail ends it.
+                        epochs.recreatedAt(record)?.let { throw it }
                         next = record.offset() + 1
                         emit(sourceMessageOf(record))
                     }

@@ -48,11 +48,12 @@ import kotlin.time.toJavaDuration
  * runs while some partition is joined: the last [leave] stops it and closes the consumer. A consumer that fails closes
  * every joined channel with the failure; their readers read again.
  *
- * A partition that does not hold the offset its reader is to read from, when it joins or later (the retention deleted
- * what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]' policy:
- * that reader alone fails with an [OffsetGapException], or reads on from the earliest offset retained. A record at a
- * lower leader epoch than the one before it ends that reader alone with a [RecreatedTopicException], whatever the
- * policy: the topic was created again while it was read ([deliver]).
+ * A partition that no longer holds the offset its reader is to read from, when it joins or later (the retention
+ * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]'
+ * policy: that reader alone fails with an [OffsetGapException], or reads on from the earliest offset retained. A
+ * partition that ends before the offset, and a record at a lower leader epoch than the one before it, end that reader
+ * alone, whatever the policy, with an [OffsetGapException] or a [RecreatedTopicException]: the topic was created again
+ * while it was read ([OffsetGaps.resolve], [LeaderEpochs]), the rule a read of its own applies too.
  *
  * Each run of the coroutine is a [Session] of its own: the last [leave] ends the session at once, so a partition that
  * joins right after it starts a new session, with a consumer of its own, instead of reviving the one stopping, which
@@ -87,11 +88,8 @@ internal class SharedTopicConsumer(
         /** Whether the consumer was sought to [next] since the partition joined: assigned again, it keeps its place. */
         internal var placed = false
 
-        /**
-         * The leader epoch of the last record moved into [pending] since the reader was placed, null before any or for
-         * records that carry none. A later record at a lower epoch is of another incarnation of the topic ([deliver]).
-         */
-        internal var epoch: Int? = null
+        /** The leader epochs of the records moved into [pending]: a lower one is of another topic ([deliver]). */
+        internal val epochs = gaps.epochsOf(topic, partition)
 
         /** Why the read ends once what [pending] holds is handed on: a record of another incarnation was met. */
         internal var ending: Exception? = null
@@ -239,8 +237,9 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Seeks each of [placing] to its next offset, when its partition holds it; otherwise [gaps] decides:
-     * the reader reads on from the earliest offset retained, or fails alone and leaves the assignment.
+     * Seeks each of [placing] to its next offset, when its partition holds it; otherwise [gaps] decides
+     * ([OffsetGaps.resolve]): the reader reads on from the earliest offset retained, or fails alone and leaves the
+     * assignment, as it does whatever the policy when the partition ends before its offset.
      */
     private fun place(consumer: Consumer<String, ByteArray>, assigned: HashMap<Int, Reader>, placing: List<Reader>) {
         if (placing.isEmpty()) {
@@ -262,8 +261,6 @@ internal class SharedTopicConsumer(
                 )
                 consumer.seek(partition, reader.next)
                 reader.placed = true
-                // Sought, possibly back: the epochs it reads from here on are compared with each other alone.
-                reader.epoch = null
             } catch (gap: OffsetGapException) {
                 failed += reader to gap
             }
@@ -333,24 +330,19 @@ internal class SharedTopicConsumer(
 
     /**
      * Moves each partition's new records into its reader's [Reader.pending]. A record at a lower leader epoch than the
-     * one its reader took before it ends that read as a gap ([OffsetGaps.recreated]) once what it took before is handed
-     * on ([flush]), the record and what follows it not handed on: the topic was created again while it was read, and
-     * the new partition already held the read's offset, which the client's own validation (KIP-320) finds only when
-     * the new partition is shorter. A record carrying no epoch is handed on and compares nothing.
+     * one its reader took before it ends that read as a gap ([LeaderEpochs]) once what it took before is handed on
+     * ([flush]), the record and what follows it not handed on: the topic was created again while it was read, and the
+     * new partition already held the read's offset.
      */
     private fun deliver(records: ConsumerRecords<String, ByteArray>, assigned: Map<Int, Reader>) {
         for (partition in records.partitions()) {
             val reader = assigned[partition.partition()]?.takeIf { it.ending == null } ?: continue
             for (record in records.records(partition)) {
                 if (record.offset() >= reader.next) {
-                    val epoch = record.leaderEpoch().orElse(null)
-                    val previous = reader.epoch
-                    if (epoch != null && previous != null && epoch < previous) {
-                        reader.ending = gaps.recreated(topic, reader.partition, record.offset(), epoch, previous)
+                    val recreated = reader.epochs.recreatedAt(record)
+                    if (recreated != null) {
+                        reader.ending = recreated
                         break
-                    }
-                    if (epoch != null) {
-                        reader.epoch = epoch
                     }
                     reader.pending += sourceMessageOf(record)
                     reader.next = record.offset() + 1
