@@ -56,7 +56,7 @@ Each parameter binds by its kind:
 | --- | --- |
 | Named as a variable of the path (`{categoryId}`) | That path segment: a `String`, an `Int`, a `Long`, a `Double`, a `Boolean` or an enum; never nullable |
 | Annotated `@RouteQuery` | The query parameter of its name, or of `@RouteQuery(name)`, of the same types: optional when the parameter is nullable, required otherwise |
-| A `RouteCall` | The call: the admitted caller, its tenant and scope, the request id, and the commands and queries the handler runs as that caller |
+| A `RouteCall` | The call: the authenticated caller, the tenant and scope the call acts in, the request id, and the commands and queries the handler runs as that caller, there |
 | The one other parameter, on a `POST`, `PUT` or `PATCH` | The request body ([below](#bodies)) |
 
 The storefront's category listing takes a path variable, an optional query parameter and the call:
@@ -87,7 +87,8 @@ suspend fun categoryListings(call: RouteCall, categoryId: String, @RouteQuery li
 }
 ```
 
-- A handler sees no HTTP request. `call.queries` reads as the caller, so the route sees what the caller may see ([Query Snapshots](./queries)); `call.commands` sends as the caller ([Call Other Services](./calling-services)).
+- A handler sees no HTTP request. `call.queries` reads as the caller, so the route sees what the caller may see ([Query Snapshots](./queries)); `call.commands` sends as the caller ([Call Other Services](./calling-services)). Both act in the call's tenant and scope.
+- A caller that may act across scopes names another tenant or scope in `Wow-Scope`, as on a command route. `call.caller` is still the caller in its own tenant, and `call.tenantId` and `call.scope` are where the call acts. A command the handler sends there is admitted as the same command sent to its command route with that header: the caller is recorded as its operator, acting elsewhere ([Who the caller is](../concepts/identity#who-the-caller-is)), and what the command route refuses is refused, a command into the platform tenant from a caller of another included. A request that names a target of its own (`targetScope`) replaces the tenant and the scope it names; what it leaves out stays the call's.
 - A path variable or query parameter that does not read as its type, or a body that does not read as the route's request, is answered `400 wow.route.malformed`, its violation naming the parameter (`body` for the body). A missing required query parameter is answered the same.
 
 ## Bodies
