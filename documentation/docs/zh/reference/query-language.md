@@ -193,7 +193,7 @@ outline: deep
 | `earlier-days` | `days` | 最近 `days` 天之前 |
 | `before-now`、`after-now` | `offset`：ISO-8601 时长，默认 `PT0S` | 服务器当前时间加上 `offset` 之前或之后（`-PT30M` 表示往回看半小时） |
 
-窗口的边界若是字段无法容纳的值（偏移超出时间点的范围，或时刻超出该字段纪元单位的 64 位计数），会被拒绝（`value-mismatch`）。
+窗口的边界若是字段无法容纳的值，会被拒绝（`value-mismatch`）：偏移超出时间点的范围，时刻超出该字段纪元单位的 64 位计数，或在以文本保存时间的字段上，时刻落在 1 至 9999 年之外，其模式无法以四位数字写出年份。
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/relative-time.json -->
 

@@ -61,9 +61,9 @@ import java.util.concurrent.TimeUnit
  * Lowers relative time and derived operators. A relative-time filter reads its days in its
  * [resolved zone][RelativeTimeFilter.resolvedTimeZone], UTC when it names none: never the JVM's zone, so nodes in
  * different zones answer a filter alike. Its window's bounds are written as the field stores time, its [Temporal]: the
- * filter carries no encoding of its own. A bound the field cannot hold, past the instant's range or past a `Long` of
- * its epoch unit, is the caller's value mismatch on the field, never a server fault or a bound saturated to the end of
- * the range.
+ * filter carries no encoding of its own. A bound the field cannot hold, past the instant's range, past a `Long` of its
+ * epoch unit, or outside the years 1 to 9999 on a field kept as text, is the caller's value mismatch on the field,
+ * never a server fault, a bound saturated to the end of the range or text that sorts as another year.
  */
 @InternalWowApi
 class FilterNormalizer {
@@ -165,8 +165,21 @@ class FilterNormalizer {
         /** [moment] as the field stores time: an epoch in its unit (a date, in milliseconds), or text in its pattern. */
         private fun encoded(moment: ZonedDateTime): Any = when (temporal) {
             is Temporal.Epoch -> epoch(moment.toInstant(), temporal.timeUnit)
-            is Temporal.Formatted -> temporal.format(moment)
+            is Temporal.Formatted -> text(moment, temporal)
             Temporal.Date -> epoch(moment.toInstant(), TimeUnit.MILLISECONDS)
+        }
+
+        /**
+         * [moment] in [temporal]'s pattern. Text sorts as time only while its year is written with four digits: past
+         * 9999 a pattern writes the year signed (`+10240`), and before year 1 `yyyy` writes the year of its era
+         * unsigned (713 BC as `0713`, 1 BC as `0001`, year 1's text) and `uuuu` a signed year. A moment outside the
+         * years 1 to 9999 throws [DateTimeException].
+         */
+        private fun text(moment: ZonedDateTime, temporal: Temporal.Formatted): String {
+            if (moment.year !in FOUR_DIGIT_YEARS) {
+                throw DateTimeException("Year [${moment.year}] is not written with four digits.")
+            }
+            return temporal.format(moment)
         }
 
         /**
@@ -248,3 +261,6 @@ internal inline fun FilterExpression.mapLogical(map: (FilterExpression) -> Filte
         is NorFilter -> NorFilter(operands.map(map))
         else -> null
     }
+
+/** The years a date pattern writes with four digits and no sign or era, so that its text sorts as time. */
+private val FOUR_DIGIT_YEARS = 1..9999
