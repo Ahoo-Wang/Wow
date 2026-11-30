@@ -19,6 +19,7 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.declares
 
 /**
  * Checks the access [policy] of [model]'s aggregates: given an aggregate (its events, or its state), whether a caller
@@ -38,10 +39,12 @@ import me.ahoo.wow.kernel.AggregateModel
  * A service acting as itself ([Caller.service], [Caller.ofService]) may read and change every aggregate, as the kernel
  * and the queries trust a service under a policy: the policy's predicates are not evaluated for it.
  *
- * A check fails, too, when the policy compares an attribute [model] does not declare, which a node does not refuse at
- * its start. A policy's references are typed by its state (`AccessAttribute<in S, V>`, generated in `<State>Access`),
- * so such a comparison hardly compiles; one that does, as in a policy built against another version of the state,
- * matches no aggregate when a node evaluates it (it fails closed), and the node logs it once.
+ * A check fails, too, when the policy compares an attribute [model]'s aggregates do not have ([declares]): one it does
+ * not declare, or the owner of a tenant's aggregate, which records none. A node does not refuse such a policy at its
+ * start: its kernel and its queries read every comparison of such an attribute, negated or not and `isNull()`
+ * included, as matching no aggregate (it fails closed), and the queries log it once. A policy's references are typed
+ * by its state (`AccessAttribute<in S, V>`, generated in `<State>Access`), so an undeclared one hardly compiles; it
+ * does in a policy built against another version of the state.
  */
 fun <S : Any> accessPolicySpec(
     model: AggregateModel<S>,
@@ -97,11 +100,11 @@ class AccessPolicySpec<S : Any> internal constructor(
         val predicate = if (write) policy.write(caller, model.ownership) else policy.read(caller, model.ownership)
         val action = if (write) "change" else "read"
         val values = model.accessOf(state)
-        val undeclared = attributesOf(predicate).filter { it.name !in AccessAttribute.BUILT_IN }
-            .filterNot { it in model.accessAttributes }
-        if (undeclared.isNotEmpty()) {
+        val absent = attributesOf(predicate).filterNot { model.declares(it) }.map { it.name }.distinct()
+        if (absent.isNotEmpty()) {
             throw AssertionError(
-                "The access policy compares ${undeclared.map { it.name }}, which ${model.type} does not declare.",
+                "The access policy compares $absent, which ${model.type} does not have: a node reads every " +
+                    "comparison of it, negated or not and isNull() included, as matching no aggregate.",
             )
         }
         // As the kernel (CommandReach) and the queries decide: under a policy, a service is trusted.

@@ -118,6 +118,37 @@ class CommandReachTest {
     }
 
     @Test
+    fun `a retry reads an attribute its stream was stamped before as none, which isNull does not grant`() {
+        val unset = accessPolicy(Shelf::class.java) {
+            read { tier.isNull() }
+            write { denyAll() }
+        }
+        val reach = CommandReach(model, unset, command(Caller.of("acme", subject = "bob")))
+        // Stamped before the tier was declared: no key of it, as an events query reads it (#7477).
+        val before = AccessValues.ofStream(mapOf("keepers" to listOf("bob"), "size" to 3L), Scope("alice"))
+        reach.retries(stream(before), Scope("alice"), codec).assert().isFalse()
+        val unsetTier = AccessValues.ofStream(mapOf("tier" to null, "keepers" to listOf("bob")), Scope("alice"))
+        reach.retries(stream(unsetTier), Scope("alice"), codec).assert().isTrue()
+    }
+
+    @Test
+    fun `an aggregate has the space, the owner only its owner holds, and each attribute it declares as such`() {
+        val ledger = aggregate<Shelf>("store", "ledger") {
+            ownership(Ownership.TENANT)
+            initial { Shelf(it.id) }
+            access(tier) { it.tier }
+        }
+        model.declares(AccessAttribute.OWNER).assert().isTrue()
+        ledger.declares(AccessAttribute.OWNER).assert().isFalse()
+        listOf(model, ledger).forEach { it.declares(AccessAttribute.SPACE).assert().isTrue() }
+        ledger.declares(tier).assert().isTrue()
+        ledger.declares(keepers).assert().isFalse()
+        model.declares(region).assert().isFalse()
+        // Its name, of another type.
+        model.declares(AccessAttribute.single<Shelf, String>("tier", String::class.java)).assert().isFalse()
+    }
+
+    @Test
     fun `a retry under a policy reads the owner and space before its stream, though the aggregate moved since`() {
         val owners = accessPolicy(Shelf::class.java) {
             read { caller -> ownerAndSpace(caller) }
