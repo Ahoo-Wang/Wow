@@ -39,13 +39,6 @@ internal class BoundKeys private constructor(private val reads: Reads, val entri
     /** The values the binder found and could not convert, each with the property source it came from. */
     val failures: List<Failure> get() = reads.failures
 
-    /** The names the binder read under the entry [entry] of the map [map]. */
-    fun namesUnder(map: ConfigurationPropertyName, entry: String): List<ConfigurationPropertyName> =
-        reads.names.filter { name ->
-            map.isAncestorOf(name) && name.getElement(map.numberOfElements, ConfigurationPropertyName.Form.ORIGINAL) ==
-                entry
-        }
-
     /** Whether the binder read [key] of [source]: it gives a name the binder read, or is an [isOverriddenElement]. */
     fun isRead(source: PropertySource<*>, key: String): Boolean =
         gives(source, key, reads.names) || isOverriddenElement(source, key)

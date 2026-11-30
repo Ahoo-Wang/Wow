@@ -27,6 +27,7 @@ import me.ahoo.wow.spring.boot.store.StoreProviders
 import me.ahoo.wow.spring.boot.transport.PortProviders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
@@ -35,7 +36,11 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
+import java.net.URLClassLoader
+import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
 
 /**
  * The configuration key check against what Spring's binder then reads (#7515): every key and variable here is bound
@@ -279,6 +284,11 @@ class ConfigurationKeysBindingTest {
         val loader = javaClass.classLoader
         ConfigurationKeys.bindableOf("java.util.Map<java.lang.String,java.util.List<java.time.Duration>>", loader)
             .type.toString().assert().isEqualTo("java.util.Map<java.lang.String, java.util.List<java.time.Duration>>")
+        ConfigurationKeys.bindableOf(
+            "java.util.Map<java.lang.String,java.util.Map<java.lang.String,java.lang.Integer>>",
+            loader,
+        ).type.toString().assert()
+            .isEqualTo("java.util.Map<java.lang.String, java.util.Map<java.lang.String, java.lang.Integer>>")
         val missing = ConfigurationKeys.bindableOf("com.example.Missing", loader)
         missing.type.resolve().assert().isEqualTo(Any::class.java)
         ConfigurationKeys.bindableOf(null, loader).type.resolve().assert().isEqualTo(Any::class.java)
@@ -288,14 +298,56 @@ class ConfigurationKeysBindingTest {
     }
 
     @Test
+    fun `a metadata file without properties, a property without a name and one of an empty name give no key`(
+        @TempDir directory: Path,
+    ) {
+        val metadata = directory.resolve(ConfigurationKeys.METADATA).apply { parent.createDirectories() }
+        val additional = directory.resolve(ConfigurationKeys.ADDITIONAL_METADATA)
+        val properties = """[{"type": "java.lang.String"}, {"name": ""}, {"name": "wow.acme.zone"}]"""
+        metadata.writeText("""{"properties": $properties}""")
+        additional.writeText("""{"hints": []}""")
+        val keys = ConfigurationKeys.of(URLClassLoader(arrayOf(directory.toUri().toURL()), null))
+        keys.unknown(environment(files = mapOf("wow.acme.zone" to "a", "wow.acme.region" to "eu")))
+            .assert().containsExactly("wow.acme.region")
+    }
+
+    @Test
+    fun `a list of an array's type is read whole from one source, as a collection's`() {
+        val items = ConfigurationPropertyName.of("wow.acme.items")
+        val keys = ConfigurationKeys(mapOf(items to Bindable.of(Array<String>::class.java)))
+        val environment = environment(mapOf("WOW_ACME_ITEMS" to "a,b"), mapOf("wow.acme.items[0]" to "c"))
+        Binder.get(environment).bind(items, Bindable.of(Array<String>::class.java)).get().assert()
+            .containsExactly("a", "b")
+        keys.refused(environment).assert().isEmpty()
+    }
+
+    @Test
+    fun `a key Spring cannot name, and a store whose options it cannot name, are read by nothing`() {
+        // A store named in capitals: the host reads its options by a name Spring refuses, so the start fails there too.
+        val environment = environment(
+            files = mapOf(
+                "wow.acme[" to "x",
+                "wow.stores.Main.type" to "memory",
+                "wow.stores.Main.region" to "eu",
+            ),
+        )
+        val stores = listOf(ProviderOption.string("region", "the region."))
+        ConfigurationKeys.of(javaClass.classLoader, storeOptions = stores).unknown(environment).assert()
+            .containsExactlyInAnyOrder("wow.acme[", "wow.stores.Main.region")
+    }
+
+    @Test
     fun `a key under another bean's prefix is known in any form, a variable of another group left alone`() {
-        val keys = ConfigurationKeys.of(javaClass.classLoader, listOf("wow.acme"))
+        // A prefix that is a key of the metadata, or under one, is that key's, not a bean's of its own.
+        val keys = ConfigurationKeys.of(javaClass.classLoader, listOf("wow.acme", "wow.service", "wow.kafka"))
         val environment = environment(
             mapOf("WOW_ACME_REGION" to "eu", "WOW_ACME" to "on", "WOW_ACMEX_REGION" to "eu"),
             mapOf("wow.acme" to "on", "wow.acme.zone" to "a"),
         )
         keys.unknown(environment).assert().isEmpty()
         keys.unknown(environment(files = mapOf("wow.acmex.zone" to "a"))).assert().containsExactly("wow.acmex.zone")
+        keys.unknown(environment(files = mapOf("wow.service.name" to "a", "wow.kafka.linger" to "5"))).assert()
+            .containsExactlyInAnyOrder("wow.service.name", "wow.kafka.linger")
     }
 
     /**

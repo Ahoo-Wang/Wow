@@ -90,6 +90,16 @@ class ServiceLinksTest {
     }
 
     @Test
+    fun `a Service's group is told whatever order its variables come in`() {
+        val links = service("wow-kafka", "10.96.0.12", Port(9092), Port(9093))
+        // The environment lists the second port's variables first: the first port is still the one _SERVICE_PORT says.
+        val reordered = LinkedHashMap(links.filterKeys { it.contains("9093") }).apply { putAll(links) }
+        reordered.keys.first().assert().contains("9093")
+        ServiceLinks.of(reordered).variables.assert().isEqualTo(links.keys)
+        keys.unknown(environment(reordered)).assert().isEmpty()
+    }
+
+    @Test
     fun `a Service named wow gives variables under the group service and under none, all left alone`() {
         val environment = environment(service("wow", "10.96.0.5", Port(9090)))
         Binder.get(environment).bind(WowProperties.PREFIX, WowProperties::class.java).orElse(null)?.service.assert()
@@ -105,6 +115,9 @@ class ServiceLinksTest {
         val disagreeing = listOf(
             links + ("WOW_KAFKA_PORT" to "9092"),
             links + ("WOW_KAFKA_PORT_9092_TCP" to "tcp://10.96.0.12:9093"),
+            links + ("WOW_KAFKA_PORT_9092_TCP_PORT" to "9093"),
+            // Every value agreeing, around a host that is no IP address though it holds a colon.
+            service("wow-kafka", "kafka:local", Port(9092)),
             links + ("WOW_KAFKA_PORT_9092_TCP_ADDR" to "10.96.0.13"),
             links.mapValues { (_, value) -> value.replace("10.96.0.12", "kafka.local") },
         )
@@ -118,9 +131,11 @@ class ServiceLinksTest {
         val lone = mapOf("WOW_KAFKA_SERVICE_HOST" to "10.96.0.12")
         ServiceLinks.of(lone).variables.assert().isEmpty()
         keys.unknown(environment(lone)).assert().containsExactly("WOW_KAFKA_SERVICE_HOST")
-        // A variable of the shape beside a complete group is checked alone.
+        // A variable of the shape beside a complete group is checked alone, a named port of no port's number too.
         val beside = links + ("WOW_KAFKA_PORT_9093_TCP" to "tcp://10.96.0.12:9093")
         keys.unknown(environment(beside)).assert().containsExactly("WOW_KAFKA_PORT_9093_TCP")
+        val named = links + ("WOW_KAFKA_SERVICE_PORT_ADMIN" to "9999")
+        keys.unknown(environment(named)).assert().containsExactly("WOW_KAFKA_SERVICE_PORT_ADMIN")
     }
 
     @Test
