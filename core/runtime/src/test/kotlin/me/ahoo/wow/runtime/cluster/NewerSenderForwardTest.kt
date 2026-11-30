@@ -177,7 +177,7 @@ class NewerSenderForwardTest : ClusterTestCase() {
         val target = TestNode.ref(idOwnedBy("node-2"))
         val firer = ContextTimerFirer(listOf(newer<NotedDeposit>()), one.coordinator, admissionOf())
         // Its body as the schedule stores it: the command object written when it was scheduled.
-        val body = WowJson.mapper.writeValueAsString(EventCodec().commandBody(NotedDeposit()))
+        val body = WowJson.mapper.writeValueAsString(EventCodec().commandBody("bank.account.Deposit", NotedDeposit()))
         val timer = Timer(
             id = "t-noted",
             owner = target,

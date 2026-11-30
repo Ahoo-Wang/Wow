@@ -101,6 +101,35 @@ object CommandBodyJson {
     /** [body] as the JSON bytes this writer writes. */
     fun bytes(body: Any): ByteArray = mapper.writeValueAsBytes(body)
 
+    /**
+     * The paths of the write-only values [body] holds that are not null: what this writer writes of it ([tree]) and
+     * Wow's JSON, which leaves a write-only value out, does not; a property by its name after a `.`, an item by its
+     * position (`lines[0].pin`). Two writings of one object, so a value is found wherever it is held, below a value of
+     * a shape no schema states included. A write-only value that is null is none of them: it holds no secret.
+     */
+    fun writeOnlyPaths(body: Any): List<String> = buildList {
+        collectWriteOnly("", tree(body), WowJson.mapper.valueToTree(body), this)
+    }
+
+    /** Into [into], the paths below [path] that [written] holds, not null, and [shown] does not. */
+    private fun collectWriteOnly(path: String, written: JsonNode, shown: JsonNode, into: MutableList<String>) {
+        when {
+            written.isObject && shown.isObject -> written.properties().forEach { (name, value) ->
+                val at = if (path.isEmpty()) name else "$path.$name"
+                val other = shown.get(name)
+                if (other == null) {
+                    if (!value.isNull) into += at
+                } else {
+                    collectWriteOnly(at, value, other, into)
+                }
+            }
+            written.isArray && shown.isArray -> written.forEachIndexed { index, item ->
+                collectWriteOnly("$path[$index]", item, shown.get(index), into)
+            }
+            else -> Unit
+        }
+    }
+
     /** Writes what a class reads: its access marks read from the reader's side, and its other properties left out. */
     private object WrittenAsRead : SimpleModule("wow-command-body") {
         override fun setupModule(context: SetupContext) {

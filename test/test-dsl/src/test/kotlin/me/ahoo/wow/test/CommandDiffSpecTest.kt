@@ -40,7 +40,7 @@ class CommandDiffSpecTest {
         val locker: String,
         @param:JsonProperty(
             access = JsonProperty.Access.WRITE_ONLY
-        ) val pin: String
+        ) val pin: String?
     ) {
         @Suppress("unused")
         val instance: Int get() = System.identityHashCode(this)
@@ -67,7 +67,8 @@ class CommandDiffSpecTest {
         derives = listOf(Unlock::class.java),
         schedules = listOf(Unlock::class.java),
     ) { event: StateEvent<Order>, context ->
-        context.schedule("unlock", ScheduleRule.after(30.minutes), CommandRequest.to(event.ref, Unlock("l-1", "1234")))
+        // A schedule refuses a write-only value that is not null: the event log would hold it for good.
+        context.schedule("unlock", ScheduleRule.after(30.minutes), CommandRequest.to(event.ref, Unlock("l-1", null)))
         listOf(CommandRequest.to(locker.ref(event.ref.tenantId, "l-1"), Unlock("l-1", "1234")))
     }
 
@@ -87,7 +88,7 @@ class CommandDiffSpecTest {
     private val unlockingModel: AggregateModel<Order> = aggregate("shop", "order") {
         initial { Order(it.id) }
         decide<OrderPaid>(Creation.REQUIRED) { _, _ ->
-            schedule("unlock", ScheduleRule.after(30.minutes), Unlock("l-1", "1234"))
+            schedule("unlock", ScheduleRule.after(30.minutes), Unlock("l-1", null))
             Decision.events(Opened("l-1"))
         }
         decide<Unlock> { _, body -> Decision.events(Opened(body.locker)) }
@@ -98,13 +99,13 @@ class CommandDiffSpecTest {
     fun `an aggregate's schedule that differs names its differences, and no write-only value`() =
         aggregateSpec(unlockingModel) {
             whenCommand(OrderPaid(1)) {
-                expectScheduled("unlock", Unlock("l-1", "1234"))
+                expectScheduled("unlock", Unlock("l-1", null))
                 assertThrownBy<AssertionError> { expectScheduled("unlock", Unlock("l-2", "9999")) }
                     .hasMessage(
                         "The schedule unlock differs:\n  command.locker: expected \"l-2\", was \"l-1\"\n" +
                             "  command.pin: a write-only value differs, not shown",
                     )
-                assertThrownBy<AssertionError> { expectScheduled("lock", Unlock("l-1", "1234")) }
+                assertThrownBy<AssertionError> { expectScheduled("lock", Unlock("l-1", null)) }
                     .hasMessageNotContaining("1234")
             }
         }
@@ -115,7 +116,7 @@ class CommandDiffSpecTest {
         whenEvent(OrderPaid(1)) {
             expectCommands(Unlock("l-1", "1234"))
             expectCommand(Unlock("l-1", "1234"))
-            expectScheduled("unlock", Unlock("l-1", "1234"))
+            expectScheduled("unlock", Unlock("l-1", null))
         }
     }
 }

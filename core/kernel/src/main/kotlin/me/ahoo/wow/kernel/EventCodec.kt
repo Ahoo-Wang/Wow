@@ -109,11 +109,21 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         records.mapNotNull { decodeUnlessRetired(model, it) }
 
     /**
-     * [command] as the JSON object a schedule stores and its timer sends when it is due, read back by its type then:
-     * the text [CommandBodyJson] writes, with what the command's class reads, its write-only values among them, read as
-     * a tree, so its numbers are exactly as written. A command written as anything but an object is refused.
+     * [command], of the command type [type], as the JSON object a schedule stores and its timer sends when it is due,
+     * read back by its type then: the text [CommandBodyJson] writes, with what the command's class reads, read as a
+     * tree, so its numbers are exactly as written. Every schedule, a decide function's and a processor's, goes through
+     * it. A command written as anything but an object is refused, and so is one that holds a write-only value that is
+     * not null ([CommandBodyJson.writeOnlyPaths]): the event log would hold the value for good, and every Sink would
+     * copy it. Both are the code's mistakes ([me.ahoo.wow.api.decide.Misuse.Argument]), told when it schedules.
      */
-    fun commandBody(command: Any): ObjectNode {
+    fun commandBody(type: String, command: Any): ObjectNode {
+        val secrets = CommandBodyJson.writeOnlyPaths(command)
+        requireUse(secrets.isEmpty()) {
+            "$type is scheduled holding a write-only value at ${secrets.joinToString()}: a schedule stores its command " +
+                "in the event log for good, and every Sink copies it. Schedule a command that names the secret by a " +
+                "reference, or, if the value must travel, drop its write-only mark: it is then stored, and @Sensitive " +
+                "masks it where it is read."
+        }
         val body = mapper.readTree(CommandBodyJson.text(command))
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         requireUse(body is ObjectNode) {

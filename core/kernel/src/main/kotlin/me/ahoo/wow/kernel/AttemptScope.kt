@@ -355,7 +355,7 @@ internal class AttemptScopes(
                 "${model.type} schedules ${body.javaClass.name} for $target, but its body names the aggregate $inBody.",
             )
         }
-        return type to codec.commandBody(body)
+        return type to codec.commandBody(type, body)
     }
 
     /**

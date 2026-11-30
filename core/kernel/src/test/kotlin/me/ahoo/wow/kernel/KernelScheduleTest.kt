@@ -187,14 +187,14 @@ class KernelScheduleTest {
         runTest {
             val stream = (send(Place()) as CommandOutcome.Committed).stream
             val charge = Charge(BigDecimal("2.50"), 0.1, 9_007_199_254_740_993, "été \"x\"")
-            val body = codec.commandBody(charge)
+            val body = codec.commandBody("test.order.Charge", charge)
             body.get("amount").decimalValue().assert().isEqualTo(BigDecimal("2.50"))
             val set = ScheduleSet("charge", ScheduleRule.After(1), ref, "test.order.Charge", body)
             val stored = WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(set), ScheduleSet::class.java)
             stored.assert().isEqualTo(set)
             Timers.of(stream, stored, 4).body.assert().isEqualTo(WowJson.mapper.writeValueAsString(charge))
             // A command is written as an object; one written as anything else cannot be scheduled.
-            assertThrownBy<Misuse.Argument> { codec.commandBody("text") }
+            assertThrownBy<Misuse.Argument> { codec.commandBody("test.order.Charge", "text") }
         }
 
     @Test

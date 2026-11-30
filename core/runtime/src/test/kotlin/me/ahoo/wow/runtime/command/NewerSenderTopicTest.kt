@@ -92,7 +92,7 @@ data class RequiredPinItems(
  * built as release N+1's object to the shop, whose intake runs release N. A property nobody gave is not on the wire as a
  * value: an unset nullable one is `null`, which the intake reads as absent, and a computed getter is not written. A
  * value a sender gave is still refused, never committed without it; a default is a value its class gives, refused as
- * well. Within one release a write-only property reaches the intake (#7574).
+ * well. Within one release a write-only property reaches the intake through the topic (#7574); a schedule refuses one.
  */
 class NewerSenderTopicTest {
     private val log = InMemoryEventLog()
@@ -180,7 +180,7 @@ class NewerSenderTopicTest {
                 dueAt = 0,
                 target = target,
                 commandType = "shop.cart.AddItems",
-                body = WowJson.mapper.writeValueAsString(EventCodec().commandBody(body)),
+                body = WowJson.mapper.writeValueAsString(EventCodec().commandBody("shop.cart.AddItems", body)),
             ),
         )
         runTopic(intake)
@@ -257,24 +257,11 @@ class NewerSenderTopicTest {
     }
 
     @Test
-    fun `a write-only property is stored with a timer's command and reaches the intake when it falls due`(): Unit =
+    fun `a write-only property with no default reaches the intake of the same release through the topic`(): Unit =
         runBlocking {
-            fireAndRun(PinnedItems(listOf("apple"), "1234"), intakeOf(cart<PinnedItems>()))
+            sendAndRun(RequiredPinItems(listOf("apple"), "1234"), intakeOf(cart<RequiredPinItems>()))
 
-            received.assert().containsExactly(PinnedItems(listOf("apple"), "1234"))
-        }
-
-    @Test
-    fun `a write-only property with no default reaches the intake of the same release, sent or scheduled`(): Unit =
-        runBlocking {
-            val intake = intakeOf(cart<RequiredPinItems>())
-            sendAndRun(RequiredPinItems(listOf("apple"), "1234"), intake)
-            fireAndRun(RequiredPinItems(listOf("pear"), "5678"), intake)
-
-            received.assert().containsExactly(
-                RequiredPinItems(listOf("apple"), "1234"),
-                RequiredPinItems(listOf("pear"), "5678"),
-            )
+            received.assert().containsExactly(RequiredPinItems(listOf("apple"), "1234"))
         }
 
     private companion object {
