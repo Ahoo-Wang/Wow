@@ -122,7 +122,7 @@ class JsonValuesReferenceTest {
             UShort::class.java to listOf(UShort.MAX_VALUE),
             UInt::class.java to listOf(UInt.MAX_VALUE),
             ULong::class.java to listOf(ULong.MAX_VALUE),
-            Number::class.java to listOf(9007199254740993L, BigDecimal("1.5")),
+            Number::class.java to listOf(9007199254740993L, BigDecimal("1.5"), Double.NaN),
             Float::class.javaObjectType to listOf(
                 1.5f,
                 0.1f,

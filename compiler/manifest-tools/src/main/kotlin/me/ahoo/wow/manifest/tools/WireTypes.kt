@@ -252,12 +252,16 @@ internal object WireTypes {
     /**
      * The numbers each range holds exactly, by the ranges within it, itself included, as Wow's JSON writes and reads
      * them ([SCALARS]): each numeric format's, a `Double`'s (a `number` of no format, [DOUBLE]), any integer's (an
-     * `integer` of none, as a `bigint` is), and those of the classes written as an `int32` that read fewer ([NARROWER]):
-     * a `Byte`, a `Short` and a `Year` (±999,999,999).
+     * `integer` of none, as a `bigint` is), and those of the classes written in a format that holds more than they
+     * read ([NARROWER]): a `Byte`, a `Short` and a `Year` (±999,999,999), and the unsigned numbers.
      * - The integers nest: a `Byte` within a `Short`, within a `Year`, within an `int32`, an `int64`, a `bigint`, and
      *   each within a `decimal`.
-     * - A `Float` holds a `Byte` and a `Short`, not a `Year` or an `int32`: an integer past 2^24 reads rounded.
-     * - A `Double` holds an `int32` and a `float`, not an `int64`: a `Long` past 2^53 reads rounded.
+     * - The unsigned ones nest: a `UByte` within a `UShort`, a `UInt` and a `ULong`. Each is within the signed ranges
+     *   that hold its maximum (a `UByte` within a `Short`, a `UShort` within a `Year`, a `UInt` within an `int64`, a
+     *   `ULong` within a `bigint`) and a `decimal`, and holds no signed range, whose negatives it refuses.
+     * - A `Float` holds a `Byte`, a `Short`, a `UByte` and a `UShort`, not a `Year` or an `int32`: an integer past
+     *   2^24 reads rounded.
+     * - A `Double` holds an `int32`, a `UInt` and a `float`, not an `int64`: a `Long` past 2^53 reads rounded.
      * - Neither a `float` nor a `Double` is within a `decimal`: Wow's JSON writes their `NaN` and infinities as strings,
      *   which no `BigDecimal` reads; and a `decimal` is within neither, which rounds its digits and reads one past its
      *   range as an infinity.
@@ -278,7 +282,11 @@ internal object WireTypes {
         DECIMAL to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, UINT8, UINT16, UINT32, UINT64, DECIMAL),
     )
 
-    /** The classes written as an `int32` ([SCALARS]) that read fewer numbers, by the name `x-wow-class` gives them. */
+    /**
+     * The classes written in a format that holds more numbers than they read ([SCALARS]), by the name `x-wow-class`
+     * gives them: a `Byte`, a `Short` and a `Year` (an `int32`), and the unsigned numbers (the narrowest signed format
+     * that holds each).
+     */
     private val NARROWER: Map<String, String> = mapOf(
         java.lang.Byte::class.java.name to INT8,
         java.lang.Short::class.java.name to INT16,

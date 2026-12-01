@@ -95,7 +95,8 @@ import kotlin.reflect.jvm.kotlinProperty
  *   module maps them: `@NotBlank` is `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is
  *   `minLength`/`maxLength` (`minItems`/`maxItems` on a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the
  *   bounds, `@Pattern` the `pattern`, `@Email` the `email` format. They do not decide requiredness or nullability,
- *   which stay the Kotlin type's: a `@NotNull` on a nullable Kotlin type does not make it required.
+ *   which follow what Wow's JSON reads: a `@NotNull` makes neither a nullable Kotlin type nor a Java reference
+ *   required or never null.
  * - The query field annotations of `wow-query-api` become `x-wow-*` keywords of the property schemas
  *   ([QueryKeywords]), and the `@QueryIndex` declarations of a state the `x-wow-index` of its schema
  *   ([QueryIndexes]); an invalid declaration fails the generation.
@@ -333,8 +334,8 @@ internal class SchemaIntrospector(
             }
         // The Jakarta constraints as validation keywords (`@NotBlank` is `minLength: 1`, `@Positive` `exclusiveMinimum:
         // 0`, `@Size`, `@Min`, `@Max`, `@Pattern`, `@Email`, ...), applied after the checks above: a member's
-        // requiredness and nullability stay its Kotlin type's, which the module's own checks, asked after them, do
-        // not override.
+        // requiredness and nullability stay what those say Wow's JSON reads, which the module's own checks, asked
+        // after them, do not override.
         builder.with(JakartaValidationModule(JakartaValidationOption.INCLUDE_PATTERN_EXPRESSIONS))
         // A type id found where Jackson finds it, an interface's superinterfaces among the places ([TypeIdContext]).
         val config = builder.build()

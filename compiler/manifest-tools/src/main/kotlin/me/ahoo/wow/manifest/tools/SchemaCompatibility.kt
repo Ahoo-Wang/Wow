@@ -74,7 +74,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
  * | a lower bound (`minLength`, `minItems`, `minProperties`, `minimum`, `exclusiveMinimum`) raised / lowered | breaking / additive |
  * | an upper bound (`maxLength`, `maxItems`, `maxProperties`, `maximum`, `exclusiveMaximum`) lowered / raised | breaking / additive |
- * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s or a `Year`'s by its `x-wow-class`) | breaking / additive |
+ * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s, a `Year`'s or an unsigned number's by its `x-wow-class`) | breaking / additive |
  * | a number's range changed to one neither holds the other of | breaking |
  * | a number's range spelt another way (`number` and `number` of `format: double`) | none |
  * | any other validation keyword (`format`, `pattern`, …) changed | breaking |
@@ -109,8 +109,9 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * Annotations (`description`, `title`, `default`, …), `x-wow-index` and `x-wow-text` are not contract and are
  * ignored: what a field can be searched by is the capability descriptor's, which a store's mapping decides as much as
  * the marker. So is `x-wow-class`, the class a value is written from, as a keyword (a class renamed with its shape
- * kept is no change): it decides only the range of a number written as an `int32` that reads fewer, a `Short`'s, a
- * `Byte`'s or a `Year`'s ([WireTypes.rangeOf]), which the ranges compare. So is `uniqueItems`, which says the class is a
+ * kept is no change): it decides only the range of a number written in a format that holds more than it reads, a
+ * `Short`'s, a `Byte`'s or a `Year`'s (an `int32`), or an unsigned number's (the narrowest signed format that holds
+ * it) ([WireTypes.rangeOf]), which the ranges compare. So is `uniqueItems`, which says the class is a
  * set: a reader takes the array either way, and the writer never repeats an item.
  */
 /**
