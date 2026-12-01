@@ -172,15 +172,25 @@ internal class ManifestSchemaReader(
     }
 
     /**
-     * The structure a schema without `type` implies by its `items` or `properties`, or a scalar its `const` or scalar
-     * `enum` values narrow, its type left to [settled]; `null` for none.
+     * The structure a schema without `type` implies by its keywords, of each kind [SensitiveSchemas.structures] says:
+     * an object, an array, or, holding the keywords of both, either, as a `type` that names both reads. Else a scalar
+     * its `const` or scalar `enum` values narrow, its type left to [settled]; `null` for none.
      */
-    private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? = when {
-        "items" in schema || PREFIX_ITEMS in schema -> array(schema, field, resolving, nullable = null)
-        "properties" in schema || "additionalProperties" in schema -> obj(schema, field, resolving, null)
-        schema.listedValues()?.all { it.isValueNode } == true ->
-            QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
-        else -> null
+    private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? {
+        val kinds = SensitiveSchemas.structures(schema).map { kind ->
+            if (kind == SensitiveSchemas.OBJECT) {
+                obj(schema, field, resolving, nullable = null)
+            } else {
+                array(schema, field, resolving, nullable = null)
+            }
+        }
+        return when {
+            kinds.size > 1 -> union(kinds, field)
+            kinds.isNotEmpty() -> kinds.single()
+            schema.listedValues()?.all { it.isValueNode } == true ->
+                QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
+            else -> null
+        }
     }
 
     /** The JSON types `type` names, or `null` when the schema has no `type`. */

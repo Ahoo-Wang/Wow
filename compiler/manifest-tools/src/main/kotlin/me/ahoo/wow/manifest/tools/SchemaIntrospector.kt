@@ -335,8 +335,8 @@ internal class SchemaIntrospector(
     /** The failure of the references no walk follows, each by its definition and place ([SensitiveSchemas.unfollowed]). */
     private fun unfollowedProblem(problems: List<String>): String =
         "Schemas that refer where no walk follows: ${problems.joinToString("; ")}. Wow's reader, its masks and the " +
-            "build's checks follow a \$ref of #/\$defs/<key> alone, so a value behind another reference is read as " +
-            "one of unknown shape and masked by none: write a \$ref of #/\$defs/<the class's binary name>."
+            "build's checks follow a \$ref of #/\$defs/<key> alone, so a node refuses every masked read of a payload " +
+            "whose schema holds another reference: write a \$ref of #/\$defs/<the class's binary name>."
 
     private fun parse(type: String, schema: String): ObjectNode {
         val node = mapper.readTree(schema)

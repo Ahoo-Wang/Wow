@@ -98,7 +98,8 @@ internal object UnmaskableSensitives {
             "Wow masks a sensitive value as a string: hold it as a String, or a value type written as one, alone, in a " +
             "list, as a map's values or in an Optional, not as a number or in a list of maps; let the alternatives " +
             "of one type mask each path by one rule; and in a declared schema, hold it where a read walks: under " +
-            "properties, items, additionalProperties, prefixItems, allOf, anyOf, oneOf or a \$ref of #/\$defs/<key>."
+            "properties or additionalProperties of an object, items or prefixItems of an array, allOf, anyOf, oneOf " +
+            "or a \$ref of #/\$defs/<key>."
 
     /** The root of a payload's paths in a message: `state` for a state, `body` for an event's or a command's. */
     private val ManifestPayload.root: String
