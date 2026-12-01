@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.mask.PayloadMasks
@@ -78,6 +79,19 @@ class ReadFacadeMaskingTest {
         revealed["pin"].stringValue().assert().isNotEqualTo(PIN)
         facade.event(plain, cart, "shop.cart.Noted", 1, tree())["phone"].stringValue().assert()
             .isEqualTo(MASKED_PHONE)
+    }
+
+    @Test
+    fun `a state read whose schemas the Manifest does not hold answers state and bodies null`(): Unit = runBlocking {
+        // A fragment the build did not write: the state's and the event's references name schemas `$defs` lacks.
+        val reads = ReadFacade({ null }, PayloadMasks(manifest.copyWith(defs = emptyMap())))
+        listOf(plain, revealing).forEach { caller ->
+            val read = reads.read(caller, { state() }, { it })
+            read.assert().isInstanceOf(ReadFacade.Read.Visible::class.java)
+            (read as ReadFacade.Read.Visible).state.isNull.assert().isTrue()
+            reads.history(caller, state()).isNull.assert().isTrue()
+            reads.event(caller, cart, "shop.cart.Noted", 1, tree()).isNull.assert().isTrue()
+        }
     }
 
     private companion object {
