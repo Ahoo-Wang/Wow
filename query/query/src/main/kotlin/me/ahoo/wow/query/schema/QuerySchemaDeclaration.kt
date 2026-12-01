@@ -122,10 +122,16 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     val text: DeclarationValue<Boolean> = DeclarationValue.Unset,
     /**
      * Set when this object's schema closes it ([ManifestSchemaReader]): it holds no property but its [properties] and
-     * these names, which the schema declares and no query path names (one that is no path segment, a `writeOnly` one),
-     * so a masked read answers no other. Unset for an open object, and where a declaration says nothing of it.
+     * these names, which the schema declares and no query path names (one that is no path segment), so a masked read
+     * answers no other. Unset for an open object, and where a declaration says nothing of it.
      */
     val closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
+    /**
+     * The names of this object's properties its schema marks `writeOnly` ([ManifestSchemaReader]): values nothing reads
+     * back, which no read answers and no writer publishes, sensitive or not, closed object or open (#7691). Unset where
+     * a declaration says nothing of them.
+     */
+    val writeOnly: DeclarationValue<Set<String>> = DeclarationValue.Unset,
 ) {
     /** This QueryFieldDeclaration with the given values replaced; for Wow's own query rewriting. */
     @InternalWowApi
@@ -149,6 +155,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated: DeclarationValue<QueryDeprecation?> = this.deprecated,
         text: DeclarationValue<Boolean> = this.text,
         closed: DeclarationValue<Set<String>> = this.closed,
+        writeOnly: DeclarationValue<Set<String>> = this.writeOnly,
     ): QueryFieldDeclaration = QueryFieldDeclaration(
         title,
         description,
@@ -169,6 +176,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
+        writeOnly,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -181,7 +189,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             "enumDescriptions=$enumDescriptions, valueTypes=$valueTypes, nullable=$nullable, required=$required, " +
             "kind=$kind, properties=$properties, items=$items, additionalProperties=$additionalProperties, " +
             "alternatives=$alternatives, semanticType=$semanticType, maskRule=$maskRule, variant=$variant, " +
-            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed)"
+            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed, writeOnly=$writeOnly)"
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -203,6 +211,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
+        writeOnly,
     )
 
     companion object {
@@ -229,6 +238,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             deprecated: DeclarationValue<QueryDeprecation?> = DeclarationValue.Unset,
             text: DeclarationValue<Boolean> = DeclarationValue.Unset,
             closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
+            writeOnly: DeclarationValue<Set<String>> = DeclarationValue.Unset,
         ): QueryFieldDeclaration = QueryFieldDeclaration(
             title,
             description,
@@ -249,6 +259,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             deprecated,
             text,
             closed,
+            writeOnly,
         )
     }
 }
@@ -320,7 +331,8 @@ internal fun QueryFieldDeclaration.merge(
     aliases = aliases.merge(higher.aliases, field, "aliases", rejectDifferent),
     deprecated = deprecated.merge(higher.deprecated, field, "deprecated", rejectDifferent),
     text = text.merge(higher.text, field, "text", rejectDifferent),
-    closed = closed.mergeClosed(higher.closed),
+    closed = closed.mergeNames(higher.closed),
+    writeOnly = writeOnly.mergeNames(higher.writeOnly),
 )
 
 /**
@@ -338,8 +350,11 @@ private fun QueryFieldDeclaration.openedValueTypes(
     return if (opensOpaqueValue) DeclarationValue.Set(setOf(QueryValueType.OBJECT)) else valueTypes
 }
 
-/** What closes an object, merged: the names of each declaration that closes it, one that says nothing left out. */
-private fun DeclarationValue<Set<String>>.mergeClosed(
+/**
+ * Names of an object merged, those that close it or its write-only ones: each declaration's that states them, one that
+ * says nothing left out.
+ */
+private fun DeclarationValue<Set<String>>.mergeNames(
     higher: DeclarationValue<Set<String>>,
 ): DeclarationValue<Set<String>> =
     when {

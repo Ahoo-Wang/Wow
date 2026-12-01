@@ -119,6 +119,24 @@ class WriteOnlyMasksTest {
             .assert().isEqualTo("""{"sku":"s","added":1}""")
     }
 
+    @Test
+    fun `the query schema holds a write-only name apart from the closed ones, and a union keeps a name one declares`() {
+        val schema = runBlocking { ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest)) }
+        val wallet = checkNotNull(schema.root.properties["state"])
+        wallet.writeOnlyNames.assert().containsExactly("pan", "pin")
+        wallet.declaredNames.assert().containsExactlyInAnyOrder("note", "card", "extras")
+        // An alternative that declares the name as a property keeps it; one that marks it write-only alone does not.
+        val written = classOf("A", "code" to pin, "a" to string)
+        val choices = ManifestFixtures.stateManifest(
+            mapOf(
+                "kept" to mapOf("oneOf" to listOf(written, classOf("B", "code" to string))),
+                "removed" to mapOf("oneOf" to listOf(written, classOf("C", "c" to string))),
+            ),
+        )
+        PayloadMasks(choices).state(type, json("""{"kept":{"code":"k","a":"x"},"removed":{"code":"r","a":"x"}}"""))
+            .toString().assert().isEqualTo("""{"kept":{"code":"k","a":"x"},"removed":{"a":"x"}}""")
+    }
+
     private fun classOf(name: String, vararg properties: Pair<String, Any?>): Map<String, Any?> =
         mapOf("type" to "object", "x-wow-class" to "shop.$name", "properties" to mapOf(*properties))
 }

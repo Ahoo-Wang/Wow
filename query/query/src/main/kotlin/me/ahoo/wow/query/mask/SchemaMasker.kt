@@ -183,7 +183,8 @@ internal class SchemaMasker private constructor(
          */
         fun create(schema: QueryModelSchema, revealsDisplay: Boolean = false, prunes: Boolean = true): SchemaMasker? {
             val definition = if (revealsDisplay) schema.revealedMaskDefinition else schema.maskDefinition
-            val declared = if (prunes) schema.declaredOnly else null
+            // A writer's mask trims nothing, but a write-only value is published by no one (#7691).
+            val declared = if (prunes) schema.declaredOnly else schema.withoutWriteOnly
             return if (definition == null && declared == null) null else SchemaMasker(definition, declared)
         }
     }
