@@ -182,6 +182,14 @@ class FormatShapesTest {
         complete(WrittenAsDescribed::class.java).defs.assert().containsKey(WrittenAsDescribed::class.java.name)
     }
 
+    @Test
+    fun `every class the generator describes as a scalar should have a value, written as its schema's JSON type`() {
+        WireTypes.SCALARS.keys.forEach { type ->
+            FormatShapes.SAMPLES.assert().describedAs(type.name).containsKey(type.kotlin.javaObjectType)
+            FormatShapes.problemOf(type, JsonFormat.Value.empty()).assert().describedAs(type.name).isNull()
+        }
+    }
+
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("table")
     fun `a format should be refused exactly where Wow's JSON writes the value otherwise than its schema states`(

@@ -15,28 +15,163 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonFormat
 import me.ahoo.wow.manifest.tools.WireTypes.JsonType
+import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.net.URI
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.MonthDay
+import java.time.OffsetDateTime
+import java.time.OffsetTime
+import java.time.Period
+import java.time.Year
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Calendar
+import java.util.Currency
+import java.util.Date
+import java.util.GregorianCalendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The values a `@JsonFormat` makes Wow's JSON write otherwise than their schemas describe them (#7524): the generator
  * describes a platform value by its class ([WireTypes.SCALARS]) and an enumeration by its names, and reads no
- * `@JsonFormat`, so a shape that writes another JSON type (an `Instant` as a number, a `BigDecimal` or a `Long` as a
- * string, an enumeration as its index) or a pattern that writes a temporal value or a number in its own text would make
- * the schema state what no writer writes, which the views, the clients and the queries read. The build refuses such a
- * value, naming its path, as it refuses the other shapes it cannot describe. A shape that writes what the schema says
- * (a string as a string, a number as a number) and a pattern on text are what the schema describes, and pass.
+ * `@JsonFormat`, so the schema, which the views, the clients and the queries read, would state what no writer writes.
+ *
+ * One rule decides it, as Jackson applies the format: a format whose shape writes another JSON type than the value's
+ * schema states, or whose pattern writes a value in another text than Wow's JSON writes it without one, is refused,
+ * naming the path. The format is the one Jackson resolves for the value ([formatOf]): its class's (an interface's or a
+ * mix-in's merged in, with the mapper's configured override) with the property's own over it. A value of each class
+ * the generator describes ([SAMPLES], of whole seconds) is written in that format by Wow's state mapper and compared,
+ * so a shape or a pattern Jackson does not apply to the class (a boolean shape on a `String`, a pattern on a `Double`)
+ * passes, and so does a pattern that writes the text Wow's JSON does (an ISO pattern on an `OffsetDateTime`). A bean,
+ * which the schema describes as an object, is refused a shape that writes it otherwise (`ARRAY`).
  */
 internal object FormatShapes {
-    /** The shapes Jackson writes as a JSON number. */
-    private val NUMBERS = setOf(JsonFormat.Shape.NUMBER, JsonFormat.Shape.NUMBER_INT, JsonFormat.Shape.NUMBER_FLOAT)
+    /**
+     * A value of each class [WireTypes.SCALARS] describes, by the class Jackson's serializer handles (a primitive's
+     * box): the dates and times of whole seconds, so a pattern that only leaves out a fraction Wow's JSON writes none
+     * of for them writes the same text.
+     */
+    val SAMPLES: Map<Class<*>, Any> = mapOf(
+        java.lang.Boolean::class.java to true,
+        java.lang.Integer::class.java to 1234,
+        java.lang.Short::class.java to 1234.toShort(),
+        java.lang.Byte::class.java to 12.toByte(),
+        Year::class.java to Year.of(2026),
+        java.lang.Long::class.java to 1234L,
+        BigInteger::class.java to BigInteger.valueOf(1234),
+        java.lang.Float::class.java to 1234.5f,
+        java.lang.Double::class.java to 1234.5,
+        BigDecimal::class.java to BigDecimal("1234.50"),
+        Instant::class.java to Instant.parse("2026-01-02T03:04:05Z"),
+        OffsetDateTime::class.java to OffsetDateTime.parse("2026-01-02T03:04:05+08:00"),
+        ZonedDateTime::class.java to ZonedDateTime.parse("2026-01-02T03:04:05+08:00[Asia/Shanghai]"),
+        Date::class.java to Date.from(Instant.parse("2026-01-02T03:04:05Z")),
+        Calendar::class.java to GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+            time = Date.from(Instant.parse("2026-01-02T03:04:05Z"))
+        },
+        LocalDate::class.java to LocalDate.of(2026, 1, 2),
+        LocalTime::class.java to LocalTime.of(3, 4, 5),
+        OffsetTime::class.java to OffsetTime.of(3, 4, 5, 0, ZoneOffset.ofHours(8)),
+        Duration::class.java to Duration.ofSeconds(3725),
+        Period::class.java to Period.of(1, 2, 3),
+        kotlin.time.Duration::class.java to 3725.seconds,
+        UUID::class.java to UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e"),
+        URI::class.java to URI.create("https://example.com/a"),
+        java.net.URL::class.java to URI.create("https://example.com/a").toURL(),
+        ByteArray::class.java to byteArrayOf(1, 2, 3),
+        String::class.java to "text",
+        java.lang.Character::class.java to 'c',
+        LocalDateTime::class.java to LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+        YearMonth::class.java to YearMonth.of(2026, 1),
+        MonthDay::class.java to MonthDay.of(1, 2),
+        ZoneId::class.java to ZoneId.of("Asia/Shanghai"),
+        ZoneOffset::class.java to ZoneOffset.ofHours(8),
+        TimeZone::class.java to TimeZone.getTimeZone("UTC"),
+        Locale::class.java to Locale.CHINA,
+        Currency::class.java to Currency.getInstance("CNY"),
+    )
 
-    /** The JSON a shape writes a value as, in a message; null for a shape that leaves the value as it is. */
-    private fun writtenAs(shape: JsonFormat.Shape): String? = when (shape) {
-        in NUMBERS -> "a number"
-        JsonFormat.Shape.STRING -> "a string"
-        JsonFormat.Shape.BOOLEAN -> "a boolean"
-        JsonFormat.Shape.ARRAY -> "an array"
-        JsonFormat.Shape.OBJECT, JsonFormat.Shape.POJO -> "an object"
-        else -> null
+    /** The state mapper with a value class's format set, as Jackson applies a property's: one per class and format. */
+    private val mappers = ConcurrentHashMap<Pair<Class<*>, JsonFormat.Value>, JsonMapper>()
+
+    /** The format Jackson gives a class's values wherever they are held, by the class. */
+    private val classFormats = ConcurrentHashMap<Class<*>, JsonFormat.Value>()
+
+    /**
+     * The format Jackson writes a value of [type] in: its class's own, as Jackson's introspection finds it (from the
+     * class, an interface or a mix-in, with the mapper's configured override for the class), with the property's [own]
+     * format over it; null when it sets neither a shape nor a pattern.
+     */
+    fun formatOf(type: Class<*>, own: JsonFormat.Value?): JsonFormat.Value? =
+        classFormats.computeIfAbsent(type) {
+            val config = StateJson.mapper.serializationConfig()
+            val annotated = config.classIntrospectorInstance().forOperation(config)
+                .introspectClassAnnotations(config.constructType(type))
+            val own = config.annotationIntrospector.findFormat(config, annotated)
+            config.getDefaultPropertyFormat(type).withOverrides(own)
+        }.withOverrides(own).takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() }
+
+    /** Why Wow's JSON writes a value of [type] in [format] otherwise than its schema describes it; null when it does not. */
+    fun problemOf(type: Class<*>, format: JsonFormat.Value): String? {
+        val handled = type.kotlin.javaObjectType
+        val sample = if (type.isEnum) type.enumConstants.firstOrNull() else SAMPLES[handled]
+        val expected = if (type.isEnum) JsonType.STRING else WireTypes.SCALARS[type]?.type
+        if (sample == null || expected == null) return objectProblemOf(type, format.shape)
+        val shaped = format.shape != JsonFormat.Shape.ANY
+        val attribute = if (shaped) "@JsonFormat(shape = ${format.shape})" else patterned(format)
+        val written = runCatching { written(handled, sample, format) }
+            .getOrElse { return "$attribute is one Jackson refuses to write it in" }
+        val node = StateJson.mapper.readTree(written)
+        if (!holds(expected, node)) {
+            val described = if (type.isEnum) "by its names" else "as ${describedAs(expected)}"
+            return "$attribute writes it as ${kindOf(node)}, which its schema describes $described"
+        }
+        val plain = written(handled, sample, format.withPattern(""))
+        return if (format.hasPattern() && written != plain) {
+            "${patterned(format)} writes it in its own text ($written, where Wow's JSON writes $plain), which its " +
+                "schema does not describe"
+        } else {
+            null
+        }
+    }
+
+    private fun patterned(format: JsonFormat.Value) = "@JsonFormat(pattern = \"${format.pattern}\")"
+
+    /** The JSON text Wow's state mapper writes [value], of the class [handled], in [format]. */
+    private fun written(handled: Class<*>, value: Any, format: JsonFormat.Value): String =
+        mappers.computeIfAbsent(handled to format) {
+            StateJson.mapper.rebuild().withConfigOverride(handled) { it.setFormat(format) }.build()
+        }.writeValueAsString(value)
+
+    /** Whether [node] is a value of the JSON [type] a schema states. */
+    private fun holds(type: JsonType, node: JsonNode): Boolean = when (type) {
+        JsonType.INTEGER -> node.isIntegralNumber
+        JsonType.NUMBER -> node.isNumber
+        JsonType.STRING -> node.isString
+        JsonType.BOOLEAN -> node.isBoolean
+    }
+
+    /** The JSON [node] is, in a message. */
+    private fun kindOf(node: JsonNode): String = when {
+        node.isNumber -> "a number"
+        node.isString -> "a string"
+        node.isBoolean -> "a boolean"
+        node.isArray -> "an array"
+        else -> "an object"
     }
 
     /** What the schema of a scalar of the JSON [type] describes it as, in a message. */
@@ -46,53 +181,20 @@ internal object FormatShapes {
         JsonType.BOOLEAN -> "a boolean"
     }
 
-    /** Why Wow's JSON writes a value of [type] in [format] otherwise than its schema describes it; null when it does not. */
-    fun problemOf(type: Class<*>, format: JsonFormat.Value): String? {
-        val shape = format.shape
-        val written = writtenAs(shape)
-        if (type.isEnum) {
-            return written?.takeIf { shape != JsonFormat.Shape.STRING }?.let {
-                "@JsonFormat(shape = $shape) writes it as $it, which its schema describes by its names"
-            }
-        }
-        val scalar = WireTypes.SCALARS[type] ?: return objectProblemOf(type, shape, written)
-        val described = describedAs(scalar.type)
-        if (written != null && written != described) {
-            return "@JsonFormat(shape = $shape) writes it as $written, which its schema describes as $described"
-        }
-        val formatted = scalar.format != null || scalar.type != JsonType.STRING || isTemporal(type)
-        return if (format.hasPattern() && formatted) {
-            "@JsonFormat(pattern = \"${format.pattern}\") writes it in its own text, which its schema does not describe"
-        } else {
-            null
-        }
-    }
-
     /**
-     * Why a value of the class [type], which its schema describes as an object, is written as [written] in [shape]:
-     * a bean of `shape = ARRAY`, its properties' values in an array, say. A container is its elements' (a list's
+     * Why a value of the class [type], which its schema describes as an object, is written otherwise in [shape]: a
+     * bean of `shape = ARRAY`, its properties' values in an array. A container is its elements' (a list's
      * `@JsonFormat` is its elements'), and a platform class's own schema is its own.
      */
-    private fun objectProblemOf(type: Class<*>, shape: JsonFormat.Shape, written: String?): String? {
+    private fun objectProblemOf(type: Class<*>, shape: JsonFormat.Shape): String? {
         val described = !type.isArray && !Collection::class.java.isAssignableFrom(type) &&
             !Map::class.java.isAssignableFrom(type) && !WireTypes.isPlatform(type)
-        return if (described && written != null && written != "an object") {
-            "@JsonFormat(shape = $shape) writes it as $written, which its schema describes as an object"
+        return if (described && shape == JsonFormat.Shape.ARRAY) {
+            "@JsonFormat(shape = $shape) writes it as an array, which its schema describes as an object"
         } else {
             null
         }
     }
-
-    /** The `@JsonFormat` the class [type] declares, which Jackson writes it in wherever it is held; null for none. */
-    private fun classFormatOf(type: Class<*>): JsonFormat.Value? =
-        type.getAnnotation(JsonFormat::class.java)?.let(JsonFormat.Value::from)
-            ?.takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() }
-
-    /**
-     * Whether [type] is a date or a time of no format of its own (a `LocalDateTime`, a `YearMonth`), which a pattern
-     * writes in another text than the one its class reads; a `Date` or a `Calendar` has its format, `date-time`.
-     */
-    private fun isTemporal(type: Class<*>): Boolean = type.name.startsWith("java.time.")
 
     /**
      * Where the [roots], the classes a fragment refers to, hold a value a `@JsonFormat` writes otherwise than its schema
@@ -102,8 +204,7 @@ internal object FormatShapes {
     fun problems(roots: Collection<Class<*>>, declared: Set<String>): List<String> = buildList {
         val walk = WrittenTypes { step ->
             (step.type.name in declared || step.property in declared).also { skipped ->
-                val format = step.format ?: classFormatOf(step.type)
-                val problem = format?.takeUnless { skipped }?.let { problemOf(step.type, it) }
+                val problem = formatOf(step.type, step.format)?.takeUnless { skipped }?.let { problemOf(step.type, it) }
                 problem?.let { add("${step.path} (${step.type.name}): $it") }
             }
         }

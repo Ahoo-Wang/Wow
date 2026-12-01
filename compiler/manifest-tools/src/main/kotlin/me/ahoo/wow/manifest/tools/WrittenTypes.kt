@@ -139,7 +139,8 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
         prop.member.declaringClass,
         prop.getAnnotation(JsonTypeInfo::class.java),
         prop.getAnnotation(JsonSubTypes::class.java)?.value?.map { it.value.java },
-        // As Jackson finds it: the property's @JsonFormat over its value class's (an enumeration's, say).
+        // The property's own @JsonFormat, with the mapper's configured override for its class, as Jackson finds it;
+        // FormatShapes.formatOf merges the class's own under it.
         prop.findPropertyFormat(config, prop.type.rawClass)
             .takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() },
     )
