@@ -29,8 +29,9 @@ import me.ahoo.wow.api.wire.WireNames
  * reader of a newer writer's Manifest reads the keys it does not know past, and an enumeration's values are those of
  * this writer: a reader reads one it does not know leniently ([ManifestTree.read]).
  *
- * It states what [ManifestTree.read] refuses of one entry beyond its keys and types: a state revision from 1 to an
- * Int's maximum, a path variable that is not required, a written `retry` other than `none` without its `retryAfter`
+ * It states what [ManifestTree.read] refuses of one entry beyond its keys and types: each integer a whole number an
+ * Int holds, which the reader reads exactly, a state revision and a Retry-After from 1, a path variable that is not
+ * required, a written `retry` other than `none` without its `retryAfter`
  * or `none` with one, and a declared access attribute of a built-in one's name ([AccessAttributeName.BUILT_IN]). It
  * does not state what the reader refuses across entries or by what it knows itself: two contexts of one name, two
  * aggregates of one name in a context, and a `requires` marker the reader does not understand ([ManifestFeatures]).
@@ -148,7 +149,7 @@ object ManifestSchema {
             ),
             SNAPSHOT to objectOf(
                 "Whether an aggregate keeps snapshots, and the revision of their state.",
-                listOf("enabled"), "enabled" to boolean(), "stateRevision" to obj("type" to "integer", "minimum" to 1, "maximum" to Int.MAX_VALUE)
+                listOf("enabled"), "enabled" to boolean(), "stateRevision" to integer(minimum = 1)
             ),
             QUERY to objectOf(
                 "A query model of an aggregate (snapshot, events) and its routes.",
@@ -200,9 +201,7 @@ object ManifestSchema {
                     RetryAdvice.entries,
                     "What a retry may do, as a problem of the code says: none when left out.",
                 ),
-                "retryAfter" to obj(
-                    "type" to "integer",
-                    "minimum" to 1,
+                "retryAfter" to integer(minimum = 1) + obj(
                     "description" to "The seconds to wait before a retry, the problem's Retry-After; given with retry.",
                 ),
             ) + obj(
@@ -329,7 +328,9 @@ object ManifestSchema {
 
     private fun boolean(description: String? = null) = obj("type" to "boolean", "description" to description)
 
-    private fun integer() = obj("type" to "integer")
+    /** An integer the reader reads as an Int ([ManifestTree.read]): a whole number from [minimum] to an Int's maximum. */
+    private fun integer(minimum: Int = Int.MIN_VALUE) =
+        obj("type" to "integer", "minimum" to minimum, "maximum" to Int.MAX_VALUE)
 
     private fun inlineSchema() = obj(
         "type" to "object",

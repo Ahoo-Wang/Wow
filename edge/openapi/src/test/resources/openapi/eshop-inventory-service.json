@@ -2951,7 +2951,9 @@
             "description" : "The event's former names."
           },
           "revision" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "schema" : {
             "type" : "string",
@@ -2985,7 +2987,9 @@
             "type" : "string"
           },
           "status" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "description" : {
             "type" : "string"
@@ -2998,6 +3002,7 @@
           "retryAfter" : {
             "type" : "integer",
             "minimum" : 1,
+            "maximum" : 2147483647,
             "description" : "The seconds to wait before a retry, the problem's Retry-After; given with retry."
           }
         },
@@ -3160,7 +3165,9 @@
         "description" : "A subscription's retry budget.",
         "properties" : {
           "maxAttempts" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "initialBackoff" : {
             "type" : "string"
