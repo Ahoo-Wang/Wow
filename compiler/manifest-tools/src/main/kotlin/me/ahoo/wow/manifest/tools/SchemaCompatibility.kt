@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.FALSE
 import me.ahoo.wow.manifest.tools.SchemaShapes.FORMAT
 import me.ahoo.wow.manifest.tools.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.LOWER_BOUNDS
+import me.ahoo.wow.manifest.tools.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
@@ -32,6 +33,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.UPPER_BOUNDS
 import me.ahoo.wow.manifest.tools.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.SchemaShapes.properties
+import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.SchemaShapes.required
 import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
@@ -52,6 +54,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | a state property renamed, its query path kept by `x-wow-alias` (its JSON name is the new one) | breaking |
  * | a required property added, or an optional one made required | breaking |
  * | an optional property added, or a required one made optional | additive |
+ * | a command body's optional property added whose schema admits no `null`, at any depth | breaking |
  * | a `readOnly` property added (a computed property: written, never read back) | additive |
  * | a `readOnly` property made a field the schema requires / a required field made `readOnly` | breaking / additive |
  * | a type narrowed (`["string","null"]` to `"string"`, `number` to `integer`, any to a type) | breaking |
@@ -60,6 +63,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | an enum value added, or the enum lifted | additive |
  * | an alternative of `anyOf` / `oneOf` no current alternative accepts | breaking |
  * | an alternative added | additive |
+ * | an input's or a stored record's alternative changed, still taking the old one's values: each change at its index | as the change is |
  * | an alternative of `oneOf` added or widened that may accept a value another accepts | breaking |
  * | an alternative of `oneOf` added whose required discriminator no other alternative's values hold | additive |
  * | an output's alternative of `oneOf` removed or narrowed that another overlaps, so a value both took is produced | breaking |
@@ -93,6 +97,15 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * written. A `readOnly` property removed is still a property removed: a reader that refuses an unknown property, a
  * command's body's, refuses the value an old client hands back.
  *
+ * A command's body that travels between nodes is read twice: by the node that admits it, which reads it into the
+ * command's class and writes that object on, a default nobody gave among it, and by the node that decides it, which
+ * refuses a property its class lacks and takes only an unknown `null` as absent. During a rollout the second may run
+ * the release before. So, in a command's body ([compare]'s `commandBody`) and every value type it reaches, a property
+ * added that is neither required nor `readOnly` and whose schema admits no `null` (`Int = 0`) breaks until every node
+ * runs the release, and a required one added says so too. What the schema cannot tell is a nullable property whose
+ * default is not `null` (`Int? = 0`): its schema is that of `Int? = null`, the remedy, so it is not reported. A
+ * route's request and a state's or an event's schema are no command's body.
+ *
  * Annotations (`description`, `title`, `default`, …), `x-wow-index` and `x-wow-text` are not contract and are
  * ignored: what a field can be searched by is the capability descriptor's, which a store's mapping decides as much as
  * the marker. So is `x-wow-class`, the class a value is written from, as a keyword (a class renamed with its shape
@@ -119,7 +132,8 @@ internal class SchemaCompatibility(
     /**
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
      * the schema is an aggregate state: its properties are query fields at `state.<name>`, and a property whose
-     * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON.
+     * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
+     * [commandBody], it is a command's body, which a node of the release before reads during a rollout.
      */
     fun compare(
         path: String,
@@ -127,10 +141,11 @@ internal class SchemaCompatibility(
         current: String,
         queryRoot: Boolean = false,
         direction: SchemaDirection = SchemaDirection.INPUT,
+        commandBody: Boolean = false,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction)
+        val comparison = Comparison(direction, commandBody)
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
-        return comparison.changes
+        return comparison.reported
     }
 
     /**
@@ -143,23 +158,37 @@ internal class SchemaCompatibility(
         current: Map<String, Any?>,
         direction: SchemaDirection,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction)
+        val comparison = Comparison(direction, commandBody = false)
         comparison.compare(path, baseline, current, null)
-        return comparison.changes
+        return comparison.reported
     }
 
     private fun refSchema(ref: String): Map<String, Any?> = mapOf(REF to ref)
 
     /**
-     * One comparison in [direction]. [comparing] holds the pairs of references being compared, each as written (a
-     * nullable reference is another pair than the bare one), so a recursive type ends the comparison instead of
-     * looping; a trial of one alternative starts with the pairs its enclosing comparison holds.
+     * One comparison in [direction], of a command's body and the value types it reaches when [commandBody]. [comparing]
+     * holds the pairs of references being compared, each as written (a nullable reference is another pair than the
+     * bare one), so a recursive type ends the comparison instead of looping; a trial of one alternative starts with the
+     * pairs its enclosing comparison holds.
      */
     private inner class Comparison(
         private val direction: SchemaDirection,
+        private val commandBody: Boolean,
         private val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
     ) {
         val changes = mutableListOf<ManifestChange>()
+
+        /**
+         * The properties added to a command's body that break a rollout ([rollout]): kept apart from [changes], so an
+         * alternative is matched by its other changes, and the ones of the alternative matched are reported.
+         */
+        val rollouts = mutableListOf<ManifestChange>()
+
+        /** What this comparison reports: its [changes], then its [rollouts]. */
+        val reported: List<ManifestChange> get() = changes + rollouts.distinct()
+
+        /** Whether this comparison found nothing. */
+        val unchanged: Boolean get() = changes.isEmpty() && rollouts.isEmpty()
 
         /**
          * A change that accepts fewer values: breaking for an input, which old clients send; additive for an output, and
@@ -278,12 +307,15 @@ internal class SchemaCompatibility(
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
             (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
-                if (name in newRequired) {
-                    narrowed("$path.$name", "required field added")
-                } else {
-                    additive("$path.$name", "optional field added")
-                }
+                added("$path.$name", newProperties[name], name in newRequired)
             }
+        }
+
+        /** A [property] added at [path], [required] or not ([rollout]). */
+        private fun added(path: String, property: Any?, required: Boolean) = when {
+            !required -> rollout(path, property)
+            commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
+            else -> narrowed(path, "required field added")
         }
 
         /**
@@ -295,6 +327,38 @@ internal class SchemaCompatibility(
             if (direction == SchemaDirection.OUTPUT) return required
             val properties = properties(schema)
             return required.filterTo(mutableSetOf()) { (properties[it] as? Map<*, *>)?.get(READ_ONLY) != true }
+        }
+
+        /**
+         * An optional [property] added at [path]: additive, but in a command's body when it is not `readOnly` and its
+         * schema admits no `null`, a value the node that admits the command always writes, which a node of the release
+         * before refuses as a property its class lacks until every node runs the release (#7534).
+         */
+        private fun rollout(path: String, property: Any?) {
+            if (commandBody && (property as? Map<*, *>)?.get(READ_ONLY) != true && !admitsNull(property)) {
+                rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+            } else {
+                additive(path, "optional field added")
+            }
+        }
+
+        /**
+         * Whether [schema], as written in the current definitions, accepts `null`: each keyword that limits a value's
+         * type does (its `$ref`'s definition, its `type`, `enum` and `const`, one alternative of `anyOf` / `oneOf`,
+         * every member of `allOf`); a schema that limits none takes any value. It is read as written, not [resolve]d:
+         * a nullable reference to an enumeration (`anyOf: [{"type": "null"}, {"$ref": …}]`) accepts `null`, which the
+         * enumeration's own values do not list. [seen] holds the definitions on the way, so a recursive one ends.
+         */
+        private fun admitsNull(schema: Any?, seen: Set<String> = emptySet()): Boolean {
+            val written = schema as? Map<*, *> ?: return schema != false
+            val key = refKey(written)
+            val type = written[TYPE]
+            return (key == null || key !in seen && admitsNull(currentDefs[key] ?: true, seen + key)) &&
+                (type == null || type == NULL || type is List<*> && NULL in type) &&
+                (written[ENUM] as List<*>?)?.contains(null) != false &&
+                (CONST !in written || written[CONST] == null) &&
+                ALTERNATIVES.all { (written[it] as List<*>?)?.any { member -> admitsNull(member, seen) } != false } &&
+                (written[ALL_OF] as List<*>?).orEmpty().all { admitsNull(it, seen) }
         }
 
         /** The current property [name] became: itself, or the one whose `x-wow-alias` keeps its [queryPath]. */
@@ -326,15 +390,19 @@ internal class SchemaCompatibility(
             if (keyword !in old && keyword !in new) return
             val oldAlternatives = old[keyword] as List<*>? ?: listOf(true)
             val newAlternatives = new[keyword] as List<*>? ?: listOf(true)
-            // The changes of [old] to [new], null when one breaks; the pairs compared around it stay compared, so a
-            // recursive alternative ends instead of looping.
-            val trial = { old: Any?, new: Any? ->
-                val trial = Comparison(direction, comparing.toMutableSet())
-                trial.compare(path, old, new, null)
-                trial.changes.takeIf { changes -> changes.none { it.kind == ChangeKind.BREAKING } }
+            // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
+            // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
+            // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
+            val trial = { at: String, old: Any?, new: Any? ->
+                Comparison(direction, commandBody, comparing.toMutableSet()).takeIf { trial ->
+                    trial.compare(at, old, new, null)
+                    trial.changes.none { it.kind == ChangeKind.BREAKING }
+                }
             }
             if (direction == SchemaDirection.OUTPUT) {
-                compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives, trial)
+                compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { old, new ->
+                    trial(path, old, new)?.changes
+                }
                 return
             }
             // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
@@ -343,14 +411,17 @@ internal class SchemaCompatibility(
                 // An unchanged alternative first, then the first that still accepts its values: of `[number, integer]`,
                 // `integer` is matched with `integer`, not with `number`, which accepts it too (#6880).
                 val matches = newAlternatives.indices.mapNotNull { candidate ->
-                    trial(alternative, newAlternatives[candidate])?.let { candidate to it.isEmpty() }
+                    val at = "$path.$keyword[$candidate]"
+                    trial(at, alternative, newAlternatives[candidate])?.let { candidate to it }
                 }
-                val match = matches.firstOrNull { it.second } ?: matches.firstOrNull()
+                val match = matches.firstOrNull { it.second.unchanged } ?: matches.firstOrNull()
                 if (match == null) {
                     breaking("$path.$keyword[$index]", "alternative no longer accepted")
                 } else {
                     // Unchanged only when every old alternative it matched is.
-                    matched.merge(match.first, match.second, Boolean::and)
+                    matched.merge(match.first, match.second.unchanged, Boolean::and)
+                    changes += match.second.changes.filterNot { it in changes }
+                    rollouts += match.second.rollouts
                 }
             }
             (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", "alternative added") }
@@ -397,7 +468,7 @@ internal class SchemaCompatibility(
 
         /** Whether [new] accepts every value [old] accepts: compared as an input, nothing breaks. */
         private fun taken(path: String, old: Any?, new: Any?): Boolean {
-            val trial = Comparison(SchemaDirection.INPUT, comparing.toMutableSet())
+            val trial = Comparison(SchemaDirection.INPUT, commandBody = false, comparing.toMutableSet())
             trial.compare(path, old, new, null)
             return trial.changes.none { it.kind == ChangeKind.BREAKING }
         }
@@ -548,6 +619,17 @@ internal class SchemaCompatibility(
     private companion object {
         const val STATE = "state"
         const val READ_ONLY = "readOnly"
+
+        /** An optional property added to a command's body that a node always writes ([Comparison.rollout]). */
+        const val DEFAULTED_ROLLOUT = "field added with a default that is not null: a node of the earlier release " +
+            "refuses a command a newer node admitted, which carries the default, as an unknown property " +
+            "(wow.command.malformed) until every node runs this release; declare it nullable with no default but " +
+            "null (Int? = null), and a later release, once every node reads it, may give it a default (Int? = 0)"
+
+        /** What a required property added to a command's body breaks besides an old client's body without it. */
+        const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +
+            "which carries it, as an unknown property (wow.command.malformed) until every node runs this release"
+
         val ALTERNATIVES = listOf(ANY_OF, ONE_OF)
 
         /** The keywords that say what a value is: a schema with none of them takes any value. */

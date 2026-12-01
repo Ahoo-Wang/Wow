@@ -190,7 +190,7 @@ internal fun Changes.compareContextCommand(path: String, baseline: CommandManife
  */
 private fun Changes.compareCommand(path: String, baseline: CommandManifest, current: CommandManifest, owned: Side?) {
     compareAliases("$path.aliases", baseline.aliases, current.aliases)
-    list += schemas.compare("$path.schema", baseline.schema, current.schema)
+    list += schemas.compare("$path.schema", baseline.schema, current.schema, commandBody = true)
     compareInternal("$path.internal", baseline.internal, current.internal)
     compareOccurredAt("$path.occurredAtProperty", baseline.occurredAtProperty, current.occurredAtProperty)
     compareIdProperty("$path.idProperty", baseline.idProperty, current.idProperty)
