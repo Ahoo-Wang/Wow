@@ -120,15 +120,14 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             // The reference buckets a decimal column in doubles, as it does a snapshot's decimal field.
             KnownDifference(
                 HISTOGRAM.key,
-                "memory",
+                WowColumns.MEMORY,
                 7586,
                 SnapshotMatrixKnown.ENTRIES.single { it.row == SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key }.answer,
             ),
-            // ClickHouse holds Decimal(18, 2) and buckets it as toFloat64 (ClickHouseAggregationCompiler): listed under
-            // #7586 until the coordinator says which issue holds it.
+            // ClickHouse holds Decimal(18, 2) and buckets it as toFloat64 (ClickHouseAggregationCompiler), added to #7586.
             KnownDifference(
                 HISTOGRAM.key,
-                "clickhouse",
+                WowColumns.CLICKHOUSE,
                 7586,
                 SnapshotMatrixKnown.ENTRIES.single { it.row == SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key }.answer,
             ),

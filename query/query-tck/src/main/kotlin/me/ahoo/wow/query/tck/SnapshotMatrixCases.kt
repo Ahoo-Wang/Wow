@@ -237,7 +237,11 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val gateway = gateway(fixture, budget)
         val row = SnapshotMatrixKnown.UNINDEXED_SORT
         val query = ListQuery(MatchAllFilter, sort = listOf(Sort(NAME, Sort.Direction.ASC)), limit = LIMIT)
-        cell(row, answer = ids(gateway, query))
+        // Refused where the store's binding says no index leads the sort, as admission reads it (#7588).
+        val unindexed = fixture.schema.field(NAME)?.binding(QueryCapability.SORT)?.indexed == false
+        val expected =
+            if (unindexed) SnapshotMatrixKnown.EXPENSIVE else SnapshotMatrixKnown.expected(row.key, matrixColumn)
+        cell(row, expected, answer = ids(gateway, query))
     }
 
     @Test

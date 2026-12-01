@@ -73,12 +73,10 @@ internal object SnapshotMatrixKnown {
     /** A search where the schema grants no full-text terms: refused at admission. */
     val SEARCH_REFUSED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.MODEL_SEARCH_UNSUPPORTED)
 
-    private val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
+    /** A sort or a filter refused as an expensive operator the entry does not allow. */
+    val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
 
     private val STORAGE_UNSUPPORTED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
-
-    /** The columns whose stores say whether an index leads a sort (#7588): PostgreSQL and MongoDB. */
-    private val INDEXED_FACTS = setOf("postgres", "mongo")
 
     /** The answer the cell of [row] expects in [column]. */
     fun expected(row: String, column: String): QueryAnswer = EXPECTED.getValue(row)(column)
@@ -98,7 +96,10 @@ internal object SnapshotMatrixKnown {
         LITERAL_CONTROLS.key to { _ -> literals("[]") },
         // Nulls last, their ties by id in the sort's direction.
         KEYSET_NULLS.key to { _ -> rows("k1", "k3", "k5", "k4", "k2") },
-        UNINDEXED_SORT.key to { column -> if (column in INDEXED_FACTS) EXPENSIVE else rows("alpha", "beta") },
+        // The rows where the store says nothing of an index or says one leads the sort; refused where it says none
+        // does (the field's SORT binding, `indexed == false`: PostgreSQL's and MongoDB's facts, #7588), which the
+        // row's test asks the binding for.
+        UNINDEXED_SORT.key to { _ -> rows("alpha", "beta") },
         EQ_NULL.key to { _ -> EXPENSIVE },
         OFFSET_PAST_CLOCK.key to { _ -> QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH) },
     )
@@ -123,7 +124,7 @@ internal object SnapshotMatrixKnown {
         // The reference buckets a plain decimal field in doubles.
         KnownDifference(
             DECIMAL_HISTOGRAM.key,
-            "memory",
+            WowColumns.MEMORY,
             7586,
             rows(
                 "0.07 {bucket:0.28,n:1}",
@@ -133,18 +134,18 @@ internal object SnapshotMatrixKnown {
             ),
         ),
         // PostgreSQL compares HAVING exactly: 2^53 + 1 is past 2^53, an average of 1/3 is not its double.
-        KnownDifference(HAVING_EXACTNESS.key, "postgres", 7590, rows("past BIG")),
+        KnownDifference(HAVING_EXACTNESS.key, WowColumns.POSTGRES, 7590, rows("past BIG")),
         // A NUL in a literal match fails the store: a 500.
-        KnownDifference(LITERAL_CONTROLS.key, "postgres", 7594, literals("failed wow.query.failed")),
-        KnownDifference(LITERAL_CONTROLS.key, "mongo", 7594, literals("failed wow.query.failed")),
+        KnownDifference(LITERAL_CONTROLS.key, WowColumns.POSTGRES, 7594, literals("failed wow.query.failed")),
+        KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
         // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
-        KnownDifference(SEARCH_TERMS.key, "mongo", 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
+        KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
         // MongoDB admits a search under OR, which its server cannot plan: a 500.
-        KnownDifference(SEARCH_UNDER_OR.key, "mongo", 7592, QueryAnswer.Failed("wow.query.failed")),
+        KnownDifference(SEARCH_UNDER_OR.key, WowColumns.MONGO, 7592, QueryAnswer.Failed("wow.query.failed")),
         // MongoDB's bare $unwind groups a null and a scalar element as a sku of null.
         KnownDifference(
             ELEMENT_EXPANSION.key,
-            "mongo",
+            WowColumns.MONGO,
             7585,
             rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "terms {n:2,sku:null}", "count {n:4}"),
         ),

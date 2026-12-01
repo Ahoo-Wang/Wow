@@ -77,6 +77,21 @@ internal fun canonical(node: JsonNode): String = when {
     else -> node.toString()
 }
 
+/**
+ * Wow's own columns of the backend matrix (#7612): the keys its backends' test classes give as their `matrixColumn`,
+ * and the only columns a table of known differences may list, since a cell is checked only where a backend runs its
+ * column (a query-tck test holds every entry to them).
+ */
+internal object WowColumns {
+    const val MEMORY = "memory"
+    const val POSTGRES = "postgres"
+    const val MONGO = "mongo"
+    const val ELASTICSEARCH = "elasticsearch"
+    const val CLICKHOUSE = "clickhouse"
+
+    val ALL: Set<String> = setOf(MEMORY, POSTGRES, MONGO, ELASTICSEARCH, CLICKHOUSE)
+}
+
 /** A row of a spec's matrix, by its stable key: the cell names and the table of known differences use it. */
 internal class QueryMatrixRow(override val key: String) : MatrixKey
 

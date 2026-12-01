@@ -91,14 +91,18 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
         val KNOWN: List<KnownDifference<QueryAnswer>> = listOf(
             // PostgreSQL compares its nullable access column IS NOT NULL.
-            KnownDifference(STREAM_FIELDS.key, "postgres", 7587, answer(absentAccess = true)),
+            KnownDifference(STREAM_FIELDS.key, WowColumns.POSTGRES, 7587, answer(absentAccess = true)),
             // MongoDB's log leaves the four out of a stream that has none, and compiles exists to $exists.
-            KnownDifference(STREAM_FIELDS.key, "mongo", 7587, answer(absentAccess = true, absentScalars = true)),
-            // Elasticsearch indexes no value for a null: listed under #7587, whose decision covers every backend,
-            // until the coordinator says which issue holds it.
             KnownDifference(
                 STREAM_FIELDS.key,
-                "elasticsearch",
+                WowColumns.MONGO,
+                7587,
+                answer(absentAccess = true, absentScalars = true),
+            ),
+            // Elasticsearch indexes no value for a null (added to #7587, whose decision covers every backend).
+            KnownDifference(
+                STREAM_FIELDS.key,
+                WowColumns.ELASTICSEARCH,
                 7587,
                 answer(absentAccess = true, absentScalars = true),
             ),
