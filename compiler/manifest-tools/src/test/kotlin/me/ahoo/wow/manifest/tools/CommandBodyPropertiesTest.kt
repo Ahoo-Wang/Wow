@@ -42,9 +42,14 @@ data class Bundled(@get:HiddenMark val productId: String, val quantity: Int)
 @JsonIgnoreProperties("productId")
 data class Listed(val productId: String, val quantity: Int)
 
-/** Written, as its getter is allowed, and never read back. */
+/** Written, as its getter is allowed, and never read back, as a computed id is: the ref carries it. */
 @JsonIgnoreProperties(value = ["productId"], allowGetters = true)
 data class IdWrittenOnly(val productId: String?, val quantity: Int)
+
+/** A computed id: Wow's JSON writes it and reads none of it, and the command computes it. */
+data class IdComputed(val warehouse: String, val code: String) {
+    val productId: String get() = "$warehouse-$code"
+}
 
 /** Read, as its setter is allowed, and never written. */
 @JsonIgnoreProperties(value = ["productId"], allowSetters = true)
@@ -68,10 +73,10 @@ class SetBack(@get:JsonIgnore(false) override val productId: String, val quantit
 data class IdRenamed(@JsonProperty("stock") val productId: String, val quantity: Int)
 
 /**
- * A command's `@AggregateId` and `@OccurredAt` properties are read from its body as Wow's JSON writes it, and its class
- * reads them back (#7672): the Manifest generation, which has the classes loaded, asks Wow's JSON itself which properties
- * it writes and reads, so a mark the compiler cannot weigh as Jackson does (a setter's, a bundle's, a Java bean
- * accessor's, an interface's, a superclass constructor's, one set back) is decided as Jackson decides it.
+ * A command's `@AggregateId` and `@OccurredAt` properties are properties Wow's JSON writes (#7672): the Manifest
+ * generation, which has the classes loaded, asks Wow's JSON itself which it writes, so a mark the compiler cannot weigh
+ * as Jackson does (a setter's, a bundle's, a Java bean accessor's, an interface's, a superclass constructor's, one set
+ * back) is decided as Jackson decides it. One it writes and reads none of, a computed id, is one: the ref carries it.
  */
 class CommandBodyPropertiesTest {
     private fun fragment(type: Class<*>, idProperty: String? = null, occurredAtProperty: String? = null) = Manifest(
@@ -102,7 +107,7 @@ class CommandBodyPropertiesTest {
         assertThrows<IllegalStateException> { complete(fragment) }.message.orEmpty()
 
     @Test
-    fun `an id property Wow's JSON neither writes nor reads should fail the generation, named`() {
+    fun `an id property Wow's JSON does not write should fail the generation, named`() {
         listOf(
             SetterIgnored::class.java to "productId",
             Bundled::class.java to "productId",
@@ -111,18 +116,16 @@ class CommandBodyPropertiesTest {
             JavaMarkedRecord::class.java to "stockId",
         ).forEach { (type, property) ->
             refusal(fragment(type, idProperty = property)).assert().describedAs(type.name).contains(
-                "shop.stock command Reserve (${type.name}): its @AggregateId property $property is neither written " +
-                    "nor read by Wow's JSON",
-                "Commands whose bodies Wow's JSON writes or reads without the property",
+                "shop.stock command Reserve (${type.name}): its @AggregateId property $property is not written by " +
+                    "Wow's JSON",
+                "Commands whose bodies Wow's JSON writes without the property",
             )
         }
     }
 
     @Test
-    fun `an id property Wow's JSON writes and does not read, or reads and does not write, should fail too`() {
+    fun `an id property Wow's JSON reads and does not write should fail too`() {
         val property = "its @AggregateId property productId"
-        refusal(fragment(IdWrittenOnly::class.java, idProperty = "productId")).assert()
-            .contains("(${IdWrittenOnly::class.java.name}): $property is not read by Wow's JSON")
         refusal(fragment(IdReadOnly::class.java, idProperty = "productId")).assert()
             .contains("(${IdReadOnly::class.java.name}): $property is not written by Wow's JSON")
     }
@@ -131,7 +134,7 @@ class CommandBodyPropertiesTest {
     fun `an occurred-at property Wow's JSON does not carry should fail the generation, named`() {
         refusal(fragment(OccurredHidden::class.java, occurredAtProperty = "placedAt")).assert().contains(
             "shop.stock command Reserve (${OccurredHidden::class.java.name}): its @OccurredAt property placedAt is " +
-                "neither written nor read by Wow's JSON",
+                "not written by Wow's JSON",
         )
     }
 
@@ -142,6 +145,9 @@ class CommandBodyPropertiesTest {
             fragment(SetBack::class.java, idProperty = "productId"),
             // Named as Jackson writes it, which is what the Manifest gives.
             fragment(IdRenamed::class.java, idProperty = "stock"),
+            // Written and never read back, as a computed id is.
+            fragment(IdComputed::class.java, idProperty = "productId"),
+            fragment(IdWrittenOnly::class.java, idProperty = "productId"),
         ).forEach { fragment ->
             complete(fragment).defs.assert().isNotEmpty()
         }

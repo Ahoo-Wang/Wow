@@ -17,27 +17,26 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 
 /**
  * The properties of a command's body Wow reads its aggregate's id and the time it records from (#7672). The Manifest
  * names them (`idProperty`, `occurredAtProperty`, which the compiler takes from `@AggregateId` and `@OccurredAt`), and
- * Wow reads each from the body as Wow's JSON writes it, into the command its class reads.
+ * Wow's JSON must write each: the command's schema declares what it writes, a sender without the class sends what the
+ * schema declares, and a node's body holds what it writes of the class. A property it writes and reads none of, a
+ * computed id, is one: the command computes it, and the ref carries it.
  *
- * Whether Wow's JSON writes and reads a property is Jackson's to say: a mark on any of its accessors (the getter, the
- * field, the setter, a creator parameter of the class being read, an interface's method, one inside an annotation that
- * bundles Jackson's), the nearer mark over the one it overrides, and the class's `@JsonIgnoreProperties` with its
- * `allowGetters` and `allowSetters`. The generation, which has the classes loaded, asks Wow's JSON itself (its
- * serializer's properties and its deserializer's) and refuses a command whose class it writes or reads without one,
- * naming it.
+ * Whether Wow's JSON writes a property is Jackson's to say: a mark on any of its accessors (the getter, the field, the
+ * setter, a creator parameter of the class being written, an interface's method, one inside an annotation that bundles
+ * Jackson's), the nearer mark over the one it overrides, and the class's `@JsonIgnoreProperties`. The generation, which
+ * has the classes loaded, asks Wow's JSON itself (its serializer's properties) and refuses a command whose class it
+ * writes without one, naming it.
  */
 internal object CommandBodyProperties {
     /**
      * Where the commands of [fragment]'s aggregates, of the classes [types] holds by schema key, name an `@AggregateId`
-     * or `@OccurredAt` property Wow's JSON does not both write and read: each by its command, its class, the mark and the
-     * property.
+     * or `@OccurredAt` property Wow's JSON does not write: each by its command, its class, the mark and the property.
      */
     fun problems(fragment: Manifest, types: Map<String, Class<*>>): List<String> = buildList {
         fragment.contexts.forEach { context ->
@@ -49,9 +48,9 @@ internal object CommandBodyProperties {
                         command.idProperty?.let { "@AggregateId" to it },
                         command.occurredAtProperty?.let { "@OccurredAt" to it },
                     )
-                    named.forEach { (mark, property) ->
-                        val missing = missing(type, property) ?: return@forEach
-                        add("$label: its $mark property $property is $missing by Wow's JSON")
+                    val written = written(type)
+                    named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
+                        add("$label: its $mark property $property is not written by Wow's JSON")
                     }
                 }
             }
@@ -60,23 +59,11 @@ internal object CommandBodyProperties {
 
     /** The failure of [problems]: each command, and what to do. */
     fun problem(problems: List<String>): String =
-        "Commands whose bodies Wow's JSON writes or reads without the property Wow reads their aggregate's id or " +
-            "their time from: ${problems.joinToString("; ")}. Wow reads it from the body as Wow's JSON writes it, and " +
-            "the command's class reads it back: remove what leaves it out (a @JsonIgnore on any of its accessors, its " +
-            "setter's included, or in an annotation that bundles one, or its name in @JsonIgnoreProperties), or mark a " +
-            "property Wow's JSON writes and reads."
-
-    /** How Wow's JSON leaves [property] of [type] out; null when it writes and reads it. */
-    private fun missing(type: Class<*>, property: String): String? {
-        val written = property in written(type)
-        val read = property in read(type)
-        return when {
-            written && read -> null
-            !written && !read -> "neither written nor read"
-            !written -> "not written"
-            else -> "not read"
-        }
-    }
+        "Commands whose bodies Wow's JSON writes without the property Wow reads their aggregate's id or their time " +
+            "from: ${problems.joinToString("; ")}. Their schemas declare no such property, so a sender without the " +
+            "class sends none: remove what leaves it out (a @JsonIgnore on any of its accessors, its setter's " +
+            "included, or in an annotation that bundles one, or its name in @JsonIgnoreProperties), or mark a " +
+            "property Wow's JSON writes."
 
     /** The names of the properties Wow's JSON writes of [type], as its serializer has them. */
     private fun written(type: Class<*>): Set<String> {
@@ -97,19 +84,5 @@ internal object CommandBodyProperties {
             },
         )
         return names
-    }
-
-    /**
-     * The names of the properties Wow's JSON reads into [type], as its deserializer has them: a bean's properties and
-     * its creator's parameters but those it ignores (a creator parameter whose property is ignored is passed no value,
-     * as a record's component whose accessor an interface marks); another deserializer's known names.
-     */
-    private fun read(type: Class<*>): Set<String> {
-        val mapper = WowJson.mapper
-        val deserializer = mapper._deserializationContext().findRootValueDeserializer(mapper.constructType(type))
-        val bean = deserializer as? BeanDeserializerBase
-            ?: return deserializer.knownPropertyNames.orEmpty().mapTo(HashSet()) { it.toString() }
-        return (bean.properties().asSequence() + bean.creatorProperties().asSequence())
-            .filterNot { it.isIgnorable }.mapTo(HashSet()) { it.name }
     }
 }
