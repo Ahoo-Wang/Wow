@@ -125,7 +125,8 @@ class PolymorphicTypesTest {
         PolymorphicTypes.problemOf(OwnIdPayment::class.java).assert().isEqualTo(unnamed)
         assertThrows<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(OwnIdHolder::class.java))
-        }.message.assert().contains("${OwnIdHolder::class.java.name}.payment (${OwnIdPayment::class.java.name}): $unnamed")
+        }.message.assert()
+            .contains("${OwnIdHolder::class.java.name}.payment (${OwnIdPayment::class.java.name}): $unnamed")
         // A listed type of a type id a schema names is generated, as before.
         PolymorphicTypes.problemOf(Listed::class.java).assert().isNull()
     }

@@ -38,6 +38,10 @@ internal object SchemaShapes {
 
     const val ONE_OF = "oneOf"
 
+    /** [schema] and its `allOf` parts, theirs included: where an unwrapped member's properties are. */
+    fun parts(schema: Map<*, *>): List<Map<*, *>> =
+        listOf(schema) + (schema[ALL_OF] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().flatMap(::parts)
+
     /** The bounds a larger value of narrows: a raised one accepts fewer values. */
     val LOWER_BOUNDS = setOf("minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum")
 

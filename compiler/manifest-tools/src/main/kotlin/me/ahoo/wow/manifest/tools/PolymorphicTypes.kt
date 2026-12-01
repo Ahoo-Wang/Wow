@@ -107,10 +107,9 @@ internal object PolymorphicTypes {
         } else {
             "it has the type id ${owner.name} declares (@JsonTypeInfo)"
         }
-        if (listsSubtypes(type)) return null
-        val unnamed = "its type id (use = ${typeId.use}, include = ${typeId.include}) is one no schema can name: " +
-            "declare use = NAME or CLASS"
-        if (isFinal(type)) return unnamed.takeIf { isUnnamed(typeId) }
+        // Jackson writes a value through this type's id, whatever ids its listed subtypes declare (#7524).
+        val unnamed = unnamedOf(typeId).takeIf { isUnnamed(typeId) }
+        if (listsSubtypes(type) || isFinal(type)) return unnamed
         val leaves = leavesOf(type)
         val open = leaves.firstOrNull { !isFinal(it) }
         return when {
@@ -122,10 +121,14 @@ internal object PolymorphicTypes {
                 "its subclass ${open.name} is not final and not sealed, so the classes its values are written as " +
                     "cannot be known"
 
-            isUnnamed(typeId) -> unnamed
-            else -> null
+            else -> unnamed
         }
     }
+
+    /** Why no schema can name a subclass by [typeId]. */
+    private fun unnamedOf(typeId: JsonTypeInfo): String =
+        "its type id (use = ${typeId.use}, include = ${typeId.include}) is one no schema can name: declare use = NAME " +
+            "or CLASS"
 
     /**
      * Why the property of [step], one that declares a type id itself ([WrittenTypes.Step.typeId]), cannot be described:
@@ -133,7 +136,8 @@ internal object PolymorphicTypes {
      */
     private fun propertyProblemOf(step: WrittenTypes.Step): String? {
         val typeId = step.typeId?.takeIf { it.use != JsonTypeInfo.Id.NONE } ?: return null
-        if (step.listsSubtypes || isFinal(step.type) && !isUnnamed(typeId)) return null
+        if (isUnnamed(typeId)) return unnamedOf(typeId)
+        if (step.listsSubtypes || isFinal(step.type)) return null
         return "the property declares a type id (@JsonTypeInfo) itself and lists no subtypes, which the generator " +
             "describes as its declared type alone: declare the type id and its subtypes on the type"
     }
