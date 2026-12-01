@@ -174,6 +174,20 @@ class BoundConnectionTest {
     }
 
     @Test
+    fun `a read-only transaction reads at REPEATABLE READ, set in the round trip of its first query`() {
+        val (isolation, trips) = transaction(readOnly = true) { bound ->
+            bound.prepareStatement("SELECT current_setting('transaction_isolation')").use { query ->
+                query.executeQuery().use { rows ->
+                    rows.next()
+                    rows.getString(1)
+                }
+            }
+        }
+        isolation.assert().isEqualTo("repeatable read")
+        trips.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `a query whose statement returns no rows fails as plain JDBC does`() {
         assertThrownBy<SQLException> {
             transaction { bound ->
@@ -387,8 +401,8 @@ class BoundConnectionTest {
             PostgresTimeouts.transactionBound(connection, null, false).assert().isSameAs(bound)
             val query = PostgresTimeouts.transactionBound(connection, 500, true)
             query!!.alone.assert().isEqualTo(
-                "SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = 500; SET LOCAL lock_timeout = 2000; " +
-                    "SET LOCAL idle_in_transaction_session_timeout = 6000",
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
+                    "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
             )
             PostgresTimeouts.transactionBound(connection, 500, true).assert().isSameAs(query)
             PostgresTimeouts.transactionBound(connection, 600, true)!!.alone

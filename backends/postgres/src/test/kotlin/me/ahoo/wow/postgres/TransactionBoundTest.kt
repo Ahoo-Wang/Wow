@@ -33,6 +33,21 @@ class TransactionBoundTest {
     }
 
     @Test
+    fun `a read-only bound reads one snapshot, REPEATABLE READ, before its timeouts`() {
+        // A query's statements (a keyset window's two parts, an offset page's rows and total) see one snapshot (#7589).
+        PostgresTimeouts.TransactionBound(NETWORK, 500, readOnly = true).alone.assert().isEqualTo(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
+                "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
+        )
+        // On a connection without a network timeout, still: the isolation is no timeout.
+        PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = true).alone
+            .assert().isEqualTo("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        // A store's own transaction keeps the isolation of its connection.
+        PostgresTimeouts.TransactionBound(NETWORK, NO_BUDGET, readOnly = false).alone
+            .assert().doesNotContain("ISOLATION").doesNotContain("READ ONLY")
+    }
+
+    @Test
     fun `a bound is for its own network timeout, budget and flags only`() {
         val bound = PostgresTimeouts.TransactionBound(NETWORK, NO_BUDGET, readOnly = false, asynchronous = true)
         bound.isFor(NETWORK, NO_BUDGET, readOnly = false, asynchronous = true).assert().isTrue()
