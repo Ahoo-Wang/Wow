@@ -19,6 +19,8 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.ScheduleSet
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -152,5 +154,26 @@ class ReadRecordsTest {
         assertThrows<IllegalStateException> {
             record("""{"name":"shop.cart.Noted","revision":1}""").toEventStream(type) { null }
         }.message.assert().isEqualTo("A typed row needs the field body: query it through dynamic().")
+    }
+
+    @Test
+    fun `a schedule's event whose command is masked whole reads as no body, one whose command is held as its class`() {
+        fun record(command: String?) = WowJson.mapper.readTree(
+            """{"tenantId":"acme","aggregateId":"c-1","version":2,"commitTime":5,"commandId":"c","requestId":"r",""" +
+                """"commandType":"shop.cart.Add","events":[{"name":"${Schedules.SCHEDULE_SET}","revision":1,""" +
+                """"body":{"key":"k","rule":{"type":"after","millis":60000},""" +
+                """"target":{"type":{"context":"notice","name":"letter"},"tenantId":"acme","id":"l-1"},""" +
+                """"commandType":"notice.letter.SendLetter"${command?.let { ""","command":$it""" }.orEmpty()}}}]}""",
+        ) as ObjectNode
+        val classOf: (String) -> Class<*>? = { if (it == Schedules.SCHEDULE_SET) ScheduleSet::class.java else null }
+        // The node holds no schema of the command: it answered the command `null`, which a ScheduleSet cannot hold.
+        val masked = record("null").toEventStream(type, classOf).events.single()
+        masked.name.assert().isEqualTo(Schedules.SCHEDULE_SET)
+        (masked.body as JsonNode).isNull.assert().isTrue()
+        val held = record("""{"note":"n"}""").toEventStream(type, classOf).events.single().body as ScheduleSet
+        held.commandType.assert().isEqualTo("notice.letter.SendLetter")
+        held.command["note"].asString().assert().isEqualTo("n")
+        // A body that holds no command at all is no masked one: it does not read as its class.
+        assertThrows<RuntimeException> { record(null).toEventStream(type, classOf) }
     }
 }
