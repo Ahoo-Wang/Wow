@@ -378,10 +378,16 @@ class ScheduledWriteOnlyTest {
 
         unknownClass.assert().isInstanceOf(Misuse.Argument::class.java)
         unknownClass!!.message.assert()
-            .isEqualTo("test.lock has no command type test.lock.Unlock, which the schedule inner would send.")
+            .isEqualTo(
+                "test.lock has no command type test.lock.Unlock that this node can read, which the schedule inner would " +
+                    "send.",
+            )
         unknownType.assert().isInstanceOf(Misuse.Argument::class.java)
         unknownType!!.message.assert()
-            .isEqualTo("test.order has no command type test.order.Lost, which the schedule inner would send.")
+            .isEqualTo(
+                "test.order has no command type test.order.Lost that this node can read, which the schedule inner would " +
+                    "send.",
+            )
         log.read(ref).toList().assert().isEmpty()
     }
 
