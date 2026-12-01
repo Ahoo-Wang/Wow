@@ -557,7 +557,7 @@ class PeerCommandsTest {
     }
 
     @Test
-    fun `a reserved target of the caller's own tenant and scope should stay a target, its tenant named (#7498)`(): Unit =
+    fun `a target of the caller's own tenant and scope should reach the peer as named, the peer keeping a reserved one`(): Unit =
         runBlocking {
             stockNode().start()
             val team = TargetScope(TENANT, Scope("(team)"))
@@ -575,8 +575,11 @@ class PeerCommandsTest {
             accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.scope.assert().isEqualTo(Scope("(team)"))
-            // Not the caller's own request: the peer is told the tenant the target names, not the one acted for.
-            wire.actingTenant.assert().isNull()
+            // Whether a reserved target stays one is the peer's to decide, by its own reserved targets (#7498, #7676):
+            // the relaying node, whatever it reserves, takes a target of the caller's own tenant and scope as none for
+            // the tenant the caller acts for, and relays the target as named, which the peer's admission keeps or drops.
+            wire.target.assert().isEqualTo(team)
+            wire.actingTenant.assert().isEqualTo(TENANT)
         }
 
     @Test
