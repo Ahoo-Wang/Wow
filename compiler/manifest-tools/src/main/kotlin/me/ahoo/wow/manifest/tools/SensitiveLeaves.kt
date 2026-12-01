@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANY_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.BRANCHES
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONTAINED
@@ -30,9 +29,8 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
  * items by `[]` (`lines[].card`), a map's values by `{}` (`meta{}.card`), an alternative of `anyOf` or `oneOf` by the
  * definition it refers to, else by its position (`payment.oneOf[shop.CardPayment].card`), a tuple's position
  * (`prefixItems`, a `WRAPPER_ARRAY` subtype's `[type id, value]`) by its index (`shape[1].code`), and a member of
- * `allOf` in place. It takes every keyword [UnmaskableSensitives] walks, one list for both and the reader
- * ([SensitiveSchemas.CONTAINED], [SensitiveSchemas.BRANCHES]), and names a sensitive value below any other keyword
- * that holds schemas by that keyword (`cards.patternProperties`, [SensitiveSchemas.unwalked]). A nullable value (`anyOf` of `null` and one schema) is its value. A marked schema is one
+ * `allOf` in place. It takes every keyword [UnmaskableSensitives] walks, one list for both ([SchemaShapes.CONTAINED],
+ * [SchemaShapes.BRANCHES]). A nullable value (`anyOf` of `null` and one schema) is its value. A marked schema is one
  * place, whatever it holds; a definition already on the path is not entered again, so a recursive type ends.
  *
  * Two schemas' places compare as what a reader of each would mask: a place the current schema holds and the baseline's
@@ -51,8 +49,6 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
             add(path)
             return
         }
-        // Below a keyword no walk reads, which no read masks: the place is named by the keyword.
-        SensitiveSchemas.unwalked(schema, defs)?.let { add(join(path, it)) }
         refKey(schema)?.let { key -> if (key !in entered) walk(defs[key], path, entered + key) }
         (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) -> walk(property, join(path, "$name"), entered) }
         CONTAINED.forEach { (keyword, mark) -> walk(schema[keyword], "$path$mark", entered) }

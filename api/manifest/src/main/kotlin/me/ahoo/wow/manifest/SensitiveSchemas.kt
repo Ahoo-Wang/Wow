@@ -30,10 +30,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * And the alternatives of one value mask each path below them by one rule, since a value takes one: a path runs
  * through properties, an array's items (`[]`) and a map's values (`{}`), a rule landing where the reader puts it
  * (on the strings, on each value of a map, on each alternative).
- *
- * It states once the keywords a walk of what a value holds reads, for the build's walks and the compatibility gate's
- * (`manifest-tools`) and the reader's: `$ref`, `properties`, [CONTAINED] and [BRANCHES]. A sensitive value below a
- * keyword that holds schemas and is none of these ([UNWALKED]) is masked by no read: each refuses it ([unwalked]).
  */
 @InternalWowApi
 object SensitiveSchemas {
@@ -46,59 +42,6 @@ object SensitiveSchemas {
     private const val ADDITIONAL = "additionalProperties"
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
-
-    /**
-     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
-     * a place under it is named by (`lines[]`, `meta{}`).
-     */
-    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL to "{}")
-
-    /**
-     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
-     * positions.
-     */
-    val BRANCHES: List<String> = listOf("allOf") + ALTERNATIVES + PREFIX_ITEMS
-
-    /**
-     * The keywords of JSON Schema that hold schemas no walk reads: a declared schema (`schemaOverrides`) may use them,
-     * which the generator never writes. `items` written as a list, an earlier draft's tuple, is read by none either.
-     */
-    val UNWALKED: List<String> = listOf(
-        "patternProperties",
-        "propertyNames",
-        "dependentSchemas",
-        "dependencies",
-        "if",
-        "then",
-        "else",
-        "not",
-        "contains",
-        "additionalItems",
-        "unevaluatedProperties",
-        "unevaluatedItems",
-    )
-
-    /**
-     * The keyword of [schema] below which a schema that holds a sensitive value, through [defs], sits where no walk
-     * reads it ([UNWALKED], or `items` written as a list); null when none does. No read masks such a value, so the
-     * build refuses it at generation and the reader refuses the schema, failing closed, as each does a sensitive
-     * value no query path names; the compatibility gate names its place by the keyword.
-     */
-    fun unwalked(schema: Map<*, *>, defs: Map<String, Any?>): String? =
-        (UNWALKED.filter { it in schema } + listOfNotNull(ITEMS.takeIf { schema[it] is List<*> }))
-            .firstOrNull { holdsSensitive(schema[it], defs) }
-
-    /** Whether [node], or any schema it holds or refers to through [defs], declares `x-wow-sensitive`. */
-    fun holdsSensitive(node: Any?, defs: Map<String, Any?>): Boolean = holdsSensitive(node, defs, emptySet())
-
-    private fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Boolean = when (node) {
-        is Map<*, *> ->
-            SENSITIVE in node ||
-                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], defs, seen + key) } == true ||
-                node.values.any { holdsSensitive(it, defs, seen) }
-        is List<*> -> node.any { holdsSensitive(it, defs, seen) }
-        else -> false
-    }
 
     /**
      * Why no read can mask the values of the sensitive [schema], whose `$ref`s point into [defs], said after its place
