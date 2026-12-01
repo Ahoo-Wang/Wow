@@ -51,7 +51,6 @@ import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
-import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.full.primaryConstructor
@@ -466,7 +465,8 @@ internal class SchemaIntrospector(
 
         /** The property Jackson takes [member] as: a field's, by its name, or a computed getter's ([computed]). */
         private fun propertyOf(member: MemberScope<*, *>): BeanPropertyDefinition? = if (member is FieldScope) {
-            getBeanDescriptionForClass(member.declaringType).findProperties()
+            // The class being described, not the one that declares the field: its creator is the one Jackson uses.
+            getBeanDescriptionForClass(member.declarationDetails.schemaTargetType).findProperties()
                 .firstOrNull { it.internalName == member.declaredName }
         } else {
             computed(member as MethodScope)
@@ -474,24 +474,29 @@ internal class SchemaIntrospector(
 
         /**
          * Whether [member]'s value takes `null` as Wow's JSON reads and writes it (#7706): a Kotlin property's by its
-         * type, a platform type (one inferred from Java's, `String!`) taking it; a Java property's by its JVM type and
-         * the marks its members carry ([JavaNullability]).
+         * type, a platform type (one inferred from Java's, `String!`) taking it; a Java property's unless it is a
+         * primitive. A Java reference takes `null` whatever marks it (Jakarta's `@NotNull`, JSpecify's `@NonNull` or
+         * `@NullMarked`, JetBrains'): Wow's JSON reads one a body leaves out, or gives `null`, as `null` and writes it
+         * back so, and nothing refuses it for an event or a state. A value never `null` is a primitive, or a Kotlin
+         * class's non-null property.
          */
         fun takesNull(member: MemberScope<*, *>): Boolean {
             KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
-            val own = member.rawMember as AnnotatedElement
-            val declaring = member.declaringType.erasedType
-            return JavaNullability.takesNull(member.type.erasedType, declaring, propertyOf(member), own)
+            return !member.type.erasedType.isPrimitive
         }
 
         /**
-         * Whether a body may not leave [field] out: a Kotlin property as [isKotlinRequired] says; a Java primitive a
-         * creator takes (a record's component, a `@JsonCreator`'s parameter), which Wow's JSON refuses a body without.
+         * Whether a body may not leave [field] out, as the class being described reads it, wherever the field is
+         * declared: a Kotlin class's property as [isKotlinRequired] says; a Java class's primitive its creator takes (a
+         * record's component, a `@JsonCreator`'s parameter), which Wow's JSON refuses a body without.
          */
-        fun required(field: FieldScope): Boolean = if (KotlinMembers.propertyOf(field) != null) {
-            isKotlinRequired(field)
-        } else {
-            field.type.erasedType.isPrimitive && JavaNullability.created(propertyOf(field))
+        fun required(field: FieldScope): Boolean {
+            val described = field.declarationDetails.schemaTargetType.erasedType
+            return if (described.isAnnotationPresent(Metadata::class.java)) {
+                isKotlinRequired(field)
+            } else {
+                field.type.erasedType.isPrimitive && propertyOf(field)?.constructorParameter != null
+            }
         }
 
         /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
@@ -646,7 +651,8 @@ internal class SchemaIntrospector(
          */
         fun isKotlinRequired(field: FieldScope): Boolean {
             val property = kotlinProperty(field) ?: return false
-            val constructor = runCatching { field.declaringType.erasedType.kotlin.primaryConstructor }.getOrNull()
+            val described = field.declarationDetails.schemaTargetType.erasedType
+            val constructor = runCatching { described.kotlin.primaryConstructor }.getOrNull()
             val parameter = constructor?.parameters?.firstOrNull { it.name == field.declaredName }
                 ?: return !property.returnType.isMarkedNullable
             return !parameter.isOptional && !parameter.type.isMarkedNullable
