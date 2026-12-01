@@ -67,7 +67,7 @@ wow {
 Wow's JSON does not write java.nio.charset.Charset, which com.example.ledger.Ledger#encoding holds, as an object, and it is no scalar Wow describes, so its schema would not be what is written: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger#encoding", "<JSON Schema>") }, or hold it as a String.
 ```
 
-包装无符号数（`UInt`、`ULong`、`UShort` 或 `UByte`）的值类，无论是否可空、为它声明了什么 schema，都会让构建停下。Kotlin 模块把它写成其有符号的载体（`UInt.MAX_VALUE` 写作 `-1`），其可空形式也读不回来。请直接持有无符号数本身，Wow 的 JSON 按无符号写出和读取它；或者使用包装 `Long` 或 `String` 的值类。
+包装无符号数（`UInt`、`ULong`、`UShort` 或 `UByte`）的值类，无论为它声明了什么 schema，都会让构建停下：作为属性时，无论是否可空、只读还是只写；作为元素、映射的值或类型参数时（`List<Count>`、`Page<Count>`）也一样。Wow 的 JSON 把它写成其有符号的载体（`UInt.MAX_VALUE` 写作 `-1`），其他读取方都会读成这个数，其可空形式也读不回来。请直接持有无符号数本身，Wow 的 JSON 按无符号写出和读取它；或者使用包装 `Long` 或 `String` 的值类。
 
 Jackson 的树不需要声明。Wow 的 JSON 把它写成它所承载的 JSON，所以 Manifest 把 `tools.jackson.databind` 的 `ObjectNode` 描述为对象（`{"type":"object"}`），把 `ArrayNode` 描述为数组，把其他任何 `JsonNode` 描述为任意值（`{}`），不以类名指明：这就是状态、命令或事件承载无类内容（例如没有 V10 类型的 9.x 结构）的自由形状。为它声明的 schema 优先，与任何类一样。Jackson 2 的树（`com.fasterxml.jackson.databind.JsonNode`）无论是否声明都会被拒绝：Wow 的 JSON 是 Jackson 3 的，它把这种树当作由 getter 组成的 bean 写出（`"nodeType"`、`"object"`……），而不是写出它承载的 JSON，所以请改用 Jackson 3 的树。
 
