@@ -33,6 +33,7 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
@@ -335,5 +336,27 @@ class WriteOnlyMasksTest {
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
             .isEqualTo(answered)
+    }
+
+    @Test
+    fun `a stored node of another kind than its schema's fails the read where a removal is at or below it`() {
+        val card = classOf("Card", "number" to pin)
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf(
+                "card" to card,
+                "cards" to mapOf("type" to "array", "items" to card),
+                "note" to classOf("Note", "a" to string),
+            ),
+        )
+        val masks = PayloadMasks(shapes)
+        // A list where the schema says an object holding a write-only name, and the reverse: the masker's answer.
+        listOf("""{"card":[{"number":"1"}]}""", """{"cards":{"number":"1"}}""").forEach { stored ->
+            assertThrows<QueryExecutionException>(stored) { masks.state(type, json(stored)) }
+            assertThrows<QueryExecutionException>(stored) {
+                checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored))
+            }
+        }
+        // Of another kind with no removal below it, as before.
+        masks.state(type, json("""{"note":[1]}""")).toString().assert().isEqualTo("""{"note":[1]}""")
     }
 }
