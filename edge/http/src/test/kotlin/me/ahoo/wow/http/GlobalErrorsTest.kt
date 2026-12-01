@@ -78,6 +78,13 @@ class GlobalErrorsTest {
         GET("/app/down") { throw StorageUnavailableException("The log is down.") }
         GET("/app/forbidden") { throw ResponseStatusException(HttpStatus.FORBIDDEN, "Not yours.") }
         GET("/app/broken") { throw IllegalStateException("secret jdbc:postgresql://db-internal:5432") }
+        // Statuses Spring has no constant for: a relayed peer's, an application's own.
+        GET("/app/calm") { throw WowProblemException("$CONTEXT.catalog.calm", 420, RetryAdvice.NONE, null, "Calm.") }
+        GET("/app/gone") { throw WowProblemException("$CONTEXT.catalog.gone", 499, RetryAdvice.NONE, null, "Gone.") }
+        GET("/app/origin") {
+            throw WowProblemException("$CONTEXT.catalog.origin", 520, RetryAdvice.SAME_REQUEST, null, "Origin down.")
+        }
+        GET("/app/empty") { throw WowProblemException(CART_EMPTY, 409, RetryAdvice.NONE, null, "The cart is empty.") }
     }
 
     /** The routes served as a host serves them: its exception handlers sorted, this one first. */
@@ -144,6 +151,35 @@ class GlobalErrorsTest {
         val large = get("/app/large")
         large.status.assert().isEqualTo(413)
         large.contentType.assert().isEqualTo("application/problem+json")
+    }
+
+    @Test
+    fun `a problem should be answered with its own status, one Spring has no constant for included (#7528)`() {
+        listOf("/app/calm" to 420, "/app/gone" to 499, "/app/origin" to 520).forEach { (path, status) ->
+            val answer = get(path)
+            answer.status.assert().describedAs(path).isEqualTo(status)
+            answer.contentType.assert().describedAs(path).isEqualTo("application/problem+json")
+            answer.body!!["status"].asInt().assert().describedAs(path).isEqualTo(status)
+        }
+        // A status the host configures for a code (wow.http.errors), as on the framework routes.
+        val configured = WebTestClient.bindToServer(
+            HttpHandlerConnector(
+                WebHttpHandlerBuilder.webHandler(RouterFunctions.toWebHandler(routes))
+                    .exceptionHandler(
+                        GlobalErrors(cartManifest(), WowHttpOptions(errorStatuses = mapOf(CART_EMPTY to 460))),
+                    )
+                    .build(),
+            ),
+        ).build()
+        val rejected = configured.get().uri("/app/rejected").answer()
+        rejected.status.assert().isEqualTo(460)
+        rejected.body!!["code"].asString().assert().isEqualTo(CART_EMPTY)
+    }
+
+    @Test
+    fun `a domain code's title should be its description on an application route too (#7528)`() {
+        // Its context's table names it, though the route has no context to resolve it in.
+        get("/app/empty").body!!["title"].asString().assert().isEqualTo("The cart has no item.")
     }
 
     @Test
