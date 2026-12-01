@@ -107,7 +107,11 @@ sealed interface CommandAnswer {
     /** The command was refused, with [code], and never committed: a visible failure. */
     data class Refused(val code: String) : CommandAnswer
 
-    /** The command was parked after its retries, and never committed: a visible failure. */
+    /**
+     * The command was parked and never committed, a visible failure: a timer that node-2's
+     * [me.ahoo.wow.runtime.timer.TimerRunner] sent, retried and then wrote PARKED, its target in the failure ledger
+     * ([CommandCell]'s schedule column).
+     */
     data object Parked : CommandAnswer
 
     /** The receiver committed the command without [property], a value its sender gave: what the matrix finds. */

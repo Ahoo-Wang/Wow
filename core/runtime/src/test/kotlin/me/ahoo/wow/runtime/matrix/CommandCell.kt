@@ -21,6 +21,8 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
@@ -54,16 +56,23 @@ import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.RetryPolicy
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.ContextTimerFirer
+import me.ahoo.wow.runtime.timer.TimerLoop
+import me.ahoo.wow.runtime.timer.TimerOptions
+import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
+import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -162,7 +171,9 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
     /**
      * A schedule stores the sender's command as it stores one (Wow's JSON, [EventCodec.commandBody]), and a timer of
      * node-2, the receiver's version, fires it to its own aggregate. A schedule that refuses the command refuses it
-     * when it is set; a timer whose command does not read is retried and then parked.
+     * when it is set. The timer is sent by a [TimerRunner] whose firer is a [ContextTimerFirer] of the receiver's model
+     * over node-2's coordinator, the pair a node assembles for its timers, so a timer whose command does not read is
+     * retried and then parked: the answer is [fired]'s.
      */
     private suspend fun scheduled(two: TestNode, id: String, sent: Sent): CommandAnswer {
         val target = TestNode.ref(id)
@@ -185,14 +196,44 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
             commandType = type,
             body = WowJson.mapper.writeValueAsString(stored),
         )
-        val outcome = try {
-            ContextTimerFirer(listOf(receiverModel()), two.coordinator, admissionOf()).fire(timer)
-        } catch (unreadable: IllegalStateException) {
-            return CommandAnswer.Parked
+        return fired(two, timer, sent)
+    }
+
+    /**
+     * What [timer] came to once a [TimerRunner] of node-2 sent it, retried at most [TIMER_ATTEMPTS] times: committed
+     * with every value, refused, or parked, its timer PARKED after its attempts and its target in the failure ledger.
+     */
+    private suspend fun fired(two: TestNode, timer: Timer, sent: Sent): CommandAnswer {
+        val timers = InMemoryTimerStore()
+        val ledger = InMemoryFailureLedger()
+        val loop = TimerLoop(
+            TimerOptions(
+                pollInterval = 5.milliseconds,
+                retry = RetryPolicy(TIMER_ATTEMPTS, initialBackoff = 10.milliseconds, maxBackoff = 10.milliseconds),
+            ),
+        )
+        val firer = ContextTimerFirer(listOf(receiverModel()), two.coordinator, admissionOf())
+        val runner = TimerRunner(CONTEXT, timers, ledger, firer, loop)
+        val settled = try {
+            timers.put(timer)
+            runner.startPartition(timer.partition)
+            eventually { timers.find(timer.owner, timer.key)?.status in SETTLED }
+            checkNotNull(timers.find(timer.owner, timer.key))
+        } finally {
+            runner.stop()
+            loop.close()
         }
         return when {
-            outcome == TimerOutcomes.COMMITTED -> committed(sent)
-            received.isEmpty() -> CommandAnswer.Refused("timer: $outcome")
+            settled.status == TimerStatus.PARKED -> if (
+                settled.attempts == TIMER_ATTEMPTS && ledger.parked(runner.parkedSubscription, timer.target) != null
+            ) {
+                CommandAnswer.Parked
+            } else {
+                CommandAnswer.Unanswered
+            }
+
+            settled.outcome == TimerOutcomes.COMMITTED -> committed(sent)
+            received.isEmpty() -> CommandAnswer.Refused("timer: ${settled.outcome}")
             else -> CommandAnswer.Unanswered
         }
     }
@@ -339,6 +380,10 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         /** What a schedule answers a command it refuses to store, holding a write-only value that is not null. */
         const val SCHEDULE_REFUSAL = "schedule: a write-only value"
         private const val PARTITIONS = 16
+
+        /** A timer's attempts in the schedule column: one retry, then the park. */
+        private const val TIMER_ATTEMPTS = 2
+        private val SETTLED = setOf(TimerStatus.FIRED, TimerStatus.PARKED)
         private const val RECEIPTS = "wow.teller.receipts"
         private const val BANK_COMMANDS = "wow.bank.commands"
         private val REPLY = ReplyTo("teller", "Teller.onDeposit", AggregateType("teller", "desk").ref("t", "d-1"), 1)

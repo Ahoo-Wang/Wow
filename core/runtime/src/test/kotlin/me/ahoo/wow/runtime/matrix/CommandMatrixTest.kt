@@ -121,7 +121,8 @@ class CommandMatrixTest {
         private fun onN(row: CommandRow, path: CommandPath): Expected =
             when (row) {
                 CommandRow.ADDED_NULLABLE -> if (path == CommandPath.CLIENT) MALFORMED else COMMITTED
-                // #7722 decides between a refusal and a park: either passes.
+                // #7722 decides between a refusal and a park: either passes until it lands. Then this cell reads
+                // the answer #7722 names, refused with its code or parked, as Exactly, and Visible goes.
                 CommandRow.ADDED_NULLABLE_GIVEN -> if (path == CommandPath.SCHEDULE) Expected.Visible else MALFORMED
                 CommandRow.ADDED_DEFAULTED -> if (path == CommandPath.SCHEDULE) COMMITTED else MALFORMED
                 CommandRow.ADDED_COMPUTED -> COMMITTED
