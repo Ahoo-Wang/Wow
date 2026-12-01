@@ -53,6 +53,7 @@ import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KParameter
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.kotlinProperty
 
@@ -648,14 +649,21 @@ internal class SchemaIntrospector(
         /**
          * A Kotlin property is required when it is non-null and no reader leaves it out: its constructor parameter has
          * no default, or it is not a constructor parameter (a property of the class body, which Jackson always writes).
+         * The constructor is the described class's where it takes the property, else the declaring class's: a subclass
+         * that does not take an inherited property leaves it as its declaring class reads it. The cases of a class
+         * over one of the other language and of a secondary constructor are #7728's.
          */
         fun isKotlinRequired(field: FieldScope): Boolean {
             val property = kotlinProperty(field) ?: return false
-            val described = field.declarationDetails.schemaTargetType.erasedType
-            val constructor = runCatching { described.kotlin.primaryConstructor }.getOrNull()
-            val parameter = constructor?.parameters?.firstOrNull { it.name == field.declaredName }
+            // The described class's constructor where it takes the property, else the declaring class's, as before.
+            val parameter = parameterOf(field.declarationDetails.schemaTargetType.erasedType, field.declaredName)
+                ?: parameterOf(field.declaringType.erasedType, field.declaredName)
                 ?: return !property.returnType.isMarkedNullable
             return !parameter.isOptional && !parameter.type.isMarkedNullable
         }
+
+        /** The parameter [name] of [type]'s primary constructor, or null when it has none of that name. */
+        private fun parameterOf(type: Class<*>, name: String): KParameter? =
+            runCatching { type.kotlin.primaryConstructor }.getOrNull()?.parameters?.firstOrNull { it.name == name }
     }
 }
