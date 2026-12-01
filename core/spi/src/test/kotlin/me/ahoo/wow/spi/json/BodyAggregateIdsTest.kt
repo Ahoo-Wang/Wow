@@ -13,9 +13,22 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
+
+/** A command whose id is write-only. */
+data class Rekey(@param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val productId: String?, val quantity: Int)
+
+/** A command whose id is computed from its other properties. */
+data class Restock(val shelf: String, val slot: String) {
+    @Suppress("unused")
+    val productId: String get() = "$shelf-$slot"
+}
+
+/** A command whose id is stored. */
+data class Reserve(val productId: String?, val quantity: Int)
 
 /** The aggregate id a command's JSON body holds in the property its contract names. */
 class BodyAggregateIdsTest {
@@ -32,5 +45,14 @@ class BodyAggregateIdsTest {
     fun `a property that holds anything but a string is no id`() {
         assertThrownBy<IllegalArgumentException> { BodyAggregateIds.of(body("""{"productId":7}"""), "productId") }
             .hasMessage("The body's productId, the id of its aggregate, is no string: 7.")
+    }
+
+    @Test
+    fun `a command object's id is read as a node writes it, a write-only one included, else as Wow's JSON writes it`() {
+        BodyAggregateIds.ofCommand(Rekey("mug", 1), "productId").assert().isEqualTo("mug")
+        BodyAggregateIds.ofCommand(Restock("a", "1"), "productId").assert().isEqualTo("a-1")
+        BodyAggregateIds.ofCommand(Reserve("mug", 1), "productId").assert().isEqualTo("mug")
+        BodyAggregateIds.ofCommand(Rekey(null, 1), "productId").assert().isNull()
+        BodyAggregateIds.ofCommand(Reserve(null, 1), "productId").assert().isNull()
     }
 }

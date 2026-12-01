@@ -36,6 +36,14 @@ class CommandBodiesTest {
         val boxId: String get() = "$shelf-$slot"
     }
 
+    /** A body whose aggregate id is write-only (`@AggregateId`), which Wow's JSON does not write (#7657). */
+    data class Reseal(
+        @AggregateId
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        val boxId: String,
+        val seal: String,
+    )
+
     private fun json(body: ByteArray) = ClientJson.mapper.readTree(body).toString()
 
     private fun body(body: Any, idProperty: String?, id: String?) =
@@ -72,5 +80,12 @@ class CommandBodiesTest {
             .hasMessageContaining("The request names the aggregate b-2, but the body of mail.box.Relabel names a-1")
         // The body names the same one: written as its class reads it, the computed id left out.
         body(Relabel("a", "1"), "boxId", "a-1").assert().isEqualTo("""{"shelf":"a","slot":"1"}""")
+    }
+
+    @Test
+    fun `a write-only id is read from the body as a node writes it, and a request naming another is the caller's mistake`() {
+        assertThrownBy<Misuse.Argument> { CommandBodies.of("mail.box.Reseal", Reseal("b-1", "red"), "boxId", "b-2") }
+            .hasMessageContaining("The request names the aggregate b-2, but the body of mail.box.Reseal names b-1")
+        body(Reseal("b-1", "red"), "boxId", "b-1").assert().isEqualTo("""{"boxId":"b-1","seal":"red"}""")
     }
 }
