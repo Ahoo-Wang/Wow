@@ -309,7 +309,8 @@ class QueryModelSchema(
         require(APPROXIMABLE_METRICS.containsAll(approximateMetrics)) {
             "Only $APPROXIMABLE_METRICS can be approximate: $approximateMetrics."
         }
-        // A removal below a union is undecided: refused when the schema is read, never first at a response (#7711).
+        // A removal below a union is undecided: refused where the model is compiled, before any value of it is
+        // answered (#7711).
         DeclaredOnly.requireDecided(definition.root)
         bindings.forEach { (path, native) ->
             require(definition.value(path) != null) { "Native binding has no logical value: [${path.segments}]." }

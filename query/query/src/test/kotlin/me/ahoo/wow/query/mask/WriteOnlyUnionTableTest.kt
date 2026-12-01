@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test
 /**
  * The build and the read side decide a write-only removal by two derivations (#7711, D503 ⑫): the build's walk
  * (`SensitiveSchemas.removals`, which `manifest-tools` asks) refuses early, and the read side decides where it joins a
- * union's alternatives, refusing when the schema is read. This table holds the two together, one row a shape: the
+ * union's alternatives, refusing where it compiles the payload's model. This table holds the two together, one row a shape: the
  * generated shapes, every shape a review named, and the probes'. Where they differ, the row says which way and why it
  * is closed. No row reads "the build accepts, the read answers the value", and none the build accepts loses a readable
  * value; the one row that does is one the build refuses (`items: true`).
@@ -313,7 +313,7 @@ class WriteOnlyUnionTableTest {
         return if (problems.isEmpty()) Build.ACCEPTS else Build.REFUSES
     }
 
-    /** The read side's verdict: refused when the schema is read, else what a read and a writer's mask answer. */
+    /** The read side's verdict: refused where its model is compiled, else what a read and a writer's mask answer. */
     private fun readOf(row: Row): Read {
         val manifest = manifestOf(row)
         try {

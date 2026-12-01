@@ -44,8 +44,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * name in its object: a mark resolved over the property's schema ([writeOnly]: its own, its `$ref`'s, its `allOf`
  * members', its alternatives' when they agree). It is decided only where no union lies above it
  * ([removalBelowUnion]): the build refuses a state's or an event's schema with one there early, and the read side
- * decides it again where it joins a union's alternatives, in the reader's own reading, refusing the schema when it is
- * read, or answering a scheduled command of one null; both say it with [belowUnion]. [removals] states, for the build
+ * decides it again where it joins a union's alternatives, in the reader's own reading, refusing the schema where it
+ * compiles its model, before any value of it is answered, or answering a scheduled command of one null; both say it
+ * with [belowUnion]. [removals] states, for the build
  * and the reader, where no node could remove one by its name.
  */
 @InternalWowApi
@@ -331,9 +332,9 @@ object SensitiveSchemas {
     /**
      * The rule a removal is decided by, said where it fails ([belowUnion]): a removal is decided only where no union
      * lies above it, on the way from the payload's root to the write-only property. A union is two or more alternatives
-     * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written) or a tuple of two or
-     * more positions, its `prefixItems` and its `items` together, which the reader reads as one; a nullable reference
-     * is none. Below one, a node cannot tell which alternative a stored value is, so it removes the name from none.
+     * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written), a tuple of two or
+     * more positions (its `prefixItems` and its `items` together), or a value of several kinds (by its `type`, or,
+     * without one, by its keywords), each of which the reader reads as one; a nullable reference is none. Below one, a node cannot tell which alternative a stored value is, so it removes the name from none.
      * Null when the payload holds none.
      *
      * This is the build's early refusal. The read side decides it again by its own reading, where it joins a union's
