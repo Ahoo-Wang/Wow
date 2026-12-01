@@ -231,7 +231,6 @@ class FakePeer internal constructor(
         return rule(call).respond(call, command, statuses)
     }
 
-    /** A command of the peer's contract: its [manifest], its aggregate's [type] and its class, when it is on the class path. */
     /**
      * The aggregate [request] names: its path's id, else the one [command]'s contract reads from the body, from the
      * command [decoded], stored or computed (a body a node writes leaves a computed one out), else from the body's
@@ -243,6 +242,7 @@ class FakePeer internal constructor(
                 ?: (tree as? ObjectNode)?.get(property)?.takeIf { it.isString }?.asString()
         }
 
+    /** A command of the peer's contract: its [manifest], its aggregate's [type] and its class, when it is on the class path. */
     internal class PeerCommand(val aggregate: AggregateType, val manifest: CommandManifest, val type: Class<*>?) {
         val typeName: String = "${aggregate.context}.${aggregate.name}.${manifest.name}"
     }
