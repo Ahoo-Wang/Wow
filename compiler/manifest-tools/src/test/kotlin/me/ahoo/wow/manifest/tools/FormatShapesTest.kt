@@ -37,6 +37,9 @@ enum class NumberedLevel { LOW, HIGH }
 
 enum class NamedLevel { LOW, HIGH }
 
+/** An enumeration of no constant: no value of it is ever written. */
+enum class Unvalued
+
 /** One property of each shape a `@JsonFormat` writes otherwise than its schema describes. */
 data class OtherwiseWritten(
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantNumber: Instant,
@@ -227,6 +230,7 @@ class FormatShapesTest {
             Arguments.of(String::class.java, shape(JsonFormat.Shape.BOOLEAN), null),
             Arguments.of(LocalDate::class.java, pattern("yyyy/MM/dd"), "(\"2026/01/02\", where Wow's JSON writes"),
             Arguments.of(LocalDate::class.java, pattern("yyyy-MM-dd"), null),
+            Arguments.of(LocalDate::class.java, shape(JsonFormat.Shape.ARRAY), "writes it as an array"),
             Arguments.of(LocalDateTime::class.java, pattern("yyyy-MM-dd HH:mm:ss"), "writes it in its own text"),
             Arguments.of(LocalDateTime::class.java, pattern("yyyy-MM-dd'T'HH:mm:ss"), null),
             Arguments.of(OffsetDateTime::class.java, pattern("yyyy-MM-dd'T'HH:mm:ssXXX"), null),
@@ -237,6 +241,7 @@ class FormatShapesTest {
             Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.NUMBER), "describes by its names"),
             Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.OBJECT), "Jackson refuses to write it in"),
             Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.STRING), null),
+            Arguments.of(Unvalued::class.java, shape(JsonFormat.Shape.NUMBER), null),
         )
     }
 }

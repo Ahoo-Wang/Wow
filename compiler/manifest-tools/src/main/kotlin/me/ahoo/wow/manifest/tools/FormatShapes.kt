@@ -126,18 +126,31 @@ internal object FormatShapes {
         }.withOverrides(own).takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() }
 
     /** Why Wow's JSON writes a value of [type] in [format] otherwise than its schema describes it; null when it does not. */
-    fun problemOf(type: Class<*>, format: JsonFormat.Value): String? {
+    fun problemOf(type: Class<*>, format: JsonFormat.Value): String? = if (type.isEnum) {
+        // An enumeration of no constant holds no value to write.
+        type.enumConstants.firstOrNull()?.let { problemOf(type, format, it, JsonType.STRING, "by its names") }
+    } else {
+        WireTypes.SCALARS[type]?.let { scalar ->
+            val sample = SAMPLES.getValue(type.kotlin.javaObjectType)
+            problemOf(type, format, sample, scalar.type, "as ${describedAs(scalar.type)}")
+        } ?: objectProblemOf(type, format.shape)
+    }
+
+    /** Why [sample], a value of [type] whose schema states [expected], [described] so, is written otherwise in [format]. */
+    private fun problemOf(
+        type: Class<*>,
+        format: JsonFormat.Value,
+        sample: Any,
+        expected: JsonType,
+        described: String,
+    ): String? {
         val handled = type.kotlin.javaObjectType
-        val sample = if (type.isEnum) type.enumConstants.firstOrNull() else SAMPLES[handled]
-        val expected = if (type.isEnum) JsonType.STRING else WireTypes.SCALARS[type]?.type
-        if (sample == null || expected == null) return objectProblemOf(type, format.shape)
         val shaped = format.shape != JsonFormat.Shape.ANY
         val attribute = if (shaped) "@JsonFormat(shape = ${format.shape})" else patterned(format)
         val written = runCatching { written(handled, sample, format) }
             .getOrElse { return "$attribute is one Jackson refuses to write it in" }
         val node = StateJson.mapper.readTree(written)
         if (!holds(expected, node)) {
-            val described = if (type.isEnum) "by its names" else "as ${describedAs(expected)}"
             return "$attribute writes it as ${kindOf(node)}, which its schema describes $described"
         }
         val plain = written(handled, sample, format.withPattern(""))
@@ -165,14 +178,9 @@ internal object FormatShapes {
         JsonType.BOOLEAN -> node.isBoolean
     }
 
-    /** The JSON [node] is, in a message. */
-    private fun kindOf(node: JsonNode): String = when {
-        node.isNumber -> "a number"
-        node.isString -> "a string"
-        node.isBoolean -> "a boolean"
-        node.isArray -> "an array"
-        else -> "an object"
-    }
+    /** The JSON [node] is, in a message: `a number`, `an array`. */
+    private fun kindOf(node: JsonNode): String =
+        node.nodeType.name.lowercase().let { if (it.first() in "aeiou") "an $it" else "a $it" }
 
     /** What the schema of a scalar of the JSON [type] describes it as, in a message. */
     private fun describedAs(type: JsonType): String = when (type) {
