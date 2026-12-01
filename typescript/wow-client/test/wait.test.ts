@@ -155,6 +155,14 @@ describe('scopes and segments', () => {
     expect(() => formatScope({})).toThrow(TypeError);
   });
 
+  it('spells every tenant as the bare token *, which no other spelling means', () => {
+    expect(formatScope({ tenantId: '*' })).toBe('tenant=*');
+    expect(formatScope({ tenantId: '*', ownerId: null, spaceId: null })).toBe(
+      'tenant=*, owner=?0, space=?0',
+    );
+    expect(formatScope({ tenantId: '*t1' })).toBe('tenant="*t1"');
+  });
+
   it('spells a member of none as ?0, and leaves out a member left out (#7498)', () => {
     expect(formatScope({ tenantId: 't1' })).toBe('tenant="t1"');
     expect(formatScope({ tenantId: 't1', ownerId: null, spaceId: null })).toBe(
@@ -174,7 +182,9 @@ describe('scopes and segments', () => {
     expect(formatScope({ tenantId: 'é"%\\ x' })).toBe(
       'tenant=%"%c3%a9%22%25\\ x"',
     );
-    expect(formatScope({ spaceId: 'a\tb' })).toBe('space=%"a%09b"');
+    // No id holds a control character (#7498 review).
+    expect(() => formatScope({ spaceId: 'a\tb' })).toThrow(TypeError);
+    expect(() => formatScope({ ownerId: 'a\u0085' })).toThrow(TypeError);
     // Every id a string holds is a string, as before.
     expect(formatScope({ ownerId: 'o"neil x' })).toBe('owner="o\\"neil x"');
     // UTF-16 that no UTF-8 encodes is no id a header can name.

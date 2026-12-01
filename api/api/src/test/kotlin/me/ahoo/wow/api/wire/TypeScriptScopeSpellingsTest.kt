@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.CrossTenant
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -41,7 +42,27 @@ class TypeScriptScopeSpellingsTest {
         val target: TargetScope,
         val reads: TargetScope = target,
         val crossTenant: CrossTenant? = null,
-    )
+    ) {
+        /**
+         * What the client writes: [ScopeHeader.format], or for every tenant the bare token `*` beside the scope, which
+         * no Kotlin client writes and the TypeScript client writes for a tenant of `*`.
+         */
+        val header: String
+            get() = if (crossTenant == null) {
+                ScopeHeader.format(target)
+            } else {
+                listOfNotNull(
+                    "${ScopeHeader.TENANT}=${ScopeHeader.ALL_TENANTS}",
+                    target.scope?.let { ScopeHeader.format(TargetScope(scope = it)) },
+                ).joinToString(", ")
+            }
+    }
+
+    /**
+     * A spelling no writer writes and the reader refuses: the [target] a client refuses to write, when there is one, and
+     * the [header] the node refuses to read.
+     */
+    private class Refusal(val name: String, val target: TargetScope?, val header: String)
 
     companion object {
         private val FIXTURE: Path =
@@ -62,7 +83,7 @@ class TypeScriptScopeSpellingsTest {
                 "a tenant outside printable ASCII, its quote and percent sign escaped and its backslash itself",
                 TargetScope("café 50%\"\\"),
             ),
-            Spelling("a control character, a Display String", TargetScope(scope = Scope(spaceId = "a\tb"))),
+            // Every tenant is the bare token *, which the TypeScript client writes for a tenantId of '*'.
             Spelling(
                 "every tenant on a query route, in the sender's own owner and space",
                 TargetScope(ScopeHeader.ALL_TENANTS),
@@ -81,6 +102,13 @@ class TypeScriptScopeSpellingsTest {
         )
 
         /** [value] as a JSON string: a quote, a backslash and a control character escaped. */
+        private val REFUSALS = listOf(
+            Refusal("an id holding a control character", TargetScope(scope = Scope(spaceId = "a\tb")), "space=%\"a%09b\""),
+            Refusal("a tenant * spelt as a string", null, "tenant=\"*\""),
+            Refusal("a tenant * spelt as a Display String", null, "tenant=%\"*\""),
+            Refusal("a tenant list holding *", null, "tenant=(\"t1\" \"*\")"),
+        )
+
         private fun json(value: String?): String = value?.let { text ->
             text.map { char ->
                 when {
@@ -130,8 +158,19 @@ class TypeScriptScopeSpellingsTest {
                     "    {\n" +
                         "      \"name\": ${json(spelling.name)},\n" +
                         "      \"target\": ${clientTarget(spelling.target)},\n" +
-                        "      \"header\": ${json(ScopeHeader.format(spelling.target))},\n" +
+                        "      \"header\": ${json(spelling.header)},\n" +
                         "      \"reads\": ${reading(spelling)}\n" +
+                        "    }"
+                },
+            )
+            append("\n  ],\n")
+            append("  \"refusals\": [\n")
+            append(
+                REFUSALS.joinToString(",\n") { refusal ->
+                    "    {\n" +
+                        "      \"name\": ${json(refusal.name)},\n" +
+                        "      \"target\": ${refusal.target?.let(::clientTarget) ?: "null"},\n" +
+                        "      \"header\": ${json(refusal.header)}\n" +
                         "    }"
                 },
             )
@@ -142,11 +181,21 @@ class TypeScriptScopeSpellingsTest {
     @Test
     fun `each spelling should read as the target it states`() {
         SPELLINGS.forEach { spelling ->
-            val header = ScopeHeader.format(spelling.target)
+            val header = spelling.header
             ScopeHeader.parseQuery(header).assert().describedAs(spelling.name)
                 .isEqualTo(ScopeHeader.QueryTarget(spelling.reads, spelling.crossTenant))
             if (spelling.crossTenant == null) {
                 ScopeHeader.parse(header).assert().describedAs(spelling.name).isEqualTo(spelling.reads)
+            }
+        }
+    }
+
+    @Test
+    fun `each refusal should be refused by the reader, and its target by the writer`() {
+        REFUSALS.forEach { refusal ->
+            assertThrows<IllegalArgumentException>(refusal.name) { ScopeHeader.parseQuery(refusal.header) }
+            refusal.target?.let { target ->
+                assertThrows<IllegalArgumentException>(refusal.name) { ScopeHeader.format(target) }
             }
         }
     }

@@ -40,6 +40,7 @@ const fixture = JSON.parse(
     header: string;
     reads: Reading;
   }[];
+  refusals: { name: string; target: TargetScope | null; header: string }[];
 };
 
 function spelling(name: string) {
@@ -55,6 +56,14 @@ describe('Wow-Scope as the node reads it', () => {
       expect(formatScope(target)).toBe(header);
     },
   );
+
+  it.each(
+    fixture.refusals
+      .filter(it => it.target !== null)
+      .map(it => [it.name, it.target as TargetScope] as const),
+  )('refuses to write %s, which the node refuses to read', (_, target) => {
+    expect(() => formatScope(target)).toThrow(TypeError);
+  });
 
   it('keeps the caller’s own owner and space for a tenant alone (#7498)', () => {
     const alone = spelling(

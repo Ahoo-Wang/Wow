@@ -212,6 +212,13 @@ class CallerAdmissionTest {
         }
         (CallerAdmission.admit(cart, Caller.ANONYMOUS, shared, null, reserved) as CallerAdmission).scope.assert()
             .isEqualTo(Scope("(shared)"))
+        // Whatever the caller's own scope: a resolver that makes the reserved owner the caller's own (the view store's)
+        // still sends a target, recorded as acting elsewhere (#7498).
+        val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
+        (CallerAdmission.admit(cart, asShared, shared, null, reserved) as CallerAdmission).run {
+            target.assert().isSameAs(shared)
+            operator!!.actedElsewhere.assert().isTrue()
+        }
         // No other target: a reserved one grants that one alone.
         refused(CallerAdmission.admit(cart, alice, TargetScope.of(scope = Scope("bob")), null, reserved)).assert()
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN to "The caller may not act in another scope.")

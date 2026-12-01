@@ -85,6 +85,11 @@ class QueryTargetsTest {
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
         refusal { reserved.of(cart, user, shared, CrossTenant.ALL) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
         refusal { QueryTargets().of(cart, user, shared) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        // Whatever the caller's own scope, a reserved target stays one (#7498): its read carries it.
+        val asShared = user.copyWith(scope = Scope("(shared)"))
+        reserved.of(cart, asShared, shared).targetScope.assert().isSameAs(shared)
+        reserved.targetOf(asShared, shared).assert().isSameAs(shared)
+        reserved.acting(asShared, shared).scope.assert().isEqualTo(Scope("(shared)"))
     }
 
     @Test
