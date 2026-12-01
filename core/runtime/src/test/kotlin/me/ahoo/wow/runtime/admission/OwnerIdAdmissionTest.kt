@@ -19,7 +19,9 @@ import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
@@ -213,6 +215,30 @@ class OwnerIdAdmissionTest {
             .assertRefused(FrameworkCodes.AUTH_UNAUTHENTICATED, CommandGateway.UNADDRESSED)
         decided.assert().isEmpty()
     }
+
+    @Test
+    fun `a call made for a caller's request takes the id that caller's own, not the calling service's`(): Unit =
+        runBlocking {
+            val service = Caller(subject = "service:shop-web", service = true)
+            fun called(id: String, operator: Operator?, owner: String?) = request("Open", "{}", caller = service)
+                .copyWith(
+                    call = CallContext(
+                        id,
+                        TENANT,
+                        Scope(owner),
+                        Causation(id, id),
+                        operator,
+                        request = CallRequest(),
+                    ),
+                )
+            // The caller's own owner is its basket's id (#7509).
+            gateway.execute(called("call-1", Operator("bob", TENANT), owner = "bob")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            decided.single().ref.id.assert().isEqualTo("bob")
+            // An anonymous caller has none, and is unauthenticated, where the calling service would have no owner.
+            gateway.execute(called("call-2", operator = null, owner = null))
+                .assertRefused(FrameworkCodes.AUTH_UNAUTHENTICATED, CommandGateway.UNADDRESSED)
+        }
 
     @Test
     fun `a transformer's command to a basket takes the caller's owner, and finds none without one`(): Unit =

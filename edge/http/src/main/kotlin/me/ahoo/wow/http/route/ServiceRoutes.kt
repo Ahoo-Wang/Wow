@@ -290,6 +290,7 @@ internal class ServiceRouteHandling(
         override val queries: Queries
             get() = RouteCallQueries.of(
                 checkNotNull(queryApi) { "This node gives its service routes no query API." },
+                caller,
                 acting,
                 target,
             )

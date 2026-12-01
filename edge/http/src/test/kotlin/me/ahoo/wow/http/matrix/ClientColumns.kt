@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
@@ -39,12 +40,19 @@ import java.util.concurrent.CopyOnWriteArrayList
 const val SERVICE = "matrix"
 
 /**
+ * The service a service-mode client sending as [sender] calls as: the service [sender] is, when it is a service
+ * identity, since a service asserts a root that is a service only when that service is itself; else [SERVICE].
+ */
+fun serviceOf(sender: Caller): String = sender.takeIf { it.service }?.let(DeclaredServices::serviceOf) ?: SERVICE
+
+/**
  * The Kotlin client sending [case]'s command to the node over HTTP, in user mode ([user]: the case's caller as the
- * credential it forwards, the target as `Wow-Scope`) or in service mode (on the internal port as [SERVICE], the
- * case's caller asserted as the call's root in `Wow-Call`), the node's Manifest as the contract it sends by.
+ * credential it forwards, the target as `Wow-Scope`) or in service mode (on the internal port as the service
+ * [serviceOf] names, the case's caller and target asserted as the call's root in `Wow-Call`), the node's Manifest as
+ * the contract it sends by.
  */
 fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
-    val node = matrixNode(case.tenants)
+    val node = matrixNode(case.tenants, case.seededOwner)
     InternalServer(node.routes).use { public ->
         InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
             val client = WowClient.builder()
@@ -55,7 +63,11 @@ fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
                     ),
                 )
                 .apply {
-                    if (user) user(UserCredential { mapOf(MatrixCallers.HEADER to case.caller) }) else service(SERVICE)
+                    if (user) {
+                        user(UserCredential { mapOf(MatrixCallers.HEADER to case.caller) })
+                    } else {
+                        service(serviceOf(case.sender))
+                    }
                 }
                 .contracts(listOf(contractOf(node.manifest)))
                 .build()

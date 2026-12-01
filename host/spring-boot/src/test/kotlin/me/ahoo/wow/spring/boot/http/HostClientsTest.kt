@@ -255,7 +255,7 @@ class HostClientsTest {
     }
 
     @Test
-    fun `a subscription should read a peer as the service its Manifest names`() {
+    fun `a subscription should read a peer as the service the node states on the internal port (#7509)`() {
         val callers = mutableListOf<Caller>()
         val client = mockk<WowClient>(relaxed = true)
         every { client.queries.of(capture(callers)) } returns mockk(relaxed = true)
@@ -269,7 +269,9 @@ class HostClientsTest {
             HttpCommandCaller.client(),
             SilentPeers(),
         )
-        peers.serviceName.assert().isEqualTo("basket-service")
+        // The name the node states on the internal port (wow.service, else spring.application.name), which a peer
+        // trusts as the calling service itself, whatever its Manifest names.
+        peers.serviceName.assert().isEqualTo(SERVICE)
         // The peer clients are lazy: hand the routed queries a client that records its caller.
         val routed = PeerClients(
             mapOf(BANK to PeerMode.SERVICE),
@@ -281,25 +283,18 @@ class HostClientsTest {
             peers.serviceName,
         )
         RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").events(account)
-        callers.single().assert().isEqualTo(Caller.ofService("basket-service", "t1"))
-        callers.single().subject.assert().isEqualTo("service:basket-service")
+        callers.single().assert().isEqualTo(Caller.ofService(SERVICE, "t1"))
+        callers.single().subject.assert().isEqualTo("service:$SERVICE")
         // A peer client whose queries are no HTTP query API cannot ask the peer to reveal.
         assertThrows<IllegalStateException> {
             RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").revealed()
                 .events(account)
         }.message.assert().contains("cannot ask it to reveal")
-        // A Manifest that names no service has no identity to read a peer as.
+        // Nor read in a target, which only wow-client's HTTP query API sends to the peer (#7665).
         assertThrows<IllegalStateException> {
-            NodePeers().wowPeerClients(
-                WowProperties(),
-                EndpointResolver.of(emptyMap(), emptyMap()),
-                NodeIdentity(SERVICE, "n-1", null, "127.0.0.1", "127.0.0.1"),
-                ContractDirectory(Manifest(), contracts.peers),
-                GlobalIdGenerator.UUID_V7,
-                HttpCommandCaller.client(),
-                SilentPeers(),
-            )
-        }.message.assert().contains("names no service")
+            RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
+                .of(Caller.of("t1"), TargetScope.of("t2")).events(account)
+        }.message.assert().contains("cannot read in a target")
     }
 
     @Test

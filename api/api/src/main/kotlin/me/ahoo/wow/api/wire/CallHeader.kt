@@ -46,12 +46,22 @@ object CallHeader {
 /**
  * The root command of a call on the wire ([CallHeader]): its [format], the call's [commandId], the root command's
  * [tenantId], [ownerId] and [spaceId], its [causation] and [operator], the [wait] context a wait that follows the
- * calling saga goes on with, [facts], the root request's facts that propagate (such as `{"app_id":"console"}`), and the
- * [actingTenant] the calling saga's execution acts for, which the target decides its type's tenant from (an addition
- * within format 1; none from an older writer, [tenantId] then counting as named).
+ * calling saga goes on with, [facts], the root request's facts that propagate (such as `{"app_id":"console"}`), the
+ * [actingTenant] the calling saga's execution acts for, which the target decides its type's tenant from (none from a
+ * writer that does not say, [tenantId] then counting as named), and the [request] of a caller the call is made for.
+ *
+ * Two kinds of call carry it. A saga's call ([request] null) acts for the root command its saga derived from, which its
+ * own service admitted: the target takes it as the service's own derived command. A service's request for a caller
+ * (`wow-client` in service mode: its commands and its reads) carries [request]: [tenantId], [ownerId], [spaceId] and
+ * [operator] are then the caller's own, as the calling service authenticated it. The target decides by its own rules
+ * whether that caller may send the command there and where it lands: its reserved subjects, the caller's reach or a
+ * target it reserves, a type's fixed tenant, the platform tenant (#7509). It then runs the command as the service's own
+ * derived command, as a saga's call: under the root's causation and with no caller recorded, so neither the
+ * aggregate's owner and space, nor its access policy, nor the authorizer asks anything of the caller (#7692). A read
+ * runs as that caller, its scope and access policies restricting it.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
- * call did not run there.
+ * call did not run there. A reader of the release before [request] drops it, as any member it does not know.
  */
 @InternalWowApi
 data class CallWire(
@@ -65,6 +75,7 @@ data class CallWire(
     val wait: WaitWire? = null,
     val facts: Map<String, String> = emptyMap(),
     val actingTenant: String? = null,
+    val request: RequestWire? = null,
 ) {
     @InternalWowApi
     companion object {
@@ -72,6 +83,19 @@ data class CallWire(
         const val FORMAT: Int = 1
     }
 }
+
+/**
+ * The request of a caller a service makes a call for ([CallWire.request]): whether the caller may act across scopes
+ * ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for none: its
+ * tenant as named ([TargetWire.tenantId], null for none) and its scope as `Wow-Scope` writes it, the caller's own where
+ * the request names none. The target decides whether the caller may name it: it alone knows the targets it reserves.
+ */
+@InternalWowApi
+data class RequestWire(val crossScope: Boolean = false, val target: TargetWire? = null)
+
+/** A target scope on the wire ([RequestWire.target]): its [tenantId] (null for none), [ownerId] and [spaceId]. */
+@InternalWowApi
+data class TargetWire(val tenantId: String? = null, val ownerId: String? = null, val spaceId: String? = null)
 
 /**
  * A wait context on the wire, in `Wow-Call` and the cluster channel's messages: the wait's [waitId]

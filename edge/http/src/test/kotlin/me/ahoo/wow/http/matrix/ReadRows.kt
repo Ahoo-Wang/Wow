@@ -50,12 +50,12 @@ class ReadCase(
 }
 
 /**
- * A read names no target through `QueryApi.of(caller)` or the Kotlin client, where a command request has
- * `targetScope` and the read routes take `Wow-Scope`: such an entry reads as its caller, in the tenant its policy
- * gives the caller and in the caller's own scope, whatever the row names.
+ * A read names no target through `QueryApi.of(caller)` in process, where a command request has `targetScope` and the
+ * read routes take `Wow-Scope`: such an entry reads as its caller, in the tenant its policy gives the caller and in the
+ * caller's own scope, whatever the row names.
  */
 private val NAMES_NO_TARGET = ReadOutside(
-    "a read names no target through QueryApi.of(caller) or the Kotlin client: it reads as its caller, in its own scope",
+    "a read names no target through QueryApi.of(caller) in process: it reads as its caller, in its own scope",
 ) { case, column ->
     val sender = case.row.sender
     readOf(case, column).assert().isEqualTo(

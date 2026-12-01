@@ -24,6 +24,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.ledger.LedgerAggregate
 import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.LedgerRetrySpec
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
@@ -32,6 +33,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.admission.CallContext
+import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.ClusterOptions
@@ -51,6 +54,8 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -159,7 +164,7 @@ class RuntimeValuesTest {
         )
         call.toString().assert().isEqualTo(
             "CallContext(commandId=call-1, tenantId=t-1, scope=${Scope("alice")}, causation=$causation, " +
-                "operator=null, wait=null, facts={}, actingTenant=null)",
+                "operator=null, wait=null, facts={}, actingTenant=null, request=null)",
         )
         call.wait.assert().isNull()
         // Only the facts that propagate travel with a call (decision D236).
@@ -175,6 +180,56 @@ class RuntimeValuesTest {
             CallContext.of("call-1", "t-1", Scope("alice"), causation, facts = mapOf("app_id" to "console")),
             call,
         )
+    }
+
+    @Test
+    fun `a call made for a caller's request reads its root as that caller, and keeps it when its wait is dropped`() {
+        val causation = Causation("root-1", "root-1")
+        val request = CallRequest(crossScope = true, target = TargetScope.of("t-2", Scope("bob")))
+        valueSemantics(request, CallRequest(true, TargetScope.of("t-2", Scope("bob"))), CallRequest())
+        request.toString().assert().isEqualTo("CallRequest(crossScope=true, target=${request.target})")
+        val wait = WaitContext("w-1", Origin("basket", "n-1", "10.0.0.7:9191"), listOf(Hop.committed("shop")), 1L)
+        val facts = mapOf("app_id" to "console")
+        fun called(wait: WaitContext?) = CallContext(
+            commandId = "call-1",
+            tenantId = "t-1",
+            scope = Scope("alice"),
+            causation = causation,
+            operator = Operator("alice", "t-1"),
+            wait = wait,
+            facts = facts,
+            actingTenant = "t-1",
+            request = request,
+        )
+        val call = called(wait)
+        val billing = Caller.ofService("billing", "t-1")
+        call.callerOf(billing).assert().isEqualTo(
+            Caller.of(
+                "t-1",
+                Scope("alice"),
+                "alice",
+                crossScope = true,
+                attributes = mapOf(Caller.APP to listOf("console"))
+            ),
+        )
+        // A service asserts no root that is a service but itself.
+        fun rootOf(operator: String) =
+            CallContext.of("call-1", "t-1", Scope.NONE, causation, Operator(operator, "t-1")).callerOf(billing)
+        rootOf("service:billing").service.assert().isTrue()
+        rootOf("service:ordering").service.assert().isFalse()
+        rootOf("system:timer").service.assert().isFalse()
+        CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert().isEqualTo(Caller.of("t-1"))
+        // A reach is an authenticated caller's: a root with no operator claims none.
+        val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, causation, request = CallRequest(true)) }
+        anonymous.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
+        // Dropping a wait of another origin keeps the rest of the call, the request and the acting tenant among it.
+        call.withoutWait().assert().isEqualTo(called(wait = null))
+        // On the wire: a target's scope as Wow-Scope writes it, the root's where the request names none.
+        CallHeaders.parse(CallHeaders.format(call)).assert().isEqualTo(call)
+        val ownScope =
+            CallContext("c", "t-1", Scope("alice"), causation, request = CallRequest(target = TargetScope.of("t-2")))
+        CallHeaders.parse(CallHeaders.format(ownScope)).request!!.target.assert()
+            .isEqualTo(TargetScope.of("t-2", Scope("alice")))
     }
 
     @Test

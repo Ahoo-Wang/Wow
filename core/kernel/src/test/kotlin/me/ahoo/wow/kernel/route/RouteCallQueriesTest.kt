@@ -30,27 +30,28 @@ import org.junit.jupiter.api.Test
  * node's queries held to the read side's rule of a target, which a test's fake cannot apply.
  */
 class RouteCallQueriesTest {
-    private val acting = Caller.of(tenantId = "other", scope = Scope("bob"), subject = "ops")
+    private val caller = Caller.of(tenantId = "acme", scope = Scope("ops"), subject = "ops", crossScope = true)
+    private val acting = Caller.of(tenantId = "other", scope = Scope("bob"), subject = "ops", crossScope = true)
     private val target = TargetScope.of("other", Scope("bob"))
     private val inTarget = mockk<Queries>()
     private val asCaller = mockk<Queries>()
 
     @Test
-    fun `a call in a target reads the node's queries in that target`() {
+    fun `a call in a target reads the node's queries in that target, as its caller and acting caller`() {
         val node = mockk<TenantQueryApi> {
-            every { of(acting, target) } returns inTarget
+            every { of(caller, acting, target) } returns inTarget
             every { of(acting) } returns asCaller
         }
-        RouteCallQueries.of(node, acting, target).assert().isSameAs(inTarget)
+        RouteCallQueries.of(node, caller, acting, target).assert().isSameAs(inTarget)
         // A call in its caller's own scope names no target: the caller's queries.
-        RouteCallQueries.of(node, acting, null).assert().isSameAs(asCaller)
-        verify(exactly = 1) { node.of(acting, target) }
+        RouteCallQueries.of(node, caller, acting, null).assert().isSameAs(asCaller)
+        verify(exactly = 1) { node.of(caller, acting, target) }
     }
 
     @Test
     fun `any other query API reads as the caller acting where the call does`() {
         val fake = mockk<QueryApi> { every { of(acting) } returns asCaller }
-        RouteCallQueries.of(fake, acting, target).assert().isSameAs(asCaller)
-        RouteCallQueries.of(fake, acting, null).assert().isSameAs(asCaller)
+        RouteCallQueries.of(fake, caller, acting, target).assert().isSameAs(asCaller)
+        RouteCallQueries.of(fake, caller, acting, null).assert().isSameAs(asCaller)
     }
 }

@@ -47,14 +47,7 @@ class ReadMatrixTest {
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
     private companion object {
-        /** Where the rule and every other entry read: in the caller's own tenant, no owner or space restricting it. */
-        val ACME = ReadAnswer.Allowed("acme", null, null)
-
-        /** The cells that answer otherwise on `main`, each with the issue that holds it. */
-        val KNOWN: List<KnownDifference<ReadAnswer>> = listOf(
-            // #7509: the root of a service-mode peer read whose subject takes a reserved prefix is read as a trusted
-            // service.
-            KnownDifference(IdentityRows.RESERVED_SUBJECT.key, ReadColumn.KOTLIN_CLIENT_SERVICE.key, 7509, ACME),
-        )
+        /** The cells that answer otherwise on `main`, each with the issue that holds it: none. */
+        val KNOWN: List<KnownDifference<ReadAnswer>> = emptyList()
     }
 }

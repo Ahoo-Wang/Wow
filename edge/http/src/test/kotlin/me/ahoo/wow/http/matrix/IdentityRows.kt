@@ -107,8 +107,43 @@ object IdentityRows {
         ),
     )
 
-    val ALL: List<EntryCase> =
-        listOf(FIXED_WITHOUT_TARGET, FIXED_OTHER_TENANT, ANONYMOUS, RESERVED_SUBJECT, SERVICE_IDENTITY, APP_FACT)
+    /**
+     * `alice` sending to the cart `c-1` that `bob` owns already: the kernel refuses it, a cart her command may not
+     * change. The entries that start from no cart cannot send this case.
+     */
+    val OTHER_OWNER = EntryCase(
+        "other-owner-aggregate",
+        caller = "alice",
+        scope = null,
+        seededOwner = "bob",
+        expected = Refused(
+            FrameworkCodes.AGGREGATE_FORBIDDEN,
+            "The command's caller may not change shop.cart/acme/c-1."
+        ),
+        outside = listOf(
+            EntryColumn.TEST_DSL_ROUTE_CALL,
+            EntryColumn.TEST_DSL_AGGREGATE_SPEC,
+            EntryColumn.COMMAND_TOPIC_RELAY,
+        ).associateWith { STARTS_WITH_NO_CART },
+    )
+
+    val ALL: List<EntryCase> = listOf(
+        FIXED_WITHOUT_TARGET,
+        FIXED_OTHER_TENANT,
+        ANONYMOUS,
+        RESERVED_SUBJECT,
+        SERVICE_IDENTITY,
+        APP_FACT,
+        OTHER_OWNER,
+    )
+}
+
+/** An entry that starts from no cart: it sends the case to a cart of its own, which it admits. */
+private val STARTS_WITH_NO_CART = Outside(
+    "the entry starts from no cart (a fake client, the DSL's own aggregate, the relay's own nodes): it cannot hold " +
+        "the cart another owner has",
+) { case, column ->
+    answer(case, column).assert().isInstanceOf(EntryAnswer.Admitted::class.java)
 }
 
 /** The public port's refusal of a service identity a resolver gives, which its entries still answer. */

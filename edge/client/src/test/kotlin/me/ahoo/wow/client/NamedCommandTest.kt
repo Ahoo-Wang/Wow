@@ -14,6 +14,7 @@
 package me.ahoo.wow.client
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.Creation
@@ -179,6 +180,16 @@ class NamedCommandTest {
         ).operator?.id.assert().isEqualTo("alice")
         assertThrownBy<Misuse.Argument> { runBlocking { client.manifestOf("other", alice) } }
             .hasMessageContaining("not described by its Manifest")
+        // In user mode, from the public port with the forwarded credential: no root is asserted.
+        peer.reply(Reply.json(ManifestTree.write(MANIFEST)))
+        val user = WowClient.builder()
+            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
+            .user(UserCredential.FORWARDED)
+            .manifestPeers(setOf("mail"))
+            .build()
+        withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer alice"))) { user.manifestOf("mail", alice) }
+            .assert().isEqualTo(MANIFEST)
+        peer.taken.last().headers.containsKey(WowHeaders.CALL).assert().isFalse()
         val plain = WowClient.builder().endpoints(EndpointResolver.NONE).service("console").build()
         assertThrownBy<Misuse.Argument> { runBlocking { plain.manifestOf("mail", alice) } }
             .hasMessageContaining("not described by its Manifest")
