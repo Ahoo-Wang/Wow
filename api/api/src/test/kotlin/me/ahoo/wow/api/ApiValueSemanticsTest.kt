@@ -21,5 +21,8 @@ class ApiValueSemanticsTest : ValueSemanticsSpec() {
 
     override val excluded: Map<String, String> = mapOf(
         "me.ahoo.wow.api.decide.Command#schedule" to "read from the headers, which equals compares",
+        "me.ahoo.wow.api.decide.Command#received" to
+            "the body as received, kept by a copy only while the body is the object it was read into, and never " +
+            "compared: two commands of equal bodies are equal however they were received",
     )
 }
