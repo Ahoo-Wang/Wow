@@ -355,7 +355,12 @@ internal class AttemptScopes(
                 "${model.type} schedules ${body.javaClass.name} for $target, but its body names the aggregate $inBody.",
             )
         }
-        return type to codec.commandBody(type, body)
+        val classOf: (AggregateType, String) -> Class<*>? = if (own) {
+            { _, name -> model.findCommandType(name)?.type }
+        } else {
+            commandTypes::classOf
+        }
+        return type to codec.commandBody(target.type, type, body, classOf)
     }
 
     /**

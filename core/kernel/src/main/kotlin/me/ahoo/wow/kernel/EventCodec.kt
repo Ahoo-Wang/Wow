@@ -14,15 +14,14 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Misuse
-import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.kernel.schedule.ScheduledSecrets
+import me.ahoo.wow.kernel.schedule.ScheduledCommands
 import me.ahoo.wow.spi.access.AccessValues
-import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -111,21 +110,24 @@ class EventCodec(private val mapper: JsonMapper = DEFAULT_MAPPER) {
         records.mapNotNull { decodeUnlessRetired(model, it) }
 
     /**
-     * [command], of the command type [type], as the JSON object a schedule stores and its timer sends when it is due,
-     * read back by its type then: the text [CommandBodyJson] writes, with what the command's class reads, read as a
-     * tree, so its numbers are exactly as written. Every schedule, a decide function's and a processor's, goes through
-     * it. A command written as anything but an object is refused, and so is one that holds a write-only value that is
-     * not null ([ScheduledSecrets]): the event log would hold the value for good, and every Sink would copy it. Both are
-     * the code's mistakes ([Misuse.Argument]), told when it schedules.
+     * [command], of the command type [type] a schedule sends to an aggregate of [target], as the JSON object the
+     * schedule stores and its timer sends when it is due, read back by its type then: what the command's class reads,
+     * each value as this codec (Wow's JSON) writes it, read as a tree so its numbers are exactly as written, and never a
+     * write-only value. Every schedule a decide function or a processor sets goes through it ([ScheduledCommands.store];
+     * [classOf] gives the class an aggregate type decides for a command type, for a command that is itself a schedule).
+     * A command written as anything but an object is refused, and so is one that holds a write-only value that is not
+     * null, or a value its stored command would otherwise lose: both are the code's mistakes ([Misuse.Argument]), told
+     * when it schedules.
      */
-    fun commandBody(type: String, command: Any): ObjectNode {
-        ScheduledSecrets.problemOf(type, command)?.let { throw Misuse.Argument(it) }
-        val body = mapper.readTree(CommandBodyJson.text(command))
+    fun commandBody(
+        target: AggregateType,
+        type: String,
+        command: Any,
+        classOf: (AggregateType, String) -> Class<*>?,
+    ): ObjectNode = when (val stored = ScheduledCommands.store(mapper, target, type, command, classOf)) {
+        is ScheduledCommands.Stored -> stored.body
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
-        requireUse(body is ObjectNode) {
-            "A scheduled command is written as a JSON object; ${command.javaClass.name} is written as ${body.nodeType}."
-        }
-        return body
+        is ScheduledCommands.Refused -> throw Misuse.Argument(stored.message)
     }
 
     /** [state] as text, to tell whether something changed it, and as a snapshot holds it; its length is measured. */

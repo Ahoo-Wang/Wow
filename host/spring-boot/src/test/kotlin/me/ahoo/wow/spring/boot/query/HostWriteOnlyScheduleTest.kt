@@ -82,12 +82,12 @@ class HostWriteOnlyScheduleTest {
     }
 
     @Test
-    fun `renting a locker without a PIN schedules its opening, stored as Wow's JSON writes it, without the PIN`() {
+    fun `renting a locker without a PIN schedules its opening, its PIN stored as the constant null`() {
         val rented = host.post("/vault/locker/l-2/rent-locker", """{"owner":"mona"}""")
 
         rented.status.assert().describedAs("${rented.body}").isEqualTo(200)
         stored("l-2").single().events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
-            .contains(""""command":{"note":"rented by mona"}""")
+            .contains(""""command":{"note":"rented by mona","pin":null}""")
         eventually { timer("l-2") != null }
     }
 

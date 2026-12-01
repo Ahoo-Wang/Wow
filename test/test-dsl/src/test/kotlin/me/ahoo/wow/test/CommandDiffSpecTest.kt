@@ -126,7 +126,9 @@ class CommandDiffSpecTest {
     fun `an aggregate that schedules a write-only value that is not null fails its command, the value not shown`() =
         aggregateSpec(pinningModel) {
             whenCommand(Unlock("l-1", "1234")) {
-                expectError<Misuse.Argument> { message.assert().contains("shop.order.Unlock", "pin").doesNotContain("1234") }
+                expectError<Misuse.Argument> {
+                    message.assert().contains("shop.order.Unlock", "pin").doesNotContain("1234")
+                }
             }
         }
 

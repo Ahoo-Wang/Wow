@@ -40,6 +40,7 @@ import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.BeanPropertyWriter
@@ -49,16 +50,17 @@ import tools.jackson.databind.util.Converter
 
 /**
  * How a command's body built in process is written as JSON: with what its class reads (#7534, #7574), so that the body
- * a forward, a command topic or a stored schedule carries reads back as the object it was written from, and holds no
- * value its class does not read, which a node of a release that lacks it would refuse as a property its command does
- * not have. Wow writes a command's body from its object through [tree], [text] and [bytes]: the cluster codec's wire, a
- * schedule's stored command, the ledger's records and the Kotlin client's bodies. A message about a command (a decide
- * function's misuse, the test DSL's differences) writes it with Wow's JSON instead, which leaves its write-only values
- * out, and the test DSL compares commands as written here.
+ * a forward or a command topic carries reads back as the object it was written from, and holds no value its class
+ * does not read, which a node of a release that lacks it would refuse as a property its command does not have. Wow
+ * writes a command's body from its object through [tree], [text] and [bytes]: the cluster codec's wire, the ledger's
+ * records and the Kotlin client's bodies. A schedule's stored command holds what its class reads, each value as Wow's
+ * JSON writes it, and never a write-only value ([stored]); a message about a command (a decide function's misuse, the
+ * test DSL's differences) writes it with Wow's JSON, which leaves its write-only values out. The test DSL compares
+ * commands as written here.
  *
  * - Every property the class reads is written, a write-only one (`@JsonProperty(access = WRITE_ONLY)`) included, which
  *   Wow's JSON leaves out of everything else it writes; a Kotlin `private val` so marked is written from its field. A
- *   schedule refuses a command that holds one that is not null ([writeOnlyPaths]), since the log would keep it.
+ *   schedule refuses a command that holds one that is not null ([pruned]): its stored command never holds one.
  * - A property the class does not read is left out: a getter with no field, setter or constructor parameter behind it
  *   (a computed property, annotated or not, a lazy one, a computed `@AggregateId`, which the command's ref carries), a
  *   read-only one, one its `@JsonIgnoreProperties` lets be written and not read, an attribute a writer appends.
@@ -103,31 +105,72 @@ object CommandBodyJson {
     fun bytes(body: Any): ByteArray = mapper.writeValueAsBytes(body)
 
     /**
-     * The paths of the write-only values [body] holds that are not null: what this writer writes of it ([tree]) and
-     * Wow's JSON, which leaves a write-only value out, does not; a property by its name after a `.`, an item by its
-     * position (`lines[0].pin`). Two writings of one object, so a value is found wherever it is held, below a value of
-     * a shape no schema states included. A write-only value that is null is none of them: it holds no secret.
+     * [body] as a schedule stores it ([pruned]): [shown], the tree of the text Wow's JSON writes of [body], pruned to
+     * the paths of this writer's text of it, read back as [shown] was, so their numbers are of one kind.
      */
-    fun writeOnlyPaths(body: Any): List<String> = buildList {
-        collectWriteOnly("", tree(body), WowJson.mapper.valueToTree(body), this)
+    fun stored(body: Any, shown: JsonNode): Pruned = pruned(WowJson.mapper.readTree(text(body)), shown)
+
+    /**
+     * [shown], a body as Wow's JSON writes it, pruned to the paths of [written], the same body as this writer writes
+     * it: what the body's class reads, each value as Wow's JSON wrote it ([Pruned.tree]). It never takes a value from
+     * [written]: a path only [written] holds is the constant `null` in the tree, so a write-only value is never in it,
+     * and a write-only value that held `null` reads back as `null`, not as its default. Paths are compared below the
+     * same paths, so a write-only value is found wherever it is held, below a value of a shape no schema states
+     * included.
+     */
+    fun pruned(written: JsonNode, shown: JsonNode): Pruned {
+        val writeOnly = ArrayList<String>()
+        val unpaired = ArrayList<String>()
+        val tree = prune("", written, shown, writeOnly, unpaired)
+        return Pruned(tree, writeOnly, unpaired)
     }
 
-    /** Into [into], the paths below [path] that [written] holds, not null, and [shown] does not. */
-    private fun collectWriteOnly(path: String, written: JsonNode, shown: JsonNode, into: MutableList<String>) {
-        when {
-            written.isObject && shown.isObject -> written.properties().forEach { (name, value) ->
+    /**
+     * A body Wow's JSON wrote, pruned to what its class reads ([pruned]): the [tree], each of whose values is the value
+     * Wow's JSON wrote at its path or the constant `null`, and the paths where the two writings disagree, each a path
+     * from the body (a property by its name after a `.`, an item by its position, `lines[0].pin`).
+     *
+     * [writeOnly] are the values this writer writes, not null, and Wow's JSON leaves out: a write-only value that is
+     * null holds no secret. [unpaired] are those the two writings do not pair: an object against an array or a scalar,
+     * arrays of other sizes, a scalar that differs (a class written as an array, of which Wow's JSON leaves a
+     * write-only item out, among them); the tree holds Wow's JSON's value there, nothing pruned by guess. A computed
+     * property, which Wow's JSON writes and this writer does not, is neither: it is pruned.
+     */
+    @InternalWowApi
+    class Pruned(val tree: JsonNode, val writeOnly: List<String>, val unpaired: List<String>) {
+        /** Whether the two writings agree on every path this writer writes. */
+        val agrees: Boolean get() = writeOnly.isEmpty() && unpaired.isEmpty()
+    }
+
+    /** [shown] below [path], pruned to the paths of [written]; into [writeOnly] and [unpaired], where they disagree. */
+    private fun prune(
+        path: String,
+        written: JsonNode,
+        shown: JsonNode,
+        writeOnly: MutableList<String>,
+        unpaired: MutableList<String>,
+    ): JsonNode = when {
+        written.isObject && shown.isObject -> JsonNodeFactory.instance.objectNode().also { tree ->
+            written.properties().forEach { (name, value) ->
                 val at = if (path.isEmpty()) name else "$path.$name"
                 val other = shown.get(name)
-                if (other == null) {
-                    if (!value.isNull) into += at
+                if (other != null) {
+                    tree.set(name, prune(at, value, other, writeOnly, unpaired))
                 } else {
-                    collectWriteOnly(at, value, other, into)
+                    if (!value.isNull) writeOnly += at
+                    tree.putNull(name)
                 }
             }
-            written.isArray && shown.isArray -> written.forEachIndexed { index, item ->
-                collectWriteOnly("$path[$index]", item, shown.get(index), into)
+        }
+        written.isArray && shown.isArray && written.size() == shown.size() ->
+            JsonNodeFactory.instance.arrayNode().also { tree ->
+                written.forEachIndexed { index, item ->
+                    tree.add(prune("$path[$index]", item, shown.get(index), writeOnly, unpaired))
+                }
             }
-            else -> Unit
+        else -> {
+            if (written != shown) unpaired += path
+            shown
         }
     }
 

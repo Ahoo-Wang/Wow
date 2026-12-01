@@ -97,6 +97,9 @@ internal class ClassPathCommandTypes(
             return this@ClassPathCommandTypes.aggregateIdOf(target, command)
         }
 
+        override fun classOf(target: AggregateType, name: String): Class<*>? =
+            modelOf(target)?.findCommandType(name)?.type
+
         private fun modelOf(target: AggregateType): AggregateModel<*>? = models().firstOrNull { it.type == target }
     }
 

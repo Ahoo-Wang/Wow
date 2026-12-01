@@ -175,6 +175,9 @@ class ClassPathCommandTypesTest {
         types.aggregatesOf(Count::class.java).assert().containsExactly(stock)
         types.aggregatesOf(Note::class.java).assert().containsExactly(stock, AggregateType("inventory", "warehouse"))
         types.aggregateIdOf(stock, Count("mug")).assert().isNull()
+        // The class a schedule of a schedule reads its command into: known of the models alone.
+        types.classOf(stock, "inventory.stock.Count").assert().isEqualTo(Count::class.java)
+        types.classOf(AggregateType("inventory", "warehouse"), "inventory.warehouse.Note").assert().isNull()
         classPath.withModels { emptyList() }.aggregateIdOf(stock, Restock("mug")).assert().isEqualTo("mug")
     }
 

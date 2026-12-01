@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
@@ -76,6 +77,9 @@ class ScheduledWriteOnlyTest {
     /** A command with a write-only code of a number. */
     data class Dial(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: Int?)
 
+    /** A command with codes, an item of which may not read. */
+    data class Batch(val codes: List<Int>)
+
     /** A command whose computed text cannot be written. */
     data class Fragile(val note: String) {
         @Suppress("unused")
@@ -90,7 +94,10 @@ class ScheduledWriteOnlyTest {
     /** A value written as an array with a computed item, as many items as its writing with the write-only PIN. */
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     @JsonPropertyOrder("note", "pin", "length")
-    data class LongTap(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String?) {
+    data class LongTap(
+        val note: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String?,
+    ) {
         @Suppress("unused")
         val length: Int get() = note.length
     }
@@ -112,6 +119,7 @@ class ScheduledWriteOnlyTest {
         decide<Knock> { _, _ -> Decision.NoOp }
         decide<Dial> { _, _ -> Decision.NoOp }
         decide<Fragile> { _, _ -> Decision.NoOp }
+        decide<Batch> { _, _ -> Decision.NoOp }
         evolve<Placed> { }
     }
     private val log = InMemoryEventLog(partitions = 1)
@@ -140,10 +148,11 @@ class ScheduledWriteOnlyTest {
     }
 
     @Test
-    fun `a write-only value that is null is scheduled, and the stored command, Wow's JSON, leaves it out`() = runTest {
+    fun `a write-only value that is null is scheduled, stored as the constant null`() = runTest {
         val events = (place(Place()) as CommandOutcome.Committed).stream.events
 
-        events.single { it.name == Schedules.SCHEDULE_SET }.body.assert().contains(""""command":{"note":"door"}""")
+        events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
+            .contains(""""command":{"note":"door","pin":null}""")
     }
 
     @Test
@@ -218,7 +227,10 @@ class ScheduledWriteOnlyTest {
             place(Place())
             val before = log.read(ref).toList()
 
-            val rejected = setSchedule(scheduleOf("test.order.Unlock"), Schedules.SET_SCHEDULE) as CommandOutcome.Rejected
+            val rejected = setSchedule(
+                scheduleOf("test.order.Unlock"),
+                Schedules.SET_SCHEDULE
+            ) as CommandOutcome.Rejected
 
             rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
             rejected.rejection.message.assert().contains("test.order.Unlock", "pin").doesNotContain("1234")
@@ -262,12 +274,47 @@ class ScheduledWriteOnlyTest {
         log.read(ref).toList().assert().isEqualTo(before)
     }
 
-    /** A SetSchedule, as a tree, of an Unlock holding a PIN, of the command type [type]. */
-    private fun scheduleOf(type: String): ObjectNode = JsonNodeFactory.instance.objectNode().apply {
+    @Test
+    fun `a SetSchedule whose command is a schedule stores its inner command as the object its class reads`() = runTest {
+        place(Place())
+        val inner = JsonNodeFactory.instance.objectNode()
+            .put("note", "door").put("pin", null as String?).put("extra", 1)
+
+        val committed = setSchedule(scheduleOf("test.order.Unlock", inner), Schedules.SET_SCHEDULE)
+            as CommandOutcome.Committed
+
+        committed.stream.events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
+            .contains(""""commandType":"test.order.Unlock","command":{"note":"door","pin":null}}""")
+    }
+
+    @Test
+    fun `a malformed command's text names an item's path, or none where Jackson reports none, never a value`() =
+        runTest {
+            place(Place())
+            val codes = JsonNodeFactory.instance.objectNode().apply { putArray("codes").add(1).add("x7y") }
+            // Knock's constructor refuses an empty PIN: Jackson reports no path in it.
+            val knock = JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", "")
+
+            val item = setSchedule(codes, "test.order.Batch") as CommandOutcome.Rejected
+            val refused = setSchedule(knock, "test.order.Knock") as CommandOutcome.Rejected
+
+            item.rejection.message.assert()
+                .isEqualTo("The command of the schedule unlock is not a test.order.Batch: at codes[1].")
+            refused.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            refused.rejection.message.assert().isEqualTo(
+                "The command of the schedule unlock is not a test.order.Knock."
+            )
+        }
+
+    /** A SetSchedule, as a tree, of [command], an Unlock holding a PIN unless given, of the command type [type]. */
+    private fun scheduleOf(
+        type: String,
+        command: ObjectNode = JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", "1234"),
+    ): ObjectNode = JsonNodeFactory.instance.objectNode().apply {
         put("key", "inner")
         putObject("rule").put("type", "after").put("millis", 1_800_000)
         put("commandType", type)
-        putObject("command").put("note", "door").put("pin", "1234")
+        set("command", command)
     }
 
     private suspend fun setSchedule(command: ObjectNode, type: String = "test.order.Unlock") = kernel.execute(
@@ -290,4 +337,49 @@ class ScheduledWriteOnlyTest {
         context.schedule("unlock", ScheduleRule.after(30.minutes), CommandRequest.to(ref, Unlock("door", null)))
         context.commandsOf(emptyList()).single().body.assert().isInstanceOf(SetSchedule::class.java)
     }
+
+    /** Names an Unlock and a SetSchedule on any aggregate type, and knows Unlock's class there. */
+    private val anywhere = object : CommandTypes {
+        override fun nameOf(target: AggregateType, command: Class<*>): String? = when (command) {
+            Unlock::class.java -> "$target.Unlock"
+            SetSchedule::class.java -> Schedules.SET_SCHEDULE
+            else -> null
+        }
+
+        override fun classOf(target: AggregateType, name: String): Class<*>? =
+            Unlock::class.java.takeIf { name == "$target.Unlock" }
+    }
+
+    @Test
+    fun `a decide function's schedule of a schedule for another aggregate type reads it by that type's class`() =
+        runTest {
+            val lock = AggregateType("test", "lock").ref("t", "l-1")
+            val outer = aggregate<Order>("test", "order") {
+                initial { Order(it.id) }
+                decide<Place>(Creation.REQUIRED) { _, body ->
+                    val inner = SetSchedule(
+                        "inner",
+                        ScheduleRule.after(30.minutes),
+                        "test.lock.Unlock",
+                        unlockWith(body.pin)
+                    )
+                    schedule("outer", ScheduleRule.after(30.minutes), inner, lock)
+                    Decision.events(Placed(0))
+                }
+                evolve<Placed> { }
+            }
+            val naming = Kernel(log, commandTypes = anywhere)
+
+            val failure = runCatching { naming.execute(outer, Command("c-1", "r-1", ref, Place(pin = "1234"))) }
+                .exceptionOrNull()
+            val committed = naming.execute(outer, Command("c-2", "r-2", model.type.ref("t", "o-2"), Place()))
+
+            failure.assert().isInstanceOf(Misuse.Argument::class.java)
+            failure!!.message.assert().contains("test.lock.Unlock", "pin").doesNotContain("1234")
+            (committed as CommandOutcome.Committed).stream.events.single { it.name == Schedules.SCHEDULE_SET }.body
+                .assert().contains(""""command":{"note":"door","pin":null}""")
+        }
+
+    private fun unlockWith(pin: String?): ObjectNode =
+        JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", pin)
 }

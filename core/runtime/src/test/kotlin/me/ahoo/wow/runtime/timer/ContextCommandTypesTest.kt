@@ -52,6 +52,20 @@ class ContextCommandTypesTest {
     }
 
     @Test
+    fun `a command type's class is known of the context's models, for a schedule of a schedule, and of no peer's`() {
+        val model = orderModel()
+        val sales = ContextCommandTypes(
+            listOf(model),
+            ContractDirectory(salesManifest(), listOf(peer(stockManifest())))
+        )
+        val placeOrder = model.findCommandType(PlaceOrder::class.java)!!.name
+
+        sales.classOf(ORDER, placeOrder).assert().isEqualTo(PlaceOrder::class.java)
+        sales.classOf(ORDER, "sales.order.Missing").assert().isNull()
+        sales.classOf(ITEM, "stock.item.Restock").assert().isNull()
+    }
+
+    @Test
     fun `a peer's command class two of its aggregates decide is named on the one it is scheduled to`() {
         val schema = Manifest.schemaRef(Refresh::class.java.name)
         val peer = Manifest(

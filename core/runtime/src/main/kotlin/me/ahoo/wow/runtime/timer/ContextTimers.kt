@@ -70,6 +70,9 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
         val property = contracts.idPropertyOf(type) ?: return null
         return BodyAggregateIds.ofCommand(command, property)
     }
+
+    /** The class one of the context's models decides for [name]; another context's commands are not known by class. */
+    override fun classOf(target: AggregateType, name: String): Class<*>? = models[target]?.findCommandType(name)?.type
 }
 
 /**

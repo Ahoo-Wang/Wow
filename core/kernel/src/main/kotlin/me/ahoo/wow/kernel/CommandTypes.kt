@@ -40,6 +40,13 @@ fun interface CommandTypes {
      */
     fun aggregateIdOf(target: AggregateType, command: Any): String? = null
 
+    /**
+     * The class an aggregate of [target] decides for the command type [name], for a schedule whose command is itself a
+     * schedule: its command is read into that class and checked as any scheduled command ([EventCodec.commandBody]).
+     * Known of the context's models; null when none is known, which refuses such a schedule. None by default.
+     */
+    fun classOf(target: AggregateType, name: String): Class<*>? = null
+
     @InternalWowApi
     companion object {
         /** Names none: a decide function schedules commands of its own aggregate type only. */

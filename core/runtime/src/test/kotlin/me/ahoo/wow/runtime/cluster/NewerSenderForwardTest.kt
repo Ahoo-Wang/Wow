@@ -56,6 +56,12 @@ data class PinnedDeposit(
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
 )
 
+/** A deposit of one release with a nullable write-only property whose default is not null. */
+data class DefaultedPinDeposit(
+    val amount: Int = 1,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = "none",
+)
+
 /** A deposit of one release with a write-only property that has no default (#7574). */
 data class RequiredPinDeposit(
     val amount: Int,
@@ -177,7 +183,8 @@ class NewerSenderForwardTest : ClusterTestCase() {
         val target = TestNode.ref(idOwnedBy("node-2"))
         val firer = ContextTimerFirer(listOf(newer<NotedDeposit>()), one.coordinator, admissionOf())
         // Its body as the schedule stores it: the command object written when it was scheduled.
-        val body = WowJson.mapper.writeValueAsString(EventCodec().commandBody("bank.account.Deposit", NotedDeposit()))
+        val stored = EventCodec().commandBody(target.type, "bank.account.Deposit", NotedDeposit()) { _, _ -> null }
+        val body = WowJson.mapper.writeValueAsString(stored)
         val timer = Timer(
             id = "t-noted",
             owner = target,
@@ -193,6 +200,19 @@ class NewerSenderForwardTest : ClusterTestCase() {
 
         firer.fire(timer).assert().isEqualTo(TimerOutcomes.COMMITTED)
         two.decided.assert().containsExactly(timer.requestId)
+    }
+
+    @Test
+    fun `a timer's write-only value that held null fires as null, not as its default`() {
+        val type = "$CONTEXT.account.Deposit"
+        val target = TestNode.ref("acc-1")
+        // Its body as the schedule stores it, read back as the timer reads its own context's stored command.
+        val stored = EventCodec().commandBody(target.type, type, DefaultedPinDeposit(1, null)) { _, _ -> null }
+        val wire = CommandWire(type, "t-pin#1", "t-pin#1", target, stored)
+
+        stored.toString().assert().isEqualTo("""{"amount":1,"pin":null}""")
+        ClusterCodec.storedCommand(newer<DefaultedPinDeposit>(), wire)!!.body.assert()
+            .isEqualTo(DefaultedPinDeposit(1, null))
     }
 
     @Test

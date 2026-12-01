@@ -180,7 +180,9 @@ class NewerSenderTopicTest {
                 dueAt = 0,
                 target = target,
                 commandType = "shop.cart.AddItems",
-                body = WowJson.mapper.writeValueAsString(EventCodec().commandBody("shop.cart.AddItems", body)),
+                body = WowJson.mapper.writeValueAsString(
+                    EventCodec().commandBody(target.type, "shop.cart.AddItems", body) { _, _ -> null }
+                ),
             ),
         )
         runTopic(intake)
@@ -242,7 +244,7 @@ class NewerSenderTopicTest {
         }
 
     @Test
-    fun `a timer's stored command holds no computed getter, and commits at the intake of release N`(): Unit =
+    fun `a timer to another context whose command has a computed getter commits at an intake of release N`(): Unit =
         runBlocking {
             fireAndRun(CountedItems(listOf("apple")), intakeOf(cart<AddItems>()))
 

@@ -323,7 +323,8 @@ internal class SagaDerivation(
             "${executionId.subscription} schedules ${command.javaClass.name} for $target, a command no Manifest of the " +
                 "service or its peers names.",
         )
-        val body = SetSchedule(key, rule, type, codec.commandBody(type, command))
+        // A CommandRequest holds no SetSchedule, so a processor never schedules a schedule.
+        val body = SetSchedule(key, rule, type, codec.commandBody(target.type, type, command, commandTypes::classOf))
         recorded += derive(
             target,
             body,
