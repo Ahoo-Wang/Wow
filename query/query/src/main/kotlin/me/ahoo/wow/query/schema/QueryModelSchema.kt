@@ -122,7 +122,11 @@ class LogicalQuerySchema @InternalWowApi constructor(
         values = Collections.unmodifiableMap(
             linkedMapOf<QueryPathTemplate, QueryValueSchema>().apply {
                 paths.forEach { (path, value) -> putIfAbsent(path, value) }
-                if (hasUnions) replaceAll { path, _ -> checkNotNull(mergeQueryValues(root.lookup(path))) }
+                // A path that a union's alternative removes resolves to nothing, and is no value (#7711).
+                if (hasUnions) {
+                    val merged = keys.associateWith { mergeQueryValues(root.lookup(it)) }
+                    merged.forEach { (path, value) -> if (value == null) remove(path) else put(path, value) }
+                }
             },
         )
         staticMatches = buildMap {

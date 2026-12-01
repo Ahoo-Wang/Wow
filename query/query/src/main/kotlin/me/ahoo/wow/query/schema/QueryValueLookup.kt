@@ -28,6 +28,11 @@ internal data class QueryValueMatch(
  * Looks up a logical path. Symbolic keys select only the map default; named overrides
  * are separate concrete paths. Logical key slots follow path order, unlike physical templates.
  * An incomplete match witnesses an unknown suffix, never a binding for that suffix.
+ *
+ * A name the schema marks write-only is no field and no map's key (#7711). Where a union's alternatives are read
+ * one beside the other (the events model's bodies, one per event), a name that any alternative removes at its
+ * position is no field of any of them, as [QuerySchemaMerger]'s patch refuses it: a stored value does not say which
+ * alternative reads it, so a condition on the name would compare the value the removing alternative never answers.
  */
 @Suppress("CyclomaticComplexMethod") // Exhaustive traversal of the six value shapes.
 internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMatch> {
@@ -35,7 +40,8 @@ internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMa
     val logicalPath = ArrayList<QueryPathSegment>()
     val keys = ArrayList<QueryPathSegment>()
     val ancestors = ArrayList<QueryPathTemplate>()
-    return buildList {
+    var removed = false
+    val matches = buildList {
         fun visit(value: QueryValueSchema, offset: Int) {
             if (offset == path.segments.size || value.kind == QueryValueKind.UNKNOWN) {
                 add(
@@ -61,8 +67,10 @@ internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMa
                 }
                 QueryValueKind.OBJECT -> {
                     if (segment == QueryPathSegment.Item) return
-                    // A name the schema marks write-only is no field and no map's key: never answered (#7711).
-                    if ((segment as? QueryPathSegment.Property)?.name in value.removedNames) return
+                    if ((segment as? QueryPathSegment.Property)?.name in value.removedNames) {
+                        removed = true
+                        return
+                    }
                     val named = (segment as? QueryPathSegment.Property)?.let { value.properties[it.name] }
                     val child = named ?: value.additionalProperties ?: return
                     logicalPath.add(segment)
@@ -76,6 +84,7 @@ internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMa
         }
         visit(this@lookup, 0)
     }
+    return if (removed) emptyList() else matches
 }
 
 /** Visits each real node once per tree position, retaining union branches at the same path. */
