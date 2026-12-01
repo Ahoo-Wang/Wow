@@ -14,6 +14,7 @@
 package me.ahoo.wow.compiler.model.subscription
 
 import com.google.devtools.ksp.isPrivate
+import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Blocking
@@ -41,7 +42,8 @@ import java.time.ZoneId
  * A saga's `@OnSchedule` handlers: each a job, compiled into a binding of the context's built-in job
  * aggregate and into the Manifest's subscription `job`. The handler:
  *
- * - is a `@Saga`'s, not also `@OnEvent`, `@OnRejected` or `@OnCommitted`, and not private;
+ * - is a `@Saga`'s and not private; it is not also `@OnRejected` or `@OnCommitted`, its own or the function's it
+ *   overrides, nor `@OnEvent` written on it (an override that leaves `@OnEvent` out is taken as a job alone);
  * - takes a `ScheduleTick` and, optionally, the `SagaContext`, and returns what a saga's handler returns;
  * - names its job with letters, digits, `_` and `-`, gives six cron fields (or a macro, `@daily`) and a time zone Java
  *   knows; a processor's jobs of one name are declared alike. The cron fields
@@ -50,8 +52,10 @@ import java.time.ZoneId
 internal object ScheduleJobResolver {
     val ON_SCHEDULE: String = OnSchedule::class.java.name
 
-    /** The other handlers' annotations, each by its label: a job's handler is none of them. */
-    private val OTHER_HANDLERS = listOf(OnEvent::class, OnRejected::class, OnCommitted::class)
+    private val ON_EVENT = OnEvent::class.java.name
+
+    /** The receipts' annotations, each by its label: read through overrides, as the receipt handlers are. */
+    private val RECEIPTS = listOf(OnRejected::class, OnCommitted::class)
         .associate { it.java.name to "@${it.simpleName}" }
     private val TICK = ScheduleTick::class.java.name
     private val SAGA_CONTEXT = SagaContext::class.java.name
@@ -142,10 +146,9 @@ internal object ScheduleJobResolver {
             if (kind != null && kind != SAGA) {
                 add("$where is an @OnSchedule job of a ${LABELS[kind]}: only a @Saga runs jobs")
             }
-            // An override that leaves the annotations out keeps those of the function it overrides.
-            OTHER_HANDLERS.filterKeys { function.isHandler(it) }.values.forEach {
-                add("$where is both @OnSchedule and $it: a job's handler takes its ticks only")
-            }
+            val others = listOfNotNull("@OnEvent".takeIf { function.hasAnnotation(ON_EVENT) }) +
+                RECEIPTS.filterKeys { function.isHandler(it) }.values
+            others.forEach { add("$where is both @OnSchedule and $it: a job's handler takes its ticks only") }
             if (function.isPrivate()) {
                 add("$where is private: the generated subscription calls it")
             }
@@ -190,6 +193,9 @@ internal object ScheduleJobResolver {
             add("$where runs in the time zone \"${job.timeZone}\", which is not one")
         }
     }
+
+    private fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean =
+        annotations.any { it.annotationType.resolve().declaration.qualifiedName?.asString() == qualifiedName }
 }
 
 /** The job of an `@OnSchedule` handler, as its annotation declares it. */
