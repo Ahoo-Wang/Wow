@@ -63,11 +63,12 @@ class ElasticsearchOperationTimeoutTest {
     )
 
     /**
-     * The host whose store's requests are bounded by 2 s. A host's first start creates the store's indexes and waits
-     * for their shards, the slowest requests a start makes, which a loaded runner's Elasticsearch may take longer than
-     * that to answer (#7103): a host bounded by the store's default makes them first. The 2 s bound then holds the
-     * paused server's requests and the reads the second start makes of indexes already there and active, not their
-     * creation.
+     * The host whose store's requests are bounded by 2 s. A host's first start prepares the store's indexes (it creates
+     * them, waits for their shards, maps the state's fields and starts their rewrite), the slowest requests a start
+     * makes, which a loaded runner's Elasticsearch may take longer than that to answer (#7103): a host bounded by the
+     * store's default prepares them first. The 2 s bound then holds every request of this host but that preparation:
+     * the reads its start makes of indexes already there and active, its commands' loads and snapshot writes, and the
+     * paused server's requests, which the test is about.
      */
     private val host: Host by lazy {
         startHost(*settings(), sources = SOURCES).close()
@@ -129,6 +130,7 @@ class ElasticsearchOperationTimeoutTest {
 
         /** The address of the test's own Elasticsearch, which it pauses. */
         val address: String get() = elasticsearch.httpHostAddress
+
         private val SOURCES = listOf(
             HostTestApp::class.java,
             UnboundedElasticsearchClient::class.java,
