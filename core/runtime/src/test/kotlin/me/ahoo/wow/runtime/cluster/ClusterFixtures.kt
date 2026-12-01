@@ -27,6 +27,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -180,6 +181,13 @@ class TestCluster(
     val snapshots: SnapshotStore? = null,
     val saga: Boolean = false,
     leaseClock: Clock = Clock.systemUTC(),
+    /**
+     * The model each node named here runs in place of [TestNode]'s own, given the node: a node of another release of
+     * the account's contract (#7611). A node not named runs [TestNode]'s.
+     */
+    val models: Map<String, (TestNode) -> AggregateModel<Account>> = emptyMap(),
+    /** The Manifest each node named here holds in place of [accountManifest], the one its model in [models] matches. */
+    val manifests: Map<String, Manifest> = emptyMap(),
 ) : AutoCloseable {
     /** How many deposits the saga derives from a deposit into each account; none for an account not listed. */
     val derives = ConcurrentHashMap<String, Int>()
@@ -281,7 +289,7 @@ class TestNode(val name: String, private val cluster: TestCluster) {
     @Volatile
     var hold: CompletableDeferred<Unit>? = null
 
-    val model = aggregate<Account>(CONTEXT, "account") {
+    val model = cluster.models[name]?.invoke(this) ?: aggregate<Account>(CONTEXT, "account") {
         initial { Account() }
         decideSuspending<Deposit>(Creation.ALLOWED) { _, body ->
             decided += command.id
@@ -320,7 +328,7 @@ class TestNode(val name: String, private val cluster: TestCluster) {
         name,
         address,
         listOf(model),
-        accountManifest(),
+        cluster.manifests[name] ?: accountManifest(),
         { cluster.backends },
         cluster.channel,
         remoteSignals = { origin, signal, _ -> cluster.nodes[origin.node]?.registry?.signal(signal) },
