@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import org.springframework.core.Ordered
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.resource.NoResourceFoundException
 import org.springframework.web.server.ResponseStatusException
@@ -39,7 +40,8 @@ import reactor.core.publisher.Mono
  *
  * - a [CommandRejectedException] (a command an application route sent through a `CommandClient`) as its result, the
  *   status of its code in the Manifest's tables ([ErrorStatuses]) and its result as `result`;
- * - a [WowProblemException] as its code, status, result, retry and `Retry-After`;
+ * - a [WowProblemException] as its code, status (one Spring has no constant for too), result, retry and
+ *   `Retry-After`;
  * - a [StorageUnavailableException] as 503 `wow.storage.unavailable` with `Retry-After`, a body larger than the
  *   codecs take as 413, as on the framework routes;
  * - a request that cannot be read (a body the codecs cannot read, a parameter missing or of the wrong type) as
@@ -69,7 +71,8 @@ class GlobalErrors(
             return Mono.error(ex)
         }
         val problem = if (ex is NoResourceFoundException) noRoute(exchange) else problemOf(ex)
-        response.statusCode = HttpStatus.valueOf(problem.status)
+        // Any status the problem has, one Spring has no constant for included (a relayed peer's 520, a configured 460).
+        response.statusCode = HttpStatusCode.valueOf(problem.status)
         // The headers its status calls for: a 405's Allow, a 415's Accept.
         (ex as? ResponseStatusException)?.let { response.headers.addAll(it.headers) }
         response.headers.contentType = MediaType.APPLICATION_PROBLEM_JSON

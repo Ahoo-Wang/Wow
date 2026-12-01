@@ -182,7 +182,7 @@ Every error is `application/problem+json`:
 | `type` | `urn:wow:error:<code>`; `about:blank` for a problem that is only HTTP's, such as a missing route |
 | `code` | The error code, a framework code (`wow.*`) or a domain code; absent on an `about:blank` problem |
 | `status` | The HTTP status |
-| `title` | A short summary of the code for people, the same for every occurrence: a framework code's title ([Error Codes](./error-codes)), a domain code's `@ErrorCode(description)` |
+| `title` | A short summary of the code for people, the same for every occurrence: a framework code's title ([Error Codes](./error-codes)), a domain code's `@ErrorCode(description)` as a context declares it, on every route; a code a service route lists takes the description of its declaration among a context's errors. A code nothing declares with a description is titled with the HTTP reason phrase, and so is a code two contexts declare with two descriptions, except on a route of one of them, which answers its own |
 | `detail` | What happened to this request, for people: the rejection's or failure's message |
 | `violations` | The field-level violations: `path`, `code`, `message`. A command constraint's `code` is the constraint's name in lower-kebab: `NotBlank` is `not-blank`. A body that does not read as its command (`wow.command.malformed`) gives one violation, the property's path and `wrong-kind`, `out-of-range`, `invalid-format`, `not-in-enumeration`, `duplicate-property` or `unknown-property` ([JSON Values](./json-values)). |
 | `retry` | What a retry may do, on every problem: `none`, `same-request` (send again with the same `Wow-Request-Id`) or `new-request`; with `Retry-After` when it is not `none`, except on `wow.auth.unavailable`, whose headers are CoSec's (below) |
@@ -209,7 +209,7 @@ What Spring WebFlux raises on a route the application serves beside Wow's, annot
 | Meets a `ConstraintViolationException` of a service it calls | A 500 that says nothing: a service method's constraints are its own contract, not the request's. A `ProblemMapper` may answer it |
 | Meets a `ResponseStatusException` the application throws | Its status alone, `about:blank`, its reason as the detail of a 4xx |
 
-A status that has nothing to add to itself is answered as `about:blank`, RFC 9457's problem of the status alone, on Wow's routes too. With `wow.http.global-errors.enabled` off, the application's routes answer as Spring does.
+A status that has nothing to add to itself is answered as `about:blank`, RFC 9457's problem of the status alone, on Wow's routes too. A problem keeps its own status, one HTTP gives no reason phrase included: a `WowProblemException`'s, a peer's relayed (520), a mapper's, a `wow.http.errors` status (460). A `ResponseStatusException` of such a status is answered as a 500. With `wow.http.global-errors.enabled` off, the application's routes answer as Spring does.
 
 ### The application's own failures {#mapped-failures}
 
