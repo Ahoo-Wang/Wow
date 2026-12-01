@@ -31,6 +31,9 @@ import org.junit.jupiter.api.assertThrows
  * aggregate's declarations ([indexPlan]).
  */
 class AcmeQueryBackendTck : QueryBackendSpec() {
+    // The in-memory reference behind Acme's adapter: the reference's column of the matrix.
+    override val matrixColumn: String = "memory"
+
     private val storage = InMemoryQueryStorage()
     private val snapshots = AcmeSnapshotStore(storage)
     private val queries = checkNotNull(AcmeQueries(storage).snapshots(StoreQueryOptions.DEFAULT))

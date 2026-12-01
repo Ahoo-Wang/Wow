@@ -129,7 +129,13 @@ public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
 	public final fun getZONED ()Lme/ahoo/wow/query/tck/DatasetTable;
 }
 
-public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wow/query/tck/DatasetDateBucketCases {
+public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {
+	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
+	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
+	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
+}
+
+public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wow/query/tck/DatasetMatrixCases {
 	public static final field CONTEXT Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion;
 	public static final field ID Ljava/lang/String;
@@ -150,6 +156,7 @@ public final class me/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion {
 public abstract class me/ahoo/wow/query/tck/DatasetQueryFixtures {
 	protected abstract fun createDatasetBindings ()Lme/ahoo/wow/query/backend/QueryBindings;
 	protected abstract fun createTable (Lme/ahoo/wow/query/tck/DatasetTable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun getMatrixColumn ()Ljava/lang/String;
 	protected final fun getOrders ()Lme/ahoo/wow/query/tck/DatasetQueryFixtures$Target;
 	protected fun getSemanticDivergences ()Ljava/util/Set;
 	public fun setup ()V
@@ -211,7 +218,12 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 	public final fun an expanded aggregation sums an event field per event, aliases included ()V
 }
 
-public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/query/tck/EventAnalyticsCases {
+public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query/tck/EventAnalyticsCases {
+	public final fun matrix - exists and not-exists of a stream's owner, space, operator and access ()V
+	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
+}
+
+public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/query/tck/EventMatrixCases {
 	public static final field Companion Lme/ahoo/wow/query/tck/EventQueryBackendSpec$Companion;
 	public static final field OTHER_TENANT Ljava/lang/String;
 	public static final field T0 J
@@ -254,6 +266,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryFixtures {
 	protected final fun event (Ljava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventRecord;
 	public static synthetic fun event$default (Lme/ahoo/wow/query/tck/EventQueryFixtures;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventRecord;
 	protected final fun getManifest ()Lme/ahoo/wow/manifest/Manifest;
+	protected fun getMatrixColumn ()Ljava/lang/String;
 	protected final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	protected final fun given (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun given$default (Lme/ahoo/wow/query/tck/EventQueryFixtures;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

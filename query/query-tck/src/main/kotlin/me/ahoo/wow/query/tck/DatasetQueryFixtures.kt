@@ -59,8 +59,8 @@ import tools.jackson.databind.node.ObjectNode
  * backend's hooks ([createDatasetBindings], [createTable], [semanticDivergences]), the [Target] a test queries, the
  * [orders] every test reads, and the dataset a table compiles to ([target]).
  *
- * The contract's cases come in families, one class each: [DatasetRecordCases], [DatasetAggregationCases] and
- * [DatasetDateBucketCases], then [DatasetQueryBackendSpec] with the gateway. They form one chain, in that order, each
+ * The contract's cases come in families, one class each: [DatasetRecordCases], [DatasetAggregationCases],
+ * [DatasetDateBucketCases] and [DatasetMatrixCases], then [DatasetQueryBackendSpec] with the gateway. They form one chain, in that order, each
  * extending the one before, because a class has one superclass and JUnit runs the cases a test class inherits. The
  * order means nothing: every family reads only this class's fixtures, hooks and constants, and the suite's public
  * constants on [DatasetQueryBackendSpec], never a member of the family it extends, so any order would run the same
@@ -87,6 +87,12 @@ abstract class DatasetQueryFixtures internal constructor() {
      * cannot tell a missing value from a null; each one is skipped and reported, never silently passed.
      */
     protected open val semanticDivergences: Set<String> = emptySet()
+
+    /**
+     * This backend's column in the backend matrix ([DatasetMatrixCases], #7612): the key its known differences are
+     * listed under. A backend outside Wow lists none, so each of its cells must pass.
+     */
+    protected open val matrixColumn: String get() = javaClass.simpleName
 
     /** A dataset's backend with the schema its Catalog compiled. */
     protected class Target @InternalWowApi constructor(

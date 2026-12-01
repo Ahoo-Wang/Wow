@@ -44,6 +44,8 @@ import tools.jackson.databind.node.ObjectNode
  * the aggregate's schema maps them when it is first loaded).
  */
 class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
+    override val matrixColumn: String = "elasticsearch"
+
     private val queries = ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
 
     override suspend fun store(streams: List<Append>) {

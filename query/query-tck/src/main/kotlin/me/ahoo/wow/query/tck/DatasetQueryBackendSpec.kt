@@ -48,7 +48,7 @@ import java.time.Instant
  * holds the gateway case and the tables.
  */
 @WowSpi
-abstract class DatasetQueryBackendSpec : DatasetDateBucketCases() {
+abstract class DatasetQueryBackendSpec : DatasetMatrixCases() {
     @Test
     fun `the gateway restricts every query to the caller's tenant column`() = blocking {
         val datasets = QueryDatasets(listOf(orders.dataset))

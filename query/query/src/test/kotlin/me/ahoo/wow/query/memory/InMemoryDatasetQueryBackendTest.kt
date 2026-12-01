@@ -33,6 +33,8 @@ import java.time.Duration
 import java.time.Instant
 
 class InMemoryDatasetQueryBackendTest : DatasetQueryBackendSpec() {
+    override val matrixColumn: String = "memory"
+
     private val storage = InMemoryDatasetStorage()
 
     override fun createDatasetBindings(): InMemoryDatasetStorage = storage
