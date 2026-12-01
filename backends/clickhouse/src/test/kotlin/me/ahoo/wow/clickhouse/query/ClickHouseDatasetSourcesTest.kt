@@ -92,14 +92,23 @@ class ClickHouseDatasetSourcesTest {
         @Suppress("UNCHECKED_CAST")
         val properties = state.getValue("properties") as Map<String, Any?>
         val pin = mapOf("type" to "integer", "writeOnly" to true)
+        // Write-only beside a lower level and a mask that keeps an end: masked whole, confidential, all the same.
+        val shown = mapOf(
+            "type" to "string",
+            "writeOnly" to true,
+            "x-wow-sensitive" to mapOf("level" to "display"),
+            "x-wow-mask" to mapOf("keepPrefix" to 0, "keepSuffix" to 4),
+        )
         val manifest = CatalogFixtures.MANIFEST.copyWith(
-            defs = CatalogFixtures.MANIFEST.defs + ("MemberState" to state + ("properties" to properties + ("pin" to pin))),
+            defs = CatalogFixtures.MANIFEST.defs +
+                ("MemberState" to state + ("properties" to properties + ("pin" to pin) + ("shown" to shown))),
         )
         val sources = ClickHouseDatasetSources(manifest, DATABASE)
         checkNotNull(sources.sourceOf(over("crm_member_state_flat"))).columns.assert().isEqualTo(
             mapOf(
                 "phone" to PHONE,
                 "pin" to Masked("state.pin", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL, writeOnly = true),
+                "shown" to Masked("state.shown", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL, writeOnly = true),
             ),
         )
         (checkNotNull(sources.sourceOf(over("crm_member_state"))).columns["state"] as Opaque).paths.assert()

@@ -15,6 +15,16 @@ package me.ahoo.wow.query.mask
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -22,9 +32,20 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaSource
+import me.ahoo.wow.query.schema.QuerySchemaSourcePriority
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.querySchemaRegistration
+import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -233,5 +254,60 @@ class WriteOnlyMasksTest {
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
             .isEqualTo(answered)
+    }
+
+    @Test
+    fun `a query path reaches no declared write-only name through its object's map`() {
+        // An object with a declared write-only name beside typed other names, as an any-getter's class is written.
+        val tags = classOf("Tags", "secret" to pin, "label" to string) + ("additionalProperties" to string)
+        val schema = runBlocking {
+            ManifestFixtures.schemaOf(ManifestQuerySchemaSource(ManifestFixtures.stateManifest(mapOf("tags" to tags))))
+        }
+        val secret = QueryField("state.tags.secret")
+        val sorted = listOf(Sort(secret, Sort.Direction.ASC))
+        mapOf<String, () -> Unit>(
+            "a filter" to { QueryAdmission.Trusted.count(CountQuery(EqualFilter(secret, "1234")), schema) },
+            "a sort" to { QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, sort = sorted), schema) },
+            "a terms aggregation" to {
+                val terms = AggregationGroup.Terms(secret, "secret")
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(groupBy = listOf(terms), metrics = listOf(AggregationMetric.Count("count"))),
+                    schema,
+                )
+            },
+            "a keyset cursor" to { QueryAdmission.Trusted.cursor(CursorQuery(sort = sorted), schema) },
+        ).forEach { (query, admit) ->
+            assertThrows<QuerySchemaValidationException>(query) { admit() }
+        }
+        // Another name is the map's key, as before.
+        QueryAdmission.Trusted.count(CountQuery(EqualFilter(QueryField("state.tags.other"), "x")), schema)
+    }
+
+    @Test
+    fun `a code declaration that replaces a container keeps the names its Manifest removes`() {
+        val manifest = ManifestFixtures.stateManifest(
+            mapOf("lines" to mapOf("type" to "array", "items" to classOf("Line", "pin" to pin, "sku" to string))),
+        )
+        // A bean's declaration of the list, of higher priority, which says nothing of the write-only name.
+        val bean = object : QuerySchemaSource {
+            override val priority: Int = QuerySchemaSourcePriority.BEAN
+            override suspend fun load(context: QuerySchemaContext) = BeanQuerySchemaSource(
+                listOf(
+                    querySchemaRegistration(type, QueryModel.SNAPSHOT) {
+                        field("state.lines") { items { property("sku") { types(QueryValueType.STRING) } } }
+                    },
+                ),
+            ).load(context)
+        }
+        val schema = runBlocking {
+            DefaultQueryModelSchemaProvider(
+                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                listOf(ManifestQuerySchemaSource(manifest), bean),
+                InMemoryQueryStorageAdapter,
+            ).schema()
+        }
+        val record = json("""{"state":{"lines":[{"pin":"1234","sku":"s"}]}}""") as ObjectNode
+        checkNotNull(SchemaMasker.create(schema)).mask(record)["state"].toString().assert()
+            .isEqualTo("""{"lines":[{"sku":"s"}]}""")
     }
 }

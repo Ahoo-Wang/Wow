@@ -30,6 +30,18 @@ class CatalogWriteOnlyMarksTest {
                 "card" to mapOf("\$ref" to "#/\$defs/Card"),
                 "secret" to mapOf("\$ref" to "#/\$defs/Secret"),
                 "note" to mapOf("type" to "string"),
+                // Write-only and sensitive at a lower level, or with a mask that keeps an end: write-only wins.
+                "shown" to mapOf(
+                    "type" to "string",
+                    "writeOnly" to true,
+                    "x-wow-sensitive" to mapOf("level" to "display"),
+                ),
+                "kept" to mapOf(
+                    "type" to "string",
+                    "writeOnly" to true,
+                    "x-wow-sensitive" to mapOf("level" to "confidential"),
+                    "x-wow-mask" to mapOf("keepPrefix" to 0, "keepSuffix" to 4),
+                ),
             ),
         ),
         "Card" to mapOf(
@@ -49,6 +61,8 @@ class CatalogWriteOnlyMarksTest {
             CatalogSensitive("state.pin", "confidential", ""),
             CatalogSensitive("state.card.cvv", "confidential", ""),
             CatalogSensitive("state.secret", "confidential", ""),
+            CatalogSensitive("state.shown", "confidential", ""),
+            CatalogSensitive("state.kept", "confidential", ""),
         )
     }
 }
