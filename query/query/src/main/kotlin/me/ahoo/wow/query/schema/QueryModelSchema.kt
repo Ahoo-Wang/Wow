@@ -250,12 +250,14 @@ class QueryModelSchema(
     internal val hasMaskedFields: Boolean = maskedValues.isNotEmpty()
 
     /**
-     * Whether some field's raw value must not be compared. Model-wide search then cannot be admitted: it matches
-     * every searchable field, and storage decides which fields those are.
+     * Whether some field's raw value must not be compared: a masked value its sensitivity keeps from a comparison, or
+     * a write-only one, which a model removes by its name ([QueryValueSchema.removedNames], #7711). Model-wide search
+     * then cannot be admitted: it matches every searchable field, and storage decides which fields those are, a
+     * text index over a stored write-only value among them.
      */
     val hasIncomparableFields: Boolean = maskedValues.any {
         !definition.sensitivity.comparable(it.second.maskRule?.level)
-    }
+    } || definition.root.removesAny()
 
     /** Where each protected value is stored, projected and returned; read by every field's [QueryFieldSchema.protection]. */
     internal val protectedSources = QueryProtectedSources(this)
@@ -500,6 +502,11 @@ class QueryFieldSchema internal constructor(
         storage = schema.storage,
     )
 }
+
+/** Whether this value, or one it holds or one of its alternatives, removes a name its schema marks write-only. */
+private fun QueryValueSchema.removesAny(): Boolean = removedNames.isNotEmpty() ||
+    properties.values.any { it.removesAny() } || items?.removesAny() == true ||
+    additionalProperties?.removesAny() == true || alternatives.any { it.removesAny() }
 
 internal fun mergeQueryValues(matches: List<QueryValueMatch>): QueryValueSchema? {
     if (matches.none { it.complete }) return null
