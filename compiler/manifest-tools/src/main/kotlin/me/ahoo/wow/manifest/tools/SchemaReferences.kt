@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ManifestTree
 
 /**
  * The rule that no reference of a Manifest dangles (#7294): every `#/$defs/<key>` a document holds, anywhere (a
@@ -23,21 +22,11 @@ import me.ahoo.wow.manifest.ManifestTree
  * contract hold their output to it, as the merge holds the service's Manifest ([ManifestTools.merge]).
  */
 internal object SchemaReferences {
-    /** The `#/$defs/` references [manifest] holds whose schema its `$defs` does not, distinct and sorted. */
-    fun dangling(manifest: Manifest): List<String> {
-        val references = sortedSetOf<String>()
-        fun visit(node: Any?) {
-            when (node) {
-                is Map<*, *> -> node.values.forEach(::visit)
-                is List<*> -> node.forEach(::visit)
-                is String -> if (Manifest.isSchemaRef(node) && Manifest.schemaKey(node) !in manifest.defs) {
-                    references += node
-                }
-            }
-        }
-        visit(ManifestTree.write(manifest))
-        return references.toList()
-    }
+    /**
+     * The `#/$defs/` references [manifest] holds whose schema its `$defs` does not, distinct and sorted
+     * ([Manifest.danglingSchemaRefs], which a node's start holds its own fragments to as well).
+     */
+    fun dangling(manifest: Manifest): List<String> = manifest.danglingSchemaRefs
 
     /** Fails, naming [document] and each reference of [manifest] that dangles, when one does. */
     fun check(manifest: Manifest, document: String) {

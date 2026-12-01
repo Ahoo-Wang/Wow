@@ -28,6 +28,7 @@ outline: deep
 | 缺少主题，或命令主题的分区数不对 | `wow.kafka.ddl: validate`，而运维人员没有按日志的需要创建主题 | 创建主题：命令主题的分区数恰好是 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
 | 另一种格式的结构 | 一张以本版本 Wow 不读取的格式记录的表 | 用写下它的那个 Wow 版本打开它，或者从空的存储开始；绝不要编辑 `wow_format` |
 | 契约与其 api 模块的类型版本不一致 | 一个上下文的契约所列的类，类路径上只有一部分：一个版本的契约配上另一个版本的类型，Maven 构建分别解析两者时就可能这样 | 依赖 api 模块的同一个版本，它的 jar 与分类器 `contract` 一起（[构建因契约失败](#a-build-fails-over-contracts)） |
+| The Manifest fragments could not be read: fragment … refers to schemas no fragment holds | 类路径上节点自己的某个片段指名了它的 `$defs` 没有的 schema，而构建会拒绝这样的片段：这是不由构建写出的片段，手写的，或者构建之后被改过的。对端的契约不受此约束 | 用 Wow Gradle 插件（`me.ahoo.wow`）生成这个片段，它会写出所指名的每个 schema；或者给这个片段补上它指名的 schema（[Manifest](../guide/manifest)） |
 
 ## 命令超时 {#commands-time-out}
 

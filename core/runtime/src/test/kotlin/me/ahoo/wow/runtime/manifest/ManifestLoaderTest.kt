@@ -180,6 +180,20 @@ class ManifestLoaderTest {
     }
 
     @Test
+    fun `fragments that each hold the schemas they name assemble to a Manifest with no unresolved reference`() {
+        // Every reference of the assembled Manifest comes from a fragment: the start checks the fragments alone.
+        val bank = accountManifest(null, "bank")
+        val ledger = accountManifest(null, "ledger")
+        listOf(bank, ledger).forEach { it.danglingSchemaRefs.assert().isEmpty() }
+        fragment("bank", bank)
+        fragment("ledger", ledger)
+
+        val manifest = ManifestLoader(classLoader(BankModels::class.java, LedgerModels::class.java)).load(NODE_SERVICE)
+        manifest.schemaRefs.assert().isNotEmpty()
+        manifest.unresolvedSchemaRefs.assert().isEmpty()
+    }
+
+    @Test
     fun `a fragment whose schema refers to a definition it does not hold fails the start, naming it`() {
         // The schema of Deposit is held, and its amount refers to a definition the fragment lacks.
         val bank = accountManifest(null, "bank")

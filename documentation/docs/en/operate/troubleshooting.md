@@ -28,6 +28,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 | A missing topic, or a command topic with the wrong number of partitions | `wow.kafka.ddl: validate`, and the operator has not created the topic as the log needs it | Create the topic: a command topic has exactly `wow.log.partitions` partitions ([Kafka](./kafka#creating-topics)) |
 | A structure of another format | A table recorded in a format this version of Wow does not read | Open it with the version of Wow that wrote it, or start from an empty store; never edit `wow_format` |
 | The contract and the types of its api module are of different versions | A context's contract lists classes of which the class path holds only some: a contract of one version beside types of another, as a Maven build resolving the two apart can take | Depend on one version of the api module, its jar and its classifier `contract` ([A build fails over contracts](#a-build-fails-over-contracts)) |
+| The Manifest fragments could not be read: fragment … refers to schemas no fragment holds | A fragment of the node's own on the class path names a schema its `$defs` does not hold, which the build refuses: a fragment the build did not write, hand-written or edited after the build. A peer's contract is not held to it | Generate the fragment with the Wow Gradle plugin (`me.ahoo.wow`), which writes every schema it names, or give the fragment the schemas it names ([The Manifest](../guide/manifest)) |
 
 ## Commands time out
 

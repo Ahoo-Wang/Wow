@@ -36,7 +36,12 @@ import tools.jackson.databind.json.JsonMapper
  * Startup fails with every problem listed: a [ManifestLoadException] for the fragments that are missing or do not
  * read as a Manifest, a [ContractException] for a peer contract of a context whose classes the class path holds only
  * some of ([ContractClasses]), else the merger's [me.ahoo.wow.manifest.ManifestConflictException] for the conflicts
- * between them.
+ * between them. A fragment that refers to a schema it does not hold ([Manifest.danglingSchemaRefs], what the build
+ * refuses of a fragment, a schema's own `$ref` included) fails it too, a [ManifestLoadException] naming each such
+ * fragment and its references: the build never writes one, but a fragment it did not write (a hand-written or an
+ * edited one) can be on the class path. Every reference of the assembled Manifest comes from a fragment, so none of
+ * them dangles once no fragment's does. The peer contracts are not held to it: a contract may list a command without
+ * its definition, and a scheduled command of such a type is masked whole.
  */
 @InternalWowApi
 class ManifestLoader(
@@ -54,6 +59,7 @@ class ManifestLoader(
                 null
             }
         }
+        problems += fragments.mapNotNull(::dangling)
         if (problems.isNotEmpty()) {
             throw ManifestLoadException(problems)
         }
@@ -75,6 +81,13 @@ class ManifestLoader(
             locate,
         )
     }
+
+    /** The problem of [fragment] when it refers to schemas it does not hold; null when it holds every one. */
+    private fun dangling(fragment: ManifestFragment): String? =
+        fragment.manifest.danglingSchemaRefs.takeIf { it.isNotEmpty() }?.let { references ->
+            "fragment ${fragment.source} refers to schemas it does not hold: ${references.joinToString()}; generate " +
+                "the fragment with the Wow Gradle plugin, which writes every schema it names, or give it these schemas"
+        }
 
     /** The Manifest of the service named [service]; see [load]. */
     fun load(service: String): Manifest = load(ServiceInfo(service))
