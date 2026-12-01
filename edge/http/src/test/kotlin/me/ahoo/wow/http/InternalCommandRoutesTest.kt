@@ -101,6 +101,36 @@ class InternalCommandRoutesTest {
     }
 
     /**
+     * #7692: the internal port's catch-all routes take a service's own call of a command its contract names and this
+     * service does not decide. A caller's request there is answered as the public port answers a path it has no route
+     * for, the 404 an internal command's Manifest route gives it: an internal command named by its name, its full name
+     * or a former name, and any other command named so, does not run.
+     */
+    @Test
+    fun `a caller's request through the catch-all routes should be the 404 of a path the public port has no route for`() {
+        node.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
+        val request = CallContext(
+            "call-3",
+            TENANT,
+            Scope("alice"),
+            causation = null,
+            operator = Operator("alice", TENANT),
+            request = CallRequest(),
+        )
+        val manifestRoute = call("/shop/cart/cart-1/checkout", "{}", root = request)
+        val named = listOf("Checkout", "shop.cart.Checkout", "CloseCart").map { it to "{}" } +
+            ("AddItem" to """{"sku":"cup"}""")
+        for ((command, body) in named) {
+            val path = "/shop/cart/cart-1/$command"
+            val refused = call(path, body, root = request)
+            refused.status.assert().describedAs(command).isEqualTo(404)
+            refused.body!!.propertyNames().assert().isEqualTo(manifestRoute.body!!.propertyNames())
+            refused.body["detail"].asString().assert().isEqualTo("No route POST $path.")
+        }
+        node.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
+    }
+
+    /**
      * #7053: a command route takes no query parameter, on either port: one is refused, naming it, and the command does
      * not run. A misspelled parameter, or one a proxy appends to the URL (a cache-buster, a signature), is not dropped.
      */

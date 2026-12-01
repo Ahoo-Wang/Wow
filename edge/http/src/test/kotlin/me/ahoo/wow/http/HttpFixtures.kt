@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.Alias
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -117,6 +118,8 @@ const val TENANT = "acme"
 
 data class OpenCart(val note: String = "")
 data class AddItem(val sku: String, val quantity: Int = 1)
+/** Formerly `CloseCart`, a former name a call may still name it by. */
+@Alias("CloseCart")
 data class Checkout(val note: String = "")
 
 /** A command mounted under the cart (decision D182): a transformer turns it into [OpenCart]. */
