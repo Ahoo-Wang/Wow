@@ -14,7 +14,6 @@
 package me.ahoo.wow.compiler.model.subscription
 
 import com.google.devtools.ksp.isPrivate
-import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Blocking
@@ -143,7 +142,8 @@ internal object ScheduleJobResolver {
             if (kind != null && kind != SAGA) {
                 add("$where is an @OnSchedule job of a ${LABELS[kind]}: only a @Saga runs jobs")
             }
-            OTHER_HANDLERS.filterKeys { function.hasAnnotation(it) }.values.forEach {
+            // An override that leaves the annotations out keeps those of the function it overrides.
+            OTHER_HANDLERS.filterKeys { function.isHandler(it) }.values.forEach {
                 add("$where is both @OnSchedule and $it: a job's handler takes its ticks only")
             }
             if (function.isPrivate()) {
@@ -190,9 +190,6 @@ internal object ScheduleJobResolver {
             add("$where runs in the time zone \"${job.timeZone}\", which is not one")
         }
     }
-
-    private fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean =
-        annotations.any { it.annotationType.resolve().declaration.qualifiedName?.asString() == qualifiedName }
 }
 
 /** The job of an `@OnSchedule` handler, as its annotation declares it. */

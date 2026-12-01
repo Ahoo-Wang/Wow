@@ -271,7 +271,8 @@ internal object SubscriptionResolver {
                 "is read as a processor: only an abstract class or an interface is a base, read through the " +
                 "processors extending it. Make $className abstract if it is a base of processors, or annotate it " +
                 "with its kind if it is one itself; annotated, a base whose subclasses are processors is one more " +
-                "processor, and each event they handle is handled by it a second time",
+                "processor, and each event its handlers take is handled by it as well as by each processor " +
+                "extending it",
         )
 
         kinds.isEmpty() -> listOf(
@@ -345,13 +346,15 @@ internal object SubscriptionResolver {
 
     /**
      * Whether [declaration] would be a processor base if it were abstract: a class others may extend, Kotlin's `open`
-     * or Java's not `final`, with none of the processor kinds. Not being a base, it is read as a processor.
+     * or Java's not `final`, with none of the processor kinds. Not being a base, it is read as a processor. A Java
+     * enum with a constant body is not final either, but no enum can be made abstract.
      */
     private fun isOpenBase(declaration: KSClassDeclaration): Boolean =
-        (
-            Modifier.OPEN in declaration.modifiers ||
-                (declaration.origin == Origin.JAVA && Modifier.FINAL !in declaration.modifiers)
-            ) &&
+        declaration.classKind == ClassKind.CLASS &&
+            (
+                Modifier.OPEN in declaration.modifiers ||
+                    (declaration.origin == Origin.JAVA && Modifier.FINAL !in declaration.modifiers)
+                ) &&
             isKindless(declaration)
 
     /** Whether [declaration] has none of the processor kinds, 9.x's included. */

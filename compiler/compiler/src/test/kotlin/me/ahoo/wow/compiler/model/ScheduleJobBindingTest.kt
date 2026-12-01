@@ -260,6 +260,24 @@ class ScheduleJobBindingTest {
                 @OnCommitted
                 fun committed(tick: ScheduleTick) = Unit
             }
+
+            abstract class Scheduled {
+                @OnSchedule(name = "dropped", cron = "@daily")
+                @OnEvent
+                open fun dropped(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "inherited", cron = "@daily")
+                @OnCommitted
+                open fun inherited(tick: ScheduleTick) = Unit
+            }
+
+            // An override that leaves the annotations out keeps them: on main the first compiled, its @OnEvent lost.
+            @Saga
+            class Overriding : Scheduled() {
+                override fun dropped(tick: ScheduleTick) = Unit
+
+                override fun inherited(tick: ScheduleTick) = Unit
+            }
             """.trimIndent(),
         )
         val (_, result) = compileModel("generate", options, clashing)
@@ -268,6 +286,8 @@ class ScheduleJobBindingTest {
             "handler Clashing.event is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
             "handler Clashing.rejected is both @OnSchedule and @OnRejected: a job's handler takes its ticks only",
             "handler Clashing.committed is both @OnSchedule and @OnCommitted: a job's handler takes its ticks only",
+            "handler Overriding.dropped is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Overriding.inherited is both @OnSchedule and @OnCommitted: a job's handler takes its ticks only",
         )
     }
 

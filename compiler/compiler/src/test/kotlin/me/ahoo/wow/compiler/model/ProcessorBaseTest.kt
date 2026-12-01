@@ -43,7 +43,7 @@ class ProcessorBaseTest {
             "as a processor: only an abstract class or an interface is a base, read through the processors " +
             "extending it. Make $name abstract if it is a base of processors, or annotate it with its kind if it " +
             "is one itself; annotated, a base whose subclasses are processors is one more processor, and each " +
-            "event they handle is handled by it a second time"
+            "event its handlers take is handled by it as well as by each processor extending it"
 
     private val kotlinHandlers = SourceFile.kotlin(
         "Handlers.kt",
@@ -115,6 +115,28 @@ class ProcessorBaseTest {
         """.trimIndent(),
     )
 
+    /** An enum with a constant body is not final, yet no enum is made abstract. */
+    private val javaEnum = SourceFile.java(
+        "JavaEnum.java",
+        """
+        package sample;
+
+        import me.ahoo.wow.api.annotation.OnEvent;
+        import me.ahoo.wow.api.subscribe.StateEvent;
+
+        public enum JavaEnum {
+            PLAIN,
+            BODIED {
+                @Override
+                public String toString() { return "bodied"; }
+            };
+
+            @OnEvent
+            public void onEvent(StateEvent<?> event) {}
+        }
+        """.trimIndent(),
+    )
+
     @Test
     fun `a class of handlers that is neither final nor abstract should fail, saying to make it abstract or annotate it`() {
         val (_, result) = compileModel(
@@ -123,13 +145,14 @@ class ProcessorBaseTest {
             kotlinHandlers,
             javaBase,
             javaFinal,
+            javaEnum,
             *NineXStubs.SOURCES.toTypedArray(),
         )
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         listOf("OpenBase", "Nested", "JavaBase").forEach {
             result.messages.assert().contains(open(it)).doesNotContain(kindless(it))
         }
-        listOf("Kindless", "JavaFinal", "Legacy").forEach {
+        listOf("Kindless", "JavaFinal", "JavaEnum", "Legacy").forEach {
             result.messages.assert().contains(kindless(it))
                 .doesNotContain("processor $it is none of @Projection, @Reactor, @Saga and")
         }
