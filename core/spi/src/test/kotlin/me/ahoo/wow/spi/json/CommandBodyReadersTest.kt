@@ -109,12 +109,21 @@ class CommandBodyReadersTest {
     )
 
     /** A type whose type id its property declares, a getter each subtype marks read-only. */
-    @JsonSubTypes(JsonSubTypes.Type(Sheet::class, name = "sheet"))
+    @JsonSubTypes(JsonSubTypes.Type(Sheet::class, name = "sheet"), JsonSubTypes.Type(Plate::class, name = "plate"))
     interface Panel
 
     data class Sheet(val height: Int) : Panel {
         @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
         val kind: String get() = "sheet"
+    }
+
+    /** A panel with a write-only code, which its holder's whole writing carries too. */
+    data class Plate(
+        val height: Int,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String,
+    ) : Panel {
+        @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        val kind: String get() = "plate"
     }
 
     data class Clad(
@@ -214,6 +223,22 @@ class CommandBodyReadersTest {
     }
 
     data class Ship(val a: String, val box: Box)
+
+    /** A polymorphic type, its type id a property its class's annotation names. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
+    @JsonSubTypes(JsonSubTypes.Type(Coupon::class, name = "coupon"))
+    interface Voucher
+
+    data class Coupon(val code: String) : Voucher
+
+    /** Reads a voucher by its code alone. */
+    class VoucherReader : ValueDeserializer<Voucher>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Voucher =
+            Coupon(ctxt.readTree(p).get("code").asString())
+    }
+
+    /** A polymorphic value its property's own deserializer reads: written whole, its type id with it. */
+    data class Redeem(val a: String, @param:JsonDeserialize(using = VoucherReader::class) val voucher: Voucher)
 
     /** A class that merges what it reads into the list its getter gives. */
     class Basket(private val backing: MutableList<String> = mutableListOf()) {
@@ -324,6 +349,16 @@ class CommandBodyReadersTest {
                 "a polymorphic value whose type id its holder declares, a read-only getter of each subtype",
                 Clad("a", Sheet(3)),
                 """{"a":"a","panel":{"height":3,"kind":"sheet"}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose type id its holder declares, holding a write-only value",
+                Clad("a", Plate(3, "c-1")),
+                """{"a":"a","panel":{"height":3,"code":"c-1","kind":"plate"}}""",
+            ),
+            BodyRow(
+                "a polymorphic value its property's own deserializer reads, written whole with its type id",
+                Redeem("a", Coupon("c-2")),
+                """{"a":"a","voucher":{"type":"coupon","code":"c-2"}}""",
             ),
             BodyRow(
                 "a polymorphic value whose external type id its holder computes",
