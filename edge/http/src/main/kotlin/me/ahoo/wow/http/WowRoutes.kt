@@ -323,10 +323,11 @@ fun callRoutes(
         }
         // The job commands, which a service calls when its permits list them.
         manifest.contexts.forEach { context -> contextRoutes(context, commands, problems) }
-        // A command route of a served context that is none of the above: a command the caller's contract names and
-        // this service does not decide, such as one of a newer version of it. The gateway refuses it as
-        // `wow.command.unhandled` with its REJECTED result, which the calling saga takes as a rejection, not as a
-        // failure to retry. A caller's request there is the public port's 404 of a path it has no route for (#7692).
+        // A command route of a served context that is none of the above, by a name no route of the Manifest carries: a
+        // command the caller's contract names and this service does not decide, such as one of a newer version of it,
+        // the gateway refuses as `wow.command.unhandled` with its REJECTED result, which the calling saga takes as a
+        // rejection, not as a failure to retry. A caller's request there is the public port's 404 of a path it has no
+        // route for (#7692).
         manifest.contexts.forEach { context ->
             POST("/${context.name}/{$AGGREGATE}/${CommandRoutes.ID}/{$COMMAND}") { request ->
                 problems.answering { commands.handle(request, unknownTarget(context.name, request, byId = true)) }

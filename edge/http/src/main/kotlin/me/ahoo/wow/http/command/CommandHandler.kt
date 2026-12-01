@@ -73,8 +73,8 @@ internal data class CommandTarget(
     /** Whether the command is internal (`@InternalCommand`), which the internal port alone serves. */
     val internal: Boolean = false,
     /**
-     * Whether a route of the Manifest names it; false on the internal port's catch-all routes, which take a service's
-     * own call of a command its contract names and this service does not decide, by the path's command name.
+     * Whether a route of the Manifest carries it; false on the internal port's catch-all routes, which take a service's
+     * own call by a name no route of the Manifest carries, the path's command name.
      */
     val routed: Boolean = true,
 ) {
@@ -140,10 +140,16 @@ internal class CommandHandler(
 ) {
     suspend fun handle(request: ServerRequest, target: CommandTarget): ServerResponse {
         val caller = authenticator.authenticate(request)
-        refuseQueryParameters(request)
         val call = headers.call(request, caller, internal)
-        if (call?.isOwn != true) {
-            refuseAsThePublicPort(request, target)
+        // Every request but the service's own call meets the public port's refusals, with the same answers (#7692): a
+        // path that port has no route for first, before anything of the request is read, as there.
+        val asThePublicPort = call?.isOwn != true
+        if (asThePublicPort) {
+            refuseUnrouted(request, target)
+        }
+        refuseQueryParameters(request)
+        if (asThePublicPort) {
+            refuseOperational(target)
         }
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->
@@ -184,19 +190,25 @@ internal class CommandHandler(
     }
 
     /**
-     * The public port's refusals of [target], for every request but the service's own call: a caller's request made
-     * through a call meets them as at the public port, with the same answer (#7692). An internal command is the 404 of
-     * a path the public port has no route for, and so is a path no route of the Manifest names, a catch-all route's
-     * ([CommandTarget.routed]): the public port has none, and a command named there by its name or a former name, an
-     * internal one among them, is none of its routes. Deciding on the path needs no list of the internal commands. An
-     * operational command none of the node's authorizers decides is 403.
+     * The 404 of a path the public port has no route for, which a caller's request made through a call meets as there
+     * (#7692): an internal command's route, which that port does not serve, and a path no route of the Manifest
+     * carries, a catch-all route's ([CommandTarget.routed]), where a command named by its name or a former name, an
+     * internal one among them, is none of that port's routes. Deciding on the path needs no list of the internal
+     * commands.
      */
-    private fun refuseAsThePublicPort(request: ServerRequest, target: CommandTarget) {
+    private fun refuseUnrouted(request: ServerRequest, target: CommandTarget) {
         if (target.internal || !target.routed) {
             throw ProblemException(
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}."),
             )
         }
+    }
+
+    /**
+     * The public port's 403 of an operational command none of the node's authorizers decides, which a caller's request
+     * made through a call meets as there (#7692).
+     */
+    private fun refuseOperational(target: CommandTarget) {
         if (target.operational && !gateway.decidesOperational) {
             throw ProblemException(
                 statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
