@@ -56,8 +56,8 @@ object CallHeader {
  * for a caller (`wow-client` in service mode: its commands and its reads) carries [request] and no causation, as a
  * request at a public port carries none: [tenantId], [ownerId], [spaceId] and [operator] are the caller's own, as the
  * calling service vouches for it, and the target decides it as that caller's request, by its own rules: where it may
- * land (#7509), and the aggregate's owner and space, its access policy and the authorizer (#7692). A read runs as that
- * caller too. A root with both, or neither, is malformed.
+ * land (#7509), the aggregate's owner and space, its access policy and the authorizer, and its public port's refusals
+ * (#7692). A read runs as that caller too. A root with both, or neither, is malformed.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
  * call did not run there. A reader that predates [request] requires a [causation], so it refuses a caller's request,
