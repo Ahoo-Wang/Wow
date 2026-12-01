@@ -122,7 +122,11 @@ class LogicalQuerySchema @InternalWowApi constructor(
         values = Collections.unmodifiableMap(
             linkedMapOf<QueryPathTemplate, QueryValueSchema>().apply {
                 paths.forEach { (path, value) -> putIfAbsent(path, value) }
-                if (hasUnions) replaceAll { path, _ -> checkNotNull(mergeQueryValues(root.lookup(path))) }
+                // A path that a union's alternative removes resolves to nothing, and is no value (#7711).
+                if (hasUnions) {
+                    val merged = keys.associateWith { mergeQueryValues(root.lookup(it)) }
+                    merged.forEach { (path, value) -> if (value == null) remove(path) else put(path, value) }
+                }
             },
         )
         staticMatches = buildMap {
@@ -246,12 +250,15 @@ class QueryModelSchema(
     internal val hasMaskedFields: Boolean = maskedValues.isNotEmpty()
 
     /**
-     * Whether some field's raw value must not be compared. Model-wide search then cannot be admitted: it matches
-     * every searchable field, and storage decides which fields those are.
+     * Whether some field's raw value must not be compared: a masked value its sensitivity keeps from a comparison, or
+     * a write-only one, which a model removes by its name ([QueryValueSchema.removedNames], #7711). Model-wide search
+     * then cannot be admitted: it matches the fields the store's own search covers, which no field of the model names
+     * (MongoDB's text index, whatever fields its operator indexed, a stored write-only value among them; Elasticsearch's
+     * search of the record's prose fields).
      */
     val hasIncomparableFields: Boolean = maskedValues.any {
         !definition.sensitivity.comparable(it.second.maskRule?.level)
-    }
+    } || definition.root.removesAny()
 
     /** Where each protected value is stored, projected and returned; read by every field's [QueryFieldSchema.protection]. */
     internal val protectedSources = QueryProtectedSources(this)
@@ -260,12 +267,21 @@ class QueryModelSchema(
     internal val maskDefinition = QueryMaskDefinition.create(this)
 
     /**
-     * The walk that answers only what the model's schema declares of a response ([DeclaredOnly]): `null` when no value
-     * of it can hold a closed object, or the model masks no response through its schema (the `events` model masks
-     * each event's body by its own event's schema). Compiled on first use.
+     * The walk that answers only what the model's schema declares of a response ([DeclaredOnly]), its write-only
+     * properties removed: `null` when no value of it can hold a closed object or a write-only property. A model that
+     * masks no response through its schema (the `events` model masks each event's body by its own event's schema) only
+     * removes. Compiled on first use.
      */
     internal val declaredOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (profile?.masksResponses == true) DeclaredOnly.of(root) else null
+        DeclaredOnly.of(root, prunes = profile?.masksResponses == true)
+    }
+
+    /**
+     * The walk of a writer's mask ([DeclaredOnly]): the write-only properties removed, nothing else (#7711); `null` when
+     * no value of the model holds one. Compiled on first use.
+     */
+    internal val removalOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        DeclaredOnly.of(root, prunes = false)
     }
 
     /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
@@ -294,6 +310,9 @@ class QueryModelSchema(
         require(APPROXIMABLE_METRICS.containsAll(approximateMetrics)) {
             "Only $APPROXIMABLE_METRICS can be approximate: $approximateMetrics."
         }
+        // A removal below a union is undecided: refused where the model is compiled, before any value of it is
+        // answered (#7711).
+        DeclaredOnly.requireDecided(definition.root)
         bindings.forEach { (path, native) ->
             require(definition.value(path) != null) { "Native binding has no logical value: [${path.segments}]." }
             val keyCount = path.keyCount
@@ -485,6 +504,11 @@ class QueryFieldSchema internal constructor(
         storage = schema.storage,
     )
 }
+
+/** Whether this value, or one it holds or one of its alternatives, removes a name its schema marks write-only. */
+private fun QueryValueSchema.removesAny(): Boolean = removedNames.isNotEmpty() ||
+    properties.values.any { it.removesAny() } || items?.removesAny() == true ||
+    additionalProperties?.removesAny() == true || alternatives.any { it.removesAny() }
 
 internal fun mergeQueryValues(matches: List<QueryValueMatch>): QueryValueSchema? {
     if (matches.none { it.complete }) return null

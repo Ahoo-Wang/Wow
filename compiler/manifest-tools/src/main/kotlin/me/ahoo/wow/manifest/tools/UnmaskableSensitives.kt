@@ -37,18 +37,22 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * ([unmasked]).
  *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
- * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
- * property of such a name that holds nothing sensitive is left out of the queries and answered as stored.
+ * ([QueryField.PATTERN]). A `writeOnly` property is not looked into: no node answers or publishes it, removing it by its
+ * name wherever [writeOnly] finds nothing undecided (#7711), so no mask needs to reach it. A property of a name no
+ * query path takes that holds nothing sensitive is left out of the queries and answered as stored.
  */
 internal object UnmaskableSensitives {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
-    private const val WRITE_ONLY = "writeOnly"
     private val NESTED = SchemaShapes.CONTAINED.keys
     private val BRANCHES = SchemaShapes.BRANCHES
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private const val STATE = "state"
     private const val BODY = "body"
+
+    /** The way out of a recursive type that holds a write-only value, which no read reaches below its recursion. */
+    private const val FLAT_TREE = "hold the tree flat (its nodes in a list or a map keyed by id, each naming its " +
+        "parent), or keep the write-only value out of the recursive type"
 
     /** Where the payloads of [contexts] hold a sensitive value no query path names, each by its payload and path. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
@@ -70,9 +74,40 @@ internal object UnmaskableSensitives {
      */
     fun recursions(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
         ManifestPayload.of(contexts).forEach { payload ->
-            Cycles(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
+            Cycles(defs, "the @Sensitive value", { sensitiveIn(defs, it) }) { add("${payload.label}: $it") }
+                .walk(mapOf(REF to payload.ref), payload.root)
         }
     }.distinct()
+
+    /**
+     * Where the payloads of [contexts] hold a write-only property no node could leave out by its name, each by its
+     * payload and path (#7711): where [SensitiveSchemas.removals] says so, and a recursive type that holds one, which no
+     * read reaches below the recursion.
+     */
+    fun writeOnly(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        ManifestPayload.of(contexts).forEach { payload ->
+            val root = mapOf(REF to payload.ref)
+            // A command's schema is not refused for a removal below a union: its scheduled body is answered null.
+            val unions = payload.kind != ManifestPayload.Kind.COMMAND
+            SensitiveSchemas.removals(root, defs, payload.root, unions) { QueryField.isSegment(it) }
+                .forEach { add("${payload.label}: $it") }
+            Cycles(defs, "the write-only", { writeOnlyIn(defs, it) }) { add("${payload.label}: $it: $FLAT_TREE") }
+                .walk(root, payload.root)
+        }
+    }.distinct()
+
+    /** Fails, with [writeOnlyProblem], where [writeOnly] finds a write-only property no node could remove. */
+    fun requireRemovable(contexts: List<ContextManifest>, defs: Map<String, Any?>) {
+        val problems = writeOnly(contexts, defs)
+        check(problems.isEmpty()) { writeOnlyProblem(problems) }
+    }
+
+    /** The failure of [writeOnly]: each place, and what a write-only property is. */
+    fun writeOnlyProblem(problems: List<String>): String =
+        "Write-only properties no node could leave out of what it answers and publishes: ${problems.joinToString("; ")}. " +
+            "A property marked write-only (@JsonProperty(access = WRITE_ONLY), or writeOnly in a declared schema) is " +
+            "never answered nor published: a node removes it by its name, which must be write-only wherever its object " +
+            "can be. Each place says what to change."
 
     /** The failure of [recursions]: each place, and the two ways out. */
     fun recursionProblem(problems: List<String>): String =
@@ -116,7 +151,7 @@ internal object UnmaskableSensitives {
             val schema = node as? Map<*, *> ?: return
             refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if ((property as? Map<*, *>)?.get(WRITE_ONLY) == true) return@forEach
+                if (SensitiveSchemas.writeOnly(property, defs)) return@forEach
                 if (!QueryField.isSegment(name.toString())) {
                     if (holdsSensitive(defs, property, emptySet())) found("$path[\"$name\"]")
                 } else {
@@ -133,7 +168,12 @@ internal object UnmaskableSensitives {
      * closes a cycle, [found] with the first sensitive value the cycle's values hold, when they hold one. A definition
      * walked to its end is not walked again.
      */
-    private class Cycles(private val defs: Map<String, Any?>, private val found: (String) -> Unit) {
+    private class Cycles(
+        private val defs: Map<String, Any?>,
+        private val what: String,
+        private val valueIn: (String) -> String?,
+        private val found: (String) -> Unit,
+    ) {
         private val walking = ArrayList<String>()
         private val walked = HashSet<String>()
 
@@ -142,9 +182,9 @@ internal object UnmaskableSensitives {
             refKey(schema)?.let { key ->
                 val start = walking.indexOf(key)
                 if (start >= 0) {
-                    sensitiveIn(defs, key)?.let { value ->
+                    valueIn(key)?.let { value ->
                         val cycle = (walking.subList(start, walking.size) + key).joinToString(" -> ")
-                        found("$cycle, closed at $path, holding the @Sensitive value $value")
+                        found("$cycle, closed at $path, holding $what $value")
                     }
                 } else if (key !in walked) {
                     walking += key
@@ -154,7 +194,7 @@ internal object UnmaskableSensitives {
                 }
             }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true) walk(property, "$path.$name")
+                if (!SensitiveSchemas.writeOnly(property, defs)) walk(property, "$path.$name")
             }
             NESTED.forEach { walk(schema[it], path) }
             BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
@@ -178,7 +218,7 @@ internal object UnmaskableSensitives {
             }
             refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true) walk(property, "$path.$name")
+                if (!SensitiveSchemas.writeOnly(property, defs)) walk(property, "$path.$name")
             }
             NESTED.forEach { walk(schema[it], path) }
             BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
@@ -218,6 +258,25 @@ internal object UnmaskableSensitives {
             is Map<*, *> -> place.takeIf { QueryKeywords.SENSITIVE_KEYWORD in node }
                 ?: refKey(node)?.takeIf(seen::add)?.let { find(defs[it], it) }
                 ?: (node[PROPERTIES] as? Map<*, *>)?.firstNotNullOfOrNull { (name, child) -> find(child, "$place.$name") }
+                ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
+            is List<*> -> node.firstNotNullOfOrNull { find(it, place) }
+            else -> null
+        }
+        seen += key
+        return find(defs[key], key)
+    }
+
+    /**
+     * The first property the definition [key] of [defs], or one it refers to, marks write-only
+     * ([SensitiveSchemas.writeOnly]), by the definition and the property path in it (`a.Tree.key`); null for none.
+     */
+    private fun writeOnlyIn(defs: Map<String, Any?>, key: String): String? {
+        val seen = HashSet<String>()
+        fun find(node: Any?, place: String): String? = when (node) {
+            is Map<*, *> -> (node[PROPERTIES] as? Map<*, *>)?.firstNotNullOfOrNull { (name, child) ->
+                "$place.$name".takeIf { SensitiveSchemas.writeOnly(child, defs) } ?: find(child, "$place.$name")
+            }
+                ?: refKey(node)?.takeIf(seen::add)?.let { find(defs[it], it) }
                 ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
             is List<*> -> node.firstNotNullOfOrNull { find(it, place) }
             else -> null

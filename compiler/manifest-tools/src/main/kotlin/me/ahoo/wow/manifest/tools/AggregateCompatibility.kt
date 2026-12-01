@@ -168,7 +168,10 @@ private fun Changes.readerBreaks(
     readers: List<String>,
 ) {
     val ownBreaks = own.filter { it.kind == ChangeKind.BREAKING }.map { it.path }.toSet()
-    val breaks = schemas.compare(path, baseline, current, path.endsWith(".state"), SchemaDirection.OUTPUT)
+    val outputs = schemas.compare(path, baseline, current, path.endsWith(".state"), SchemaDirection.OUTPUT)
+    // A write-only mark removed gives the readers a property the service's own records always held: theirs alone.
+    list += outputs.filter { it.kind == ChangeKind.ADDITIVE && it.description == WRITE_ONLY_REMOVED }
+    val breaks = outputs
         // A change under one that already breaks the service's own records is reported there.
         .filter { change -> change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } }
     list.removeAll { change ->
@@ -308,6 +311,7 @@ private fun Changes.compareEvent(path: String, baseline: EventManifest, current:
     readerBreaks("$path.schema", baseline.schema, current.schema, schemaChanges, exposure.events)
     if (current.revision == baseline.revision) {
         sensitiveAdded(path, baseline, current, exposure.topics)
+        writeOnlyRemoved(path, baseline, current, exposure.topics)
     }
 }
 
@@ -337,6 +341,48 @@ private fun Changes.sensitiveAdded(
                 "rolling upgrade a node of the older code publishes this event with the value raw, as it does not " +
                 "know to mask it. Raise the event's @Revision, with its @Upgrade from revision ${baseline.revision}: " +
                 "an older node does not publish an event of a revision it does not know",
+        )
+    }
+}
+
+/**
+ * A property of an event of a published stream that its baseline marked write-only and the current one holds without
+ * the mark, or that the current one adds write-only, at the same revision ([SensitiveLeaves.writeOnly]): breaking,
+ * each by its path (#7711). During a rolling upgrade a node of
+ * the baseline's code publishes the newer nodes' events too, and removes from each the property its schema still
+ * marks write-only: their subscribers never get it, for good. A raised revision is the way out, as for a
+ * `@Sensitive` value added ([sensitiveAdded]): a node does not publish an event of a revision it does not know.
+ */
+private fun Changes.writeOnlyRemoved(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    topics: List<String>,
+) {
+    if (topics.isEmpty()) return
+    val before = SensitiveLeaves(schemas.baselineDefs).writeOnly(baseline.schema)
+    val after = SensitiveLeaves(schemas.currentDefs).writeOnly(current.schema)
+    // Write-only now and not before, added or marked (through any allOf member), to an event an older node
+    // publishes: it publishes the value as the newer events hold it.
+    after.filter { (place, writeOnly) -> writeOnly && before[place] != true }.keys.forEach { place ->
+        val what = if (place in before) "a write-only mark added to" else "a write-only property added to"
+        breaking(
+            "$path.schema.$place",
+            "$what the event ${current.name} ($place) at revision ${current.revision}, which " +
+                "the published stream ${topics.joinToString(", ")} carries: during a rolling upgrade a node of the " +
+                "older code publishes it as the newer nodes' events hold it. Raise the event's @Revision, with its " +
+                "@Upgrade from revision ${baseline.revision}: an older node does not publish an event of a revision " +
+                "it does not know",
+        )
+    }
+    before.filter { (place, writeOnly) -> writeOnly && after[place] == false }.keys.forEach { place ->
+        breaking(
+            "$path.schema.$place",
+            "a write-only mark removed from the event ${current.name} ($place) at revision ${current.revision}, which " +
+                "the published stream ${topics.joinToString(", ")} carries: during a rolling upgrade a node of the " +
+                "older code removes the property from this event as it publishes it, for good. Raise the event's " +
+                "@Revision, with its @Upgrade from revision ${baseline.revision}: an older node does not publish an " +
+                "event of a revision it does not know",
         )
     }
 }

@@ -33,15 +33,16 @@ import tools.jackson.databind.JsonNode
 interface StateMasks {
     /**
      * The mask of a state of [type], a state's JSON as `StateEventRecord.state` carries it: it masks the tree it is
-     * given in place where it can and returns the masked state, so a writer gives it a tree of its own. Null when
-     * [type]'s state schema masks nothing, so such a state is written as it is.
+     * given in place where it can and returns the masked state, so a writer gives it a tree of its own; it removes the
+     * properties the schema marks write-only too, never answered nor published (#7711). Null when [type]'s state
+     * schema masks and removes nothing, so such a state is written as it is.
      */
     fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)?
 
     /**
      * The mask of the body of [type]'s event named [event], its name in the log (`<context>.<aggregate>.<Name>`) or
      * the Manifest's, or one of its aliases: as [stateMaskOf]'s, in place where it can. Null when the event's schema
-     * masks nothing, so such a body is written as it is. An event the Manifest has no schema for is masked whole: the
+     * masks and removes nothing, so such a body is written as it is. An event the Manifest has no schema for is masked whole: the
      * node cannot tell what in it is sensitive. A schedule's event (`wow.schedule.ScheduleSet`) holds the command it
      * will send, the serialisation of whichever node scheduled it: its mask leaves of the command only what the
      * node's schema of its command type declares.

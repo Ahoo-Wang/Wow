@@ -22,6 +22,8 @@ import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.valueOr
 
 /**
  * Gives a dataset of [QueryDatasetLineage.SOURCE] its source's protection, as [sources] say what its table holds; a
@@ -134,6 +136,12 @@ internal class DatasetLineages(
         source: QueryDatasetSource,
         column: QueryDatasetSource.Masked,
     ): QueryFieldDeclaration {
+        // A mask holds a string alone: a write-only value of another type has none, and no read answers it (#7711).
+        require(!column.writeOnly || declaration.valueTypes.valueOr(emptySet()) == setOf(QueryValueType.STRING)) {
+            "Dataset [${dataset.name}] reads [$field], the column ${column.path} of ${source.description}, which " +
+                "holds a write-only value: no read answers it, and one of another type than a string has no mask. " +
+                "Leave the field out of the dataset."
+        }
         val inherited = MaskRule(column.level, column.mask, strategies)
         val declared = (declaration.maskRule as? DeclarationValue.Set)?.value
             ?: return declaration.copy(maskRule = DeclarationValue.Set(inherited))

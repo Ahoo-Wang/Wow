@@ -29,8 +29,9 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * Masks a response record of a schema in place: first removes what the schema does not declare (its `declared` walk,
- * [DeclaredOnly]), then replaces each sensitive value by its mask (its `definition`, [QueryMaskDefinition]).
+ * Masks a response record of a schema in place: first removes what the schema marks write-only and what it does not
+ * declare (its `declared` walk, [DeclaredOnly]), then replaces each sensitive value by its mask (its `definition`,
+ * [QueryMaskDefinition]).
  */
 internal class SchemaMasker private constructor(
     private val definition: QueryMaskDefinition?,
@@ -176,14 +177,14 @@ internal class SchemaMasker private constructor(
 
     companion object {
         /**
-         * The masker of [schema]'s responses, or `null` when they mask nothing; with [revealsDisplay], of a query that
-         * reveals `DISPLAY` values, which masks `CONFIDENTIAL` ones alone. A read's masker answers only what the schema
-         * declares ([QueryModelSchema.declaredOnly]); a writer's, which stores or publishes the node's own
-         * serialisation, does not ([prunes] false).
+         * The masker of [schema]'s responses, or `null` when they mask and remove nothing; with [revealsDisplay], of a
+         * query that reveals `DISPLAY` values, which masks `CONFIDENTIAL` ones alone. A read's masker answers only what
+         * the schema declares ([QueryModelSchema.declaredOnly]); a writer's, which stores or publishes the node's own
+         * serialisation, does not ([prunes] false). Both remove a write-only property ([QueryModelSchema.removalOnly]).
          */
         fun create(schema: QueryModelSchema, revealsDisplay: Boolean = false, prunes: Boolean = true): SchemaMasker? {
             val definition = if (revealsDisplay) schema.revealedMaskDefinition else schema.maskDefinition
-            val declared = if (prunes) schema.declaredOnly else null
+            val declared = if (prunes) schema.declaredOnly else schema.removalOnly
             return if (definition == null && declared == null) null else SchemaMasker(definition, declared)
         }
     }

@@ -38,18 +38,31 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * a keyword or a name is told in one place, for every walk here. The walks read by their own keywords, and a test holds
  * the reader's reading to [WALKED], both ways. What kind a schema is, an object, an array or both ([structures]), is
  * said here as well, for [reads] and for the reader's reading of a schema without `type`.
+ *
+ * It carries a second kind of rule: a property a schema marks `writeOnly` is never answered nor published (#7711), its
+ * value removed, of any type, where a sensitive one is masked as a string. A removal lands on the property, by its
+ * name in its object: a mark resolved over the property's schema ([writeOnly]: its own, its `$ref`'s, its `allOf`
+ * members', its alternatives' when they agree). It is decided only where no union lies above it
+ * ([removalBelowUnion]): the build refuses a state's or an event's schema with one there early, and the read side
+ * decides it again where it joins a union's alternatives, in the reader's own reading, refusing the schema where it
+ * compiles its model, before any value of it is answered, or answering a scheduled command of one null; both say it
+ * with [belowUnion]. [removals] states, for the build
+ * and the reader, where no node could remove one by its name.
  */
 @InternalWowApi
 object SensitiveSchemas {
     const val SENSITIVE: String = "x-wow-sensitive"
     const val MASK: String = "x-wow-mask"
+
+    /** The mark of a property a client sends and no node answers nor publishes (#7711). */
+    const val WRITE_ONLY: String = "writeOnly"
     private const val WOW_PREFIX = "x-wow-"
     private const val REF = "\$ref"
-    private const val PROPERTIES = "properties"
-    private const val ITEMS = "items"
-    private const val PREFIX_ITEMS = "prefixItems"
-    private const val ADDITIONAL = "additionalProperties"
-    private val ALTERNATIVES = listOf("anyOf", "oneOf")
+    internal const val PROPERTIES = "properties"
+    internal const val ITEMS = "items"
+    internal const val PREFIX_ITEMS = "prefixItems"
+    internal const val ADDITIONAL = "additionalProperties"
+    internal val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
 
     /**
@@ -158,11 +171,14 @@ object SensitiveSchemas {
      * value: the build refuses it at generation, the reader refuses the schema, failing closed, and the compatibility
      * gate marks its place by the key.
      */
-    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> = schema.entries.mapNotNull { (key, value) ->
-        key.toString().takeIf { name ->
-            !reads(schema, name) && held(name, value).any { (_, below) -> holdsSensitive(below, defs, emptySet()) }
+    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> =
+        unread(schema) { holdsSensitive(it, defs, emptySet()) }
+
+    /** The keys of [schema] no walk reads in the shape they hold ([reads]) below which [holds] finds a value. */
+    internal fun unread(schema: Map<*, *>, holds: (Any?) -> Boolean): List<String> =
+        schema.entries.mapNotNull { (key, value) ->
+            key.toString().takeIf { name -> !reads(schema, name) && held(name, value).any { (_, below) -> holds(below) } }
         }
-    }
 
     /**
      * The references [schema] holds that no walk follows, wherever they sit (below any key but those that hold values),
@@ -242,6 +258,127 @@ object SensitiveSchemas {
     }
 
     /**
+     * Whether [node], or a schema it holds or refers to through [defs], marks a property `writeOnly`, the definitions
+     * [seen] not entered again, as [holdsSensitive] finds a sensitive one. The reader asks it where it reads no further.
+     */
+    fun holdsWriteOnly(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean =
+        writeOnlyIn(node, defs, seen) != null
+
+    /**
+     * The first property [node] marks `writeOnly`, or a schema it holds or refers to through [defs] does, the
+     * definitions [seen] not entered again: by its name, or `null` when it holds none. A failure names it.
+     */
+    fun writeOnlyIn(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): String? = when (node) {
+        is Map<*, *> ->
+            (node[PROPERTIES] as? Map<*, *>)?.entries?.firstOrNull { (_, property) -> writeOnly(property, defs) }
+                ?.key?.toString()
+                ?: (if (node[WRITE_ONLY] == true) "value" else null)
+                ?: refKey(node)?.takeIf { it !in seen }?.let { key -> writeOnlyIn(defs[key], defs, seen + key) }
+                ?: node.entries.firstNotNullOfOrNull { (key, value) ->
+                    held(key.toString(), value).firstNotNullOfOrNull { (_, below) -> writeOnlyIn(below, defs, seen) }
+                }
+        is List<*> -> node.firstNotNullOfOrNull { writeOnlyIn(it, defs, seen) }
+        else -> null
+    }
+
+    /**
+     * Whether the property whose schema is [schema] is write-only: marked `writeOnly` on itself, on what its `$ref`
+     * refers to in [defs], on a member of its `allOf`, or on each of its alternatives but `null`. Alternatives that
+     * disagree are no answer: [removals] refuses them.
+     */
+    fun writeOnly(schema: Any?, defs: Map<String, Any?>): Boolean = markOf(schema, defs, emptySet()) == Mark.MARKED
+
+    /**
+     * Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. The one predicate
+     * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
+     */
+    internal fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
+        "null" -> true
+        is List<*> -> type.isNotEmpty() && type.all { it == "null" }
+        else -> false
+    }
+
+    /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
+    private enum class Mark { MARKED, UNMARKED, MIXED }
+
+    private fun markOf(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Mark {
+        val schema = node as? Map<*, *> ?: return Mark.UNMARKED
+        if (schema[WRITE_ONLY] == true) return Mark.MARKED
+        val parts = listOfNotNull(
+            refKey(schema)?.takeIf { it !in seen }?.let { key -> markOf(defs[key], defs, seen + key) },
+        ) + schema.list("allOf").map { markOf(it, defs, seen) }
+        if (Mark.MARKED in parts) return Mark.MARKED
+        if (Mark.MIXED in parts) return Mark.MIXED
+        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(::isNullAlternative)
+        return branches.map { markOf(it, defs, seen) }.toSet().singleOrNull()
+            ?: if (branches.isEmpty()) Mark.UNMARKED else Mark.MIXED
+    }
+
+    /**
+     * Where no node could remove a write-only property of the payload whose schema is [schema], by its name, each
+     * said with its path below [root] (`state.card.number`), as the build refuses it and the reader does, failing
+     * closed:
+     * - with [unions] (a state's, an event's), a removal below a union ([removalBelowUnion]);
+     * - a mark on no property: the payload itself, an array's items, a tuple's position, a map's values, one
+     *   alternative of a property whose alternatives do not all mark it;
+     * - a write-only property below a key no walk reads ([reads]), or below a name no query path takes ([isSegment]
+     *   says which a query path takes: the reader reads nothing below another).
+     *
+     * A declared write-only property in an object that holds other names too (`additionalProperties`) is removed by its
+     * name, which is never an entry's; parts of one object (`allOf`, a `$ref` and its siblings) are one object, a name
+     * write-only when a part marks it. Below a write-only property nothing is asked: its value is never given.
+     */
+    fun removals(
+        schema: Map<*, *>,
+        defs: Map<String, Any?>,
+        root: String,
+        unions: Boolean,
+        isSegment: (String) -> Boolean,
+    ): List<String> = buildList {
+        if (unions) removalBelowUnion(schema, defs, root)?.let(::add)
+        addAll(Removals(defs, isSegment).walk(schema, root))
+    }.distinct()
+
+    /**
+     * The rule a removal is decided by, said where it fails ([belowUnion]): a removal is decided only where no union
+     * lies above it, on the way from the payload's root to the write-only property. A union is two or more alternatives
+     * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written), a tuple of two or
+     * more positions (its `prefixItems` and what follows them: `items` a schema, or any value where `items` is anything
+     * but a schema or `false`), or a value of several kinds (by its `type`, or, without one, by its keywords); a
+     * nullable reference is none, its null told by its `type` ([isNullAlternative]). Below one, a node cannot tell which
+     * alternative a stored value is, so it removes the name from none. Null when the payload holds none.
+     *
+     * The reader reads each such union as one, but two: a tuple whose `items` are `true`, absent or JSON null it reads
+     * as its prefix alone, every element by the prefix's schemas, so that it would remove the name from a later element
+     * too; this walk refuses it for that (the read side's half, for a Manifest this build did not write or a command,
+     * is #7747). And the reader folds a null reached by a `$ref` or an `allOf`, which this walk counts as an
+     * alternative: it refuses earlier.
+     *
+     * This is the build's early refusal. The read side decides it again by its own reading, where it joins a union's
+     * alternatives, and refuses what it cannot decide whatever this walk says: `WriteOnlyUnionTableTest` holds the two.
+     */
+    fun removalBelowUnion(schema: Map<*, *>, defs: Map<String, Any?>, root: String): String? =
+        UnionWalk(defs).first(schema, root, emptySet())
+
+    /**
+     * The one text of a removal below a union, at [path] (the payload's own when empty), [found] the write-only name
+     * below it (`card.number`): the rule and the way out. The build and the read side both say it.
+     */
+    fun belowUnion(path: String, found: String): String =
+        "${path.ifEmpty { "the value" }}: the write-only $found below a union of alternatives (a polymorphic value " +
+            "or a tuple): a node cannot tell which alternative a stored value is, so it removes the name from none. " +
+            "Hold the write-only value outside the polymorphic value, or raise it to a property of the payload; for a " +
+            "tuple that holds no value after its prefixItems, say so with items: false"
+
+    /**
+     * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
+     * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
+     * `false`). A `data object` of a sealed type, a class of no property, is closed.
+     */
+    fun closes(schema: Map<*, *>): Boolean =
+        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL].let { it == null || it == false }
+
+    /**
      * Where the [alternatives] of one value, whose `$ref`s point into [defs], mask one path by two rules, said after
      * the value's place (`mask code by two rules, …`); null when each path takes one.
      */
@@ -291,9 +428,9 @@ object SensitiveSchemas {
 
     private fun List<Any?>.declared(): String = filterNotNull().joinToString(" ")
 
-    private fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
+    internal fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
 
-    private fun refKey(schema: Map<*, *>): String? =
+    internal fun refKey(schema: Map<*, *>): String? =
         (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 
     /** What a schema's values are, as far as masking tells them apart. */

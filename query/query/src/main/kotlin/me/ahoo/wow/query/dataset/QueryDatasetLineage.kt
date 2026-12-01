@@ -116,15 +116,21 @@ class QueryDatasetSource @InternalWowApi constructor(
         val path: String,
         val level: SensitivityLevel,
         val mask: QueryMask = QueryMask.FULL,
+        /**
+         * Whether the value is one its schema marks write-only (#7711), which no read answers: masked whole when it is
+         * a string, and a dataset that declares one of another type is refused, saying so.
+         */
+        internal val writeOnly: Boolean = false,
     ) : Column {
         override fun equals(other: Any?): Boolean =
             this === other || other is Masked && valueFields() == other.valueFields()
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Masked(path=$path, level=$level, mask=$mask)"
+        override fun toString(): String =
+            "Masked(path=$path, level=$level, mask=$mask" + (if (writeOnly) ", writeOnly=true)" else ")")
 
-        private fun valueFields(): List<Any?> = listOf(path, level, mask)
+        private fun valueFields(): List<Any?> = listOf(path, level, mask, writeOnly)
 
         companion object {
             /** A [Masked] of the given values. */

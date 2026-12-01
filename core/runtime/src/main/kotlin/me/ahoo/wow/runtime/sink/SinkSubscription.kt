@@ -61,8 +61,8 @@ import me.ahoo.wow.spi.state.StateEventRecord
  *   committed, else the nearest view or snapshot evolved with the log's tail, else the log replayed. It is mapped to
  *   the published form, a JSON tree with its schema's fingerprint ([PublishedState]).
  * - **Masks**: with [masks], the state and each event's body are masked as the masks give them before the sink writes
- *   them, parsed for it; a state or a body whose schema masks nothing is written as the codec's text, unparsed. Without
- *   them, every value is written as it was committed.
+ *   them, parsed for it, a write-only property removed; a state or a body whose schema masks and removes nothing is
+ *   written as the codec's text, unparsed. Without them, every value is written as it was committed.
  * - **Transport**: the entry's wait context and trace go with the record, the trace of the sink's
  *   handling instead when it is observed; its reservations stay in the context.
  * - **Imported history**: an entry migrate-data imported from 9.x, at or before the context's cut-over, is written

@@ -44,6 +44,44 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     /** The places of the schema [ref] refers to. */
     fun of(ref: String): Set<String> = buildSet { walk(mapOf(REF to ref), "", emptySet()) }
 
+    /**
+     * The places of the properties of the schema [ref] refers to, each with whether it is write-only
+     * ([SensitiveSchemas.writeOnly]), named as [of] names a sensitive one (#7711): what a reader of each side removes.
+     * Below a write-only property nothing is a place: its value is never given.
+     */
+    fun writeOnly(ref: String): Map<String, Boolean> = buildMap { properties(mapOf(REF to ref), "", emptySet()) }
+
+    private fun MutableMap<String, Boolean>.properties(node: Any?, path: String, entered: Set<String>) {
+        val schema = node as? Map<*, *> ?: return
+        refKey(schema)?.let { key -> if (key !in entered) properties(defs[key], path, entered + key) }
+        (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
+            val place = join(path, "$name")
+            val writeOnly = SensitiveSchemas.writeOnly(property, defs)
+            put(place, getOrDefault(place, false) || writeOnly)
+            if (!writeOnly) properties(property, place, entered)
+        }
+        CONTAINED.forEach { (keyword, mark) -> properties(schema[keyword], "$path$mark", entered) }
+        BRANCHES.forEach { keyword ->
+            val members = schema[keyword] as? List<*> ?: return@forEach
+            members.forEachIndexed { index, member ->
+                val at = when (keyword) {
+                    PREFIX_ITEMS -> "$path[$index]"
+                    in ALTERNATIVES -> alternativePlace(schema, keyword, path, member, index)
+                    else -> path
+                }
+                properties(member, at, entered)
+            }
+        }
+    }
+
+    /** An alternative's place, as [alternatives] names it: a nullable value's one schema in place. */
+    private fun alternativePlace(schema: Map<*, *>, keyword: String, path: String, member: Any?, index: Int): String {
+        val alternatives = schema[keyword] as? List<*> ?: return path
+        val values = alternatives.filterNot { it == NULL_SCHEMA }
+        if (keyword == ANY_OF && values.size == 1 && alternatives.size == 2) return path
+        return join(path, "$keyword[${refKey(member) ?: index}]")
+    }
+
     private fun MutableSet<String>.walk(node: Any?, path: String, entered: Set<String>) {
         val schema = node as? Map<*, *> ?: return
         if (schema.containsKey(QueryKeywords.SENSITIVE_KEYWORD)) {

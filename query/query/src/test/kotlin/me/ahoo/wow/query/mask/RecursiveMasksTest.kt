@@ -34,9 +34,10 @@ import tools.jackson.databind.JsonNode
 /**
  * A recursive type whose values hold a `@Sensitive` value fails every masked path rather than answer that value raw
  * below the recursion, where no mask path reaches (#7400). The build refuses such a type, so the node meets it only in
- * a Manifest another build wrote: its own fails the read, the schema and the writer of that type; a peer's contract,
- * which the node reads only for a scheduled command's schema, fails the reads and the publication of the schedules
- * that hold such a command, never the node. A recursive type of nothing sensitive reads as before. The defs are the
+ * a Manifest another build wrote: its own fails the read, the schema and the writer of that type; a schedule of a
+ * command of such a type (a peer's contract, which the node reads only for a scheduled command's schema, or its own)
+ * answers that command null, read and published, as one the node holds no schema of (#7711): no read fails, nor the
+ * node. A recursive type of nothing sensitive reads as before. The defs are the
  * generator's own (`RecursiveSensitivesTest`'s snapshot, [ManifestFixtures.RECURSIVE_DEFS]), its `label` marked as
  * an older build would have left it.
  */
@@ -98,7 +99,7 @@ class RecursiveMasksTest {
     }
 
     @Test
-    fun `a peer's scheduled command of one fails the schedules that hold it, never the node`() {
+    fun `a peer's scheduled command of one is answered null in the schedules that hold it, never failing the node`() {
         val peer = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -124,9 +125,9 @@ class RecursiveMasksTest {
             masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
         )
         val schedule = """{"key":"k","commandType":"peer.tree.Grow","command":$value}"""
-        assertThrows<QuerySchemaConflictException> {
-            masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, tree(schedule))
-        }.message.assert().contains(refused)
-        assertThrows<QuerySchemaConflictException> { publish(tree(schedule)) }.message.assert().contains(refused)
+        // A command schema the read side cannot compile masks the command whole, as one it holds no schema of (#7711).
+        val read = masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, tree(schedule))
+        read["command"].isNull.assert().isTrue()
+        publish(tree(schedule))["command"].isNull.assert().isTrue()
     }
 }

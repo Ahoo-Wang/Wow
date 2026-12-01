@@ -38,8 +38,11 @@ private const val PREFIX_ITEMS = "prefixItems"
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
  * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
  * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
- * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
+ * ([ManifestQueryKeywords]). A `writeOnly` property ([SensitiveSchemas.writeOnly]) is never answered nor published,
+ * sensitive or not (#7711): it is left out of the queries, and its object's declaration names it removed, so a masked
+ * read and a writer's mask remove a stored value of it, by its name; a shape where that would not be decided
+ * ([SensitiveSchemas.removals]) is refused. A property whose name is not a query path segment is left out of the
+ * queries, unless it is sensitive, which fails rather than drop the protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -61,6 +64,7 @@ internal class ManifestSchemaReader(
 ) {
     fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
         unfollowed(schema, field.path)
+        writeOnly(schema, field.path)
         return read(schema, field.path, emptySet()).settled(field.path)
     }
 
@@ -77,6 +81,21 @@ internal class ManifestSchemaReader(
     }
 
     /**
+     * Refuses [schema] when a write-only property in it could not be removed by its name
+     * ([SensitiveSchemas.removals]): the build refuses the same schema, and a Manifest that holds it anyway fails here,
+     * closed (#7711). A removal below a union is not asked here: the read side decides it by its own reading, where it
+     * joins the alternatives (`DeclaredOnly`), when the model is built.
+     */
+    private fun writeOnly(schema: Map<*, *>, field: String) {
+        SensitiveSchemas.removals(schema, defs, field, unions = false) { it.isValidQueryPathSegment() }
+            .firstOrNull()?.let { problem ->
+                throw QuerySchemaConflictException(
+                    "Masked query schema holds a write-only property no read can leave out: $problem.",
+                )
+            }
+    }
+
+    /**
      * [field] as an array whose items are one of [variants], each read as [declaration] reads a schema and each masked
      * by its own rules: the events model's `events[]`, whose events the gateway masks each by its own event's schema
      * (`EventsQueryModelProfile.masksResponses` is false), so two variants may mask one path by different rules. A
@@ -84,6 +103,7 @@ internal class ManifestSchemaReader(
      */
     fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration {
         variants.forEach { unfollowed(it, field.path) }
+        variants.forEach { writeOnly(it, field.path) }
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.ARRAY),
             nullable = DeclarationValue.Set(false),
@@ -143,6 +163,13 @@ internal class ManifestSchemaReader(
             throw QuerySchemaConflictException(
                 "Masked query schema holds a sensitive value below the recursive reference [$key] at [$field], " +
                     "which no mask path reaches.",
+            )
+        }
+        // Nor does a removal by name reach below it (#7711): the build refuses the same type.
+        SensitiveSchemas.writeOnlyIn(target, defs, setOf(key))?.let { name ->
+            throw QuerySchemaConflictException(
+                "Masked query schema holds the write-only $name below the recursive reference [$key] at [$field], " +
+                    "which no read removes below the recursion.",
             )
         }
         return QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
@@ -223,11 +250,15 @@ internal class ManifestSchemaReader(
         val properties = linkedMapOf<String, QueryFieldDeclaration>()
         // The names the schema declares that no query path names: a closed object holds them too.
         val unqueried = linkedSetOf<String>()
+        val removed = linkedSetOf<String>()
         (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
             name as String
             val property = child.asSchema("$field.$name")
-            if (property["writeOnly"] == true) {
+            // Never answered nor published (#7711): out of the queries, kept among the names a closed object holds,
+            // and removed by its name from what is read and published.
+            if (SensitiveSchemas.writeOnly(property, defs)) {
                 unqueried += name
+                removed += name
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
@@ -251,6 +282,7 @@ internal class ManifestSchemaReader(
             properties = DeclarationValue.Set(properties),
             additionalProperties = additional?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             closed = if (schema.closes()) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
+            removed = removed,
         )
     }
 
@@ -268,9 +300,7 @@ internal class ManifestSchemaReader(
      * it declares, unless it allows others (`additionalProperties`, which a typed map and a class Jackson writes more
      * of than its properties carry); a schema of neither, a free object, is open.
      */
-    private fun Map<*, *>.closes(): Boolean =
-        (this[CLASS_KEYWORD] is String || "properties" in this) &&
-            this["additionalProperties"].let { it == null || it == false }
+    private fun Map<*, *>.closes(): Boolean = SensitiveSchemas.closes(this)
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's

@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -50,7 +51,6 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
 internal object QueryAliasPlaces {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
-    private const val WRITE_ONLY = "writeOnly"
     private const val ITEMS = "items"
     private const val MAP_VALUES = "additionalProperties"
     private const val KEY = "{key}"
@@ -195,7 +195,7 @@ internal object QueryAliasPlaces {
                 }
             }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true && QueryField.isSegment(name.toString())) {
+                if (!SensitiveSchemas.writeOnly(property, defs) && QueryField.isSegment(name.toString())) {
                     walk(property, "$path.$name")
                 }
             }

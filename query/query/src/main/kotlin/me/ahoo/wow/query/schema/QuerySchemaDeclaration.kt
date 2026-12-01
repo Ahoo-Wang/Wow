@@ -131,10 +131,61 @@ class QueryFieldDeclaration @InternalWowApi constructor(
      * so a masked read answers no other. Unset for an open object, and where a declaration says nothing of it.
      */
     val closed: DeclarationValue<Set<String>> = DeclarationValue.Unset,
+    /**
+     * The names of this object's properties its schema marks write-only (#7711), which a masked read and a writer's
+     * mask remove by their name, whatever they hold: never answered nor published.
+     */
+    internal val removed: Set<String> = emptySet(),
 ) {
     /** This QueryFieldDeclaration with the given values replaced; for Wow's own query rewriting. */
     @InternalWowApi
     fun copy(
+        title: DeclarationValue<String?> = this.title,
+        description: DeclarationValue<String?> = this.description,
+        enumValues: DeclarationValue<List<JsonNode>?> = this.enumValues,
+        enumDescriptions: DeclarationValue<Map<JsonNode, String>> = this.enumDescriptions,
+        valueTypes: DeclarationValue<Set<QueryValueType>> = this.valueTypes,
+        nullable: DeclarationValue<Boolean> = this.nullable,
+        required: DeclarationValue<Boolean> = this.required,
+        kind: DeclarationValue<QueryValueKind> = this.kind,
+        properties: DeclarationValue<Map<String, QueryFieldDeclaration>> = this.properties,
+        items: DeclarationValue<QueryFieldDeclaration?> = this.items,
+        additionalProperties: DeclarationValue<QueryFieldDeclaration?> = this.additionalProperties,
+        alternatives: DeclarationValue<List<QueryFieldDeclaration>> = this.alternatives,
+        semanticType: DeclarationValue<QuerySemanticType?> = this.semanticType,
+        maskRule: DeclarationValue<MaskRule> = this.maskRule,
+        variant: DeclarationValue<String?> = this.variant,
+        aliases: DeclarationValue<Set<QueryField<*>>> = this.aliases,
+        deprecated: DeclarationValue<QueryDeprecation?> = this.deprecated,
+        text: DeclarationValue<Boolean> = this.text,
+        closed: DeclarationValue<Set<String>> = this.closed,
+    ): QueryFieldDeclaration = copyRemoving(
+        removed,
+        title,
+        description,
+        enumValues,
+        enumDescriptions,
+        valueTypes,
+        nullable,
+        required,
+        kind,
+        properties,
+        items,
+        additionalProperties,
+        alternatives,
+        semanticType,
+        maskRule,
+        variant,
+        aliases,
+        deprecated,
+        text,
+        closed,
+    )
+
+    /** [copy] with the names [removed] it removes. */
+    @Suppress("LongParameterList")
+    internal fun copyRemoving(
+        removed: Set<String>,
         title: DeclarationValue<String?> = this.title,
         description: DeclarationValue<String?> = this.description,
         enumValues: DeclarationValue<List<JsonNode>?> = this.enumValues,
@@ -174,6 +225,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
+        removed,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -186,7 +238,8 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             "enumDescriptions=$enumDescriptions, valueTypes=$valueTypes, nullable=$nullable, required=$required, " +
             "kind=$kind, properties=$properties, items=$items, additionalProperties=$additionalProperties, " +
             "alternatives=$alternatives, semanticType=$semanticType, maskRule=$maskRule, variant=$variant, " +
-            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed)"
+            "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed" +
+            (if (removed.isEmpty()) ")" else ", removed=$removed)")
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -208,6 +261,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated,
         text,
         closed,
+        removed,
     )
 
     companion object {
@@ -326,7 +380,7 @@ internal fun QueryFieldDeclaration.merge(
     deprecated = deprecated.merge(higher.deprecated, field, "deprecated", rejectDifferent),
     text = text.merge(higher.text, field, "text", rejectDifferent),
     closed = closed.mergeClosed(higher.closed),
-)
+).copyRemoving(removed + higher.removed)
 
 /**
  * The value types of this declaration merged over [lower]. A declaration of kind `OBJECT` over an opaque value
@@ -445,7 +499,11 @@ private fun preserveAlternativeMasks(
     return result
 }
 
-internal fun QueryFieldDeclaration.hasMasks(): Boolean = maskRule is DeclarationValue.Set ||
+/**
+ * Whether this declaration protects a value: it masks one, or removes a name its schema marks write-only (#7711), here
+ * or below. A replacement of its structure keeps that protection, or is refused.
+ */
+internal fun QueryFieldDeclaration.hasMasks(): Boolean = maskRule is DeclarationValue.Set || removed.isNotEmpty() ||
     properties.valueOr(emptyMap()).values.any(QueryFieldDeclaration::hasMasks) ||
     items.valueOr(null)?.hasMasks() == true || additionalProperties.valueOr(null)?.hasMasks() == true ||
     alternatives.valueOr(emptyList()).any(QueryFieldDeclaration::hasMasks)
@@ -496,7 +554,9 @@ private fun QueryFieldDeclaration.preserveMasks(
     properties.valueOr(emptyMap()).forEach { (name, child) ->
         child.preserveMasks(children[name], field)?.let { children[name] = it }
     }
-    return replacement.copy(
+    return replacement.copyRemoving(
+        removed + replacement.removed,
+        closed = closed.mergeClosed(replacement.closed),
         maskRule = maskRule.mergeMaskRule(replacement.maskRule, field),
         properties = if (children.isEmpty()) replacement.properties else DeclarationValue.Set(children),
         items = if (items.valueOr(null)?.hasMasks() == true) {

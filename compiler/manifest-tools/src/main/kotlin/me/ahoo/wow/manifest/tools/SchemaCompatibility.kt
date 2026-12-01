@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANNOTATIONS
@@ -114,6 +115,9 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * it) ([WireTypes.rangeOf]), which the ranges compare. So is `uniqueItems`, which says the class is a
  * set: a reader takes the array either way, and the writer never repeats an item.
  */
+/** A property's write-only mark removed, to its readers: recorded beside their breaks (`AggregateCompatibility`). */
+internal const val WRITE_ONLY_REMOVED = "field no longer write-only: its readers get it"
+
 /**
  * Which way a schema's values flow: an [INPUT] is what old clients send, such as a command or a
  * route's request, so it may only accept more; an [OUTPUT] is what old clients read, such as a route's response, so it
@@ -304,6 +308,8 @@ internal class SchemaCompatibility(
                 val targetPath = "$path.$target"
                 if (target in newRequired && name !in oldRequired) narrowed(targetPath, "field made required")
                 if (target !in newRequired && name in oldRequired) widened(targetPath, "field made optional")
+                // A property write-only on both sides is never given to a reader: below it, its readers compare nothing.
+                if (compareWriteOnly(targetPath, schema, newProperties[target])) return@forEach
                 compareAliases(targetPath, schema, newProperties[target])
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
@@ -317,6 +323,23 @@ internal class SchemaCompatibility(
             !required -> rollout(path, property)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             else -> narrowed(path, "required field added")
+        }
+
+        /**
+         * A property's write-only mark, resolved through its references and parts ([SensitiveSchemas.writeOnly]), to its
+         * readers ([SchemaDirection.OUTPUT]): no node answers or publishes a write-only property (#7711), so the mark
+         * added removes the property for them, and removed adds it. A client sends it either way, and the service reads
+         * its own records back with it, so an input and a stored record see no change. A baseline recorded before the
+         * generator wrote the mark (#7596) reads as the mark added: the schemas do not tell the two apart. Whether the
+         * property is write-only on both sides, its readers then comparing nothing below it.
+         */
+        private fun compareWriteOnly(path: String, old: Any?, new: Any?): Boolean {
+            if (direction != SchemaDirection.OUTPUT) return false
+            val was = SensitiveSchemas.writeOnly(old, baselineDefs)
+            val now = SensitiveSchemas.writeOnly(new, currentDefs)
+            if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
+            if (was && !now) additive(path, WRITE_ONLY_REMOVED)
+            return was && now
         }
 
         /**
