@@ -30,11 +30,20 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * And the alternatives of one value mask each path below them by one rule, since a value takes one: a path runs
  * through properties, an array's items (`[]`) and a map's values (`{}`), a rule landing where the reader puts it
  * (on the strings, on each value of a map, on each alternative).
+ *
+ * It states once, too, the refusal of what no walk reads (#7691), which the build's walks, the compatibility gate's
+ * (`manifest-tools`) and the reader's each call: a sensitive value below a key of a schema no walk reads in the shape
+ * it holds there ([unread], by [reads]), and a reference no walk follows, wherever it sits ([unfollowed],
+ * [unfollowedFrom]). A key that holds values and no schema is passed ([holdsValues]), and whether a key of an object is
+ * a keyword or a name is told in one place, for every walk here. The walks read by their own keywords, and a test holds
+ * the reader's reading to [WALKED], both ways. What kind a schema is, an object, an array or both ([structures]), is
+ * said here as well, for [reads] and for the reader's reading of a schema without `type`.
  */
 @InternalWowApi
 object SensitiveSchemas {
     const val SENSITIVE: String = "x-wow-sensitive"
     const val MASK: String = "x-wow-mask"
+    private const val WOW_PREFIX = "x-wow-"
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
     private const val ITEMS = "items"
@@ -42,6 +51,185 @@ object SensitiveSchemas {
     private const val ADDITIONAL = "additionalProperties"
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
+
+    /**
+     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
+     * a place under it is named by (`lines[]`, `meta{}`).
+     */
+    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL to "{}")
+
+    /**
+     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
+     * positions.
+     */
+    val BRANCHES: List<String> = listOf("allOf") + ALTERNATIVES + PREFIX_ITEMS
+
+    /** The keys a walk of what a value holds reads: `$ref`, `properties`, [CONTAINED] and [BRANCHES]. */
+    val WALKED: Set<String> = setOf(REF, PROPERTIES) + CONTAINED.keys + BRANCHES
+
+    /** An object, a kind of structure a schema is read as ([structures]). */
+    const val OBJECT: String = "object"
+
+    /** An array, a kind of structure a schema is read as ([structures]). */
+    const val ARRAY: String = "array"
+
+    /**
+     * The keys that hold values and no schema, whatever they hold: an example, a default, a constant, and the names a
+     * `dependentRequired` lists.
+     */
+    private val VALUES = setOf("const", "enum", "default", "examples", "dependentRequired")
+
+    /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
+    private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
+
+    /** The keys whose object maps names, not keywords, to schemas. */
+    private val NAMED = setOf(
+        PROPERTIES,
+        "patternProperties",
+        "dependentSchemas",
+        "dependencies",
+        "\$defs",
+        "definitions",
+    )
+
+    /**
+     * The kinds of structure [schema] is read as, [OBJECT] and [ARRAY], in that order: those its `type` names, or,
+     * without one, those its keywords say, `properties` or `additionalProperties` an object's and `items` or
+     * `prefixItems` an array's, both when it holds both, as JSON Schema applies each to a value of its kind. Empty
+     * for a scalar or a schema of neither. Said once here, for [reads] and the reader's reading of a schema without
+     * `type`.
+     */
+    fun structures(schema: Map<*, *>): Set<String> {
+        val types = when (val type = schema["type"]) {
+            is String -> setOf(type)
+            is List<*> -> type.mapTo(HashSet()) { "$it" }
+            else -> null
+        }
+        return buildSet {
+            if (types?.contains(OBJECT) ?: (PROPERTIES in schema || ADDITIONAL in schema)) add(OBJECT)
+            if (types?.contains(ARRAY) ?: (ITEMS in schema || PREFIX_ITEMS in schema)) add(ARRAY)
+        }
+    }
+
+    /**
+     * Whether a walk reads the key [key] of [schema] in the shape it holds there: one of [WALKED], `properties` (a
+     * schema) and `additionalProperties` (a schema, `true` or `false`) of an object, `items` (a schema) and
+     * `prefixItems` (a list) of an array, each for a kind [structures] says [schema] is, `allOf`, `anyOf` and `oneOf`
+     * as lists, and a `$ref` of `#/$defs/<key>`. An `allOf` written as an object, `items` as a list, or `properties`
+     * of an array is read by none.
+     */
+    fun reads(schema: Map<*, *>, key: String): Boolean {
+        val value = schema[key]
+        return when (key) {
+            REF -> value is String && Manifest.isSchemaRef(value)
+            PROPERTIES -> value is Map<*, *> && OBJECT in structures(schema)
+            ADDITIONAL -> (value is Map<*, *> || value is Boolean) && OBJECT in structures(schema)
+            ITEMS -> value is Map<*, *> && ARRAY in structures(schema)
+            PREFIX_ITEMS -> value is List<*> && ARRAY in structures(schema)
+            in BRANCHES -> value is List<*>
+            else -> false
+        }
+    }
+
+    /**
+     * Whether the key [key] holds values and no schema: `const`, `enum`, `default`, `examples`, `dependentRequired`
+     * (names) and Wow's `x-wow-*`.
+     * Wow's keywords hold values, so a Wow keyword that held a schema would be passed by its prefix: one must be read
+     * by a walk, added to [WALKED] and to the reader's reading, or a sensitive value below it is masked by none.
+     */
+    fun holdsValues(key: String): Boolean = key in VALUES || key.startsWith(WOW_PREFIX)
+
+    /**
+     * The schemas a schema holds below its key [key] in [value], each by its place below the key: the one place a walk
+     * here tells a keyword from a name. The object of a key that maps names to schemas (`properties`,
+     * `patternProperties`, `dependentSchemas`, `$defs`, …) holds one at each name (`.name`), whatever it is, so a
+     * property called `default` is a name, not a keyword; a key that holds values ([holdsValues]) holds none; any
+     * other key holds what it holds (`""`), an object a schema and a list schemas.
+     */
+    private fun held(key: String, value: Any?): List<Pair<String, Any?>> = when {
+        holdsValues(key) -> emptyList()
+        key in NAMED && value is Map<*, *> -> value.entries.map { (name, schema) -> ".$name" to schema }
+        else -> listOf("" to value)
+    }
+
+    /**
+     * The keys of [schema] no walk reads in the shape they hold ([reads]) below which a sensitive value sits, through
+     * the references a walk follows into [defs]; a key that holds values ([holdsValues]) is passed. No read masks such a
+     * value: the build refuses it at generation, the reader refuses the schema, failing closed, and the compatibility
+     * gate marks its place by the key.
+     */
+    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> = schema.entries.mapNotNull { (key, value) ->
+        key.toString().takeIf { name ->
+            !reads(schema, name) && held(name, value).any { (_, below) -> holdsSensitive(below, defs, emptySet()) }
+        }
+    }
+
+    /**
+     * The references [schema] holds that no walk follows, wherever they sit (below any key but those that hold values),
+     * each by its keyword and its place below [place]: a `$dynamicRef`, a `$recursiveRef`, a `$ref` that is not
+     * `#/$defs/<key>`. The build refuses each in the schemas it completes, and the reader in what it reads.
+     */
+    fun unfollowed(schema: Any?, place: String = ""): List<String> = unfollowed(schema, place) { true }
+
+    /**
+     * The references no walk follows ([unfollowed]) in [schema] and in each definition of [defs] it reaches through the
+     * references a walk follows, the definition's named; a `$ref` of `#/$defs/<key>` whose key [defs] do not hold is
+     * one too, as no walk finds what it refers to.
+     */
+    fun unfollowedFrom(schema: Map<*, *>, defs: Map<String, Any?>): List<String> {
+        val reached = LinkedHashMap<String, Any?>()
+        fun reach(node: Any?) {
+            when (node) {
+                is Map<*, *> -> {
+                    refKey(node)?.takeIf { it !in reached && defs[it] is Map<*, *> }?.let { key ->
+                        reached[key] = defs[key]
+                        reach(defs[key])
+                    }
+                    node.forEach { (key, value) -> held(key.toString(), value).forEach { (_, below) -> reach(below) } }
+                }
+                is List<*> -> node.forEach(::reach)
+            }
+        }
+        reach(schema)
+        val defined = { key: String -> defs[key] is Map<*, *> }
+        return unfollowed(schema, "", defined) +
+            reached.flatMap { (key, definition) -> unfollowed(definition, "", defined).map { "$it in $key" } }
+    }
+
+    /** [unfollowed], a `$ref` of `#/$defs/<key>` counted as followed only when the key is [defined]. */
+    private fun unfollowed(node: Any?, place: String, defined: (String) -> Boolean): List<String> = when (node) {
+        is Map<*, *> -> node.entries.flatMap { (key, value) ->
+            val name = key.toString()
+            val at = place.ifEmpty { "the root" }
+            when {
+                name in UNFOLLOWED || name == REF && !reads(node, name) -> listOf("$name $value at $at")
+                name == REF && !defined(Manifest.schemaKey(value as String)) ->
+                    listOf("$name $value at $at, which names no definition")
+                else -> held(name, value).flatMap { (suffix, below) ->
+                    unfollowed(below, if (place.isEmpty()) "$name$suffix" else "$place.$name$suffix", defined)
+                }
+            }
+        }
+        is List<*> -> node.flatMapIndexed { index, item -> unfollowed(item, "$place[$index]", defined) }
+        else -> emptyList()
+    }
+
+    /**
+     * Whether [node], or a schema it holds or refers to through [defs], declares `x-wow-sensitive`, the definitions
+     * [seen] not entered again: by the schemas below each key ([held]), so a name is a name and a value holds none, and
+     * through lists at any depth. The reader asks it where it reads no further, below a name no query path takes and
+     * below a recursive reference, so a sensitive value there fails rather than be answered as stored.
+     */
+    fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean = when (node) {
+        is Map<*, *> ->
+            SENSITIVE in node ||
+                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], defs, seen + key) } == true ||
+                node.entries.any { (key, value) ->
+                    held(key.toString(), value).any { (_, below) -> holdsSensitive(below, defs, seen) }
+                }
+        is List<*> -> node.any { holdsSensitive(it, defs, seen) }
+        else -> false
+    }
 
     /**
      * Why no read can mask the values of the sensitive [schema], whose `$ref`s point into [defs], said after its place
@@ -191,18 +379,20 @@ object SensitiveSchemas {
             }
             val shapes = buildList<Shape> {
                 types.filter { it in SCALARS }.toSet().takeIf { it.isNotEmpty() }?.let { add(ScalarShape(it)) }
-                if ("object" in types) add(obj(schema, resolving))
-                if ("array" in types) add(array(schema, resolving))
+                if (OBJECT in types) add(obj(schema, resolving))
+                if (ARRAY in types) add(array(schema, resolving))
                 if ("null" in types) add(Null)
             }
             return anyOf(shapes)
         }
 
+        /** A schema without `type`: of the kinds its keywords say ([structures]), else a scalar its values narrow. */
         private fun untyped(schema: Map<*, *>, resolving: Set<String>): Shape? {
+            val kinds = structures(schema)
             val listed = schema["const"]?.let(::listOf) ?: schema["enum"] as? List<*>
             return when {
-                ITEMS in schema || PREFIX_ITEMS in schema -> array(schema, resolving)
-                PROPERTIES in schema || ADDITIONAL in schema -> obj(schema, resolving)
+                kinds.isNotEmpty() ->
+                    anyOf(kinds.map { if (it == OBJECT) obj(schema, resolving) else array(schema, resolving) })
                 listed != null -> ScalarShape(listed.map(::scalarType).toSet())
                 else -> null
             }

@@ -55,6 +55,8 @@ class SensitiveSchemasTest {
             mapOf("allOf" to listOf(emptyMap<String, Any?>(), string)),
             mapOf("allOf" to listOf(string, emptyMap<String, Any?>())),
             mapOf("items" to string),
+            // Without type, of both kinds: an array of strings or a map of them.
+            mapOf("items" to string, "additionalProperties" to string),
         ).forEach { schema -> unmaskable(schema).assert().describedAs("$schema").isNull() }
     }
 
@@ -80,6 +82,8 @@ class SensitiveSchemasTest {
             mapOf("\$ref" to "https://example.com/Code") to "values of no known type",
             ref("Nested") to "an array of values of no known type",
             emptyMap<String, Any?>() to "values of no known type",
+            mapOf("items" to string, "properties" to mapOf("a" to string)) to
+                "alternatives of objects and an array of string values",
         ).forEach { (schema, held) ->
             unmaskable(schema).assert().describedAs("$schema")
                 .isEqualTo("is sensitive but holds $held, which no read masks as a string")
