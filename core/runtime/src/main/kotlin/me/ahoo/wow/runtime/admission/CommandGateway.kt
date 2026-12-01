@@ -103,9 +103,10 @@ import kotlin.time.Duration
  *      call's wait context as one from another context's command topic, and answered at COMMITTED, apart from
  *      the caller and within the default wait timeout ([WaitCoordinator.call]). A call made for a caller's request
  *      ([CallContext.request]), which names no causation, is that caller's request instead ([CallContext.callerOf]):
- *      admitted by the rules above (#7509), authorized as that caller, and recorded with that caller and no causation,
- *      so the kernel's owner and space guard and the access policies decide it for that caller, as at the public port
- *      (#7692); its id and wait are the call's;
+ *      admitted by the rules above (#7509), authorized as that caller, one a calling service vouches for
+ *      ([CommandAction.vouched]), and recorded with that caller and no causation, so the kernel's owner and space guard
+ *      and the access policies decide it for that caller, as at the public port (#7692), whose refusals apply to it
+ *      too ([CallContext.isOwn]); its id and wait are the call's;
  *    - a request header in the framework's namespace (`Wow-…`, `wow.…`) is refused: identity, ids and the wait have
  *      fields of their own.
  * 3. Authorize the action with [authorizer], before the body is decoded unless it names the aggregate; without one,

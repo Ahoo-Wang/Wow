@@ -66,10 +66,10 @@ import kotlin.time.Duration.Companion.seconds
  * - in service mode, on the internal port with `Wow-Call`: the caller's own tenant, scope, operator and application as
  *   the root context, a new command id its own root, and beside them its reach across scopes and the
  *   [CommandRequest.targetScope] it names ([rootOf]): the peer decides it as that caller's request by its own rules,
- *   where it lands and the aggregate's owner, space, access policy and authorizer (#7509, #7692); a caller that is
- *   this client's own service identity sends the service's own call instead, which the peer trusts as a saga's; the
- *   peer answers once the command is committed, so [send], [wait] and [stream] answer that one result, whatever the
- *   request's wait plan;
+ *   where it lands, the aggregate's owner, space, access policy and authorizer, and its public port's refusals (#7509,
+ *   #7692); a caller that is this client's own service identity sends the service's own call instead, which the peer
+ *   trusts as a saga's; the peer answers once the command is committed, so [send], [wait] and [stream] answer that
+ *   one result, whatever the request's wait plan;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
  *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop.
  *

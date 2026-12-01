@@ -33,8 +33,9 @@ import me.ahoo.wow.api.wire.TargetWire
  *   service vouches for it (its tenant and scope, its subject as the operator, its application as `app_id`), no
  *   causation, and, apart, its request (#7509): whether it may act across scopes, and the [target] it names, null for
  *   none, its scope in full (the caller's own owner and space where it names none). The peer decides it as that
- *   caller's request by its own rules: where it may land, the aggregate's owner and space, its access policy and its
- *   authorizer. A read runs as that caller, the peer's scope and access policies restricting it.
+ *   caller's request by its own rules: where it may land, the aggregate's owner and space, its access policy, its
+ *   authorizer and its public port's refusals. A read runs as that caller, the peer's scope and access policies
+ *   restricting it.
  */
 internal fun Caller.rootOf(commandId: String, target: TargetScope?, service: String?): CallWire {
     val own = this.service && service != null && subject == Caller.SERVICE_SUBJECT_PREFIX + service

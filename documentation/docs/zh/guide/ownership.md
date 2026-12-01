@@ -258,7 +258,7 @@ private val documentAccess = accessPolicy<Document> {
 
 平台内部是受信的：内部端口、集群通道、命令主题和存储只有平台自己的服务能到达，调用方从公开端口进入（[内部端口](../concepts/identity#the-internal-port)）。所以服务自己做的事不询问访问策略：
 
-- **派生的命令。** Saga、定时器、补偿或同步调用派生的命令，带着它所跟随的提交的因果和根命令的作用域，根命令在到达时已由准入授权。它能接触每个聚合。
+- **派生的命令。** Saga、定时器或补偿派生的命令（saga 的同步调用也在其中），带着它所跟随的提交的因果和根命令的作用域，根命令在到达时已由准入授权。它能接触每个聚合。
 - **以自身身份行事的服务。** 服务的身份（`Caller.ofService(...)`）读取和发送命令时不受策略约束。另一个服务在内部端口上调用或读取本服务时，受本服务调用方清单的约束（`wow.callers.<service>.commands` 与 `reads`；[关上内部端口](../operate/security#close-the-internal-port)）。服务的代码以服务身份发送命令：`commandClient.of(Caller.ofService("<wow.service>"))`；进程内客户端的默认调用方是匿名的，没有任何声明，会被策略拒绝。
 - **受信代码。** 不带调用方读取的代码（`NodeQueryApi.trusted()`）读取所有租户，订阅的处理函数读取其提交所属的整个租户。
 

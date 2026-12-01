@@ -266,7 +266,8 @@ sealed interface CommandBody {
  * at a public port names none, and has [tenantId], [scope] and [operator] of the caller's own. Admission decides it as
  * that caller's request, the caller as [callerOf] reads it, in the target the request names: where it may land
  * (#7509), and, since it records that caller and no causation, the kernel's owner and space guard, the access policies
- * and the authorizer (#7692). A call has a causation or a request, never both and never neither.
+ * and the authorizer, told that a calling service vouches for the caller (#7692), and the public port's refusals
+ * ([isOwn]). A call has a causation or a request, never both and never neither.
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
