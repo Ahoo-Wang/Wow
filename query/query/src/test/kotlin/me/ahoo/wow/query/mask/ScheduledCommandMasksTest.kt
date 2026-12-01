@@ -57,6 +57,8 @@ class ScheduledCommandMasksTest {
                             ),
                             CommandManifest("TextBuyer", schema = Manifest.schemaRef("TextBuyer")),
                             CommandManifest("Ghost", schema = Manifest.schemaRef("Missing")),
+                            CommandManifest("Loose", schema = "Loose"),
+                            CommandManifest("Quiet", schema = Manifest.schemaRef("Quiet")),
                         ),
                     ),
                 ),
@@ -65,6 +67,11 @@ class ScheduledCommandMasksTest {
         defs = ManifestFixtures.ORDER_DEFS + mapOf(
             "RemindBuyer" to sensitive("confidential"),
             "TextBuyer" to sensitive("display"),
+            "Loose" to sensitive("confidential"),
+            "Quiet" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("phone" to mapOf("type" to "string"), "note" to mapOf("type" to "string")),
+            ),
         ),
     )
 
@@ -77,7 +84,11 @@ class ScheduledCommandMasksTest {
                     AggregateManifest(
                         name = "letter",
                         state = StateManifest(Manifest.schemaRef("Letter")),
-                        commands = listOf(CommandManifest("SendLetter", schema = Manifest.schemaRef("SendLetter"))),
+                        commands = listOf(
+                            CommandManifest("SendLetter", schema = Manifest.schemaRef("SendLetter")),
+                            // Listed without its definition, as a contract may list a command.
+                            CommandManifest("Forget", schema = Manifest.schemaRef("Forget")),
+                        ),
                     ),
                 ),
             ),
@@ -185,8 +196,32 @@ class ScheduledCommandMasksTest {
     }
 
     @Test
-    fun `a schedule without a command, or of a command whose schema is not carried, is left as it is`() {
-        read(scheduleSet("shop.order.Ghost"))["phone"].asString().assert().isEqualTo("13812345678")
+    fun `a command whose schema the node does not hold is masked whole, whoever names its type (#7666)`() {
+        val peer = AggregateType("notice", "letter")
+        val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
+        listOf(
+            // Its reference names a schema `$defs` lacks; its schema is no reference into `$defs`; a peer's contract
+            // lists it without its definition.
+            { scheduleSet("shop.order.Ghost") },
+            { scheduleSet("shop.order.Loose") },
+            { scheduleSet("notice.letter.Forget", peer) },
+        ).forEach { body ->
+            read(body()).isNull.assert().isTrue()
+            read(body(), revealsDisplay = true).isNull.assert().isTrue()
+            published(body())["command"].isNull.assert().isTrue()
+            masks.heldFields(Schedules.SCHEDULE_SET, body()).masked.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a command whose schema masks nothing is answered as it is`() {
+        read(scheduleSet("shop.order.Quiet"))["phone"].asString().assert().isEqualTo("13812345678")
+        val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
+        published(scheduleSet("shop.order.Quiet"))["command"]["phone"].asString().assert().isEqualTo("13812345678")
+    }
+
+    @Test
+    fun `a schedule without a command is left as it is`() {
         val noCommand = WowJson.mapper.readTree("""{"key":"k","commandType":"shop.order.RemindBuyer"}""")
         masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, noCommand).assert().isEqualTo(noCommand)
     }
