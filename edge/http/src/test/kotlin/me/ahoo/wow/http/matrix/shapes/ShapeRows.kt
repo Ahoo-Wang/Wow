@@ -88,8 +88,18 @@ object ShapeKnownDifferences {
     private fun allowGetters(): List<KnownDifference<ShapeAnswer>> {
         val row = QueryConstantRows.ALLOW_GETTERS.key
         return listOf(
-            KnownDifference(row, ShapeColumn.STATE_READ.key, 7717, ShapeAnswer.Read(mapOf("state#/draft" to Leaf.ABSENT))),
-            KnownDifference(row, ShapeColumn.EVENT_READ.key, 7717, ShapeAnswer.Read(mapOf("event#/draft" to Leaf.ABSENT))),
+            KnownDifference(
+                row,
+                ShapeColumn.STATE_READ.key,
+                7717,
+                ShapeAnswer.Read(mapOf("state#/draft" to Leaf.ABSENT)),
+            ),
+            KnownDifference(
+                row,
+                ShapeColumn.EVENT_READ.key,
+                7717,
+                ShapeAnswer.Read(mapOf("event#/draft" to Leaf.ABSENT)),
+            ),
             KnownDifference(row, ShapeColumn.QUERY.key, 7717, ShapeAnswer.Refused(ShapePhrases.UNKNOWN_FIELD)),
         )
     }

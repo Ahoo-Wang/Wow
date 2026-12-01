@@ -22,11 +22,11 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.dsl.filter
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.http.matrix.shapes.Shapes.TYPE
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
-import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -76,7 +76,8 @@ fun answerOf(case: ShapeCase, column: ShapeColumn): ShapeAnswer = when (column) 
 private fun refusing(read: () -> ShapeAnswer): ShapeAnswer = try {
     read()
 } catch (refused: Exception) {
-    ShapeAnswer.Refused(ShapePhrases.of(generateSequence<Throwable>(refused) { it.cause }.joinToString(" | ") { "${it.message}" }))
+    val messages = generateSequence<Throwable>(refused) { it.cause }.joinToString(" | ") { "${it.message}" }
+    ShapeAnswer.Refused(ShapePhrases.of(messages))
 }
 
 /** The build: the fragment completed from the classes (when the row declares any), then the class path merged. */
@@ -231,10 +232,14 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
         ShapeColumn.STATE_READ -> readOf(STATE to checkNotNull(runBlocking { queries().state(ref) }).state)
         ShapeColumn.EVENT_READ -> readOf(EVENT to events().single()["events"][0]["body"])
         ShapeColumn.QUERY -> {
-            val paths = case.paths
-            val found = snapshots(if (paths.isEmpty()) MatchAllFilter else filter { paths.forEach { (path, value) -> path eq value } })
-            if (found.isEmpty()) ShapeAnswer.Refused("no record matches ${paths.keys}") else readOf(STATE to found.single()["state"])
+            val found = snapshots(pathsFilter())
+            if (found.isEmpty()) {
+                ShapeAnswer.Refused("no record matches ${case.paths.keys}")
+            } else {
+                readOf(STATE to found.single()["state"])
+            }
         }
+
         ShapeColumn.PUBLISHED_STREAM -> {
             // The state's mask as the node's sinks take it when it assembles them, an event's at its first record.
             val stateMask = masks.stateMaskOf(TYPE, revealsDisplay = false)
@@ -249,6 +254,13 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
     }
 
     private fun queries() = api.of(caller).snapshots(TYPE)
+
+    /** Each of the row's query paths equal to its stored value; every record when the row names none. */
+    private fun pathsFilter(): FilterExpression = if (case.paths.isEmpty()) {
+        MatchAllFilter
+    } else {
+        filter { case.paths.forEach { (path, value) -> path eq value } }
+    }
 
     private fun snapshots(filter: FilterExpression): List<ObjectNode> =
         runBlocking { queries().dynamic(ObjectNode::class.java).list(ListQuery(filter)).toList() }

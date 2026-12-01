@@ -82,7 +82,10 @@ object WrittenValueRows {
 
     /** W1. */
     val COMMAND_UNWRITTEN =
-        refused("unwritten-command-parameter", Declaration(WNote::class.java, WNote::class.java, command = WKnock::class.java))
+        refused(
+            "unwritten-command-parameter",
+            Declaration(WNote::class.java, WNote::class.java, command = WKnock::class.java),
+        )
 
     /** W2. */
     val EVENT_UNWRITTEN = refused("unwritten-event-private-value", Declaration(WNote::class.java, WHidden::class.java))
