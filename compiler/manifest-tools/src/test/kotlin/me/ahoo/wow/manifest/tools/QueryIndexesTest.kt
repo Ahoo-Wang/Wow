@@ -16,11 +16,14 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.QueryIndex
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AccessAttributeManifest.Type.STRING
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -34,7 +37,7 @@ class QueryIndexesTest {
     @QueryIndex(name = "by_city", on = "state.address.city", with = ["state.shipping.zip", "state.lines.sku"])
     data class OrderState(
         @field:QueryIndex(with = ["state.createdAt"])
-        @field:QueryIndex(with = ["tenantId", "aggregateId", "version", "spaceId", "deleted", "tags"])
+        @field:QueryIndex(with = ["tenantId", "aggregateId", "version", "spaceId", "deleted", "operator.id"])
         val status: String,
         val createdAt: Long,
         @field:QueryIndex
@@ -57,14 +60,14 @@ class QueryIndexesTest {
                 index("by_first_event", "state.note", "firstEventTime"),
                 index("ix_order_state_status_state_created_at", "state.status", "state.createdAt"),
                 index(
-                    "ix_order_state_status_tenant_id_aggregate_id_version_s_7c2af210",
+                    "ix_order_state_status_tenant_id_aggregate_id_version_s_d3b76171",
                     "state.status",
                     "tenantId",
                     "aggregateId",
                     "version",
                     "spaceId",
                     "deleted",
-                    "tags",
+                    "operator.id",
                 ),
             ),
         )
@@ -121,8 +124,10 @@ class QueryIndexesTest {
 
     @Test
     fun `every key should be a known logical path`() {
-        val known = "a key is one of tenantId, aggregateId, version, ownerId, spaceId, deleted, tags, " +
-            "firstEventTime, lastEventTime or a state.* path of the state schema."
+        val known = "a key is one of tenantId, aggregateId, version, ownerId, spaceId, deleted, firstEventTime, " +
+            "lastEventTime, operator.id, operator.tenantId, operator.actedElsewhere, firstOperator.id, " +
+            "firstOperator.tenantId, firstOperator.actedElsewhere, an access.<name> its aggregate declares, or a " +
+            "state.* path of the state schema."
         failure(UnknownStateKey::class.java).assert().isEqualTo(
             "@QueryIndex(state.status, state.missing) of ${UnknownStateKey::class.java.name} has the unknown key " +
                 "[state.missing]: $known",
@@ -130,6 +135,48 @@ class QueryIndexesTest {
         failure(RemovedSystemField::class.java).assert().contains("has the unknown key [operator]")
         failure(UnknownNestedKey::class.java).assert().contains("has the unknown key [state.address.street]")
         failure(EmptySegment::class.java).assert().contains("has the unknown key [state.address.]")
+    }
+
+    data class TaggedState(@field:QueryIndex(with = ["tags"]) val status: String)
+
+    @QueryIndex(on = "operator.id", with = ["firstOperator.tenantId", "operator.actedElsewhere"])
+    data class OperatorKeys(val status: String)
+
+    @QueryIndex(on = "access.region", with = ["lastEventTime"])
+    data class RegionKeys(val status: String)
+
+    @Test
+    fun `a key is a field of the snapshot query model, and tags, which it has not, is refused`() {
+        failure(TaggedState::class.java).assert().contains("has the unknown key [tags]")
+        state(OperatorKeys::class.java)["x-wow-index"].assert().isEqualTo(
+            listOf(
+                index(
+                    "ix_order_operator_id_first_operator_tenant_id_operator_5d69b33c",
+                    "operator.id",
+                    "firstOperator.tenantId",
+                    "operator.actedElsewhere",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `an access attribute is a key where the aggregate declares it`() {
+        val declared = QueryKeywordsTest.fragment(RegionKeys::class.java).let { fragment ->
+            val context = fragment.contexts.single()
+            fragment.copyWith(
+                contexts = listOf(
+                    context.copyWith(
+                        aggregates = context.aggregates.map {
+                            it.copyWith(access = listOf(AccessAttributeManifest("region", STRING)))
+                        },
+                    ),
+                ),
+            )
+        }
+        (introspector.complete(declared).defs[RegionKeys::class.java.name] as Map<*, *>)["x-wow-index"].assert()
+            .isEqualTo(listOf(index("ix_order_access_region_last_event_time", "access.region", "lastEventTime")))
+        failure(RegionKeys::class.java).assert().contains("has the unknown key [access.region]")
     }
 
     data class RepeatedKey(@field:QueryIndex(name = "twice", with = ["state.status"]) val status: String)
