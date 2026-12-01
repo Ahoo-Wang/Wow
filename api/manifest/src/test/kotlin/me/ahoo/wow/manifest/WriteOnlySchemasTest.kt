@@ -160,7 +160,8 @@ class WriteOnlySchemasTest {
             "a.Plain" to obj("next" to ref("a.Plain"), "list" to mapOf("allOf" to listOf(obj("a" to string)))),
         )
         WriteOnlySchemas.problems(ref("a.Loop"), defs).single().assert().contains("a.Loop holds the write-only hidden")
-        WriteOnlySchemas.problems(ref("a.Chain"), defs).single().assert().contains("a.Chain holds the write-only secret")
+        WriteOnlySchemas.problems(ref("a.Chain"), defs).single().assert()
+            .contains("a.Chain holds the write-only secret")
         WriteOnlySchemas.problems(ref("a.Plain"), defs).assert().isEmpty()
     }
 
