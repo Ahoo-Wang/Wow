@@ -247,11 +247,6 @@ class PayloadMasks(
         Manifest.isSchemaRef(ref) && Manifest.schemaKey(ref) in manifest.defs
 
     /** The mask of [key]'s schema, its masker compiled now: null when it masks nothing. */
-    private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode)? {
-        val masker = masker(key) ?: return null
-        return { payload -> mask(masker, payload) }
-    }
-
     /**
      * A writer's mask of [key]'s schema: its write-only properties removed ([removerOf]), then masked as a read masks
      * it, without trimming; null when it removes and masks nothing (#7711).

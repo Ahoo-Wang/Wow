@@ -350,7 +350,12 @@ private fun Changes.sensitiveAdded(
  * marks write-only: their subscribers never get it, for good. A raised revision is the way out, as for a
  * `@Sensitive` value added ([sensitiveAdded]): a node does not publish an event of a revision it does not know.
  */
-private fun Changes.writeOnlyRemoved(path: String, baseline: EventManifest, current: EventManifest, topics: List<String>) {
+private fun Changes.writeOnlyRemoved(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    topics: List<String>,
+) {
     if (topics.isEmpty()) return
     val before = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to baseline.schema), schemas.baselineDefs)
     val after = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to current.schema), schemas.currentDefs)

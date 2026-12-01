@@ -57,7 +57,8 @@ class WriteOnlyCompatibilityTest {
 
     @Test
     fun `the mark removed from a published event's property at an unchanged revision breaks, and a raised one does not`() {
-        val baseline = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, "pin" to STRING + ("writeOnly" to true)))
+        val hidden = STRING + ("writeOnly" to true)
+        val baseline = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, "pin" to hidden))
         val current = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, "pin" to STRING))
         val itemAdded = "$CART.events[ItemAdded].schema.pin"
         fun writeOnlyBreaks(current: Manifest) =

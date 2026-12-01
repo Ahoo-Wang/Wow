@@ -45,7 +45,11 @@ object WriteOnlySchemas {
     private val PARTS = listOf("allOf")
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
 
+    /** The keywords a schema of no type and no properties has when its values are no object. */
+    private val STRUCTURE = listOf(ITEMS, PREFIX_ITEMS, "enum", "const") + PARTS + ALTERNATIVES
+
     /** The names a node removes of one object, and what it removes below its readable properties, items and values. */
+    @InternalWowApi
     data class Removal(
         val names: Set<String>,
         val properties: Map<String, Removal>,
@@ -58,8 +62,11 @@ object WriteOnlySchemas {
      * name ([WriteOnlySchemas]), by its path below [root] (`state.card`, `body.lines[]`, `meta{}`) and what it is,
      * with the way out; empty when there is none.
      */
-    fun problems(schema: Map<*, *>, defs: Map<String, Any?>, root: String = ""): List<String> =
-        Problems(defs).also { it.check(schema, root, emptySet()) }.found.distinct()
+    fun problems(schema: Map<*, *>, defs: Map<String, Any?>, root: String = ""): List<String> {
+        val problems = Problems(defs)
+        problems.check(schema, root, emptySet())
+        return problems.found.distinct()
+    }
 
     /** The paths of the properties [schema] holds, through [defs], each with whether it is write-only: the gate's. */
     fun places(schema: Map<*, *>, defs: Map<String, Any?>): Map<String, Boolean> = buildMap {
@@ -86,11 +93,14 @@ object WriteOnlySchemas {
     private fun removalOf(node: Any?, defs: Map<String, Any?>, entered: Set<String>): Removal? {
         val value = Value.of(node, defs, entered)
         val names = value.properties.filterValues { true in it.keys }.keys
-        val properties = value.properties.filterValues { false in it.keys }.mapNotNull { (name, marks) ->
-            marks.getValue(false).mapNotNull { removalOf(it, defs, value.entered) }.reduceOrNull(::merge)?.let { name to it }
+        fun below(schemas: List<Any?>): Removal? =
+            schemas.mapNotNull { removalOf(it, defs, value.entered) }.reduceOrNull(::merge)
+        val properties = value.properties.mapNotNull { (name, marks) ->
+            val readable = marks[false].orEmpty()
+            below(readable)?.let { name to it }
         }.toMap()
-        val items = value.items.mapNotNull { removalOf(it, defs, value.entered) }.reduceOrNull(::merge)
-        val values = value.values.mapNotNull { removalOf(it, defs, value.entered) }.reduceOrNull(::merge)
+        val items = below(value.items)
+        val values = below(value.values)
         return Removal(names, properties, items, values).takeIf {
             names.isNotEmpty() || properties.isNotEmpty() || items != null || values != null
         }
@@ -122,46 +132,67 @@ object WriteOnlySchemas {
     ) {
         companion object {
             fun of(node: Any?, defs: Map<String, Any?>, entered: Set<String>): Value {
-                val properties = linkedMapOf<String, MutableMap<Boolean, MutableList<Any?>>>()
-                val items = mutableListOf<Any?>()
-                val values = mutableListOf<Any?>()
-                var open = false
-                val recursions = linkedSetOf<String>()
-                val reached = entered.toMutableSet()
-                fun expand(schema: Any?, alternative: Boolean, resolving: Set<String>) {
-                    val map = schema as? Map<*, *> ?: return
-                    refKey(map)?.let { key ->
-                        if (key in resolving) recursions += key else {
-                            reached += key
-                            expand(defs[key], alternative, resolving + key)
-                        }
-                    }
-                    (map[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                        val writeOnly = (property as? Map<*, *>)?.get(WRITE_ONLY) == true
-                        properties.getOrPut("$name") { linkedMapOf() }.getOrPut(writeOnly) { mutableListOf() } += property
-                    }
-                    when (val additional = map[ADDITIONAL]) {
-                        is Map<*, *> -> {
-                            values += additional
-                            open = true
-                        }
-                        true -> open = true
-                    }
-                    (map[ITEMS] as? Map<*, *>)?.let(items::add)
-                    (map[PREFIX_ITEMS] as? List<*>)?.let(items::addAll)
-                    // An alternative that names no property is open: a map, a free object, a value of no type.
-                    if (alternative && PROPERTIES !in map && refKey(map) == null && isObjectOrAny(map)) open = true
-                    PARTS.forEach { keyword -> (map[keyword] as? List<*>)?.forEach { expand(it, alternative, resolving) } }
-                    ALTERNATIVES.forEach { keyword -> (map[keyword] as? List<*>)?.forEach { expand(it, true, resolving) } }
-                }
-                expand(node, false, entered)
-                return Value(properties, items, values, open, recursions, reached)
+                val expansion = Expansion(defs, entered)
+                expansion.expand(node, alternative = false, resolving = entered)
+                return expansion.value()
             }
+        }
+    }
 
-            /** Whether a schema of no properties admits an object: of the type `object`, of no type and no structure. */
-            private fun isObjectOrAny(map: Map<*, *>): Boolean = when (val type = map["type"]) {
-                null -> ITEMS !in map && PREFIX_ITEMS !in map && "enum" !in map && "const" !in map &&
-                    PARTS.none { it in map } && ALTERNATIVES.none { it in map }
+    /** The objects one value may be, gathered for [Value.of] from its schema, its parts and its alternatives. */
+    private class Expansion(private val defs: Map<String, Any?>, entered: Set<String>) {
+        private val properties = linkedMapOf<String, MutableMap<Boolean, MutableList<Any?>>>()
+        private val items = mutableListOf<Any?>()
+        private val values = mutableListOf<Any?>()
+        private var open = false
+        private val recursions = linkedSetOf<String>()
+        private val reached = entered.toMutableSet()
+
+        fun value(): Value = Value(properties, items, values, open, recursions, reached)
+
+        fun expand(schema: Any?, alternative: Boolean, resolving: Set<String>) {
+            val map = schema as? Map<*, *> ?: return
+            reference(map, alternative, resolving)
+            collect(map)
+            // An alternative that names no property is open: a map, a free object, a value of no type.
+            if (alternative && opensAlone(map)) open = true
+            PARTS.forEach { keyword -> (map[keyword] as? List<*>)?.forEach { expand(it, alternative, resolving) } }
+            ALTERNATIVES.forEach { keyword -> (map[keyword] as? List<*>)?.forEach { expand(it, true, resolving) } }
+        }
+
+        /** [map]'s `$ref`: its definition expanded as part of the value, or, already on the path, a recursion. */
+        private fun reference(map: Map<*, *>, alternative: Boolean, resolving: Set<String>) {
+            val key = refKey(map) ?: return
+            if (key in resolving) {
+                recursions += key
+            } else {
+                reached += key
+                expand(defs[key], alternative, resolving + key)
+            }
+        }
+
+        /** [map]'s own properties, by their marks, its items, a tuple's positions and a map's values. */
+        private fun collect(map: Map<*, *>) {
+            (map[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
+                val writeOnly = (property as? Map<*, *>)?.get(WRITE_ONLY) == true
+                properties.getOrPut("$name") { linkedMapOf() }.getOrPut(writeOnly) { mutableListOf() } += property
+            }
+            when (val additional = map[ADDITIONAL]) {
+                is Map<*, *> -> {
+                    values += additional
+                    open = true
+                }
+                true -> open = true
+            }
+            (map[ITEMS] as? Map<*, *>)?.let(items::add)
+            (map[PREFIX_ITEMS] as? List<*>)?.let(items::addAll)
+        }
+
+        /** Whether [map], of no properties of its own, admits an object of any names: of the type object, or of none. */
+        private fun opensAlone(map: Map<*, *>): Boolean {
+            if (PROPERTIES in map || refKey(map) != null) return false
+            return when (val type = map["type"]) {
+                null -> STRUCTURE.none { it in map }
                 is String -> type == "object"
                 is List<*> -> "object" in type
                 else -> false
@@ -176,34 +207,41 @@ object WriteOnlySchemas {
 
         fun check(node: Any?, path: String, entered: Set<String>) {
             val place = path.ifEmpty { "the root" }
-            val map = node as? Map<*, *>
-            val key = map?.let(::refKey)
+            val key = (node as? Map<*, *>)?.let(::refKey)
             // A reference back into a definition on the path: the recursion, which no node walks below.
-            if (key != null && key in entered) {
-                recursion(key, place)
-                return
-            }
-            if (key != null && map?.size == 1 && !checked.add(key)) return
+            if (key != null && key in entered) return recursion(key, place)
+            if (key != null && (node as Map<*, *>).size == 1 && !checked.add(key)) return
             val value = Value.of(node, defs, entered)
-            value.properties.forEach { (name, marks) ->
-                if (true in marks.keys && false in marks.keys) {
-                    found += "$place: its alternatives or parts disagree on whether $name is write-only, so no node " +
-                        "can tell whether to remove it; mark it write-only in each, or in none"
-                }
-            }
-            val writeOnly = value.properties.filterValues { true in it.keys }.keys
-            if (writeOnly.isNotEmpty() && value.open) {
-                found += "$place: the write-only ${writeOnly.joinToString()} is in an object that holds other names " +
-                    "(additionalProperties, a map or a free object beside it), whose entry of that name a removal " +
-                    "would take; hold it in a class of its declared properties alone"
-            }
+            agreement(value, place)
+            openness(value, place)
             value.recursions.forEach { recursion(it, place) }
+            // Below a write-only property nothing is asked: its value is never given.
             value.properties.forEach { (name, marks) ->
                 val at = if (path.isEmpty()) name else "$path.$name"
                 marks[false].orEmpty().forEach { check(it, at, value.entered) }
             }
             value.items.forEach { check(it, "$path[]", value.entered) }
             value.values.forEach { check(it, "$path{}", value.entered) }
+        }
+
+        /** Each name [value]'s objects disagree on, one marking it write-only and another declaring it readable. */
+        private fun agreement(value: Value, place: String) {
+            value.properties.forEach { (name, marks) ->
+                if (true in marks.keys && false in marks.keys) {
+                    found += "$place: its alternatives or parts disagree on whether $name is write-only, so no node " +
+                        "can tell whether to remove it; mark it write-only in each, or in none"
+                }
+            }
+        }
+
+        /** [value]'s write-only names, when an object it may be holds other names. */
+        private fun openness(value: Value, place: String) {
+            val writeOnly = value.properties.filterValues { true in it.keys }.keys
+            if (writeOnly.isNotEmpty() && value.open) {
+                found += "$place: the write-only ${writeOnly.joinToString()} is in an object that holds other names " +
+                    "(additionalProperties, a map or a free object beside it), whose entry of that name a removal " +
+                    "would take; hold it in a class of its declared properties alone"
+            }
         }
 
         /** The recursive type [key], re-entered at [place]: refused when it holds a write-only property. */
@@ -216,13 +254,17 @@ object WriteOnlySchemas {
 
         /** The first write-only property [node] holds, through `$ref`s not in [seen], at any depth; null for none. */
         private fun heldWriteOnly(node: Any?, seen: Set<String>): String? = when (node) {
-            is Map<*, *> -> (node[PROPERTIES] as? Map<*, *>)?.entries
-                ?.firstOrNull { (it.value as? Map<*, *>)?.get(WRITE_ONLY) == true }?.key?.toString()
-                ?: refKey(node)?.takeIf { it !in seen }?.let { heldWriteOnly(defs[it], seen + it) }
-                ?: node.values.firstNotNullOfOrNull { heldWriteOnly(it, seen) }
+            is Map<*, *> ->
+                ownWriteOnly(node)
+                    ?: refKey(node)?.takeIf { it !in seen }?.let { heldWriteOnly(defs[it], seen + it) }
+                    ?: node.values.firstNotNullOfOrNull { heldWriteOnly(it, seen) }
             is List<*> -> node.firstNotNullOfOrNull { heldWriteOnly(it, seen) }
             else -> null
         }
+
+        /** The first property [schema] marks write-only itself; null for none. */
+        private fun ownWriteOnly(schema: Map<*, *>): String? = (schema[PROPERTIES] as? Map<*, *>)?.entries
+            ?.firstOrNull { (it.value as? Map<*, *>)?.get(WRITE_ONLY) == true }?.key?.toString()
     }
 
     private fun refKey(schema: Map<*, *>): String? =

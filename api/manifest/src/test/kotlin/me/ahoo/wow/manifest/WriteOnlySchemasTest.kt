@@ -77,8 +77,8 @@ class WriteOnlySchemasTest {
         WriteOnlySchemas.problems(written + ("additionalProperties" to true), defs).single().assert()
             .startsWith("the root:")
         // Below a write-only property nothing is asked: its value is never given.
-        WriteOnlySchemas.problems(obj("hidden" to (pin + mapOf("type" to "object", "additionalProperties" to true))), defs)
-            .assert().isEmpty()
+        val hidden = pin + mapOf("type" to "object", "additionalProperties" to true)
+        WriteOnlySchemas.problems(obj("hidden" to hidden), defs).assert().isEmpty()
     }
 
     @Test

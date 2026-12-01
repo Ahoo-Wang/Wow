@@ -24,7 +24,10 @@ import org.junit.jupiter.api.assertThrows
 
 /** A credential of two kinds that disagree on `code`: one hides it (write-only), the other answers it. */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
-@JsonSubTypes(JsonSubTypes.Type(Credential.Pin::class, name = "pin"), JsonSubTypes.Type(Credential.Badge::class, name = "badge"))
+@JsonSubTypes(
+    JsonSubTypes.Type(Credential.Pin::class, name = "pin"),
+    JsonSubTypes.Type(Credential.Badge::class, name = "badge"),
+)
 sealed interface Credential {
     data class Pin(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String) : Credential
 
