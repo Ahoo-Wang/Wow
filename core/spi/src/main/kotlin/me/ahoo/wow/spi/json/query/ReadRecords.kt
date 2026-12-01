@@ -23,7 +23,7 @@ import me.ahoo.wow.api.read.CommittedEvent
 import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
@@ -88,9 +88,10 @@ fun Operator?.toRecordValue(): JsonNode = if (this == null) {
 /**
  * This events query record (`EventQueryGateways.kt`) of [type], each event's body decoded as the
  * class [eventType] gives its name, an [ObjectNode] when it gives none. A body masked whole, an event the node's
- * Manifest does not know, stays the JSON `null` it was answered as (a `NullNode`). So does a schedule's event
- * (`wow.schedule.ScheduleSet`) whose `command` was masked whole, a command whose schema the node does not hold: its
- * class holds a command, so it is answered with no body, as an event masked whole is.
+ * Manifest does not know, stays the JSON `null` it was answered as (a `NullNode`). So does a schedule's event read
+ * into its class ([ScheduleSet]) whose `command` was masked whole, a command whose schema the node does not hold: the
+ * class holds a command, so the event is answered with no body, as an event masked whole is. Read as a tree (an
+ * [ObjectNode], when [eventType] gives no class), it keeps its body, the masked `command` null in it.
  */
 @InternalWowApi
 fun ObjectNode.toEventStream(type: AggregateType, eventType: (String) -> Class<*>?): EventStream =
@@ -105,23 +106,24 @@ fun ObjectNode.toEventStream(type: AggregateType, eventType: (String) -> Class<*
         operator = operator(EventStreamFields.OPERATOR),
         events = present(EventStreamFields.EVENTS).elements().map { event ->
             val name = event.present(EventFields.NAME).asString()
+            val bodyType = eventType(name) ?: ObjectNode::class.java
             val stored = event.get(EventFields.BODY)
-            val maskedWhole = stored != null && (stored.isNull || commandMaskedWhole(name, stored))
+            val maskedWhole = stored != null && (stored.isNull || commandMaskedWhole(bodyType, stored))
             CommittedEvent.of(
                 name = name,
                 revision = event.present(EventFields.REVISION).asInt(),
                 body = if (maskedWhole) {
                     WowJson.mapper.nullNode()
                 } else {
-                    decode(event.present(EventFields.BODY), eventType(name) ?: ObjectNode::class.java)
+                    decode(event.present(EventFields.BODY), bodyType)
                 },
             )
         },
     )
 
-/** Whether [body], of the event named [name], is a schedule's whose command was masked whole. */
-private fun commandMaskedWhole(name: String, body: JsonNode): Boolean =
-    name == Schedules.SCHEDULE_SET && body.get(SCHEDULED_COMMAND)?.isNull == true
+/** Whether [body], read into [bodyType], is a schedule's whose class cannot hold its command, masked whole. */
+private fun commandMaskedWhole(bodyType: Class<*>, body: JsonNode): Boolean =
+    bodyType == ScheduleSet::class.java && body.get(SCHEDULED_COMMAND)?.isNull == true
 
 private const val SCHEDULED_COMMAND = "command"
 
