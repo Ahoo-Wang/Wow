@@ -96,9 +96,9 @@ import kotlin.time.Duration.Companion.seconds
  * (`@InternalCommand`), decided from its command type before its body is read (#7676). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. A command that carries a caller is then admitted as this node's port admits that
- * caller's request, by this node's tenant policy and reserved targets ([ServiceCommandAdmission.callerRefusalOf]),
- * and refused as that port refuses it, the same way (#7676). A command whose body the node's
+ * committed without what it gave. A command that carries a caller is then admitted by this node's tenant policy and
+ * reserved targets, as its port admits that caller ([ServiceCommandAdmission.callerRefusalOf]; its authorizer is not
+ * asked, #7739), and a refusal is answered the same way (#7676). A command whose body the node's
  * validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as

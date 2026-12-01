@@ -115,9 +115,11 @@ internal class ServiceCommandAdmission(
      * recording the caller acting there ([AdmissionIdentity.actingCaller]). With a [target], its operator is the one
      * that admission decides, acting elsewhere only when this node keeps the target (one of the caller's own tenant and
      * scope is none unless this node reserves it, #7498). With none, its operator stays the one its sender recorded: a
-     * command this service routed through its own topic keeps the one its own admission decided alike, and a relaying
-     * node's of an older version the original caller's, acting elsewhere, beside a caller moved to where it acts, which
-     * this admission would not give it. Its request facts stay its sender's. A command with no
+     * command this service routed through its own topic keeps the one its own admission decided alike. A relaying
+     * node's of an older version keeps the original caller's operator: acting elsewhere, beside a caller moved to where
+     * it acts, when that node kept a target, which this admission would not give it; for an untargeted request not
+     * acting elsewhere, as this admission gives it (in the original caller's tenant, which differs from the moved
+     * caller's only where that node's own policy fixed the type's tenant). Its request facts stay its sender's. A command with no
      * caller is itself.
      */
     fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
