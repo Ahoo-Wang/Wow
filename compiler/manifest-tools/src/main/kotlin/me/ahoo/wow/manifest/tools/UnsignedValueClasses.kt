@@ -30,8 +30,8 @@ import kotlin.reflect.full.primaryConstructor
  *
  * The generation refuses such a property ([problems]), nullable or not, on every class a command, an event, a state or
  * a response reaches, before any schema override is consulted, since an override would only describe what is written
- * wrongly. So it does one whose type holds such a value class as an element, a map's value or a type argument, nested
- * (`List<Count>`, `Page<Count>`): each is written as its signed carrier too, which a reader outside Wow reads as that
+ * wrongly. So it does one whose type holds such a value class as an element, a map's key or value or a type argument,
+ * nested, a supertype's included (`List<Count>`, `Page<Count>`, `class Reserve : Paged<Count>`): each is written as its signed carrier too, which a reader outside Wow reads as that
  * number. A property counts when Jackson writes it or reads it (a write-only one, a creator's parameter), as both of
  * its descriptions have it; one it neither writes nor reads (`@JsonIgnore`) passes.
  */
