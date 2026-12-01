@@ -13,13 +13,17 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
+import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
+import com.google.devtools.ksp.symbol.Modifier
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.PropertyNamingStrategy
 import tools.jackson.databind.annotation.JsonNaming
@@ -80,17 +84,85 @@ internal fun KSClassDeclaration.jsonNaming(problems: MutableList<String>): Prope
     return loaded.getDeclaredConstructor().newInstance()
 }
 
-/** Whether this property is `@JsonIgnore`d, on itself, its getter or its primary-constructor parameter. */
-internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): Boolean =
-    jsonIgnoredAt(jacksonHolders(), problems)
+/**
+ * Whether Jackson writes none of this property, as its marks say (#7704). Jackson weighs each accessor apart, and a
+ * mark is a `@JsonIgnore` or an annotation that bundles one (`@JacksonAnnotationsInside`, at any depth):
+ *
+ * - its field: the mark of the nearest declaration with a field of its own, on the property or its constructor
+ *   parameter. A property declared anew over a supertype's holds a field of its own, which hides the supertype's, so
+ *   the supertype's mark reaches it no more;
+ * - its getter, and its setter: the nearest mark along the declarations it overrides, so one set back
+ *   (`@get:JsonIgnore(false)`) wins over the one it overrides.
+ *
+ * An ignored accessor drops the property, unless another one not ignored names it with `@JsonProperty` and its getter
+ * is not ignored: Jackson then drops the ignored accessors alone, and still writes it.
+ */
+internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): Boolean {
+    val chain = declarations().toList()
+    // The declarations whose field is this property's: up to the nearest that declares a field of its own.
+    val fields = chain.indexOfFirst { it.declaresField() }.let { if (it < 0) chain else chain.take(it + 1) }
+    // KSP gives a `@get:` and a `@set:` mark on the accessor; the property holds the field's, with its parameter.
+    val accessors = mapOf(
+        GETTER to chain.mapNotNull { it.getter },
+        SETTER to chain.mapNotNull { it.setter },
+        FIELD to fields.flatMap { field -> field.ownHolders().filterNot { it == field.getter } },
+    )
+    val ignored = accessors.filterValues { sites -> jsonIgnoredAt(sites, problems) }.keys
+    if (ignored.isEmpty()) return false
+    val named = accessors.filterValues { sites ->
+        sites.any { it.argumentsOf(JsonProperty::class, problems) != null }
+    }.keys
+    return GETTER in ignored || (named - ignored).isEmpty()
+}
 
-/** Whether a `@JsonIgnore` at one of [sites], a member's, tells Jackson to write none of it. */
+/**
+ * Whether the nearest mark at one of [sites], a member's, tells Jackson to write none of it: a `@JsonIgnore`, or one an
+ * annotation bundles (`@JacksonAnnotationsInside`).
+ */
 internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
-    sites.mapNotNull { it.argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE) }.any { it }
+    sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
 
-/** The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of. */
-internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<String>): Set<String> =
-    argumentsOf(JsonIgnoreProperties::class, problems)?.strings(AnnotationArguments.VALUE).orEmpty().toSet()
+/**
+ * The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of: the class's own, else the
+ * nearest supertype's, as Jackson finds a class annotation (#7704). Its `allowGetters` is not read: the state schema
+ * leaves the names out whatever it says, and the constants follow the schema.
+ */
+internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<String>): Set<String> {
+    val owner = (sequenceOf(this) + getAllSuperTypes().map { it.declaration })
+        .firstOrNull { it.annotations.any { annotation -> annotation.isOf(JsonIgnoreProperties::class.java.name) } }
+        ?: return emptySet()
+    val arguments = owner.argumentsOf(JsonIgnoreProperties::class, problems) ?: return emptySet()
+    return arguments.strings(AnnotationArguments.VALUE).toSet()
+}
+
+private const val GETTER = "getter"
+private const val SETTER = "setter"
+private const val FIELD = "field"
+
+/**
+ * Whether this declaration holds a field of its own: one declared here, or an override its class declares anew. A
+ * property a class inherits with its type substituted is a member KSP gives the class (an override of another origin
+ * than its class's, a library's), whose field is the supertype's: not one of its own.
+ */
+private fun KSPropertyDeclaration.declaresField(): Boolean =
+    hasBackingField &&
+        (findOverridee() == null || Modifier.OVERRIDE in modifiers && origin == parentDeclaration?.origin)
+
+/** The value of this declaration's mark: its own `@JsonIgnore`'s, else that of one an annotation of it bundles. */
+private fun KSAnnotated.ignoreMark(problems: MutableList<String>): Boolean? =
+    argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE)
+        ?: annotations.firstNotNullOfOrNull { it.bundledIgnore(problems, emptySet()) }
+
+/**
+ * The value of the `@JsonIgnore` this annotation bundles, its class being marked `@JacksonAnnotationsInside`, at any
+ * depth ([seen] the bundles already on the way); null when it bundles none.
+ */
+private fun KSAnnotation.bundledIgnore(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
+    val bundle = annotationType.resolve().declaration
+    if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
+    return bundle.argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE)
+        ?: bundle.annotations.firstNotNullOfOrNull { it.bundledIgnore(problems, seen + bundle) }
+}
 
 /**
  * Where a Jackson annotation of this property stands, nearest first: those of this property and of each declaration

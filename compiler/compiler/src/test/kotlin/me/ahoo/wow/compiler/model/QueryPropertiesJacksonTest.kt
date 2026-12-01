@@ -1,0 +1,241 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.compiler.model
+
+import com.tschuchort.compiletesting.JvmCompilationResult
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
+import me.ahoo.test.asserts.assert
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.junit.jupiter.api.Test
+
+/**
+ * `<State>Properties` holds a path for each property Jackson writes of the state, where a mark stands as Jackson reads
+ * it (#7704): the nearest mark of each accessor along the declarations a property overrides, a setter's, one an
+ * annotation bundles (`@JacksonAnnotationsInside`), a superclass's `@JsonIgnoreProperties`, and none of a superclass's
+ * field once the property is declared anew. The manifest tools' `StateQueryFieldsTest` holds the state schema of the
+ * same shapes to the same paths, so a reading that drifts from Jackson's fails on one side or the other.
+ */
+@OptIn(ExperimentalCompilerApi::class)
+class QueryPropertiesJacksonTest {
+    private val states = SourceFile.kotlin(
+        "States.kt",
+        """
+        package sample
+
+        import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+        import com.fasterxml.jackson.annotation.JsonIgnore
+        import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+        import com.fasterxml.jackson.annotation.JsonInclude
+        import com.fasterxml.jackson.annotation.JsonProperty
+        import me.ahoo.wow.api.annotation.AggregateRoot
+
+        @Target(
+            AnnotationTarget.PROPERTY_GETTER,
+            AnnotationTarget.FIELD,
+            AnnotationTarget.FUNCTION,
+            AnnotationTarget.ANNOTATION_CLASS,
+        )
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @JsonIgnore
+        annotation class Hidden
+
+        // A bundle of a bundle.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @Hidden
+        annotation class Concealed
+
+        // A bundle of no @JsonIgnore.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        annotation class Lenient
+
+        interface Coded {
+            @get:JsonIgnore
+            val code: String
+        }
+
+        open class Noted(@JsonIgnore open val note: String)
+
+        @JsonIgnoreProperties("draft")
+        open class Drafted {
+            var draft: String = "d"
+        }
+
+        class SetterState(val id: String) {
+            @set:JsonIgnore
+            var secret: String = "s"
+            var seen: Int = 0
+            fun onSourcing(event: SetterDone) = Unit
+        }
+
+        class BundleState(val id: String) {
+            @get:Hidden
+            var code: String = "c"
+            var seen: Int = 0
+            fun onSourcing(event: BundleDone) = Unit
+        }
+
+        class InheritedState(val id: String) : Coded {
+            override val code: String = "c"
+            var seen: Int = 0
+            fun onSourcing(event: InheritedDone) = Unit
+        }
+
+        class SetBackState(val id: String) : Coded {
+            @get:JsonIgnore(false)
+            override val code: String = "c"
+            var seen: Int = 0
+            fun onSourcing(event: SetBackDone) = Unit
+        }
+
+        class AnewState(val id: String) : Noted("n") {
+            override val note: String = "n"
+            var seen: Int = 0
+            fun onSourcing(event: AnewDone) = Unit
+        }
+
+        class DraftedState(val id: String) : Drafted() {
+            var seen: Int = 0
+            fun onSourcing(event: DraftedDone) = Unit
+        }
+
+        class NestedState(val id: String) {
+            @get:Concealed
+            var code: String = "c"
+            var seen: Int = 0
+            fun onSourcing(event: NestedDone) = Unit
+        }
+
+        class LenientState(val id: String) {
+            @get:Lenient
+            var maybe: String? = null
+            fun onSourcing(event: LenientDone) = Unit
+        }
+
+        class ShownState(val id: String) {
+            @set:JsonIgnore
+            @get:JsonProperty("shown")
+            var hidden: String = "h"
+            fun onSourcing(event: ShownDone) = Unit
+        }
+
+        data class SetterDo(val n: Int)
+        data class SetterDone(val n: Int)
+        data class BundleDo(val n: Int)
+        data class BundleDone(val n: Int)
+        data class InheritedDo(val n: Int)
+        data class InheritedDone(val n: Int)
+        data class SetBackDo(val n: Int)
+        data class SetBackDone(val n: Int)
+        data class AnewDo(val n: Int)
+        data class AnewDone(val n: Int)
+        data class DraftedDo(val n: Int)
+        data class DraftedDone(val n: Int)
+        data class ShownDo(val n: Int)
+        data class ShownDone(val n: Int)
+        data class NestedDo(val n: Int)
+        data class NestedDone(val n: Int)
+        data class LenientDo(val n: Int)
+        data class LenientDone(val n: Int)
+
+        @AggregateRoot
+        class Setter(private val state: SetterState) { fun onCommand(command: SetterDo): SetterDone = SetterDone(1) }
+
+        @AggregateRoot
+        class Bundle(private val state: BundleState) { fun onCommand(command: BundleDo): BundleDone = BundleDone(1) }
+
+        @AggregateRoot
+        class Inherited(private val state: InheritedState) {
+            fun onCommand(command: InheritedDo): InheritedDone = InheritedDone(1)
+        }
+
+        @AggregateRoot
+        class SetBack(private val state: SetBackState) { fun onCommand(command: SetBackDo): SetBackDone = SetBackDone(1) }
+
+        @AggregateRoot
+        class Anew(private val state: AnewState) { fun onCommand(command: AnewDo): AnewDone = AnewDone(1) }
+
+        @AggregateRoot
+        class Drafty(private val state: DraftedState) {
+            fun onCommand(command: DraftedDo): DraftedDone = DraftedDone(1)
+        }
+
+        @AggregateRoot
+        class Shown(private val state: ShownState) { fun onCommand(command: ShownDo): ShownDone = ShownDone(1) }
+
+        @AggregateRoot
+        class Nested(private val state: NestedState) { fun onCommand(command: NestedDo): NestedDone = NestedDone(1) }
+
+        @AggregateRoot
+        class Lax(private val state: LenientState) {
+            fun onCommand(command: LenientDo): LenientDone = LenientDone(1)
+        }
+        """.trimIndent(),
+    )
+
+    private val result: JvmCompilationResult by lazy {
+        val (_, result) = compileModel("generate", ManifestFragmentFixtures.context, states)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result
+    }
+
+    private fun paths(state: String): List<String> = result.paths("sample.${state}Properties")
+
+    @Test
+    fun `a setter's mark, and one an annotation bundles, leave the property out, as Jackson writes none of it`() {
+        paths("SetterState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("BundleState").assert().isEqualTo(listOf("state.id", "state.seen"))
+    }
+
+    @Test
+    fun `the nearest mark along the declarations a property overrides decides, so one set back keeps it`() {
+        paths("InheritedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("SetBackState").assert().isEqualTo(listOf("state.id", "state.code", "state.seen"))
+    }
+
+    @Test
+    fun `a superclass's field mark does not reach a property declared anew, and its JsonIgnoreProperties does`() {
+        paths("AnewState").assert().isEqualTo(listOf("state.id", "state.note", "state.seen"))
+        paths("DraftedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+    }
+
+    @Test
+    fun `a bundle of a bundle is read through, and one of no JsonIgnore leaves the property written`() {
+        paths("NestedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("LenientState").assert().isEqualTo(listOf("state.id", "state.maybe"))
+    }
+
+    @Test
+    fun `an ignored setter beside a named getter leaves the property written, under the getter's name`() {
+        paths("ShownState").assert().isEqualTo(listOf("state.id", "state.shown"))
+    }
+
+    /** The paths of the generated object's own constants, in declaration order. */
+    private fun JvmCompilationResult.paths(name: String): List<String> {
+        val type = classLoader.loadClass(name)
+        val instance = type.getField("INSTANCE").get(null)
+        val queryField = classLoader.loadClass("me.ahoo.wow.api.query.QueryField")
+        val path = queryField.getMethod("getPath")
+        return type.declaredFields.filter { it.type == queryField }.map { field ->
+            field.isAccessible = true
+            path.invoke(field.get(instance)) as String
+        }
+    }
+}

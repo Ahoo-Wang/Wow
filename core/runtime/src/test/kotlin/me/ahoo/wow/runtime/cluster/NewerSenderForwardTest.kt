@@ -110,6 +110,20 @@ data class ImportDeposit(
 /** When an imported account was opened in the other system: a time the node's clock has passed. */
 private const val OPENED: Long = 1_764_000_000_000
 
+/** A deposit whose nullable value is kept in no property its body writer writes (#7684): its own field alone. */
+class SealedDeposit(val amount: Int = 1, pin: String?) {
+    private val secret: String? = pin
+
+    fun secret(): String? = secret
+}
+
+/** A deposit whose required value is a constructor parameter no property holds (#7684). */
+class CheckedDeposit(val amount: Int = 1, pin: String) {
+    init {
+        require(pin.isNotEmpty())
+    }
+}
+
 /** A deposit of one release with a write-only property that has no default (#7574). */
 data class RequiredPinDeposit(
     val amount: Int,
@@ -593,4 +607,48 @@ class NewerSenderForwardTest : ClusterTestCase() {
             settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             received.assert().containsExactly(RequiredPinDeposit(1, "1234"))
         }
+
+    /** A client's [json] for [type], [model]'s, read as the admitting node's port reads it, forwarded to its owner. */
+    private suspend fun forwarded(model: AggregateModel<Account>, type: Class<*>, json: String): CommandResult {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+        val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+        val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+        val read = CommandBodies(ClusterCodec.mapper).decode(CommandBody.Bytes(json.toByteArray()), type)
+        val command = commandOf(id, (read as Decoded).value)
+        return router.route(model, command, null) { error("${command.id} runs on its owner") }.committed
+    }
+
+    @Test
+    fun `a nullable value its class keeps in no property it writes reaches the owner as null through a forward`():
+        Unit = runBlocking {
+        // What the Manifest's generation refuses a command class for (#7684): the forward writes what the class reads,
+        // and it reads this value into no property it writes, so the owner reads the body without it.
+        val received = CopyOnWriteArrayList<Any>()
+
+        val result = forwarded(
+            newer<SealedDeposit>(received),
+            SealedDeposit::class.java,
+            """{"amount":1,"pin":"1234"}"""
+        )
+
+        result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        (received.single() as SealedDeposit).secret().assert().isNull()
+    }
+
+    @Test
+    fun `a required value its class keeps in no property it writes fails to read on the owner through a forward`():
+        Unit = runBlocking {
+        val received = CopyOnWriteArrayList<Any>()
+
+        val result = forwarded(
+            newer<CheckedDeposit>(received),
+            CheckedDeposit::class.java,
+            """{"amount":1,"pin":"1234"}"""
+        )
+
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        received.assert().isEmpty()
+    }
 }

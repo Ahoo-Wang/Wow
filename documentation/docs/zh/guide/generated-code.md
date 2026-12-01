@@ -34,6 +34,8 @@ build/generated/ksp/main/
 
 模块的类路径上有 `wow-query-api` 时，每个状态得到 `<State>Properties`：快照查询能指明的每条路径一个 `QueryField` 常量，例如 `state.price` 对应 `ProductStateProperties.STATE__PRICE`，与 `SnapshotProperties` 中的系统字段放在一起（[查询快照](./queries#write-a-query-in-kotlin)）。以任何集合形态持有元素的属性，列表、集合、`SortedSet`、`Deque`、数组或声明为 `Iterable` 的属性，也会得到其元素的字段，在它的 `elementMatch { }` 内指明；映射是叶子。类的 `Sequence` 是指明该属性的编译错误：Jackson 把它的元素读回为映射，所以请用 `List` 或 `Set` 持有它们。
 
+这些常量按编译器读到的 Jackson 标记生成：属性、它的 getter 或 setter 上的 `@JsonIgnore`，或捆绑了它的注解（`@JacksonAnnotationsInside`）里的，沿属性覆盖的声明取最近的那个（所以 `@JsonIgnore(false)` 能改回继承来的标记），以及类自己或最近的超类型上的 `@JsonIgnoreProperties`。生成 Manifest 时会在类已加载的情况下把它们与状态的 schema 对照，schema 就是 Jackson 写出的内容：schema 里没有其路径的常量会让构建失败，并指明状态、常量和路径，因为指明它的每个查询都会被拒绝；请在编译器读取标记的地方，即属性或它的 getter 上，标记 `@JsonIgnore`。schema 里有、却没有常量指明的路径（因编译器读不到的东西而缺失，例如 mix-in、映射器的命名策略）照样能构建，查询用它的文本指明它：`"state.code" eq "c-1"`，或 `QueryField.of<String>("state.code")`。
+
 ## 绑定索引 {#the-binding-index}
 
 每个模块得到一个实现 `ModelProvider` 的类，为 `ServiceLoader` 注册，以模块命名：`eshop-ordering-domain` 得到 `EshopOrderingDomainModelProvider`。它指明模块的上下文和片段，用 `Dependencies` 构建它的模型和处理器，宿主加载类路径上的每一个。它还记录生成时所针对的绑定版本：由另一个 Wow 版本的编译器构建的模块会在启动时被拒绝，并提示重新构建，而不是等到第一条命令才失败。测试可以加载它，检查模块构建了什么（[测试领域代码](./testing#what-the-compiler-generated)）。

@@ -36,13 +36,16 @@ object ManifestTools {
     /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
      * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
-     * a reference whose schema it does not fails, naming it ([SchemaReferences]).
+     * a reference whose schema it does not fails, naming it ([SchemaReferences]), and so does a state whose query
+     * constants name a path its schema does not hold ([StateQueryFields]).
      */
     @JvmStatic
     fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
         val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides)
         val completed = introspector.complete(ManifestJson.read(fragment))
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
+        val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)
+        check(unqueryable.isEmpty()) { StateQueryFields.problem(unqueryable) }
         ManifestJson.write(completed, output)
     }
 
