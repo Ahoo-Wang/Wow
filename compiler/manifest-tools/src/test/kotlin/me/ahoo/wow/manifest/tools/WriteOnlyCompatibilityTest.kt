@@ -110,4 +110,22 @@ class WriteOnlyCompatibilityTest {
         changes(old, new, SchemaDirection.OUTPUT).assert().isEmpty()
         changes(old, new, SchemaDirection.STORED).assert().isNotEmpty()
     }
+
+    @Test
+    fun `a mark reached through a reference or a part is the property's`() {
+        val ref = schema("pin" to mapOf("\$ref" to "#/\$defs/secret"))
+        val part = schema("pin" to mapOf("allOf" to listOf(STRING, mapOf("writeOnly" to true))))
+        fun changes(old: Map<String, Any?>, new: Map<String, Any?>, secret: Map<String, Any?>) =
+            SchemaCompatibility(mapOf("t" to old, "secret" to STRING), mapOf("t" to new, "secret" to secret))
+                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+        changes(ref, ref, STRING + ("writeOnly" to true)).assert()
+            .containsExactly("BREAKING s.pin: field made write-only: its readers no longer get it")
+        changes(readable, part, STRING).assert()
+            .contains("BREAKING s.pin: field made write-only: its readers no longer get it")
+        // And removed from what the baseline's reference marked.
+        fun removed(old: Map<String, Any?>) =
+            SchemaCompatibility(mapOf("t" to old, "secret" to STRING + ("writeOnly" to true)), mapOf("t" to readable))
+                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+        removed(ref).assert().contains("ADDITIVE s.pin: field no longer write-only: its readers get it")
+    }
 }

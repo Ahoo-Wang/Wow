@@ -130,8 +130,7 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
                     properties = schema.properties.mapNotNull { (name, value) ->
                         shapeOf(value)?.takeIf { it.walks }?.let { name to it }
                     }.toMap(),
-                    // A removed name is a declared property's, never an entry of the map beside it.
-                    named = schema.properties.keys + schema.removedNames,
+                    named = schema.properties.keys,
                     values = schema.additionalProperties?.let(::shapeOf)?.takeIf { it.walks },
                     removed = schema.removedNames,
                 ),
