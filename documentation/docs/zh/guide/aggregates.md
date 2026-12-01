@@ -129,7 +129,7 @@ data class RestockProduct(
 
 准入会检查这个 ID：空白的 ID 是 `wow.command.malformed`（400），[ID 规则](../reference/http#aggregate-ids)拒绝的 ID 也是；在命令体之外又指明了另一个聚合的请求（例如 Kotlin 客户端的 `wait(body, to = ref)`）同样是 `wow.command.malformed`。指明同一个聚合的请求会被接受。
 
-这个属性由命令类或它实现的接口声明，是 public 或 internal，并且没有 `@JsonIgnore`，因为 Wow 从节点写出的命令体中读取 ID，计算出的 ID 则按 Wow 的 JSON 写出命令的方式从命令中读取。存储的 ID 在每个发送方的命令体里，只写的 ID（`@JsonProperty(access = WRITE_ONLY)`）也在：每个节点都从命令体中读取它，任何读取都不会返回它，定时会拒绝它，就像拒绝任何只写值一样（[Manifest](./manifest#the-compatibility-check)）。计算出的 ID 不在节点写出的命令体里，这种命令体恰好包含命令的类读取的内容（[JSON 值](../reference/json-values)）：命令的 ref 携带它，服务由命令算出它。在 Kotlin 属性上，标记要放在属性本身：`@get:AggregateId` 无法编译，因为这个注解不适用于 getter；属性或它的 getter 上的 `@JsonIgnore` 会让构建失败，因为这个 ID 必须被写出。计算出的 `val` 同样可以标：发送方只发送计算 ID 所用的那些属性时，可以不带 ID，命令会由这些属性算出它。一条命令只有一个属性指明聚合。编译器拒绝把它用在 `@Unaddressed` 命令或挂载命令上（它们的聚合由转换器找到），也拒绝用在 ID 即所有者 ID 的聚合上。接收这类命令的 `CommandTransformer` 会让服务在启动时失败。
+这个属性由命令类或它实现的接口声明，是 public 或 internal，并且没有 `@JsonIgnore`，因为 Wow 从节点写出的命令体中读取 ID，计算出的 ID 则按 Wow 的 JSON 写出命令的方式从命令中读取。存储的 ID 在每个发送方的命令体里，只写的 ID（`@JsonProperty(access = WRITE_ONLY)`）也在：每个节点都从命令体中读取它，任何读取都不会返回它，定时会拒绝它，就像拒绝任何只写值一样（[Manifest](./manifest#the-compatibility-check)）。计算出的 ID 不在节点写出的命令体里，这种命令体恰好包含命令的类读取的内容（[JSON 值](../reference/json-values)）：命令的 ref 携带它，服务由命令算出它。在 Kotlin 属性上，标记要放在属性本身：`@get:AggregateId` 无法编译，因为这个注解不适用于 getter；节点写出的命令体和 Wow 的 JSON 都不写出这个 ID 时，生成 Manifest 会失败并指明该命令：这由 Jackson 决定，构建在类已加载时询问这两个写出方，所以属性任一访问器上的 `@JsonIgnore`（setter 上的也算）、捆绑了 Jackson 注解的注解里的 `@JsonIgnore`，以及 `@JsonIgnoreProperties` 中列出的名字都算在内，而命令用 `@JsonIgnore(false)` 改回的标记不算。计算出的 `val` 同样可以标：发送方只发送计算 ID 所用的那些属性时，可以不带 ID，命令会由这些属性算出它。一条命令只有一个属性指明聚合。编译器拒绝把它用在 `@Unaddressed` 命令或挂载命令上（它们的聚合由转换器找到），也拒绝用在 ID 即所有者 ID 的聚合上。接收这类命令的 `CommandTransformer` 会让服务在启动时失败。
 
 Wow 10 只按 `@AggregateId` 从命令体取得命令的聚合，从不按属性名推断。因此，命令有 `String` 类型、名为 `id` 的属性却没有 `@AggregateId`，而它本可以指明聚合时，无论命令在哪里编译（包括上下文的 api 模块），编译器都会报告它。这个 `id` 可以是存储的或计算的，可以是命令自己的、超类的，也可以来自接口，例如 9.x 的 `Identifier.id`。由于 9.x 是从命令对象读取这个 `id` 的，报告也涵盖 Wow 的 JSON 不写出的（`@JsonIgnore`）或私有的 `id`，并指出这个 `id` 来自哪里、是什么使它无法标注。
 
@@ -401,7 +401,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 ### 构造初始状态 {#construct-the-initial-state}
 
-生成的模型在聚合的第一个事件之前，用状态类属于以下四种形状之一的构造函数构建它的状态：主构造函数（Java 类取第一个构造函数）属于其中之一时用它，否则在生成的模型能调用、且属于其中之一的构造函数中，用参数最少的那个。没有构造函数属于这四种形状的状态，编译器会拒绝：
+生成的模型在聚合的第一个事件之前，用状态类属于以下四种形状之一的构造函数构建它的状态：Kotlin 类的主构造函数属于其中之一时用它，否则在生成的模型能调用、且属于其中之一的构造函数中，用参数最少的那个。Java 类没有主构造函数，与构造函数的顺序无关：有 `(String id, String tenantId)` 和 `()` 两个时，用 `()` 构建。没有构造函数属于这四种形状的状态，编译器会拒绝：
 
 | 构造函数 | 状态怎样构建 |
 | --- | --- |

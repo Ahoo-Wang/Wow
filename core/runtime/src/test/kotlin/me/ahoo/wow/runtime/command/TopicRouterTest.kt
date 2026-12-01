@@ -21,9 +21,12 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -73,12 +76,14 @@ class TopicRouterTest {
         stock: StockItems = StockItems(),
         producer: TopicProducer = topics,
         stores: BackendFactory = backends,
+        model: AggregateModel<*> = stock.model,
+        manifest: Manifest = stockManifest(),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
         "$name.internal:9090",
-        listOf(stock.model),
-        stockManifest(),
+        listOf(model),
+        manifest,
         stores,
         channel,
         options = fastNodeOptions().copyWith(topicRouted = setOf(ITEM)),
@@ -116,6 +121,45 @@ class TopicRouterTest {
             message.key.assert().isEqualTo(ITEM.ref(result.ref.tenantId, "i-1").toString())
             eventually { result.commandId in stock.decided }
         }
+
+    /**
+     * A client's `{"quantity":1}` admitted by a topic-routed node of release N+1, its `Reserve` read into [model]'s
+     * class [type], and the record it sends read by an intake of release N: the record's body, and what that decided.
+     */
+    private suspend fun throughTopic(model: AggregateModel<*>, type: Class<*>): Pair<String, List<String>> {
+        // The node sends to the topic a release N intake reads; its own intake reads the other.
+        val sent = InMemoryTopics(1).also { it.create(COMMANDS, PARTITIONS) }
+        val node = stockNode(producer = sent, model = model, manifest = withReserveOf(stockManifest(), type))
+            .also { it.start() }
+        node.gateway.execute(reserve("i-p")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        val wire = CommandMessages.commandOf(EnvelopeCodec.decode(sent.messages(COMMANDS).single().value))
+        val stock = StockItems().apply { broken = false }
+        CommandIntake(
+            STOCK,
+            listOf(stock.model),
+            node.context(STOCK).coordinator,
+            SourceTopics(topics, PREFIX, topics, intake = true),
+            admissionOf(),
+        ).execute(wire, null)
+        return wire.body.toString() to stock.decided.toList()
+    }
+
+    @Test
+    fun `the command topic carries a nullable property nobody set as null, which an intake of release N commits`():
+        Unit = runBlocking {
+        val (body, decided) = throughTopic(newerItems<NotedReserve>(), NotedReserve::class.java)
+
+        body.assert().isEqualTo("""{"quantity":1,"note":null}""")
+        decided.assert().hasSize(1)
+    }
+
+    @Test
+    fun `the command topic carries a default nobody set, which an intake of release N refuses`(): Unit = runBlocking {
+        val (body, decided) = throughTopic(newerItems<PrioritisedReserve>(), PrioritisedReserve::class.java)
+
+        body.assert().isEqualTo("""{"quantity":1,"priority":0}""")
+        decided.assert().isEmpty()
+    }
 
     @Test
     fun `a longer wait should go on with the signals of the owner that executed it`(): Unit = runBlocking {

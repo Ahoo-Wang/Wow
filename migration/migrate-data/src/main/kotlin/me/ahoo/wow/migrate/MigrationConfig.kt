@@ -301,7 +301,9 @@ internal fun readManifests(paths: List<String>): Manifest {
  * `lib`, say) assembled by the node's own assembly ([ManifestLoader]) from the fragments of the modules whose fragment
  * the entry holds, over a class loader of that entry alone, so two services' entries that hold the same jars do not
  * meet. Without an entry, those of the modules on [parent], the tool's own class path. An entry without a module adds
- * nothing; a fragment that does not read, or fragments that conflict, fail, naming the entry.
+ * nothing; a fragment that does not read, one that refers to a schema it does not hold (as a node refuses it at its
+ * start: one an earlier version of the Wow Gradle plugin completed, whose module is rebuilt with this version), or
+ * fragments that conflict, fail, naming the entry.
  */
 internal fun classpathManifests(classpath: List<String>, parent: ClassLoader): Manifest {
     val loaders = classpath.ifEmpty { listOf(null) }.map { entry ->

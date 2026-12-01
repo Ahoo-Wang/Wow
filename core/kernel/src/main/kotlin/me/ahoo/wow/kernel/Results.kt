@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.decide.Misuse
 
 /**
  * What an annotated command function returned, as a [Decision]: the conversion code that `wow-compiler` generates
@@ -23,6 +24,9 @@ import me.ahoo.wow.api.decide.Decision
  * - nothing (`Unit`, `null`, an empty collection or array) changes nothing;
  * - a collection or array is its events, in order;
  * - anything else is one event.
+ *
+ * It runs inside the decision, so a result it cannot take (a null among the events, an after hook's [Decision]) is the
+ * code's mistake, a [Misuse] that fails the command, never the caller's refusal (#7507).
  */
 fun decisionOf(result: Any?): Decision = when (result) {
     is Decision -> result
@@ -32,8 +36,8 @@ fun decisionOf(result: Any?): Decision = when (result) {
 /** What an annotated after hook returned, as events: like [decisionOf], but a hook cannot reject or decide. */
 fun eventsOf(result: Any?): List<Any> = when (result) {
     null, Unit -> emptyList()
-    is Decision -> error("An after hook returns events, not a decision: $result")
-    is Iterable<*> -> result.map { requireNotNull(it) { "An event list holds a null." } }
-    is Array<*> -> result.map { requireNotNull(it) { "An event array holds a null." } }
+    is Decision -> throw Misuse.State("An after hook returns events, not a decision: $result")
+    is Iterable<*> -> result.map { it ?: throw Misuse.Argument("An event list holds a null.") }
+    is Array<*> -> result.map { it ?: throw Misuse.Argument("An event array holds a null.") }
     else -> listOf(result)
 }

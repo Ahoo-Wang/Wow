@@ -39,7 +39,6 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.CallWire
-import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
@@ -253,7 +252,7 @@ internal class HttpCommandClient(
         if (transport.mode is ClientMode.User) {
             // The default plan sends no wait: the service picks it, the snapshot or the commit where there is none.
             plan?.takeUnless { it.isDefault }?.let { put(WowHeaders.WAIT, WaitHeader.format(it)) }
-            target?.let { put(WowHeaders.SCOPE, ScopeHeader.format(it, caller.scope)) }
+            caller.scopeHeaderOf(target)?.let { put(WowHeaders.SCOPE, it) }
         }
     }
 

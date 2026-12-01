@@ -64,7 +64,7 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     };
     expect(read.id).toBe('9007199254740993');
     expect(page('en')).toContain(
-      'the TypeScript client reads a `long`, a `BigInteger` and a `BigDecimal` as its exact text, a `string`',
+      'the TypeScript client reads a `long`, a `BigInteger`, a `BigDecimal`, a `UInt`, a `ULong` and a `Number` as its exact text, a `string`',
     );
     expect(page('zh')).toContain('读作它的精确文本，在生成的类型中是 `string`');
     for (const language of ['en', 'zh'])

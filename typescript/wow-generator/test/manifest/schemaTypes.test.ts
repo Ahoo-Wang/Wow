@@ -203,6 +203,49 @@ describe('the type of a schema', () => {
     ).toBe("['id', number, ...(string | null)[]]");
   });
 
+  it('is the exact text of a UInt, a ULong and a Number, and a number of a UByte and a UShort', () => {
+    // The schemas the Manifest's generator writes of each (#7679); a ULong's maximum, 2^64 - 1, as
+    // JSON.parse reads it.
+    const unsigned = (format: string, wowClass: string, maximum: number) => ({
+      type: 'integer',
+      format,
+      'x-wow-class': wowClass,
+      minimum: 0,
+      maximum,
+    });
+    expect(types.type(unsigned('int64', 'kotlin.UInt', 4294967295), 'x')).toBe(
+      'string',
+    );
+    expect(types.type(unsigned('bigint', 'kotlin.ULong', 2 ** 64), 'x')).toBe(
+      'string',
+    );
+    expect(
+      types.type(
+        {
+          type: 'number',
+          format: 'decimal',
+          'x-wow-class': 'java.lang.Number',
+        },
+        'x',
+      ),
+    ).toBe('string');
+    expect(types.type(unsigned('int32', 'kotlin.UByte', 255), 'x')).toBe(
+      'number',
+    );
+    expect(types.type(unsigned('int32', 'kotlin.UShort', 65535), 'x')).toBe(
+      'number',
+    );
+    expect(
+      types.type(
+        {
+          ...unsigned('int64', 'kotlin.UInt', 4294967295),
+          type: ['integer', 'null'],
+        },
+        'x',
+      ),
+    ).toBe('string | null');
+  });
+
   it('is its reference, the keywords beside it and its compositions at once', () => {
     const kind = { properties: { kind: { const: 'k' } }, required: ['kind'] };
     expect(types.type({ ...ref('a.Id'), ...kind }, 'x')).toBe(

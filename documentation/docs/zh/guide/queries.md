@@ -118,13 +118,13 @@ var status: ProductStatus = ProductStatus.DRAFT
     private set
 ```
 
-注解写在字段上（`@field:`），因为编译器从编译后的状态读取它们。
+注解写在字段上（`@field:`），因为编译器从编译后的状态读取它们。键是快照查询模型的字段：系统字段（`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`firstEventTime`、`lastEventTime`，以及操作者的 `operator.id`、`operator.tenantId`、`operator.actedElsewhere` 和 `firstOperator` 的同名字段），聚合声明的访问属性（`access.<name>`），或者 `state.` 路径。构建会拒绝其他的键，并指明索引和键。
 
 ### 排序方向 {#index-sort-direction}
 
 索引在两个方向上都能服务按其键的排序：存储可以正向读，也可以反向读。所以 `@QueryIndex` 没有方向，“最新在前”的列表也不需要方向：
 
-- **全部按最新在前：** 只给时间建索引。按快照最后变更的时间排，就在状态类上写 `@QueryIndex(on = "lastEventTime")`；按状态里的时间字段排（例如 `createdAt`），就在该字段上写 `@field:QueryIndex`。
+- **全部按最新在前：** 只给时间建索引。按快照最后变更的时间排，就在状态类上写 `@QueryIndex(on = "lastEventTime")`；按状态里以纪元毫秒（`Long`）保存的时间字段排（例如 `createdAt`），就在该字段上写 `@field:QueryIndex`。以日期字符串保存的时间（`Instant`，`format: date-time`）在 PostgreSQL 和 MongoDB 上会在启动时被拒绝，它们把它存为既不能比较范围也不能排序的文本；Elasticsearch 会为它建索引。
 - **某个状态内按最新在前：** 在 `status` 上写 `@field:QueryIndex(with = ["lastEventTime"])`。查询对领头键是等值条件时，下一个键按顺序读，两个方向都行。
 
 ```kotlin
@@ -157,7 +157,7 @@ data class OrderState(
 
 递归类型（例如 `children` 也是树的树）在状态、事件或命令中都不持有 `@Sensitive` 值。值按路径脱敏，而没有路径能到达递归之下的值，所以构建会拒绝这样的类型，并指明载荷、类型的环和那个值。请把树扁平地持有：节点放在列表或按 id 为键的映射里，每个节点指明它的父节点，这样查询也能过滤和排序它们；或者把敏感值移出递归类型。
 
-节点找不到 schema 的内容整体脱敏后作答，绝不原样返回：节点的 Manifest 不认识的事件，或者是名字不认识（例如聚合没有对应事件类的事件，导入的 9.x 事件流里可能有），或者是修订比 Manifest 的新（例如滚动升级时更新的节点写入的事件）；以及节点没有其 schema 的定时命令：没有任何 Manifest 列出其类型，或者 Manifest 或对端契约列出了它却没有带上它的定义，或者它是 Wow 自己的命令类型（`wow.schedule.SetSchedule`、`wow.lifecycle.*`），连同它所含的命令。事件查询把它的 `body`（或定时的 `command`）答为 `null`，名字与修订照存储的给出。要继续读取这样的事件，就保留它的声明：聚合的一个事件类，或者某个事件类的旧名（`@Alias`，见[事件演进](./event-evolution)）。已退役的事件照旧不出现在事件查询里。轨迹要重放事件，所以对节点读不了的提交拒绝作答而不是返回它；发布事件流不写它：它的 sink 重试这条记录并停放该聚合，和对待任何读不了的记录一样。Wow 自己的事件（`wow.lifecycle.*`、`wow.schedule.*`）每个节点都认识。
+节点找不到 schema 的内容整体脱敏后作答，绝不原样返回：节点的 Manifest 不认识的事件，或者是名字不认识（例如聚合没有对应事件类的事件，导入的 9.x 事件流里可能有），或者是修订比 Manifest 的新（例如滚动升级时更新的节点写入的事件）；以及节点没有其 schema 的定时命令：没有任何 Manifest 列出其类型，或者 Manifest 或对端契约列出了它却没有带上它的定义，或者它是 Wow 自己的命令类型（`wow.schedule.SetSchedule`、`wow.lifecycle.*`），连同它所含的命令。事件查询把它的 `body`（或定时的 `command`）答为 `null`，名字与修订照存储的给出。要继续读取这样的事件，就保留它的声明：聚合的一个事件类，或者某个事件类的旧名（`@Alias`，见[事件演进](./event-evolution)）。已退役的事件照旧不出现在事件查询里。轨迹要重放事件，所以对节点读不了的提交拒绝作答而不是返回它；发布事件流不写它：它的 sink 重试这条记录并停放该聚合，和对待任何读不了的记录一样。Wow 自己的事件（`wow.lifecycle.*`、`wow.schedule.*`）每个节点都认识。节点自己聚合的事件或状态总有它的 schema：Manifest 片段指名了自己没有持有的 schema，或者不以 `#/$defs/<key>` 的形式指名 schema 时，节点不会在它上面启动（[故障排查](../operate/troubleshooting#a-node-will-not-start)），就像它的构建会拒绝这样的片段一样。
 
 ### 读取 `DISPLAY` 值的原值 {#read-a-display-value-raw}
 
@@ -207,6 +207,8 @@ sms.send(customer.state.phone, text)
 | 失败账本、已经发出的停放 Webhook，以及运维上下文的事件和快照 | 10.0.0-beta.16 之前，停放聚合的原因就是失败的原始消息，可能引用某个值；这些原因按原样保留 | 存储的授权；Webhook 的接收方；运维上下文的存储 |
 
 直接读这些地方的人，无论用 SQL 还是存储的客户端，读到的都是原始值。
+
+掩码沿着 Wow 遍历的 schema 键到达一个值：`#/$defs/<key>` 形式的 `$ref`、对象的 `properties` 和 `additionalProperties`、数组的 `items` 和 `prefixItems`，以及当作 schema 列表的 `allOf`、`anyOf` 和 `oneOf`。没有 `type` 的 schema 属于它的关键字所说的类型，同时带有两类关键字时两者都是，因为存储的值可能是其中任何一种。模块声明的 schema（`wow { schemaOverrides }`）可以用任何其他键：位于这样的键之下（`patternProperties`、`if`/`then`、`contentSchema`、写成对象的 `allOf`、`type` 没有指明对象的 schema 的 `properties`、schema 自己的键）的 `@Sensitive` 值没有任何读取能掩码，所以构建会拒绝它，并指明载荷、路径和键。Wow 不跟随的引用同样如此，无论出现在哪里：`$dynamicRef`、`$recursiveRef`，以及不是指向 Manifest 中已有定义的 `#/$defs/<key>` 的 `$ref`。只保存值而不保存 schema 的键（`const`、`enum`、`default`、`examples`、`x-wow-*` 关键字）可以保存任何内容；以这些名字命名的属性仍然是属性。节点接受带有上述任一情形的 Manifest（来自较早的构建或手写），并在读取该载荷的地方拒绝它：该载荷的读取从首次编译其 schema 起以 `wow.query.failed`（500）失败；发布的事件流在其状态带有它时使节点装配失败，在事件带有它时于该事件的第一条记录处失败；对端的契约只使带有这种命令的定时任务的读取和发布失败。
 
 读取只应答节点的 schema 声明的内容。封闭对象（类，或列出了属性的对象 schema，见 [Manifest 格式](../reference/manifest)）中节点的 schema 没有声明的属性，不会出现在状态读取、快照查询的记录、本节点所知修订号下的事件体以及定时的命令中，无论这个值从哪里来，比如滚动升级期间服务的新版本写下的快照。映射的条目和自由对象的属性按存储的样子应答。它堵不住的是：新版本新标为 `@Sensitive`、而旧版本的 schema 已经声明的字段，在旧节点全部下线之前，旧节点仍按它们的 schema 应答，若 schema 什么都没说就是原值。Wow 发布的内容只脱敏，不裁剪：事件体按存储的样子发出，所以节点发布新节点的事件时，会带上它自己的 schema 没有声明的属性。定时的命令是例外：它像读取一样裁剪后发出（[发布的事件流](./published-streams#during-a-rolling-upgrade)）。
 

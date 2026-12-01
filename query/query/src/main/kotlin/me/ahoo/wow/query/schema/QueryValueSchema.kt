@@ -123,7 +123,9 @@ class QueryValueSchema @InternalWowApi constructor(
  * the stored record, whose `*` key slots the core fills from the logical path; the native [storageTypes] there, or
  * `null` when the storage does not know them; the [physicalScope], the container whose elements the storage indexes
  * as separate documents (an Elasticsearch `nested` mapping), when there is one; and whether an index backs it
- * ([indexed]), `null` when the storage does not say. [indexed] never gates a capability: the descriptor publishes it.
+ * ([indexed], for a sort: one the model declares or the storage's own leads with it, after the tenant;
+ * [QueryFieldBinding.indexed] says what it means), `null` when the storage does not say. [indexed] never gates a
+ * capability: the descriptor publishes it.
  */
 @WowSpi
 class QueryFieldBindingTemplate @InternalWowApi constructor(

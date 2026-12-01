@@ -28,12 +28,15 @@ import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestConflictException
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.SubscriptionStart
+import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.accountManifest
@@ -163,6 +166,151 @@ class ManifestLoaderTest {
     }
 
     @Test
+    fun `a fragment that names a schema it does not hold fails the start, naming the reference and the fragment`() {
+        // A fragment the build did not write: it names the schemas of Deposit and Deposited, and holds neither. The
+        // other fragment names no schema.
+        val bank = accountManifest(null, "bank")
+        fragment("bank", bank.copyWith(defs = bank.defs - "Deposit" - "Deposited"))
+        fragment("ledger", Manifest(contexts = listOf(ContextManifest("ledger"))))
+        val classLoader = classLoader(BankModels::class.java, LedgerModels::class.java)
+
+        val problems = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }.problems
+        problems.single().assert().isEqualTo(
+            "fragment META-INF/wow/manifest/bank.json refers to schemas it does not hold: #/\$defs/Deposit, " +
+                "#/\$defs/Deposited; generate the fragment with the Wow Gradle plugin, which writes every schema it " +
+                "names, or give it these schemas",
+        )
+    }
+
+    @Test
+    fun `fragments that each hold the schemas they name assemble to a Manifest that holds every schema reached`() {
+        // The assembly adds no reference and keeps the schema of each its members make, and of those reached from them:
+        // the start checks the fragments alone. Deposit's schema refers to Amount, which each fragment holds too.
+        val deposit = mapOf("type" to "object", "properties" to mapOf("amount" to Manifest.refSchema("Amount")))
+        val (bank, ledger) = listOf("bank", "ledger").map { context ->
+            accountManifest(null, context).let {
+                it.copyWith(defs = it.defs + ("Deposit" to deposit) + ("Amount" to mapOf("type" to "integer")))
+            }
+        }
+        listOf(bank, ledger).forEach { it.danglingSchemaRefs.assert().isEmpty() }
+        fragment("bank", bank)
+        fragment("ledger", ledger)
+
+        val manifest = ManifestLoader(classLoader(BankModels::class.java, LedgerModels::class.java)).load(NODE_SERVICE)
+        manifest.schemaRefs.assert().contains(Manifest.schemaRef("Deposit"))
+        manifest.defs.keys.assert().contains("Deposit", "Amount")
+        manifest.unresolvedSchemaRefs.assert().isEmpty()
+        manifest.danglingSchemaRefs.assert().isEmpty()
+    }
+
+    @Test
+    fun `a fragment whose schema refers to a definition it does not hold fails the start, naming it`() {
+        // The schema of Deposit is held, and its amount refers to a definition the fragment lacks.
+        val bank = accountManifest(null, "bank")
+        val deposit = mapOf("type" to "object", "properties" to mapOf("amount" to mapOf("\$ref" to "#/\$defs/Amount")))
+        fragment("bank", bank.copyWith(defs = bank.defs + ("Deposit" to deposit)))
+
+        val problems = assertThrows<ManifestLoadException> {
+            ManifestLoader(classLoader(BankModels::class.java)).load(NODE_SERVICE)
+        }.problems
+        problems.single().assert()
+            .startsWith("fragment META-INF/wow/manifest/bank.json refers to schemas it does not hold: #/\$defs/Amount;")
+    }
+
+    @Test
+    fun `a state's, a command's or an event's schema that is no reference into $defs fails the start, naming it`() {
+        // The fragment holds a schema under each name; it refers to one of them by the name, not by #/$defs/<name>.
+        val bank = accountManifest(null, "bank")
+        val account = bank.contexts.single().aggregates.single()
+        val deposit = account.commands.first().also { it.name.assert().isEqualTo("Deposit") }
+        val classLoader = classLoader(BankModels::class.java)
+        listOf(
+            Triple("state", "Account", account.copyWith(state = StateManifest("Account"))),
+            Triple(
+                "commands[0]",
+                "Deposit",
+                account.copyWith(commands = listOf(deposit.copyWith(schema = "Deposit")) + account.commands.drop(1)),
+            ),
+            Triple(
+                "events[0]",
+                "Deposited",
+                account.copyWith(events = account.events.map { it.copyWith(schema = "Deposited") }),
+            ),
+        ).forEach { (member, value, changed) ->
+            fragment("bank", bank.copyWith(contexts = bank.contexts.map { it.copyWith(aggregates = listOf(changed)) }))
+
+            val problems = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }
+                .problems
+            problems.single().assert().isEqualTo(
+                "fragment META-INF/wow/manifest/bank.json is not a Manifest: manifest.contexts[0].aggregates[0]." +
+                    "$member.schema is not a schema reference (#/\$defs/<key>): $value",
+            )
+        }
+    }
+
+    @Test
+    fun `a subscription's, a schedule's, a route's or a system command's reference to a schema not held fails the start`() {
+        val bank = accountManifest(null, "bank")
+        val context = bank.contexts.single()
+        val missing = Manifest.schemaRef("Missing")
+        val saga = SubscriptionManifest(
+            name = "OpsSaga.onAccount",
+            kind = SubscriptionKind.SAGA,
+            source = SubscriptionSource("bank", listOf("account")),
+            function = FunctionManifest(FunctionKind.SAGA, "bank", "OpsSaga", "onAccount"),
+            derives = listOf(missing),
+        )
+        val audit = ServiceRouteManifest(
+            "audit",
+            RouteManifest("GET", "/bank/audit"),
+            response = Manifest.refSchema("Missing"),
+        )
+        val jobs = SystemCommands.jobs("bank")
+        val classLoader = classLoader(BankModels::class.java)
+        listOf(
+            context.copyWith(subscriptions = listOf(saga)) to listOf(missing),
+            context.copyWith(aggregates = context.aggregates.map { it.copyWith(schedules = listOf(missing)) }) to
+                listOf(missing),
+            context.copyWith(routes = listOf(audit)) to listOf(missing),
+            context.copyWith(commands = jobs) to jobs.map { it.schema }.sorted(),
+        ).forEach { (changed, references) ->
+            fragment("bank", bank.copyWith(contexts = listOf(changed)))
+
+            val problems = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }
+                .problems
+            problems.single().assert().startsWith(
+                "fragment META-INF/wow/manifest/bank.json refers to schemas it does not hold: " +
+                    "${references.joinToString()}; ",
+            )
+        }
+    }
+
+    @Test
+    fun `fragments that name schemas they do not hold are listed together, and beside one that does not read`() {
+        val bank = accountManifest(null, "bank")
+        val ledger = accountManifest(null, "ledger")
+        fragment("bank", bank.copyWith(defs = bank.defs - "Deposit"))
+        fragment("ledger", ledger.copyWith(defs = ledger.defs - "Deposited"))
+        val classLoader = classLoader(BankModels::class.java, LedgerModels::class.java)
+        val held = "; generate the fragment with the Wow Gradle plugin, which writes every schema it names, or give " +
+            "it these schemas"
+        fun problem(fragment: String, reference: String) =
+            "fragment META-INF/wow/manifest/$fragment.json refers to schemas it does not hold: #/\$defs/$reference$held"
+
+        assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }.problems.assert()
+            .containsExactly(
+                problem("bank", "Deposit"),
+                problem("ledger", "Deposited"),
+            )
+
+        write("META-INF/wow/manifest/ledger.json", "{ not json".toByteArray())
+        val problems = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }.problems
+        problems.size.assert().isEqualTo(2)
+        problems[0].assert().startsWith("fragment META-INF/wow/manifest/ledger.json is not JSON")
+        problems[1].assert().isEqualTo(problem("bank", "Deposit"))
+    }
+
+    @Test
     fun `conflicting fragments fail with every conflict listed`() {
         // Both fragments declare context bank, with its aggregate, command and event.
         fragment("bank", accountManifest(null, "bank"))
@@ -284,9 +432,13 @@ class ManifestLoaderTest {
             start = SubscriptionStart.BEGINNING,
         )
         val bank = accountManifest(null, "bank")
+        // The fragment holds the peer event's schema, as a completed fragment does.
         fragment(
             "bank",
-            bank.copyWith(contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(peerHandler)) })
+            bank.copyWith(
+                contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(peerHandler)) },
+                defs = bank.defs + ("billing.Charged" to mapOf("type" to "object")),
+            ),
         )
         val classLoader = classLoader(BankModels::class.java)
 

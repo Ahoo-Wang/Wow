@@ -84,6 +84,27 @@ class Manifest @InternalWowApi constructor(
     val unresolvedSchemaRefs: List<String>
         get() = schemaRefs.distinct().filter { schemaKey(it) !in defs }
 
+    /**
+     * The `#/$defs/` references this document holds anywhere whose schema its [defs] do not (#7294), distinct and
+     * sorted: those of [schemaRefs], and every other one, a schema's own `$ref` included. A fragment the build
+     * completes and a contract it writes have none; the build holds each of them to it, and so does a node's start
+     * for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
+     */
+    @InternalWowApi
+    val danglingSchemaRefs: List<String>
+        get() {
+            val references = sortedSetOf<String>()
+            fun visit(node: Any?) {
+                when (node) {
+                    is Map<*, *> -> node.values.forEach(::visit)
+                    is List<*> -> node.forEach(::visit)
+                    is String -> if (isSchemaRef(node) && schemaKey(node) !in defs) references += node
+                }
+            }
+            visit(ManifestTree.write(this))
+            return references.toList()
+        }
+
     override fun equals(other: Any?): Boolean =
         this === other || other is Manifest && valueFields() == other.valueFields()
 

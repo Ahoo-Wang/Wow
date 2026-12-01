@@ -549,7 +549,8 @@ class CommandGateway @InternalWowApi constructor(
                 decoded,
                 headers,
                 tenantId,
-                target,
+                // The target admission kept: none for the caller's own tenant and scope, so both decide alike (#7498).
+                origin.target,
                 scope,
                 called = derived,
                 acting = call?.actingTenant,

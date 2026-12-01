@@ -30,9 +30,9 @@ import me.ahoo.wow.spi.state.StateEventPayload
  * decode the payload fails the handling, as a state that does not decode does.
  *
  * Each aggregate's events are known by every name a record of that aggregate's stream may carry them under
- * ([namesOf]): an event's name and its former ones (`@Alias`), since a topic keeps the records published under a
- * former name, those before the rename and those a node of the producer's earlier code publishes until it is upgraded
- * (#7567). A former name, simple or full, is a name of its own aggregate's stream alone, as the producer's kernel reads
+ * ([EventManifest.namesIn]): an event's name and its former ones (`@Alias`), since a topic keeps the records published
+ * under a former name, those before the rename and those a node of the producer's earlier code publishes until it is
+ * upgraded (#7567). A former name, simple or full, is a name of its own aggregate's stream alone, as the producer's kernel reads
  * it: the same full name on two aggregates' streams is each aggregate's own event. A record under a former name is
  * decoded into the renamed event's class at the contract's revision alone, as one under the current name is; any other
  * revision, or a class not on [classLoader], stays a [PublishedEvent] of the name and revision it was published under.
@@ -57,7 +57,7 @@ class PeerEvents(
         context.aggregates.map { aggregate ->
             "${context.name}.${aggregate.name}" to aggregate.events.flatMap { event ->
                 val known = Known(Manifest.schemaKey(event.schema), event.revision)
-                namesOf(context.name, aggregate.name, event).map { it to known }
+                event.namesIn(context.name, aggregate.name).map { it to known }
             }.toMap()
         }
     }.toMap()
@@ -116,23 +116,15 @@ class PeerEvents(
             PeerEvents(contracts.allContexts, classLoader)
 
         /**
-         * The full names a record of [event], of [aggregate] in [context], may carry on that aggregate's stream: its
-         * name and each former name, `context.aggregate.<name>` for one without a dot and as it is written for one with
-         * a dot, as the kernel reads an alias, each once.
-         */
-        internal fun namesOf(context: String, aggregate: String, event: EventManifest): List<String> =
-            (listOf(event.name) + event.aliases).map { if ('.' in it) it else "$context.$aggregate.$it" }.distinct()
-
-        /**
-         * The names two events of one aggregate of [contexts] claim, by their names or former ones ([namesOf]): a record
-         * of that aggregate's stream under such a name could be read as either. Wow's merger refuses the same when it
-         * writes a Manifest; a contract written otherwise may hold it.
+         * The names two events of one aggregate of [contexts] claim, by their names or former ones
+         * ([EventManifest.namesIn]): a record of that aggregate's stream under such a name could be read as either.
+         * Wow's merger refuses the same when it writes a Manifest; a contract written otherwise may hold it.
          */
         internal fun conflictsOf(contexts: List<ContextManifest>): List<String> = contexts.flatMap { context ->
             context.aggregates.flatMap { aggregate ->
                 aggregate.events.flatMap { event ->
                     val owner = "${context.name}.${aggregate.name}.${event.name}"
-                    namesOf(context.name, aggregate.name, event).map { it to owner }
+                    event.namesIn(context.name, aggregate.name).map { it to owner }
                 }.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }.map { (name, events) ->
                     "events ${events.joinToString(" and ")} of ${context.name}.${aggregate.name} both claim the name " +
                         "$name: a record of its stream under it cannot be read as one event"

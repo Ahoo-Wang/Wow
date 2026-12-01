@@ -115,6 +115,12 @@ object MatrixCallers {
     /** The service identity `billing` of [TENANT]. */
     val billing: Caller = Caller.ofService("billing", TENANT)
 
+    /**
+     * A caller of [TENANT] whose own owner is the reserved `(shared)`, as a resolver may give one (the view store's
+     * gives its shared views' reader), who may not act across scopes.
+     */
+    val viewer: Caller = Caller.of(tenantId = TENANT, scope = Scope("(shared)"), subject = "viewer")
+
     val all: Map<String, Caller> = mapOf(
         "alice" to alice,
         "admin" to admin,
@@ -123,6 +129,7 @@ object MatrixCallers {
         "anonymous" to Caller.ANONYMOUS,
         "impostor" to impostor,
         "billing" to billing,
+        "viewer" to viewer,
     )
 
     val resolver = CallerResolver { request -> request.headers().firstHeader(HEADER)?.let(all::getValue) }

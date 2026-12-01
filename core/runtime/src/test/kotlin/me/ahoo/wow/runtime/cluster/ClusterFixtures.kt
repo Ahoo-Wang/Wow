@@ -126,6 +126,36 @@ fun accountManifest(service: String? = SERVICE, context: String = CONTEXT): Mani
             ),
         ),
     ),
+    // Every schema it names, as a generated Manifest holds them: a node refuses a fragment that names one it lacks.
+    defs = listOf("Account", "Deposit", "Deposited").associateWith { mapOf("type" to "object") } + LIFECYCLE_BODIES,
+)
+
+/** The lifecycle commands' bodies, as the build writes them into a generated Manifest. */
+val LIFECYCLE_BODIES: Map<String, Map<String, Any>> = mapOf(
+    "wow.lifecycle.DeleteAggregate" to mapOf(
+        "type" to "object",
+        "description" to "Marks the aggregate deleted; its events stay in the log.",
+        "x-wow-class" to "me.ahoo.wow.api.lifecycle.DeleteAggregate",
+    ),
+    "wow.lifecycle.RestoreAggregate" to mapOf(
+        "type" to "object",
+        "description" to "Takes back the deletion of a deleted aggregate.",
+        "x-wow-class" to "me.ahoo.wow.api.lifecycle.RestoreAggregate",
+    ),
+    "wow.lifecycle.TransferOwner" to mapOf(
+        "type" to "object",
+        "properties" to mapOf("ownerId" to mapOf("type" to "string")),
+        "required" to listOf("ownerId"),
+        "description" to "Gives the aggregate to the owner ownerId.",
+        "x-wow-class" to "me.ahoo.wow.api.lifecycle.TransferOwner",
+    ),
+    "wow.lifecycle.TransferSpace" to mapOf(
+        "type" to "object",
+        "properties" to mapOf("spaceId" to mapOf("type" to "string")),
+        "required" to listOf("spaceId"),
+        "description" to "Moves the aggregate to the space spaceId.",
+        "x-wow-class" to "me.ahoo.wow.api.lifecycle.TransferSpace",
+    ),
 )
 
 /**

@@ -19,6 +19,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import java.util.concurrent.ConcurrentHashMap
 
@@ -53,7 +54,8 @@ class ManifestQuerySchemaSource(
 
     /**
      * The declaration of [type]'s snapshot `state` and of its access attributes ([accessDeclaration]), compiled once,
-     * whether its snapshots are enabled or not; empty when the Manifest does not hold the aggregate.
+     * whether its snapshots are enabled or not; empty when the Manifest does not hold the aggregate. It declares the
+     * indexes the host plans on the snapshots: the state's `x-wow-index` and each access attribute's.
      */
     fun declare(type: AggregateType): List<QuerySchemaDeclaration> {
         val aggregate = manifest.aggregate(type) ?: return emptyList()
@@ -61,8 +63,10 @@ class ManifestQuerySchemaSource(
         val state = reader.declaration(mapOf(REF to aggregate.state.schema), QueryField(SnapshotFields.STATE))
         // The system field states the payload's nullability and presence; the state schema states its structure.
         val structure = state.copy(nullable = DeclarationValue.Unset, required = DeclarationValue.Unset)
+        val indexes = QueryIndexDeclaration.of(manifest, type.context, type.name) +
+            QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
         return listOfNotNull(
-            QuerySchemaDeclaration(mapOf(QueryField(SnapshotFields.STATE) to structure)),
+            QuerySchemaDeclaration(mapOf(QueryField(SnapshotFields.STATE) to structure), indexes),
             accessDeclaration(aggregate.access, SnapshotFields.ACCESS),
         )
     }

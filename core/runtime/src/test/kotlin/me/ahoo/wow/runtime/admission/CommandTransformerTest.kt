@@ -375,6 +375,22 @@ class CommandTransformerTest {
         }
 
     @Test
+    fun `a request naming its caller's own tenant alone should be transformed as one naming none (#7498)`(): Unit =
+        runBlocking {
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(mutableListOf())),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+            )
+            // No target, so admission and the transformation decide the result's tenant alike: the fixed one.
+            val own = request("Register", """{"username":"hal"}""").copyWith(targetScope = TargetScope(TENANT))
+            val result = gateway.execute(own)
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            decided.single().ref.tenantId.assert().isEqualTo("ledgers")
+            decided.single().operator!!.actedElsewhere.assert().isFalse()
+        }
+
+    @Test
     fun `a call made for a caller's request should be transformed as that caller's, in its tenant`(): Unit =
         runBlocking {
             val inputs = mutableListOf<CommandInput>()

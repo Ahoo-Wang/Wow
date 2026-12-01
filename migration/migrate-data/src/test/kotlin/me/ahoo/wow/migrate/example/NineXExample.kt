@@ -100,6 +100,22 @@ internal object NineXExample {
 
     val map: MigrationMap get() = MigrationMap.read(MAP_TEXT)
 
+    /** The bodies the build writes for the lifecycle commands the example's aggregates take. */
+    private val LIFECYCLE_BODIES: Map<String, Map<String, Any>> = mapOf(
+        "wow.lifecycle.DeleteAggregate" to mapOf(
+            "type" to "object",
+            "description" to "Marks the aggregate deleted; its events stay in the log.",
+            "x-wow-class" to "me.ahoo.wow.api.lifecycle.DeleteAggregate",
+        ),
+        "wow.lifecycle.TransferOwner" to mapOf(
+            "type" to "object",
+            "properties" to mapOf("ownerId" to mapOf("type" to "string")),
+            "required" to listOf("ownerId"),
+            "description" to "Gives the aggregate to the owner ownerId.",
+            "x-wow-class" to "me.ahoo.wow.api.lifecycle.TransferOwner",
+        ),
+    )
+
     val manifest: Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -124,6 +140,15 @@ internal object NineXExample {
                 ),
             ),
         ),
+    ).let(::withSchemas)
+
+    /**
+     * [manifest] holding every schema it names, as a generated Manifest does: its own types open, the lifecycle
+     * commands' bodies as the build writes them. A node refuses a fragment that names a schema it lacks.
+     */
+    private fun withSchemas(manifest: Manifest): Manifest = manifest.copyWith(
+        defs = manifest.schemaRefs.map(Manifest::schemaKey).associateWith { mapOf("type" to "object") } +
+            LIFECYCLE_BODIES.filterKeys { Manifest.schemaRef(it) in manifest.schemaRefs },
     )
 
     /** The Manifest as the JSON a service's build writes. */

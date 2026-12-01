@@ -339,9 +339,9 @@ interface SubscriptionManifest {
 // @public
 interface TargetScope {
     // (undocumented)
-    readonly ownerId?: string;
+    readonly ownerId?: string | null;
     // (undocumented)
-    readonly spaceId?: string;
+    readonly spaceId?: string | null;
     // (undocumented)
     readonly tenantId?: string;
 }

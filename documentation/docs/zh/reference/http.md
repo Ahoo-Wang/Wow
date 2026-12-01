@@ -61,13 +61,43 @@ outline: deep
 | `If-None-Match` | 状态读取、能力描述 | 上一次的 `ETag`；仍然有效时返回 `304`。无法解析的会被忽略：缓存条件失败时放行（[实体标签](./protocols#entity-tags)） |
 | `Accept: text/event-stream` | 命令、`list` 查询 | 服务端推送事件（见下文） |
 | `Last-Event-ID` | 流式的 `list` 查询 | 从哪个位置之后续读 |
-| `Wow-Scope` | 每个路由 | 对被允许跨作用域行事的调用方：要在其中行事的租户、所有者和空间，一个 RFC 8941 字典，`tenant="t1", owner="u1", space="s1"`。它总是指明一个作用域：不写的所有者或空间就是没有，所以只写 `tenant="t1"` 在 `t1` 里行事、不检查所有者与空间；只写了租户的请求，Wow 的客户端会写出调用方自己的作用域，从而保留它。在查询路由上，打开 `wow.query.allow-cross-tenant` 时，`tenant=*` 或 `tenant=("t1" "t2")` 可以跨租户读取。它的多行用逗号连成一个字典。无法解析的（包括同一个成员给出两次），或在查询以外的路由上指明多个租户的，在每个路由上都是 `400 wow.request.malformed` |
+| `Wow-Scope` | 每个路由 | 对被允许跨作用域行事的调用方：要在其中行事的租户、所有者和空间，一个 RFC 8941 字典，`tenant="t1", owner="u1", space="s1"`。只写租户时保留调用方自己的所有者与空间，`?0` 表示没有所有者或没有空间（[见下文](#wow-scope)）。无法解析的在每个路由上都是 `400 wow.request.malformed` |
 | `Wow-Space` | 每个路由 | 在调用方自己的空间中，要在其中行事的那个 |
 | `traceparent`、`tracestate`、`baggage` | 命令 | W3C 追踪上下文，保存为命令的追踪；没有 `traceparent` 时不读取另外两个 |
 
 `wow.http.request-facts` 列出的请求头会复制进命令，并写进它的事件流。
 
 前缀 `Wow-` 属于 Wow。除了上面这些请求头，公开端口还接收 `Wow-Service`（它不读取）和开发身份请求头（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，只在开发 profile 下读取）。先升级节点，再升级客户端：客户端发送更新版本 Wow 的 `Wow-` 请求头时，旧节点会拒绝它。经公开端口以用户模式调用另一个服务的服务就是它的客户端，所以被调用的服务的节点先升级。内部端口仍然读取下一个次版本的对端发送的内容。
+
+### Wow-Scope {#wow-scope}
+
+`Wow-Scope` 是一个 RFC 8941 字典，成员都可省略：`tenant`、`owner` 和 `space`；`owner` 和 `space` 还接受布尔值 `?0`，表示没有。它的多行是一个字典，以逗号连接。ID（在任何成员里，也在租户列表里）有三种写法：
+
+| 写法 | 能写的 | 示例 |
+| --- | --- | --- |
+| 字符串 | 可打印 ASCII，引号和反斜杠以 `\` 转义 | `owner="o\"neil x"` |
+| token | ASCII：首字符是字母或 `*`，其后是字母、数字和 RFC 8941 的 token 字符（含 `:` 和 `/`） | `owner=u1` |
+| Display String（RFC 9651） | 任何 ID：它的 UTF-8，引号、`%` 和每个可打印 ASCII 之外的字节写作 `%` 加两位小写十六进制；反斜杠就是它本身 | `owner=%"%e5%bc%a0%e4%b8%89"`（`张三`） |
+
+Wow 的客户端把字符串能写的 ID 写成字符串，其他 ID（可打印 ASCII 之外的）写成 Display String；除了 TypeScript 客户端的“每个租户”（见下文），它们不写 token。拼出同一个 ID 的三种写法意思相同。ID 不含控制字符（C0、DEL 或 C1），也不含行分隔符或段分隔符（U+2028、U+2029），它们在多数查看器里像换行符一样断行：解码出这些字符的 Display String 被拒绝，客户端也拒绝写出它。格式字符（例如零宽连接符、方向标记）保留，因为某些文字的 ID 含有它们。
+
+- `tenant` 指明要在其中行事的租户；不写时是调用方自己的。在查询路由上，它也可以是裸 token `*`（每个租户）或内层列表 `("t1" "t2")`，在 `wow.query.allow-cross-tenant` 打开时跨租户读取。只有裸 token 表示每个租户：拼成 `*` 的字符串或 Display String（`tenant="*"`），以及列表里的 `*`，都不指明任何租户，会被拒绝；只是以 `*` 开头的 token（`tenant=*t1`）是这样命名的租户。TypeScript 客户端把 `'*'` 租户写成该 token；上一个版本的 TypeScript 客户端把它写成 `tenant="*"`，本版本的节点回答 `400`。Kotlin 客户端在用户模式下拒绝租户 `*`；在服务模式下，客户端在调用的根（`Wow-Call`）里断言它的目标，其中的租户就是原样的 ID。
+- `owner` 和 `space` 作为一个整体，指明要在其中行事的作用域：
+
+| `owner` | `space` | 在哪里行事 |
+| --- | --- | --- |
+| 不写 | 不写 | 调用方自己的所有者与空间：只写 `tenant="t1"` 时以调用方自己的所有者与空间在 `t1` 里行事，`tenant=*` 也以它们读取每个租户。上一个版本的节点把它们读作没有所有者、没有空间 |
+| 写了 | 不写 | 该所有者，没有空间 |
+| 不写 | 写了 | 没有所有者，该空间 |
+| 写了 | 写了 | 该所有者与该空间 |
+
+写了的成员可以是 `?0`，即没有。没有所有者也没有空间写作 `owner=?0, space=?0`，Wow 的客户端就这样写（Kotlin 的 `Scope.NONE`，TypeScript 的 `ownerId: null, spaceId: null`）；只写 `owner=?0` 读作同样的意思，它的 `space` 未写。布尔值不是 ID，所以宿主给出的任何所有者或空间都不会被读作没有。
+
+Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用域：目标自己的作用域，否则在租户旁写出该调用方拥有的每个成员（`tenant="t2", owner="u1"`），只有没有所有者也没有空间的调用方才只写租户。只写该调用方自己租户的目标什么也没指明，不发送这个请求头；写了作用域时，查询客户端按准入的读法保留指明的租户，命令客户端则去掉它。在用户模式下，该调用方只用来选择客户端转发的凭据，节点从凭据解析出它自己的调用方：两者是同一个时，本版本的节点与上一个版本的节点读到同一个作用域。没有给出调用方的客户端只写租户，两种节点读得不同，与读 TypeScript 客户端写的一样。可打印 ASCII 之外的 ID 写成 Display String，上一个版本的节点拒绝它。TypeScript 客户端写出应用指明的内容：只写租户时，本版本的节点保留调用方自己的所有者与空间，上一个版本的节点把它读作没有所有者、没有空间；在可能由这样的节点回答的地方，请写明所有者和空间。
+
+恰好在调用方自己的租户与作用域里行事的 `Wow-Scope`（例如租户 `t1` 的调用方只写 `tenant="t1"`）不是目标：请求就是调用方自己的，任何调用方都可以发送。其他的都是目标，只有被允许跨作用域行事的调用方可以指明，否则返回 `403 wow.auth.forbidden`；服务保留的目标除外（[平台角色](../operate/security#platform-roles)）。
+
+在每个路由上返回 `400 wow.request.malformed` 的：这三个之外的成员；没有值的成员（`owner`，RFC 8941 的 true）、`?1`，或写在 `tenant` 上、写在列表里的 `?0`；不是这三种写法的值，例如含有 ASCII 之外字符的字符串或 token（`owner=ü`）、转义不是 `%` 加两位小写十六进制的 Display String、不是 UTF-8 的字节或空白的 ID；解码出含控制字符、行分隔符或段分隔符的 ID 的 Display String；不是裸 token 的租户 `*`（`tenant="*"`、`tenant=%"*"`），或列表里的 `*`；带参数的成员；写了两次的成员（否则由追加一行的代理来选）；没有任何成员；在查询之外的路由上指明多个租户。早于 `?0` 和 Display String 的节点同样拒绝它们，所以先升级节点，再升级它们的客户端。
 
 ### 公开端口拒绝什么 {#refused}
 
@@ -82,6 +112,7 @@ outline: deep
 | 路径中的矩阵参数（`/shop/cart/c-1;x=1/add-item`），包括不带参数名的 `;`（`c-1;`、`c-1;=v`），内部端口的调用路由也一样 | `400 wow.request.malformed`：没有路由接收它们 |
 | 类型不是 `application/json` 或 `application/<name>+json` 的请求体，参数不计（`*/*`、`application/*`、`image/x+json`），或者根本没有 `Content-Type` 的请求体（`Content-Length` 大于零，或带 `Transfer-Encoding`），在命令、查询、服务路由与运营路由上，内部端口的调用与读取也是 | `415`：浏览器不经预检发送的跨站请求体只能是简单类型或不带类型。没有请求体的请求不需要 `Content-Type`，发往命令或服务路由的 `POST` 除外 |
 | 发往命令（聚合的命令、生命周期命令或作业命令）或服务路由、不带 `Content-Type` 的 `POST`，无论有没有请求体；内部端口的命令路由也是 | `415`，同上：浏览器会不经预检、带着用户的 cookie 跨站发送这样的 `POST`，而路由会把空请求体读作 `{}`（[跨站请求](../operate/security#cross-site-requests)）。`PUT`、`PATCH` 与 `DELETE` 总要预检，所以不带请求体时不需要类型 |
+| 编码不是 UTF-8 的命令请求体：含零字节的请求体，UTF-16 或 UTF-32 的 JSON 一定含有零字节，不论其 `Content-Type` 声明什么 `charset` | `400 wow.command.malformed`，"The body is not UTF-8: …"。日志保存命令的请求体，所以端口只按 UTF-8 读取它，它对 `\u0000` 的检查（拒绝，因为 PostgreSQL 不保存它而 MongoDB 保存）读的正是存储会保存的内容。不读取 `charset` 参数：UTF-8 的请求体不论声明什么都被接受。查询和服务路由的请求体没有地方保存，按 JSON 允许的任何编码读取 |
 | [ID 规则](#aggregate-ids)拒绝的聚合 ID：含控制字符（`a%00b`）、两端有空白（`%20c-1`）、`.` 或 `..`、含 `/`、`;` 或 `\`（`a%2Fb`）、长于 256 个字符，或者 UTF-8 编码后长于 512 字节 | `400 wow.command.malformed`。Unicode ID（`%E8%B4%AD`）按原样接收：客户端会编码它发送的 ID。长到使请求行超过其上限的 ID 会先被拒绝：`414`（[路由之前](#server-refusals)） |
 | 状态读取上的空白 ID（`/shop/cart/%20/state`） | `400 wow.query.malformed` |
 | 状态读取或 trace 不接收的参数（`?verison=1`），或给出两次的参数（`?version=1&version=9`） | `400 wow.query.invalid`，违规项指出它 |

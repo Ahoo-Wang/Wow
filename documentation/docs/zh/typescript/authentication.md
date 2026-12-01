@@ -79,9 +79,12 @@ import { filter, listQuery } from '@ahoo-wang/wow-client/dsl';
 const query = listQuery({ filter: filter.eq('state.status', 'PAID'), limit: 20 });
 const inStore = await orderQueries.list(query, { space: 'store-42' });
 const forTenant = await orderQueries.list(query, { scope: { tenantId: 'tenant-b' } });
+const everyOwner = await orderQueries.list(query, {
+  scope: { tenantId: 'tenant-b', ownerId: null, spaceId: null },
+});
 ```
 
-不能在它所指明的作用域中行事的调用方，会以 403 被拒绝。
+`forTenant` 以调用方自己的所有者与空间读取 `tenant-b`；`everyOwner` 写明没有所有者、没有空间，所以读取那里每个所有者的订单。上一个版本的节点把只写的租户读作没有所有者、没有空间（[Wow-Scope](../reference/http#wow-scope)）。不能在它所指明的作用域中行事的调用方，会以 403 被拒绝。
 
 ## 你自己的拦截器 {#an-interceptor-of-your-own}
 

@@ -70,6 +70,7 @@ import kotlin.time.Duration.Companion.seconds
  * the stock's contract, and sends it to the stock's command topic, the path a saga's command takes; the stock intake
  * executes it and signals the waiting sales node.
  */
+@Suppress("LargeClass")
 class PeerCommandsTest {
     private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
@@ -553,6 +554,29 @@ class PeerCommandsTest {
     }
 
     @Test
+    fun `a reserved target of the caller's own tenant and scope should stay a target, its tenant named (#7498)`(): Unit =
+        runBlocking {
+            stockNode().start()
+            val team = TargetScope(TENANT, Scope("(team)"))
+            val sales = salesNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team))).also { it.start() }
+            val accepted = sales.gateway.execute(
+                ServerCommandRequest.of(
+                    Reserve(1),
+                    ITEM.ref(TENANT, "i-6"),
+                    tenantId = null,
+                    caller = Caller(TENANT, Scope("(team)"), subject = "clerk"),
+                    targetScope = team,
+                    wait = WaitPlan.ACCEPTED,
+                ),
+            )
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
+            wire.scope.assert().isEqualTo(Scope("(team)"))
+            // Not the caller's own request: the peer is told the tenant the target names, not the one acted for.
+            wire.actingTenant.assert().isNull()
+        }
+
+    @Test
     fun `a peer's command should carry its caller's application, never one its request names (#6536)`(): Unit =
         runBlocking {
             val sales = started()
@@ -651,6 +675,46 @@ class PeerCommandsTest {
             val waits = topics.messages(COMMANDS).map { EnvelopeCodec.decode(it.value).transport!!.wait!!.remaining }
             waits.assert().containsExactly(listOf(Hop.committed(STOCK)), listOf(Hop.committed(STOCK)))
         }
+
+    /** A sales node whose stock contract is release N+1's, its `Reserve` read into [type], and a release N stock. */
+    private suspend fun newerSales(type: Class<*>): ServiceNode {
+        stockNode().start()
+        return salesNode(stockContract = withReserveOf(stockManifest(), type)).also { it.start() }
+    }
+
+    /** A client's `{"quantity":1}` for the stock's item through the sales gateway and its peer relay. */
+    private suspend fun ServiceNode.reserveAsSent(): CommandResult = gateway.execute(
+        ServerCommandRequest.of(
+            STOCK,
+            "item",
+            "Reserve",
+            CommandBody.of("""{"quantity":1}"""),
+            caller = clerk,
+            aggregateId = "i-1",
+            wait = WaitPlan.COMMITTED.within(10.seconds),
+        ),
+    )
+
+    @Test
+    fun `a peer's command whose client left a nullable property unset commits at the peer's intake of release N`():
+        Unit = runBlocking {
+        // The sales service builds on release N+1 of the stock's api: its Reserve has a note the stock's lacks.
+        val result = newerSales(NotedReserve::class.java).reserveAsSent()
+
+        result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    @Test
+    fun `a peer's command whose client left a defaulted property unset is refused at the peer's intake of release N`():
+        Unit = runBlocking {
+        // Its Reserve has a priority the stock's lacks: the relay writes the default nobody set.
+        val result = newerSales(PrioritisedReserve::class.java).reserveAsSent()
+
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        result.error!!.violations.assert()
+            .containsExactly(Violation.of("priority", "unknown-property", "Not a property of its type."))
+    }
 
     /** [manifest] with one more command of the stock item, [name], whose class is on no class path. */
     private fun withItemCommand(manifest: Manifest, name: String, creation: Creation): Manifest =

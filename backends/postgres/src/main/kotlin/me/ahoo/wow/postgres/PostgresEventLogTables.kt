@@ -348,8 +348,8 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             access jsonb,
             access_version integer,
             PRIMARY KEY (partition, sequence),
-            CONSTRAINT "$versionKey" UNIQUE (tenant_id, aggregate_id, version),
-            CONSTRAINT "$requestKey" UNIQUE (tenant_id, request_id)
+            CONSTRAINT "$versionKey" UNIQUE (${VERSION_KEY.joinToString()}),
+            CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()})
         )
     """.trimIndent()
 
@@ -464,6 +464,19 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val byRequest = "SELECT $FACTS FROM $log WHERE tenant_id = ? AND request_id = ?"
 
     companion object {
+        /** The version key's columns, led by the tenant: one commit an aggregate and version. */
+        val VERSION_KEY: List<String> = listOf("tenant_id", "aggregate_id", "version")
+
+        /** The request key's columns, led by the tenant: one commit a request. */
+        val REQUEST_KEY: List<String> = listOf("tenant_id", "request_id")
+
+        /**
+         * The columns the log's tenant-led keys lead with: the tenant, and the column after it. A query is scoped to
+         * its tenant, so a sort by one of them reads in an index's order
+         * ([me.ahoo.wow.postgres.query.PostgresEventStorageAdapter]); the position key leads with the partition.
+         */
+        val INDEX_LEADS: Set<String> = listOf(VERSION_KEY, REQUEST_KEY).flatMap { it.take(2) }.toSet()
+
         /** The columns a stream is written to besides its position, in the order of its parameters. */
         const val COLUMNS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, transport, operator_id, " +

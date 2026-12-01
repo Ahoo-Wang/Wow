@@ -15,6 +15,7 @@ package me.ahoo.wow.api.schedule
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.query.annotation.QueryDuration
 import me.ahoo.wow.api.query.annotation.QueryTemporal
 import tools.jackson.databind.node.ObjectNode
@@ -75,7 +76,7 @@ sealed interface ScheduleRule {
         val millis: Long,
     ) : ScheduleRule {
         init {
-            require(millis >= 0) { "A schedule is not due before the commit that sets it." }
+            requireUse(millis >= 0) { "A schedule is not due before the commit that sets it." }
         }
 
         override fun firstDue(commitTime: Long): Long =
@@ -115,8 +116,8 @@ sealed interface ScheduleRule {
         val misfire: Misfire = Misfire.COALESCE,
     ) : ScheduleRule {
         init {
-            require(expression.isNotBlank()) { "A cron rule needs an expression." }
-            require(timeZone.isNotBlank()) { "A cron rule needs a time zone." }
+            requireUse(expression.isNotBlank()) { "A cron rule needs an expression." }
+            requireUse(timeZone.isNotBlank()) { "A cron rule needs a time zone." }
         }
 
         override fun firstDue(commitTime: Long): Long? = null
@@ -206,8 +207,8 @@ class SetSchedule @InternalWowApi constructor(
     val command: ObjectNode,
 ) {
     init {
-        require(key.isNotBlank()) { "A schedule needs a key." }
-        require(commandType.isNotBlank()) { "A schedule names the type of its command." }
+        requireUse(key.isNotBlank()) { "A schedule needs a key." }
+        requireUse(commandType.isNotBlank()) { "A schedule names the type of its command." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -235,7 +236,7 @@ class SetSchedule @InternalWowApi constructor(
  */
 class CancelSchedule @InternalWowApi constructor(val key: String) {
     init {
-        require(key.isNotBlank()) { "A schedule needs a key." }
+        requireUse(key.isNotBlank()) { "A schedule needs a key." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -269,8 +270,8 @@ class ScheduleSet @InternalWowApi constructor(
     val command: ObjectNode,
 ) {
     init {
-        require(key.isNotBlank()) { "A schedule needs a key." }
-        require(commandType.isNotBlank()) { "A schedule names the type of its command." }
+        requireUse(key.isNotBlank()) { "A schedule needs a key." }
+        requireUse(commandType.isNotBlank()) { "A schedule names the type of its command." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -303,7 +304,7 @@ class ScheduleSet @InternalWowApi constructor(
  */
 class ScheduleCancelled @InternalWowApi constructor(val key: String) {
     init {
-        require(key.isNotBlank()) { "A schedule needs a key." }
+        requireUse(key.isNotBlank()) { "A schedule needs a key." }
     }
 
     override fun equals(other: Any?): Boolean =

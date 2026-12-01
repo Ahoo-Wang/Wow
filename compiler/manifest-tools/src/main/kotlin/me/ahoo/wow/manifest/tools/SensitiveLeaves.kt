@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANY_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.BRANCHES
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONTAINED
@@ -49,6 +50,8 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
             add(path)
             return
         }
+        // Below a key no walk reads (#7691), marked so that no property's name, a query path segment, can spell it.
+        SensitiveSchemas.unread(schema, defs).forEach { key -> add("$path<$key>") }
         refKey(schema)?.let { key -> if (key !in entered) walk(defs[key], path, entered + key) }
         (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) -> walk(property, join(path, "$name"), entered) }
         CONTAINED.forEach { (keyword, mark) -> walk(schema[keyword], "$path$mark", entered) }

@@ -36,28 +36,33 @@ object ManifestTools {
     /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
      * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
-     * a reference whose schema it does not fails, naming it ([SchemaReferences]).
+     * a reference whose schema it does not fails, naming it ([SchemaReferences]), and so does a state whose query
+     * constants name a path its schema does not hold ([StateQueryFields]).
      */
     @JvmStatic
     fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
         val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides)
         val completed = introspector.complete(ManifestJson.read(fragment))
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
+        val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)
+        check(unqueryable.isEmpty()) { StateQueryFields.problem(unqueryable) }
         ManifestJson.write(completed, output)
     }
 
     /**
      * Assembles the fragments found in the [classpath] entries into [output] as the node does at startup
      * ([ManifestAssembly]), each named after its entry's owner in [owners] (a project or a module, by the entry's
-     * path), describing the service
-     * [serviceOf] names: the one the contracts of its contexts and its own [serviceName] agree on; fails on a conflict, on
-     * a schema reference no fragment resolves, on another context's event a handler takes whose aggregate the peer
-     * contracts on the [classpath] do not say ([PeerSources], naming the entry its class is in), on a contract whose
-     * classes its types lack ([ContractClasses]), on a command a saga derives or calls by its class that neither a
-     * context of the service nor a peer contract on the [classpath] decides, or a call of a system command or of a
-     * command of the service's own context ([untakenCommands]), or on two fragments of one name ([fragmentsOf]). A peer contract holding a value this version does not know, from a peer on the next minor
-     * version, is read as a node reads it, and what it leaves out is told to [warn] ([ManifestJson.contract]). Returns the
-     * number of fragments merged.
+     * path), describing the service [serviceOf] names: the one the contracts of its contexts and its own [serviceName]
+     * agree on. Fails on two fragments of one name ([fragmentsOf]); on a contract whose classes its types lack
+     * ([ContractClasses]); on a fragment that refers to a schema it does not hold, before it assembles
+     * ([SchemaReferences]), as a node's start refuses one, so that every reference the assembled Manifest's members
+     * make, and every one of a schema they reach, has its schema (the assembly adds none); on a conflict; on another
+     * context's event a handler takes whose aggregate the peer contracts on the [classpath] do not say ([PeerSources],
+     * naming the entry its class is in); or on a command a saga derives or calls by its class that neither a context
+     * of the service nor a peer contract on the [classpath] decides, or a call of a system command or of a command of
+     * the service's own context ([untakenCommands]). A peer contract holding a value this version does not know, from
+     * a peer on the next minor version, is read as a node reads it, and what it leaves out is told to [warn]
+     * ([ManifestJson.contract]). Returns the number of fragments merged.
      */
     @JvmStatic
     fun merge(
@@ -84,6 +89,8 @@ object ManifestTools {
         check(mismatched.isEmpty()) {
             "The contracts on the class path do not match their types:\n" + mismatched.joinToString("\n") { "- $it" }
         }
+        // A node checks each of its fragments by itself (ManifestLoader): so does its build.
+        fragments.forEach { SchemaReferences.check(it.manifest, "The fragment ${it.source}") }
         val manifest = ManifestAssembly.assemble(
             fragments,
             ServiceInfo(service, serviceVersion),
@@ -91,8 +98,6 @@ object ManifestTools {
             SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
             locate,
         )
-        val unresolved = manifest.unresolvedSchemaRefs
-        check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
         val untaken = untakenCommands(manifest, contracts.map { it.manifest })
         check(untaken.isEmpty()) { untakenProblem(untaken) }
         ManifestJson.write(manifest, output)
@@ -181,23 +186,6 @@ object ManifestTools {
                 "; the contexts a service hosts name one service, in their modules' wow { service = \"…\" }."
         }
         return names.singleOrNull() ?: defaultName
-    }
-
-    /**
-     * The failure of the [unresolved] references of the merged Manifest, each with the [fragments] that hold it without
-     * its schema (every reference of a merged Manifest is a fragment's): a fragment this version completes holds the
-     * schema of every class it refers to, so a module whose fragment an earlier version completed, or none did, is
-     * named, and what to do.
-     */
-    private fun unresolvedProblem(unresolved: List<String>, fragments: List<ManifestFragment>): String {
-        val references = unresolved.distinct().joinToString { reference ->
-            val holders = fragments.filter { reference in SchemaReferences.dangling(it.manifest) }.map { it.source }
-            "$reference (in ${holders.joinToString(" and ")})"
-        }
-        return "The Manifest refers to schemas no fragment holds: $references. A fragment this version of the Wow " +
-            "Gradle plugin completes holds the schema of every class it refers to: rebuild each module named with " +
-            "this version (one an earlier version completed may lack the schema of a command its subscriptions or " +
-            "aggregates schedule), and apply the me.ahoo.wow plugin to a module whose fragment is not completed."
     }
 
     /**

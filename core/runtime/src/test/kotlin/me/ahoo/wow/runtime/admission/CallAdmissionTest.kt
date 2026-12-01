@@ -251,6 +251,24 @@ class CallAdmissionTest {
             commands.assert().hasSize(2)
         }
 
+    @Test
+    fun `a call made for a caller's request naming its own tenant and scope should carry no target (#7498)`(): Unit =
+        runBlocking {
+            val own = CallContext(
+                commandId = "call-4",
+                tenantId = TENANT,
+                scope = Scope("alice"),
+                // A caller's request names no causation (#7692).
+                causation = null,
+                operator = Operator("alice", TENANT),
+                request = CallRequest(false, TargetScope(TENANT, Scope("alice"))),
+            )
+            // No target: admitted though the caller may not act elsewhere, and recorded as not acting elsewhere.
+            val admitted = gateway().execute(request(service, own, requestId = "request-4"))
+            admitted.status.assert().describedAs(admitted.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().operator.assert().isEqualTo(Operator("alice", TENANT))
+        }
+
     /** A call made for alice's request, naming no causation. */
     private fun requested(id: String) =
         CallContext(id, TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())

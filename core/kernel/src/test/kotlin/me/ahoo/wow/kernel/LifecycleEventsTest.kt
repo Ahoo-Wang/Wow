@@ -30,6 +30,7 @@ import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -171,8 +172,8 @@ class LifecycleEventsTest {
         send("cart", Remind("late")).names().assert().containsExactly(Schedules.SCHEDULE_SET)
         send("cart", Forget("late")).names().assert().containsExactly(Schedules.SCHEDULE_CANCELLED)
         send("cart", Forget("late")).assert().isEqualTo(CommandOutcome.Unchanged(3))
-        // A function of the kernel's own that returns the event: the same answer.
-        send("cart", Events(listOf(ScheduleCancelled("late")))).assert().isEqualTo(CommandOutcome.Unchanged(3))
+        // A decide function that returns the event by hand fails the command: only the kernel commits one (#7670).
+        assertThrows<UndeclaredEventException> { send("cart", Events(listOf(ScheduleCancelled("late")))) }
     }
 
     private companion object {

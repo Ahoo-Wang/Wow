@@ -19,6 +19,10 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
@@ -29,10 +33,21 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CommandBodies
 import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.admission.CommandInput
+import me.ahoo.wow.runtime.admission.CommandTarget
+import me.ahoo.wow.runtime.admission.CommandTransformer
+import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.Decoded
+import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.timer.ContextTimerFirer
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.timer.Timer
@@ -95,6 +110,20 @@ data class ImportDeposit(
 /** When an imported account was opened in the other system: a time the node's clock has passed. */
 private const val OPENED: Long = 1_764_000_000_000
 
+/** A deposit whose nullable value is kept in no property its body writer writes (#7684): its own field alone. */
+class SealedDeposit(val amount: Int = 1, pin: String?) {
+    private val secret: String? = pin
+
+    fun secret(): String? = secret
+}
+
+/** A deposit whose required value is a constructor parameter no property holds (#7684). */
+class CheckedDeposit(val amount: Int = 1, pin: String) {
+    init {
+        require(pin.isNotEmpty())
+    }
+}
+
 /** A deposit of one release with a write-only property that has no default (#7574). */
 data class RequiredPinDeposit(
     val amount: Int,
@@ -104,10 +133,11 @@ data class RequiredPinDeposit(
 /**
  * #7534 in a forward between the nodes of one service during a rollout: node-1 runs release N+1, whose `Deposit` has a
  * property node-2's release N does not have, and node-2 owns the aggregate. The command is built by node-1 as an object
- * (a saga's derived command, a timer's command, an admitted command once read) and written by the forward. A property
- * nobody gave is not on the wire as a value: an unset nullable one is `null`, which node-2 reads as absent, and a
- * computed getter is not written. A value a sender gave is still refused, never committed without it; a default is a
- * value its class gives, refused as well. Within one release a write-only property reaches the owner (#7574).
+ * (a saga's derived command, a timer's command, a client's body its port or a `Wow-Call` admitted, a record its intake
+ * re-routes) and written by the forward. A property nobody gave is not on the wire as a value: an unset nullable one is
+ * `null`, which node-2 reads as absent, and a computed getter is not written. A value a sender gave is still refused,
+ * never committed without it; a default is a value its class gives, refused as well on every path, which the build
+ * reports (`CommandRolloutCompatibilityTest`). Within one release a write-only property reaches the owner (#7574).
  */
 class NewerSenderForwardTest : ClusterTestCase() {
     init {
@@ -138,6 +168,55 @@ class NewerSenderForwardTest : ClusterTestCase() {
 
     private fun <C : Any> commandOf(id: String, body: C): Command<C> =
         Command("c-$id", "r-$id", TestNode.ref(id), body, wait = WaitPlan.COMMITTED)
+
+    private val clerk = Caller("t", Scope("clerk"), subject = "clerk")
+
+    /** Node-1's gateway: it admits a request with release N+1's [model], executed through node-1's coordinator. */
+    private fun TestNode.gatewayOf(model: AggregateModel<Account>): CommandGateway =
+        CommandGateway(ModelRegistry(listOf(model)), mapOf(CONTEXT to coordinator), committed = CommittedRequests.NONE)
+
+    /** A client's request for a deposit to the account [id], its body [json] as the client sent it. */
+    private fun deposit(id: String, json: String, caller: Caller = clerk, call: CallContext? = null) =
+        ServerCommandRequest(
+            context = CONTEXT,
+            aggregate = "account",
+            command = "Deposit",
+            body = CommandBody.of(json),
+            caller = caller,
+            aggregateId = id,
+            wait = WaitPlan.COMMITTED,
+            call = call,
+        )
+
+    /** A service's `Wow-Call` for a clerk's deposit. */
+    private val service = Caller(subject = "service:teller", service = true)
+    private val call = CallContext(
+        commandId = "root-1",
+        tenantId = "t",
+        scope = Scope("clerk"),
+        causation = Causation("root-1", "teller/t/1@1"),
+        operator = Operator("clerk", "t"),
+    )
+
+    /** An intake of node-1, release N+1's [model], reading the record of [id] with the body [json] (#7534). */
+    private suspend fun TestNode.reroute(model: AggregateModel<Account>, id: String, json: String) {
+        val topics = InMemoryTopics(1)
+        val intake = CommandIntake(
+            CONTEXT,
+            listOf(model),
+            coordinator,
+            SourceTopics(topics, "", topics, intake = true),
+            admissionOf(),
+        )
+        val wire = CommandWire(
+            type = "$CONTEXT.account.Deposit",
+            id = "c-$id",
+            requestId = "r-$id",
+            ref = TestNode.ref(id),
+            body = ClusterCodec.mapper.readTree(json),
+        )
+        intake.execute(wire, null)
+    }
 
     private fun CommandResult.assertRefused(property: String) {
         status.assert().isEqualTo(CommandResult.Status.REJECTED)
@@ -195,6 +274,175 @@ class NewerSenderForwardTest : ClusterTestCase() {
             )
 
             settlement.committed.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a client's body through the port, its nullable property left unset, commits on release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val result = one.gatewayOf(newer<NotedDeposit>()).execute(deposit(id, """{"amount":1}"""))
+
+            result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+            two.decided.assert().hasSize(1)
+        }
+
+    @Test
+    fun `a client's body through the port, its defaulted property left unset, is refused by release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val result = one.gatewayOf(newer<PrioritisedDeposit>()).execute(deposit(id, """{"amount":1}"""))
+
+            // The forward writes the object the port read: its default, which no client gave (#7534).
+            result.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a property a client set through the port is refused by its owner of release N`(): Unit = runBlocking {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+
+        val result = one.gatewayOf(newer<PrioritisedDeposit>()).execute(deposit(id, """{"amount":1,"priority":2}"""))
+
+        result.assertRefused("priority")
+        two.decided.assert().isEmpty()
+    }
+
+    @Test
+    fun `a computed property a client hands back is not written, and commits on its owner of release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val result = one.gatewayOf(newer<DoubledDeposit>()).execute(deposit(id, """{"amount":1,"doubled":2}"""))
+
+            result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+            two.decided.assert().hasSize(1)
+        }
+
+    @Test
+    fun `a Wow-Call relayed to its owner of release N, its nullable property left unset, commits there`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val result = one.gatewayOf(newer<NotedDeposit>())
+                .execute(deposit(id, """{"amount":1}""", caller = service, call = call))
+
+            result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+            two.decided.assert().hasSize(1)
+        }
+
+    @Test
+    fun `a Wow-Call relayed to its owner of release N, its defaulted property left unset, is refused there`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val result = one.gatewayOf(newer<PrioritisedDeposit>())
+                .execute(deposit(id, """{"amount":1}""", caller = service, call = call))
+
+            result.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a command object a request carries is written from its object, its default refused by release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val request = ServerCommandRequest(
+                context = CONTEXT,
+                aggregate = "account",
+                command = "Deposit",
+                body = CommandBody.Value(PrioritisedDeposit()),
+                caller = clerk,
+                aggregateId = id,
+                wait = WaitPlan.COMMITTED,
+            )
+
+            val result = one.gatewayOf(newer<PrioritisedDeposit>()).execute(request)
+
+            result.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a transformer's result is written from its object, its own body too, refused by release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val model = newer<PrioritisedDeposit>()
+            // It returns the body it was given.
+            val same = object : CommandTransformer {
+                override val input = model.commandType(PrioritisedDeposit::class.java)
+
+                override suspend fun transform(input: CommandInput): CommandTarget =
+                    CommandTarget(input.type, input.body, input.aggregateId, input.headers)
+            }
+            val gateway = CommandGateway(
+                ModelRegistry(listOf(model)),
+                mapOf(CONTEXT to one.coordinator),
+                transformers = listOf(same),
+                committed = CommittedRequests.NONE,
+            )
+
+            val result = gateway.execute(deposit(id, """{"amount":1}"""))
+
+            result.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `the intake's re-route on a hand-off, its nullable property left unset, commits on release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            // Node-1 reads the record of an account node-2 owns now, as an intake does after a hand-off.
+            one.reroute(newer<NotedDeposit>(), id, """{"amount":1}""")
+
+            two.decided.assert().containsExactly("c-$id")
+        }
+
+    @Test
+    fun `the intake's re-route on a hand-off, its defaulted property left unset, is refused by release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            // The re-route writes the object the intake read: its default, which the record did not hold (#7534).
+            one.reroute(newer<PrioritisedDeposit>(), id, """{"amount":1}""")
+
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a timer's own command is written from its object, its default refused by its owner of release N`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val target = TestNode.ref(idOwnedBy("node-2"))
+            val firer = ContextTimerFirer(listOf(newer<PrioritisedDeposit>()), one.coordinator, admissionOf())
+            // Its stored body holds no default nobody gave; it is read into its class, then written from it.
+            val timer = Timer(
+                id = "t-priority",
+                owner = target,
+                key = "deposit",
+                version = 1,
+                partition = 0,
+                rule = ScheduleRule.At(0),
+                dueAt = 0,
+                target = target,
+                commandType = "$CONTEXT.account.Deposit",
+                body = """{"amount":1}""",
+            )
+
+            firer.fire(timer).assert().isEqualTo(TimerOutcomes.REJECTED)
             two.decided.assert().isEmpty()
         }
 
@@ -359,4 +607,48 @@ class NewerSenderForwardTest : ClusterTestCase() {
             settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             received.assert().containsExactly(RequiredPinDeposit(1, "1234"))
         }
+
+    /** A client's [json] for [type], [model]'s, read as the admitting node's port reads it, forwarded to its owner. */
+    private suspend fun forwarded(model: AggregateModel<Account>, type: Class<*>, json: String): CommandResult {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+        val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+        val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+        val read = CommandBodies(ClusterCodec.mapper).decode(CommandBody.Bytes(json.toByteArray()), type)
+        val command = commandOf(id, (read as Decoded).value)
+        return router.route(model, command, null) { error("${command.id} runs on its owner") }.committed
+    }
+
+    @Test
+    fun `a nullable value its class keeps in no property it writes reaches the owner as null through a forward`():
+        Unit = runBlocking {
+        // What the Manifest's generation refuses a command class for (#7684): the forward writes what the class reads,
+        // and it reads this value into no property it writes, so the owner reads the body without it.
+        val received = CopyOnWriteArrayList<Any>()
+
+        val result = forwarded(
+            newer<SealedDeposit>(received),
+            SealedDeposit::class.java,
+            """{"amount":1,"pin":"1234"}"""
+        )
+
+        result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        (received.single() as SealedDeposit).secret().assert().isNull()
+    }
+
+    @Test
+    fun `a required value its class keeps in no property it writes fails to read on the owner through a forward`():
+        Unit = runBlocking {
+        val received = CopyOnWriteArrayList<Any>()
+
+        val result = forwarded(
+            newer<CheckedDeposit>(received),
+            CheckedDeposit::class.java,
+            """{"amount":1,"pin":"1234"}"""
+        )
+
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        received.assert().isEmpty()
+    }
 }

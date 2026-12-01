@@ -320,6 +320,17 @@ class EventManifest @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    /**
+     * The full names a record of this event, of the aggregate [aggregate] of [context], carries on that aggregate's
+     * stream, as a node names it in its log and answers it: its [name] and each former name ([aliases]),
+     * `context.aggregate.<name>` for one without a dot and as it is written for one with a dot, as the kernel reads an
+     * alias, each once. The one rule of every reader that knows a peer's events by the names a node answers: the
+     * published streams' consumer and `wow-client`'s events query.
+     */
+    @InternalWowApi
+    fun namesIn(context: String, aggregate: String): List<String> =
+        (listOf(name) + aliases).map { if ('.' in it) it else "$context.$aggregate.$it" }.distinct()
+
     override fun toString(): String =
         "EventManifest(name=$name, aliases=$aliases, revision=$revision, schema=$schema, description=$description)"
 

@@ -92,6 +92,16 @@ class WireScalarsTest {
         val double: Double = 1.5,
         val boxedDouble: Double? = 1.5,
         val bigDecimal: BigDecimal = BigDecimal("2.50"),
+        // Kotlin's unsigned numbers, held as their signed primitives and as their classes (#7679), and a Number.
+        val uByte: UByte = UByte.MAX_VALUE,
+        val boxedUByte: UByte? = UByte.MAX_VALUE,
+        val uShort: UShort = UShort.MAX_VALUE,
+        val boxedUShort: UShort? = UShort.MAX_VALUE,
+        val uInt: UInt = UInt.MAX_VALUE,
+        val boxedUInt: UInt? = UInt.MAX_VALUE,
+        val uLong: ULong = ULong.MAX_VALUE,
+        val boxedULong: ULong? = ULong.MAX_VALUE,
+        val number: Number = 1.5,
         val instant: Instant = Instant.parse("2026-01-02T03:04:05Z"),
         val offsetDateTime: OffsetDateTime = OffsetDateTime.parse("2026-01-02T03:04:05+08:00"),
         val zonedDateTime: ZonedDateTime = ZonedDateTime.parse("2026-01-02T03:04:05+08:00[Asia/Shanghai]"),
@@ -167,10 +177,12 @@ class WireScalarsTest {
 
     @Test
     fun `each value's schema should be of the JSON type and format Wow's JSON writes it as`() {
-        // A Kotlin duration the JVM holds as a long is described as the class Kotlin declares.
+        // A Kotlin value class the JVM holds as a primitive, a duration or an unsigned number, is described as the
+        // class Kotlin declares.
         val fields = Values::class.declaredMemberProperties.associate { property ->
             val declared = (property.returnType.classifier as KClass<*>).java
-            property.name to if (declared == kotlin.time.Duration::class.java) declared else property.javaField!!.type
+            val held = property.javaField!!.type
+            property.name to if (held.isPrimitive && !declared.isPrimitive) declared else held
         }
         val disagreements = fields.mapNotNull { (name, type) ->
             val schema = schema(name)

@@ -79,9 +79,12 @@ import { filter, listQuery } from '@ahoo-wang/wow-client/dsl';
 const query = listQuery({ filter: filter.eq('state.status', 'PAID'), limit: 20 });
 const inStore = await orderQueries.list(query, { space: 'store-42' });
 const forTenant = await orderQueries.list(query, { scope: { tenantId: 'tenant-b' } });
+const everyOwner = await orderQueries.list(query, {
+  scope: { tenantId: 'tenant-b', ownerId: null, spaceId: null },
+});
 ```
 
-A caller that may not act in the scope it names is refused with 403.
+`forTenant` reads `tenant-b` in the caller's own owner and space; `everyOwner` names no owner and no space, so it reads every owner's orders there. A node of the release before reads a tenant alone as no owner and no space ([Wow-Scope](../reference/http#wow-scope)). A caller that may not act in the scope it names is refused with 403.
 
 ## An interceptor of your own
 

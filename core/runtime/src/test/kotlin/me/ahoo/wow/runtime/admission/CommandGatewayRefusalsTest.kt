@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
+import java.nio.charset.Charset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
@@ -212,6 +213,28 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
         gateway.execute(request(wait = WaitPlan.COMMITTED).copyWith(body = CommandBody.Tree(text))).status
             .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         AdmissionLimits.writesNul("\\u000".toByteArray()).assert().isFalse()
+    }
+
+    @Test
+    fun `a body in another encoding than UTF-8 is malformed, whatever it writes`(): Unit = runBlocking {
+        // #7701: a reader detects UTF-16 and UTF-32 from their zero bytes, where the NUL scan reads UTF-8 bytes alone.
+        val gateway = gateway()
+        val escaped = """{"sku":"a\\u0000b"}"""
+        val plain = """{"sku":"apple"}"""
+        for (charset in listOf(Charsets.UTF_16BE, Charsets.UTF_16LE, Charsets.UTF_16, Charset.forName("UTF-32"))) {
+            for (json in listOf(escaped, plain)) {
+                val refused = gateway.execute(request().copyWith(body = CommandBody.Bytes(json.toByteArray(charset))))
+                refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                refused.error!!.message.assert().isEqualTo(
+                    "The body is not UTF-8: it holds a zero byte, which a command's JSON in UTF-8 never writes."
+                )
+            }
+        }
+        decided.assert().isEmpty()
+        // UTF-8, its byte order mark included, as a reader may skip it.
+        val marked = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + plain.toByteArray()
+        gateway.execute(request(wait = WaitPlan.COMMITTED).copyWith(body = CommandBody.Bytes(marked))).status
+            .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
     }
 
     @Test
