@@ -85,7 +85,8 @@ export interface WowClientOptions {
  *
  * A target naming exactly the caller's own tenant and scope is no target: the
  * service takes it as the caller's own request, which a caller not allowed to
- * act across scopes may send too. No id holds a control character.
+ * act across scopes may send too. No id holds a control character or a line
+ * or paragraph separator.
  */
 export interface TargetScope {
   readonly tenantId?: string;
@@ -96,13 +97,14 @@ export interface TargetScope {
 /**
  * An id as `Wow-Scope` writes it: a string when a string holds it (printable
  * ASCII), else an RFC 9651 Display String (#7700). One that holds a control
- * character (C0, DEL or C1) is no id a header names.
+ * character (C0, DEL or C1) or a line or paragraph separator (U+2028, U+2029)
+ * is no id a header names.
  */
 function idOf(value: string): string {
   // eslint-disable-next-line no-control-regex -- the characters it refuses
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) {
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
     throw new TypeError(
-      'A Wow-Scope id holds no control character (C0, DEL or C1).',
+      'A Wow-Scope id holds no control character (C0, DEL or C1) and no line or paragraph separator (U+2028, U+2029).',
     );
   }
   return /^[\x20-\x7e]*$/.test(value)

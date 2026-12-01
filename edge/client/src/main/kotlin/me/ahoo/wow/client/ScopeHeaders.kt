@@ -20,15 +20,25 @@ import me.ahoo.wow.api.wire.ScopeHeader
 
 /**
  * The `Wow-Scope` the HTTP clients write for [target], a request of this caller (#7498): the scope the request acts in,
- * the target's own, else this caller's, each member the caller has, beside the tenant the target names. A node of this
- * release reads a tenant alone as the caller's own scope, and one of the release before as no owner and no space, so
- * the client writes the caller's scope out and both read the same one; a caller with no owner and no space writes the
- * tenant alone, which both read as that. Null for no target, or one that names nothing: the request carries no header.
+ * the target's own, else this caller's, each member the caller has, beside the tenant the target names unless it is
+ * this caller's own, which names nothing ([me.ahoo.wow.api.client.targetTenantOf], as the command client drops it).
+ * Null for no target, or one that names nothing once its own tenant is dropped: the request carries no header.
+ *
+ * The caller is the one the client was given. In user mode it only chooses the credential to forward: the node resolves
+ * its own caller from that credential, whose scope may not be this caller's, so a target of this caller's own tenant
+ * alone is dropped, not written out in this caller's scope as one the node's caller may not name.
+ * A node of this release reads a tenant alone as its caller's own scope, and one of the release before as no owner and
+ * no space: written out, both read the same scope where the client's caller is the one the node resolves. A client
+ * given none ([me.ahoo.wow.api.caller.Caller.ANONYMOUS], no owner and no space) writes the tenant alone, which the two
+ * read apart, as they read the TypeScript client's. An id outside printable ASCII is written as a Display String,
+ * which a node of the release before refuses.
  */
 internal fun Caller.scopeHeaderOf(target: TargetScope?): String? {
-    if (target == null || target.tenantId == null && target.scope == null) {
+    val tenant = target?.tenantId?.takeUnless { it == tenantId }
+    val named = target?.scope
+    if (tenant == null && named == null) {
         return null
     }
-    val scope = target.scope ?: scope.takeUnless { it == Scope.NONE }
-    return ScopeHeader.format(TargetScope.of(target.tenantId, scope))
+    val scope = named ?: scope.takeUnless { it == Scope.NONE }
+    return ScopeHeader.format(TargetScope.of(tenant, scope))
 }

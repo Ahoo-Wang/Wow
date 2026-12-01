@@ -63,7 +63,8 @@ fun interface TenantPolicy {
      * caller may name one is checked apart), by the one rule ([tenantOf]): a target's tenant is named, whoever names
      * it, the caller's own beside another scope included; with none, the caller's tenant is the acting one. A target
      * of the caller's own tenant and scope is none by then ([targetOf], #7498), so a type of a fixed tenant is in it,
-     * as for a request without one.
+     * as for a request without one; but a reserved target stays a target ([targetOf]), so one that names a tenant names
+     * it, the caller's own included, and a type fixed to another tenant refuses it ([TenantConflictException]).
      */
     fun tenantOf(type: AggregateType, caller: Caller, target: TargetScope? = null): String =
         target?.tenantId?.let { tenantOf(type, it, null) } ?: tenantOf(type, null, caller.tenantId)

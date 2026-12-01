@@ -29,7 +29,9 @@ import java.io.ByteArrayOutputStream
  * and every byte outside printable ASCII written `%` and two lowercase hex digits, for an id no string holds
  * (`owner=%"%e5%bc%a0%e4%b8%89"`, #7700). The three that spell one id mean the same. [format] writes an id a string
  * holds as a string, and any other as a Display String; it writes no token. No id holds a control character (C0, DEL
- * or C1): a Display String that decodes to one is malformed, and [format] refuses to write one.
+ * or C1) or a line or paragraph separator (U+2028, U+2029), which break a line in most viewers as a line feed does:
+ * a Display String that decodes to one is malformed, and [format] refuses to write one. A format character (a
+ * zero-width joiner, a direction mark) is kept, since an id in some scripts holds one.
  *
  * - `tenant` names the tenant to act in; without it, the sender's own.
  * - `owner` and `space` name the scope as a whole. A header that names neither keeps the sender's own owner and space
@@ -158,10 +160,10 @@ object ScopeHeader {
 
     /**
      * [value] as a string when a string holds it (printable ASCII), else as a Display String (#7700); an id that holds
-     * a control character is none a header names.
+     * a control character or a line separator ([breaksLine]) is none a header names.
      */
     private fun idOf(value: String): String {
-        require(value.none(Char::isISOControl)) { CONTROL }
+        require(value.none(::breaksLine)) { CONTROL }
         return if (value.all { it.code in PRINTABLE }) {
             "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         } else {
@@ -196,8 +198,15 @@ object ScopeHeader {
     /** The characters a string holds: printable ASCII. */
     private val PRINTABLE = 0x20..0x7E
 
-    /** Why an id holding a control character is refused, read or written; the id is not echoed. */
-    private const val CONTROL = "A Wow-Scope id holds no control character (C0, DEL or C1)."
+    /**
+     * Whether [char] is one no id holds: a control character (C0, DEL or C1), or the line or paragraph separator
+     * (U+2028, U+2029), each of which starts a line of an audit log or a viewer as a line feed does.
+     */
+    private fun breaksLine(char: Char): Boolean = char.isISOControl() || char == '\u2028' || char == '\u2029'
+
+    /** Why an id that [breaksLine] is refused, read or written; the id is not echoed. */
+    private const val CONTROL =
+        "A Wow-Scope id holds no control character (C0, DEL or C1) and no line or paragraph separator (U+2028, U+2029)."
 
     /** A parser of the subset of RFC 8941 §4.2.2 dictionaries whose members are strings or tokens. */
     private class Dictionary(private val input: String) {
@@ -345,7 +354,7 @@ object ScopeHeader {
             } catch (invalid: CharacterCodingException) {
                 throw IllegalArgumentException("A Wow-Scope Display String holds UTF-8 only.", invalid)
             }
-            require(id.none(Char::isISOControl)) { CONTROL }
+            require(id.none(::breaksLine)) { CONTROL }
             return id
         }
 
