@@ -187,42 +187,6 @@ class AggregateIdManifestTest {
     }
 
     @Test
-    fun `an aggregate id property Wow's JSON reads but never writes should fail the compilation`() {
-        // #7657: a sender without the command's model reads the id from the body Wow's JSON writes, which holds none.
-        val (_, result) = compileModel(
-            "generate",
-            context,
-            stock(
-                commands = """
-                data class Parameter(
-                    @AggregateId @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val productId: String,
-                )
-                class Property(id: String) {
-                    @AggregateId
-                    @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-                    val productId: String = id
-                }
-                data class Written(
-                    @AggregateId @JsonProperty(access = JsonProperty.Access.READ_WRITE) val productId: String,
-                )
-                """.trimIndent(),
-                functions = """
-                fun onCommand(command: Parameter): Stocked = Stocked(0)
-                fun onCommand(command: Property): Stocked = Stocked(0)
-                fun onCommand(command: Written): Stocked = Stocked(0)
-                """.trimIndent(),
-            ),
-        )
-        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-        val why = "is not written by Wow's JSON (@JsonProperty(access = WRITE_ONLY)): a command's aggregate id is " +
-            "read from the command as Wow's JSON writes it, so a sender without the command's model would read none"
-        result.messages.assert()
-            .contains("command Parameter's @AggregateId property productId $why")
-            .contains("command Property's @AggregateId property productId $why")
-            .doesNotContain("command Written's")
-    }
-
-    @Test
     fun `an aggregate whose id is its owner's should take no command whose body names its aggregate`() {
         val (_, result) = compileModel(
             "generate",
@@ -286,9 +250,6 @@ class AggregateIdManifestTest {
             "@JsonIgnoreProperties({\"stockId\"}) public record Rename(@AggregateId String stockId, String title) {}",
             "@JsonIgnoreProperties({\"stock\"}) " +
                 "public record Rename(@AggregateId @JsonProperty(\"stock\") String stockId, String title) {}",
-            // Read, never written (#7657).
-            "public record Rename(" +
-                "@AggregateId @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String stockId, String title) {}",
         ).forEach { record ->
             val (_, result) = compile("package sample;\n$annotations$record")
             result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)

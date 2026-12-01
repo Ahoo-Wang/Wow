@@ -32,8 +32,6 @@ import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
-import me.ahoo.wow.compiler.model.symbol.jsonWriteOnly
-import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyAt
 import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
@@ -53,21 +51,12 @@ internal data class AggregateIdBinding(val property: String, val json: String, v
  * - it is no `String`, or a `String?` of a command that does not create its aggregate, which must name one;
  * - it is private or protected, so the generated model cannot read it: a Java field is read by its public getter;
  * - Wow's JSON does not write it (`@JsonIgnore`, or the class's `@JsonIgnoreProperties` names it), so a sender's
- *   body would not hold it; nor when it only reads it (`@JsonProperty(access = WRITE_ONLY)`): a sender without the
- *   command's model reads the id from the command as Wow's JSON writes it (`BodyAggregateIds.ofCommand`);
+ *   body would not hold it;
  * - the command is `@Unaddressed`: its transformer finds its aggregate.
  */
 internal object AggregateIdResolver {
     private const val AGGREGATE_ID = "me.ahoo.wow.api.annotation.AggregateId"
     private val STRINGS = setOf("kotlin.String", "java.lang.String")
-
-    /** A `@JsonProperty` whose arguments KSP did not read is told once, by the wire name read from it before. */
-    private val told: MutableList<String> get() = mutableListOf()
-
-    /** Why an `@AggregateId` that Wow's JSON reads and never writes is refused (#7657). */
-    private const val WRITE_ONLY = "is not written by Wow's JSON (@JsonProperty(access = WRITE_ONLY)): a command's " +
-        "aggregate id is read from the command as Wow's JSON writes it, so a sender without the command's model " +
-        "would read none"
 
     /** The name a command suppresses the warning of an `id` it does not mark `@AggregateId` with ([unmarkedId]). */
     const val UNMARKED_AGGREGATE_ID = "UnmarkedAggregateId"
@@ -109,8 +98,6 @@ internal object AggregateIdResolver {
         if (property.jsonIgnored(problems) || propertyName in ignored || wireName in ignored) {
             problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): it writes the " +
                 "property that holds the aggregate's id, so a sender's body holds it"
-        } else if (property.jsonWriteOnly(told)) {
-            problems += "$where $WRITE_ONLY"
         }
         if (unaddressed) {
             problems += "command $name is @Unaddressed and has an @AggregateId property: a transformer finds an " +
@@ -168,8 +155,6 @@ internal object AggregateIdResolver {
         if (jsonIgnoredAt(component.sites, problems) || component.name in ignored || wireName in ignored) {
             problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): it writes the " +
                 "component that holds the aggregate's id, so a sender's body holds it"
-        } else if (jsonWriteOnlyAt(component.sites, told)) {
-            problems += "$where $WRITE_ONLY"
         }
         // A Java String is a platform type: a creation may leave it out, any other command must name one.
         return AggregateIdBinding(component.name, wireName, nullable = creation != "NONE")
