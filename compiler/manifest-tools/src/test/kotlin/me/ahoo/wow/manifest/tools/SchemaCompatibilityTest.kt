@@ -431,6 +431,21 @@ class SchemaCompatibilityTest {
     }
 
     @Test
+    fun `an alternative that still takes the old one's values should report its own changes at its index`() {
+        val old = mapOf("anyOf" to listOf(STRING, obj("a" to STRING)))
+        val new = mapOf("anyOf" to listOf(STRING, obj("a" to STRING, "b" to STRING)))
+        changes(old, new).assert().containsExactly("ADDITIVE s.anyOf[1].b: optional field added")
+        // A stored record is read as an input is.
+        SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.STORED).map { it.toString() }
+            .assert().containsExactly("ADDITIVE s.anyOf[1].b: optional field added")
+        // Matched by two old alternatives, it reports a change of the same line once.
+        val twice = mapOf("anyOf" to listOf(obj("a" to STRING), obj("a" to STRING)))
+        changes(twice, mapOf("anyOf" to listOf(obj("a" to STRING, "b" to STRING)))).assert()
+            .containsExactly("ADDITIVE s.anyOf[0].b: optional field added")
+    }
+
+    @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
         val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
         fun alternatives(keyword: String, vararg types: String) =

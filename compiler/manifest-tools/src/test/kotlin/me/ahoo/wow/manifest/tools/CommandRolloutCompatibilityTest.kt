@@ -93,7 +93,10 @@ class CommandRolloutCompatibilityTest {
         val doubled: Long get() = amount * 2
     }
 
-    /** The release after: [Payee] and [Payment.Card] gain a defaulted property, every class that reaches them kept. */
+    /**
+     * The release after: [Payee] and [Payment.Card] gain a defaulted property and [Payment.Wallet] a nullable one, every
+     * class that reaches them kept.
+     */
     object After {
         data class Payee(val name: String, val priority: Int = 0)
 
@@ -105,7 +108,7 @@ class CommandRolloutCompatibilityTest {
         sealed interface Payment {
             data class Card(val number: String, val priority: Int = 0) : Payment
 
-            data class Wallet(val id: String) : Payment
+            data class Wallet(val id: String, val note: String? = null) : Payment
         }
 
         data class Transfer(val payee: Payee, val backup: Payee?, val payees: List<Payee>, val payment: Payment)
@@ -293,6 +296,7 @@ class CommandRolloutCompatibilityTest {
             "BREAKING $TRANSFER.backup.priority: $DEFAULTED",
             "BREAKING $TRANSFER.payees[].priority: $DEFAULTED",
             "BREAKING $TRANSFER.payment.anyOf[0].allOf[0].priority: $DEFAULTED",
+            "ADDITIVE $TRANSFER.payment.anyOf[1].allOf[0].note: optional field added",
             "ADDITIVE $ACCOUNT.events[Transferred].schema.payee.priority: optional field added",
             "ADDITIVE $ACCOUNT.events[Transferred].schema.payees[].priority: optional field added",
             "ADDITIVE $ACCOUNT.state.payee.priority: optional field added",
