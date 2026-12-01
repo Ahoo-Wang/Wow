@@ -165,22 +165,25 @@ class UnsignedNumbersTest {
     }
 
     @Test
-    fun `a value class over an unsigned number is described as the signed int Wow's JSON writes, held refused`() {
-        // Jackson writes the value class as the JVM's int that holds its UInt, signed, and its schema says so: an
-        // int32, not a UInt's range. Found beside #7679, not fixed by it.
-        text(propertiesOf(Basket::class.java)["quantity"]).assert()
-            .isEqualTo(text(mapOf("type" to "integer", "format" to "int32")))
+    fun `a value class over an unsigned number, which Wow's JSON writes as its signed int, is refused`() {
+        // Wow's JSON writes the value class as the JVM's int that holds its UInt, signed, and reads that back, so a
+        // reader outside Wow reads -1: the generation refuses it (#7724), nullable or a list's items too.
         WowJson.mapper.writeValueAsString(Basket(Quantity(UInt.MAX_VALUE))).assert().isEqualTo("""{"quantity":-1}""")
         WowJson.mapper.readValue("""{"quantity":-1}""", Basket::class.java).quantity.assert()
             .isEqualTo(Quantity(UInt.MAX_VALUE))
-        // Held, nullable or in a list, it is the value class itself, which Jackson does not write as an object.
-        listOf(HeldQuantity::class.java, ListedQuantities::class.java).forEach { type ->
+        mapOf(
+            Basket::class.java to "quantity, a value class over UInt",
+            HeldQuantity::class.java to "quantity, a value class over UInt",
+            ListedQuantities::class.java to
+                "quantities, a value class over UInt in its type kotlin.collections.List<${Quantity::class.java.name}>",
+        ).forEach { (type, problem) ->
             assertThrows<IllegalStateException> {
                 SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type))
             }.message.assert().isEqualTo(
-                "Jackson does not write ${Quantity::class.java.name} as an object (a custom serializer or " +
-                    "@JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put(" +
-                    "\"${Quantity::class.java.name}\", \"<JSON Schema>\") }."
+                "Properties whose type is a value class over an unsigned number, which Wow's JSON writes as its " +
+                    "signed carrier (UInt.MAX_VALUE as -1) and whose nullable form does not read back: " +
+                    "${type.name}#$problem. Hold the unsigned number itself, or a value class over a Long or a " +
+                    "String; no schema override lets it through."
             )
         }
     }
