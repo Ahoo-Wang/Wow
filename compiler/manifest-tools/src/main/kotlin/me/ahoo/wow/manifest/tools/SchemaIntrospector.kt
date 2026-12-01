@@ -219,7 +219,13 @@ internal class SchemaIntrospector(
             context.aggregates.mapNotNull { aggregate ->
                 val key = Manifest.schemaKey(aggregate.state.schema)
                 val state = load(key)
-                val indexes = QueryIndexes.of(aggregate.name, state, queryKeywords.propertyIndexes(state), defs)
+                val indexes = QueryIndexes.of(
+                    aggregate.name,
+                    state,
+                    queryKeywords.propertyIndexes(state),
+                    defs,
+                    aggregate.access.map { it.name },
+                )
                 if (indexes.isEmpty()) return@mapNotNull null
                 val owner = "${context.name}.${aggregate.name}"
                 indexed.put(key, owner)?.let { other ->

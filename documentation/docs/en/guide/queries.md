@@ -118,13 +118,13 @@ var status: ProductStatus = ProductStatus.DRAFT
     private set
 ```
 
-The annotations go on the field (`@field:`), since the compiler reads them from the compiled state.
+The annotations go on the field (`@field:`), since the compiler reads them from the compiled state. A key is a field of the snapshot query model: a system field (`tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `firstEventTime`, `lastEventTime`, and the operators' `operator.id`, `operator.tenantId`, `operator.actedElsewhere` and the same of `firstOperator`), an access attribute the aggregate declares (`access.<name>`), or a `state.` path. The build refuses any other, naming the index and the key.
 
 ### Sort direction {#index-sort-direction}
 
 An index serves a sort by its keys in both directions: the store reads it forward or backward. So `@QueryIndex` has no direction, and a "latest first" list needs none:
 
-- **Latest first, over all of them:** index the time alone. That is `@QueryIndex(on = "lastEventTime")` on the state class for when a snapshot last changed, or `@field:QueryIndex` on a time field of the state, such as `createdAt`.
+- **Latest first, over all of them:** index the time alone. That is `@QueryIndex(on = "lastEventTime")` on the state class for when a snapshot last changed, or `@field:QueryIndex` on a time field of the state held as epoch milliseconds (a `Long`), such as `createdAt`. A time held as a date string (an `Instant`, `format: date-time`) is refused at the start on PostgreSQL and MongoDB, which store it as text that neither ranges nor sorts; Elasticsearch indexes it.
 - **Latest first within a status:** `@field:QueryIndex(with = ["lastEventTime"])` on `status`. A query equal on the leading key reads the next one in order, either way.
 
 ```kotlin
