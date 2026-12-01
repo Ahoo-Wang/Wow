@@ -41,7 +41,10 @@ class ContractMergeTest {
     @TempDir
     lateinit var directory: File
 
-    /** The service's own module: a saga of `payment` taking `billing.Charged` by type. */
+    /**
+     * The service's own module: a saga of `payment` taking `billing.Charged` by type, whose schema its fragment holds,
+     * as this version's completion writes it (the merge refuses a fragment that lacks one, as a node's start does).
+     */
     private fun service(): File = File(directory, "payment").also { classes ->
         val manifest = Manifest(
             contexts = listOf(
@@ -61,6 +64,7 @@ class ContractMergeTest {
                     ),
                 ),
             ),
+            defs = mapOf("billing.Charged" to mapOf("type" to "object")),
         )
         ManifestJson.write(manifest, File(classes, "${Manifest.FRAGMENT_DIRECTORY}/payment.json"))
     }

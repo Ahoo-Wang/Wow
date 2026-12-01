@@ -28,6 +28,8 @@ outline: deep
 | 缺少主题，或命令主题的分区数不对 | `wow.kafka.ddl: validate`，而运维人员没有按日志的需要创建主题 | 创建主题：命令主题的分区数恰好是 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
 | 另一种格式的结构 | 一张以本版本 Wow 不读取的格式记录的表 | 用写下它的那个 Wow 版本打开它，或者从空的存储开始；绝不要编辑 `wow_format` |
 | 契约与其 api 模块的类型版本不一致 | 一个上下文的契约所列的类，类路径上只有一部分：一个版本的契约配上另一个版本的类型，Maven 构建分别解析两者时就可能这样 | 依赖 api 模块的同一个版本，它的 jar 与分类器 `contract` 一起（[构建因契约失败](#a-build-fails-over-contracts)） |
+| The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 类路径上节点自己的某个片段指名了它自己的 `$defs` 没有的 schema，即使另一个片段持有它：最常见的是由较早版本的 Wow Gradle 插件补全的片段，它可能缺少订阅按类型接收的对端事件的 schema，或者它所定时的命令的 schema；其次是不由构建写出的片段，手写的，或者构建之后被改过的。构建同样会拒绝这样的片段。对端的契约不受此约束 | 用这个版本的 Wow Gradle 插件（`me.ahoo.wow`）重新构建该模块，它会写出片段所指名的每个 schema；或者给手写的片段补上它指名的 schema（[Manifest](../guide/manifest)） |
+| The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 节点自己的某个片段没有以 `#/$defs/<key>` 的形式指名状态、命令或事件的 schema（写成了裸名字、另一个文档的指针或者 URL），而构建从不这样写 | 用 Wow Gradle 插件生成这个片段，或者把每个这样的 schema 写成 `#/$defs/<key>`，`<key>` 是它的 schema 在片段 `$defs` 中的键 |
 
 ## 命令超时 {#commands-time-out}
 

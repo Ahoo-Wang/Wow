@@ -243,8 +243,50 @@ class ManifestToolsTest {
         val classpath = listOf(classesDirectory("classes", "shop" to fragment("shop", CartState::class.java)))
         assertThrows<IllegalStateException> {
             ManifestTools.merge(classpath, emptyMap(), "store", "fallback", null, File(directory, "manifest.json"))
-        }.message.assert().contains("refers to schemas no fragment holds").contains(CartState::class.java.name)
+        }.message.assert().startsWith(
+            "The fragment classes META-INF/wow/manifest/shop.json refers to schemas it does not hold: " +
+                "${schemaRef(CartState::class.java.name)}. ",
+        )
         File(directory, "manifest.json").exists().assert().isFalse()
+    }
+
+    @Test
+    fun `merging should refuse a fragment that names a schema it does not hold, as a node's start does`() {
+        // The node checks each fragment by itself, every reference at any depth: so does its build, before it assembles.
+        val cart = CartState::class.java.name
+        val account = AccountState::class.java.name
+        val objectSchema = mapOf("type" to "object")
+        val output = File(directory, "manifest.json")
+        fun refusal(vararg classpath: Pair<File, String>): String = assertThrows<IllegalStateException> {
+            val owners = classpath.associate { (entry, owner) -> entry.path to owner }
+            ManifestTools.merge(classpath.map { it.first }, owners, "store", "fallback", null, output)
+        }.message!!
+
+        // The shop names its state's schema, which only the billing holds.
+        val billing = fragment(
+            "billing",
+            AccountState::class.java,
+            mapOf(account to objectSchema, cart to objectSchema),
+        )
+        refusal(
+            classesDirectory("shop", "shop" to fragment("shop", CartState::class.java)) to "project ':shop'",
+            jar("billing", billing) to "project ':billing'",
+        ).assert().startsWith(
+            "The fragment project ':shop' META-INF/wow/manifest/shop.json refers to schemas it does not hold: " +
+                "${schemaRef(cart)}. ",
+        )
+        // A schema of a jar's fragment refers to a definition the fragment does not hold.
+        val amount = mapOf("type" to "object", "properties" to mapOf("amount" to mapOf("\$ref" to schemaRef("Amount"))))
+        refusal(
+            classesDirectory("held", "shop" to fragment("shop", CartState::class.java, mapOf(cart to objectSchema))) to
+                "project ':shop'",
+            jar("billing", fragment("billing", AccountState::class.java, mapOf(account to amount)), "ledger") to
+                "ledger.jar",
+        ).assert().startsWith(
+            "The fragment ledger.jar META-INF/wow/manifest/billing.json refers to schemas it does not hold: " +
+                "${schemaRef("Amount")}. ",
+        )
+        output.exists().assert().isFalse()
     }
 
     @Test
