@@ -33,19 +33,28 @@ import java.io.File
 
 /**
  * The merge's check of the commands a saga derives or calls ([ManifestTools.undecidedCommands]), as a node checks them
- * at its start: a call goes to another context's gateway, so a system command, which no context's gateway takes, is
- * refused as a call and kept as a derive, and each verb is told what to do.
+ * at its start: a call goes to another context's gateway, so a system command, which no context's gateway takes, and a
+ * command of the service's own context are refused as calls and kept as derives, and each kind is told what to do.
  */
 class SagaCommandChecksTest {
     class CartState
 
     class Reserve
 
+    class Checkout
+
     @TempDir
     lateinit var directory: File
 
-    /** The merge of a fragment of `shop` whose saga `CartSaga.onEvent` derives [derives] and calls [calls]. */
-    private fun merge(derives: List<String> = emptyList(), calls: List<String> = emptyList()): File {
+    /**
+     * The merge of a fragment of `shop` whose saga `CartSaga.onEvent` derives [derives] and calls [calls], and whose
+     * aggregate `cart` decides [commands].
+     */
+    private fun merge(
+        derives: List<String> = emptyList(),
+        calls: List<String> = emptyList(),
+        commands: List<CommandManifest> = emptyList(),
+    ): File {
         val saga = SubscriptionManifest(
             name = "CartSaga.onEvent",
             kind = SubscriptionKind.SAGA,
@@ -54,13 +63,18 @@ class SagaCommandChecksTest {
             derives = derives,
             calls = calls,
         )
-        val referred = (derives + calls + schemaRef(CartState::class.java.name)).filter { it.startsWith("#") }
+        val referred = (derives + calls + commands.map { it.schema } + schemaRef(CartState::class.java.name))
+            .filter { it.startsWith("#") }
         val fragment = Manifest(
             contexts = listOf(
                 ContextManifest(
                     name = "shop",
                     aggregates = listOf(
-                        AggregateManifest(name = "cart", state = StateManifest(schemaRef(CartState::class.java.name))),
+                        AggregateManifest(
+                            name = "cart",
+                            state = StateManifest(schemaRef(CartState::class.java.name)),
+                            commands = commands,
+                        ),
                     ),
                     subscriptions = listOf(saga),
                 ),
@@ -85,20 +99,45 @@ class SagaCommandChecksTest {
     }
 
     @Test
-    fun `each verb should be told what to do, a call never to name a command of the service`() {
-        val reserve = schemaRef(Reserve::class.java.name)
-        val derived = assertThrows<IllegalStateException> { merge(derives = listOf(reserve)) }.message!!
-        derived.assert().contains("- shop/CartSaga.onEvent derives ${Reserve::class.java.name}")
-            .contains(DERIVED).doesNotContain(CALLED)
-        val called = assertThrows<IllegalStateException> { merge(calls = listOf(reserve)) }.message!!
-        called.assert().contains("- shop/CartSaga.onEvent calls ${Reserve::class.java.name}")
-            .contains(CALLED).doesNotContain(DERIVED)
-        val both = assertThrows<IllegalStateException> { merge(derives = listOf(reserve), calls = listOf(reserve)) }
-        both.message.assert().contains(DERIVED).contains(CALLED)
+    fun `a saga's call by a reference keyed by a system command's name should be refused as a system command's`() {
+        // No writer keys a system command's schema by its name; a hand-written Manifest may, and a node refuses it.
+        val keyed = schemaRef("wow.lifecycle.TransferOwner")
+        assertThrows<IllegalStateException> { merge(calls = listOf(keyed)) }.message.assert()
+            .contains("- shop/CartSaga.onEvent calls wow.lifecycle.TransferOwner, a system command")
+            .contains(SYSTEM).doesNotContain(CALLED)
     }
 
     @Test
-    fun `a class several decided commands share should be no undecided command, derived or called`() {
+    fun `a saga's call of a command of the service's own context should be refused, as the node refuses it`() {
+        val checkout = CommandManifest("Checkout", schema = schemaRef(Checkout::class.java.name))
+        val own = "- shop/CartSaga.onEvent calls shop.cart.Checkout, a command of the service's own context shop"
+        listOf(checkout.schema, "shop.cart.Checkout").forEach { call ->
+            assertThrows<IllegalStateException> { merge(calls = listOf(call), commands = listOf(checkout)) }
+                .message.assert().describedAs(call).contains(own).contains(OWN).doesNotContain(CALLED)
+        }
+        // Derived, it goes to its own context's command bus.
+        ManifestJson.read(merge(derives = listOf(checkout.schema), commands = listOf(checkout)))
+            .contexts.single().subscriptions.single().derives.assert().containsExactly("shop.cart.Checkout")
+    }
+
+    @Test
+    fun `each kind should be told what to do in a line of its own`() {
+        val reserve = schemaRef(Reserve::class.java.name)
+        val derived = assertThrows<IllegalStateException> { merge(derives = listOf(reserve)) }.message!!
+        derived.assert().startsWith(HEADER).contains("- shop/CartSaga.onEvent derives ${Reserve::class.java.name}")
+            .contains(DERIVED).doesNotContain(CALLED)
+        val called = assertThrows<IllegalStateException> { merge(calls = listOf(reserve)) }.message!!
+        called.assert().contains("- shop/CartSaga.onEvent calls ${Reserve::class.java.name}")
+            .contains(CALLED).doesNotContain(DERIVED).doesNotContain(SYSTEM)
+        val system = schemaRef(TransferOwner::class.java.name)
+        val all = assertThrows<IllegalStateException> {
+            merge(derives = listOf(reserve), calls = listOf(reserve, system))
+        }
+        all.message.assert().contains("$DERIVED\n$CALLED\n$SYSTEM")
+    }
+
+    @Test
+    fun `a class several decided commands share should be no undecided command, and its call the service's own`() {
         // The merge keeps such a reference as the class: it names none of the commands alone.
         val shared = schemaRef(Reserve::class.java.name)
         fun aggregate(name: String) = AggregateManifest(
@@ -123,14 +162,20 @@ class SagaCommandChecksTest {
                 ),
             ),
         )
-        ManifestTools.undecidedCommands(manifest, emptyList()).assert().isEmpty()
+        ManifestTools.undecidedCommands(manifest, emptyList()).map { it.toString() }.assert().containsExactly(
+            "shop/CartSaga.onEvent calls ${Reserve::class.java.name}, a command of the service's own context shop",
+        )
     }
 
     private companion object {
+        const val HEADER = "The Manifest's sagas send commands no context will take:\n"
         const val DERIVED = "A derived command: depend on the api module of the context that decides it (its jar " +
             "carries the context's contract), or name a command of the service."
-        const val CALLED = "A called command: depend on the api module of the context that decides it (its jar carries " +
-            "the context's contract). A saga calls another context's command, never one of its own service's or a " +
-            "system command: it derives those."
+        const val CALLED = "A called command no context decides: depend on the api module of the context that decides " +
+            "it (its jar carries the context's contract)."
+        const val OWN = "A command of the service's own context: derive it, since a call goes to another context's " +
+            "gateway."
+        const val SYSTEM = "A system command: derive it, since no context's gateway takes one; a derived one goes " +
+            "through a command topic."
     }
 }
