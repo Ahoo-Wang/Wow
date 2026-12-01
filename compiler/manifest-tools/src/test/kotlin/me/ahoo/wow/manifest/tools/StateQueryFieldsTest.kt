@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
@@ -27,11 +28,28 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 // The shapes of the compiler's QueryPropertiesJacksonTest, whose constants hold the paths these schemas hold.
-@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Target(
+    AnnotationTarget.PROPERTY_GETTER,
+    AnnotationTarget.FIELD,
+    AnnotationTarget.FUNCTION,
+    AnnotationTarget.ANNOTATION_CLASS,
+)
 @Retention(AnnotationRetention.RUNTIME)
 @JacksonAnnotationsInside
 @JsonIgnore
 annotation class JacksonHidden
+
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+@JacksonAnnotationsInside
+@JacksonHidden
+annotation class JacksonConcealed
+
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+@JacksonAnnotationsInside
+@JsonInclude(JsonInclude.Include.NON_NULL)
+annotation class JacksonLenient
 
 interface JacksonCoded {
     @get:JsonIgnore
@@ -75,6 +93,17 @@ class JacksonAnewState(val id: String) : JacksonNoted("n") {
 
 class JacksonDraftedState(val id: String) : JacksonDrafted() {
     var seen: Int = 0
+}
+
+class JacksonNestedState(val id: String) {
+    @get:JacksonConcealed
+    var code: String = "c"
+    var seen: Int = 0
+}
+
+class JacksonLenientState(val id: String) {
+    @get:JacksonLenient
+    var maybe: String? = null
 }
 
 class JacksonShownState(val id: String) {
@@ -136,6 +165,8 @@ class StateQueryFieldsTest {
             JacksonAnewState::class.java to listOf("state.id", "state.note", "state.seen"),
             JacksonDraftedState::class.java to listOf("state.id", "state.seen"),
             JacksonShownState::class.java to listOf("state.id", "state.shown"),
+            JacksonNestedState::class.java to listOf("state.id", "state.seen"),
+            JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
         ).forEach { (state, paths) ->
             val introspector = SchemaIntrospector(javaClass.classLoader)
             val completed = introspector.complete(SchemaIntrospectorFixtures.stateFragment(state))
@@ -158,6 +189,9 @@ class StateQueryFieldsTest {
         )
         assertThrows<IllegalStateException> { complete(dir, NestedState::class.java) }.message.assert()
             .contains("${NestedState::class.java.name}: StateQueryFieldsTestNestedStateProperties.STATE__SECRET")
+        // A state of the default package: its constants beside it.
+        assertThrows<IllegalStateException> { complete(dir, Class.forName("DefaultPackageState")) }.message.assert()
+            .contains("DefaultPackageState: DefaultPackageStateProperties.STATE__GONE names state.gone")
     }
 
     @Test

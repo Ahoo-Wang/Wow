@@ -37,14 +37,34 @@ class QueryPropertiesJacksonTest {
         import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
         import com.fasterxml.jackson.annotation.JsonIgnore
         import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+        import com.fasterxml.jackson.annotation.JsonInclude
         import com.fasterxml.jackson.annotation.JsonProperty
         import me.ahoo.wow.api.annotation.AggregateRoot
 
-        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Target(
+            AnnotationTarget.PROPERTY_GETTER,
+            AnnotationTarget.FIELD,
+            AnnotationTarget.FUNCTION,
+            AnnotationTarget.ANNOTATION_CLASS,
+        )
         @Retention(AnnotationRetention.RUNTIME)
         @JacksonAnnotationsInside
         @JsonIgnore
         annotation class Hidden
+
+        // A bundle of a bundle.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @Hidden
+        annotation class Concealed
+
+        // A bundle of no @JsonIgnore.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        annotation class Lenient
 
         interface Coded {
             @get:JsonIgnore
@@ -96,6 +116,19 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: DraftedDone) = Unit
         }
 
+        class NestedState(val id: String) {
+            @get:Concealed
+            var code: String = "c"
+            var seen: Int = 0
+            fun onSourcing(event: NestedDone) = Unit
+        }
+
+        class LenientState(val id: String) {
+            @get:Lenient
+            var maybe: String? = null
+            fun onSourcing(event: LenientDone) = Unit
+        }
+
         class ShownState(val id: String) {
             @set:JsonIgnore
             @get:JsonProperty("shown")
@@ -117,6 +150,10 @@ class QueryPropertiesJacksonTest {
         data class DraftedDone(val n: Int)
         data class ShownDo(val n: Int)
         data class ShownDone(val n: Int)
+        data class NestedDo(val n: Int)
+        data class NestedDone(val n: Int)
+        data class LenientDo(val n: Int)
+        data class LenientDone(val n: Int)
 
         @AggregateRoot
         class Setter(private val state: SetterState) { fun onCommand(command: SetterDo): SetterDone = SetterDone(1) }
@@ -142,6 +179,14 @@ class QueryPropertiesJacksonTest {
 
         @AggregateRoot
         class Shown(private val state: ShownState) { fun onCommand(command: ShownDo): ShownDone = ShownDone(1) }
+
+        @AggregateRoot
+        class Nested(private val state: NestedState) { fun onCommand(command: NestedDo): NestedDone = NestedDone(1) }
+
+        @AggregateRoot
+        class Lax(private val state: LenientState) {
+            fun onCommand(command: LenientDo): LenientDone = LenientDone(1)
+        }
         """.trimIndent(),
     )
 
@@ -169,6 +214,12 @@ class QueryPropertiesJacksonTest {
     fun `a superclass's field mark does not reach a property declared anew, and its JsonIgnoreProperties does`() {
         paths("AnewState").assert().isEqualTo(listOf("state.id", "state.note", "state.seen"))
         paths("DraftedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+    }
+
+    @Test
+    fun `a bundle of a bundle is read through, and one of no JsonIgnore leaves the property written`() {
+        paths("NestedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("LenientState").assert().isEqualTo(listOf("state.id", "state.maybe"))
     }
 
     @Test
