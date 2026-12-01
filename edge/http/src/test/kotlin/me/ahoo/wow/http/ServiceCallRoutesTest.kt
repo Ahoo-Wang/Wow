@@ -368,7 +368,8 @@ class ServiceCallRoutesTest {
      * caller's request too, in this one shape: the caller's tenant, scope and operator, a causation of the call's own,
      * and no request. A node of this release cannot tell it from the service's own call, so it takes it as one, derived
      * and trusted in its scope, until that sender is upgraded: here mallory's request to bob's cart, which the public
-     * port refuses her. A request written as null is no request either.
+     * port refuses her, with a request id in the framework's namespace, which the service's own call may carry. A
+     * request written as null is no request either.
      */
     @Test
     fun `an older sender's root, a causation and no request, should be the service's own call whoever it names`() {
@@ -384,10 +385,15 @@ class ServiceCallRoutesTest {
         for ((id, request) in listOf("call-old" to "", "call-null" to ""","request":null""")) {
             val answer = internalPost(
                 "/shop/cart/cart-b/add-item",
-                mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to older(id, request)),
+                mapOf(
+                    WowHeaders.SERVICE to SERVICE,
+                    WowHeaders.CALL to older(id, request),
+                    WowHeaders.REQUEST_ID to "wow:$id",
+                ),
             )
             answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(200)
             val command = node.commands.last()
+            command.requestId.assert().isEqualTo("wow:$id")
             command.caller.assert().isNull()
             command.causation.assert().isEqualTo(Causation(id, id))
             command.operator.assert().isEqualTo(Operator("mallory", TENANT))
@@ -423,6 +429,10 @@ class ServiceCallRoutesTest {
         named.status.assert().isEqualTo(400)
         named.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         post("call-d", marked = true).status.assert().isEqualTo(200)
+        // Sent again, as a decide function's next attempt sends it: a repeat, answered with the first commit.
+        val repeated = post("call-d", marked = true)
+        repeated.status.assert().isEqualTo(200)
+        repeated.body!!["duplicate"].asBoolean().assert().isTrue()
         node.commands.map { it.requestId }.assert().containsExactly("wow:call-d")
     }
 
