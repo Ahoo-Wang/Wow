@@ -45,7 +45,9 @@ class ClickHouseWriteOnlyDatasetTest {
         contexts = listOf(
             ContextManifest(
                 "crm",
-                aggregates = listOf(AggregateManifest("vault", state = StateManifest(Manifest.schemaRef("VaultState")))),
+                aggregates = listOf(
+                    AggregateManifest("vault", state = StateManifest(Manifest.schemaRef("VaultState"))),
+                ),
             ),
         ),
         defs = mapOf(

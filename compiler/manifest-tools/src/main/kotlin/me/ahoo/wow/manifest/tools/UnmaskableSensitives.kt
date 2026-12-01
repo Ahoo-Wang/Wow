@@ -90,6 +90,12 @@ internal object UnmaskableSensitives {
         }
     }.distinct()
 
+    /** Fails, with [writeOnlyProblem], where [writeOnly] finds a write-only property no node could remove. */
+    fun requireRemovable(contexts: List<ContextManifest>, defs: Map<String, Any?>) {
+        val problems = writeOnly(contexts, defs)
+        check(problems.isEmpty()) { writeOnlyProblem(problems) }
+    }
+
     /** The failure of [writeOnly]: each place, and what a write-only property is. */
     fun writeOnlyProblem(problems: List<String>): String =
         "Write-only properties no node could leave out of what it answers and publishes: ${problems.joinToString("; ")}. " +

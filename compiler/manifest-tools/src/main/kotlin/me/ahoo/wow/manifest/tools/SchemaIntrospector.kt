@@ -172,8 +172,7 @@ internal class SchemaIntrospector(
         val unfollowed = defs.flatMap { (key, schema) -> SensitiveSchemas.unfollowed(schema).map { "$key: $it" } }
         check(unfollowed.isEmpty()) { unfollowedProblem(unfollowed) }
         // A write-only property is removed by its name: where that would not be decided, refused (#7711).
-        val writeOnly = UnmaskableSensitives.writeOnly(fragment.contexts, defs)
-        check(writeOnly.isEmpty()) { UnmaskableSensitives.writeOnlyProblem(writeOnly) }
+        UnmaskableSensitives.requireRemovable(fragment.contexts, defs)
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
         val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
         check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
