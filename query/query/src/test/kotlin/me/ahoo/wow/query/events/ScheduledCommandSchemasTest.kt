@@ -144,7 +144,10 @@ class ScheduledCommandSchemasTest {
             requestId = "req-1",
             commandType = "shop.order.Place",
             commitTime = 1000L,
-            events = listOf(EventRecord(Schedules.SCHEDULE_SET, 1, walk), EventRecord(Schedules.SCHEDULE_SET, 1, charge)),
+            events = listOf(
+                EventRecord(Schedules.SCHEDULE_SET, 1, walk),
+                EventRecord(Schedules.SCHEDULE_SET, 1, charge),
+            ),
             scope = Scope.NONE,
         )
         val binding = InMemoryEventQueryStorage({ listOf(stream) }).binding(type)
@@ -155,7 +158,8 @@ class ScheduledCommandSchemasTest {
             entryPolicy = QueryEntryPolicy(inProcessTimeout = null),
             masks = masks,
         )
-        val rows = runBlocking { gateway.list(ListQuery(AggregateIdFilter("o-1"), limit = 10), QueryCaller.IN_PROCESS).toList() }
+        val query = ListQuery(AggregateIdFilter("o-1"), limit = 10)
+        val rows = runBlocking { gateway.list(query, QueryCaller.IN_PROCESS).toList() }
         rows.single()["events"].values().map { it["body"]["command"].toString() }.assert().containsOnly("null")
     }
 }

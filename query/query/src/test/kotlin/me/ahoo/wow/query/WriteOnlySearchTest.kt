@@ -26,7 +26,6 @@ import me.ahoo.wow.query.schema.boundSchemaFixture
 import me.ahoo.wow.query.schema.objectFixture
 import me.ahoo.wow.query.schema.scalarFixture
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /**
  * A model-wide search matches every field the store makes searchable, which the model cannot name (#7711): a store's
@@ -65,7 +64,11 @@ class WriteOnlySearchTest {
                     removedNames = setOf("pin"),
                     variant = "Issued",
                 ),
-                QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("pin" to scalarFixture()), variant = "Shown"),
+                QueryValueSchema(
+                    QueryValueKind.OBJECT,
+                    properties = mapOf("pin" to scalarFixture()),
+                    variant = "Shown",
+                ),
             ),
         )
         searched(objectFixture("payload" to union)).assert().isEqualTo(QueryViolation.ModelSearchUnsupported)
