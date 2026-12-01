@@ -60,7 +60,8 @@ import tools.jackson.databind.util.Converter
  *
  * - Every property the class reads is written, a write-only one (`@JsonProperty(access = WRITE_ONLY)`) included, which
  *   Wow's JSON leaves out of everything else it writes; a Kotlin `private val` so marked is written from its field. A
- *   schedule refuses a command that holds one that is not null ([pruned]): its stored command never holds one.
+ *   schedule refuses a command that holds one that is not null, which [pruned] reports: its stored command never
+ *   holds one.
  * - A property the class does not read is left out: a getter with no field, setter or constructor parameter behind it
  *   (a computed property, annotated or not, a lazy one, a computed `@AggregateId`, which the command's ref carries), a
  *   read-only one, one its `@JsonIgnoreProperties` lets be written and not read, an attribute a writer appends.

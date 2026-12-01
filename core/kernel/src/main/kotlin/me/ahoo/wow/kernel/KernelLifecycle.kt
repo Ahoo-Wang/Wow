@@ -51,8 +51,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
  * schedule is set, not found when it fires, which may be months later for a cron. So the aggregate has the class of every
  * command it stores a schedule of, reads the command into it as its timer will, and stores what the class reads of that
  * object, each value as Wow's JSON writes it ([ScheduledCommands.set]): one that does not read, or cannot be written, is
- * rejected as [FrameworkCodes.COMMAND_MALFORMED], and one that holds a write-only value that is not null, which its
- * stored command would lose, as [FrameworkCodes.COMMAND_INVALID], both when the schedule is set.
+ * rejected as [FrameworkCodes.COMMAND_MALFORMED]; one that holds a write-only value that is not null, which its stored
+ * command would lose, or a value the two writings do not pair, or whose stored command its class does not read back,
+ * as [FrameworkCodes.COMMAND_INVALID]; all when the schedule is set.
  * `wow.schedule.CancelSchedule` cancels it, a no-op when the aggregate keeps no schedule of that key.
  */
 internal object KernelLifecycle {

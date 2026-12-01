@@ -34,10 +34,11 @@ import org.springframework.core.io.DefaultResourceLoader
 import java.net.URLClassLoader
 
 /**
- * A schedule refuses a command that holds a write-only value that is not null: the event log would hold it for good,
- * and every Sink would copy it. On the host as it is wired, renting a locker with a PIN, which would schedule its
- * opening with it, fails and stores no event and no timer; renting one without a PIN schedules the opening, its PIN
- * `null`, which is no secret.
+ * A schedule refuses a command that holds a write-only value that is not null: its stored command holds what the
+ * command's class reads, each value as Wow's JSON writes it, and never a write-only value, so its timer would send the
+ * command without it. On the host as it is wired, renting a locker with a PIN, which would schedule its opening with
+ * it, fails and stores no event and no timer; renting one without a PIN schedules the opening, its PIN stored as the
+ * constant `null`.
  *
  * The host serves the bank's context and the [me.ahoo.wow.spring.boot.VaultModels] module, which only this test's class
  * loader lists.
