@@ -78,4 +78,36 @@ class WriteOnlyCompatibilityTest {
         writeOnlyBreaks(baseline).assert().isEmpty()
         writeOnlyBreaks(BASELINE.def("shop.ItemAdded", schema("productId" to STRING))).assert().isEmpty()
     }
+
+    @Test
+    fun `a state's or an event's mark removed is recorded for its readers, and one added breaks them`() {
+        val hidden = STRING + ("writeOnly" to true)
+        val items = "items" to mapOf("type" to "array", "items" to STRING)
+        fun shop(pin: Map<String, Any?>) = BASELINE
+            .def("shop.CartState", schema(items, "pin" to pin))
+            .def("shop.ItemAdded", schema("productId" to STRING, "pin" to pin))
+        fun changes(baseline: Manifest, current: Manifest) =
+            ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }
+        changes(shop(hidden), shop(STRING)).assert().contains(
+            "ADDITIVE $CART.state.pin: field no longer write-only: its readers get it",
+            "ADDITIVE $CART.events[ItemAdded].schema.pin: field no longer write-only: its readers get it",
+        )
+        // A baseline from before the generator wrote the mark reads the same: reported, and recorded again once.
+        changes(shop(STRING), shop(hidden)).assert().anyMatch {
+            it.startsWith("BREAKING $CART.state.pin: field made write-only")
+        }
+    }
+
+    @Test
+    fun `below a property write-only on both sides its readers compare nothing, and a stored record still does`() {
+        fun hidden(type: String) = mapOf(
+            "type" to "object",
+            "writeOnly" to true,
+            "properties" to mapOf("a" to mapOf("type" to type)),
+        )
+        val old = schema("pin" to hidden("string"))
+        val new = schema("pin" to hidden("integer"))
+        changes(old, new, SchemaDirection.OUTPUT).assert().isEmpty()
+        changes(old, new, SchemaDirection.STORED).assert().isNotEmpty()
+    }
 }
