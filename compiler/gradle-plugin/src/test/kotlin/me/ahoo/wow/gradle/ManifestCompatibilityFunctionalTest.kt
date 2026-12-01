@@ -151,6 +151,21 @@ class ManifestCompatibilityFunctionalTest {
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
 
+        // A property with a default that is not null: a node of the release before refuses the command a newer node
+        // admitted during a rollout, so within the line it is added only as nullable (#7534).
+        writeCart(
+            addItem = "val productId: String, val quantity: Int, val note: String? = null, val priority: Int = 0",
+            itemAdded = "val productId: String, val at: Long = 0",
+        )
+        runner("check").buildAndFail().output.assert().contains(
+            "The Manifest of project ':' has 1 breaking change(s) within its compatibility line 1 (version 1.1.0)",
+            "  - contexts[shop].aggregates[cart].commands[AddItem].schema.priority: field added with a default that " +
+                "is not null: a node of the earlier release refuses a command a newer node admitted",
+            "declare it nullable with no default but null (Int? = null)",
+        )
+        runner(WowPlugin.UPDATE_BASELINE_TASK).buildAndFail().output.assert()
+            .contains("project ':' refuses to record 1 breaking change(s) within its compatibility line 1")
+
         // The command loses its quantity: a client that sends it is refused.
         writeCart(
             addItem = "val productId: String, val note: String? = null",
