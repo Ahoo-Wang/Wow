@@ -45,6 +45,7 @@ import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.ValueSerializerModifier
+import tools.jackson.databind.ser.bean.BeanSerializerBase
 import tools.jackson.databind.util.ClassUtil
 import tools.jackson.databind.util.Converter
 
@@ -109,6 +110,24 @@ object CommandBodyJson {
 
     /** [body] as the JSON tree this writer writes. */
     fun tree(body: Any): JsonNode = mapper.valueToTree(body)
+
+    /**
+     * The names of the properties [writer] writes of a body of [type], from the class with no instance of it, as the
+     * writer's own serializer has them: this writer's by default, a write-only property included, or Wow's JSON's
+     * (`WowJson.mapper`), a computed one included. Null when the serializer cannot say them from the class: one that is
+     * no bean serializer (a class-level serializer of its own, `@JsonValue`, a value class, a value written whole), or a
+     * bean that writes entries of its own beside its properties (`@JsonAnyGetter`). The Manifest's generation checks a
+     * command's `@AggregateId` and `@OccurredAt` against both writers (#7672).
+     */
+    fun properties(type: Class<*>, writer: JsonMapper = mapper): Set<String>? {
+        val context = writer._serializationContext()
+        val serializer = context.findValueSerializer(type) as? BeanSerializerBase ?: return null
+        val javaType = writer.constructType(type)
+        val config = writer.serializationConfig()
+        val annotated = config.classIntrospectorInstance().forOperation(config).introspectClassAnnotations(javaType)
+        if (context.introspectBeanDescription(javaType, annotated).findAnyGetter() != null) return null
+        return serializer.properties().asSequence().map { it.name }.toSet()
+    }
 
     /** [body] as the JSON text this writer writes. */
     fun text(body: Any): String = mapper.writeValueAsString(body)

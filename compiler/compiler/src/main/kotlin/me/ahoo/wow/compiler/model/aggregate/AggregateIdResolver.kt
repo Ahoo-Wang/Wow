@@ -29,7 +29,6 @@ import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
-import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.suppresses
@@ -50,9 +49,10 @@ internal data class AggregateIdBinding(val property: String, val json: String, v
  * - more than one property is annotated;
  * - it is no `String`, or a `String?` of a command that does not create its aggregate, which must name one;
  * - it is private or protected, so the generated model cannot read it: a Java field is read by its public getter;
- * - Wow's JSON does not write it (`@JsonIgnore`, or the class's `@JsonIgnoreProperties` names it), so a sender's
- *   body would not hold it;
  * - the command is `@Unaddressed`: its transformer finds its aggregate.
+ *
+ * Whether a body holds it is Jackson's to say, which the compiler cannot weigh by the marks it sees: generating the
+ * Manifest asks the two writers Wow reads it through, with the class loaded, and refuses one neither writes (#7672).
  */
 internal object AggregateIdResolver {
     private const val AGGREGATE_ID = "me.ahoo.wow.api.annotation.AggregateId"
@@ -93,12 +93,9 @@ internal object AggregateIdResolver {
         if (!property.readable(command)) {
             problems += "$where is not visible to the generated model: make it public or internal"
         }
-        val ignored = command.jsonIgnoredProperties(problems)
+        // Whether Wow's JSON writes and reads it is Jackson's to say, which the Manifest generation asks with the class
+        // loaded (#7672): a mark here may be one Jackson does not apply, and one Jackson applies may stand elsewhere.
         val wireName = property.wireName(problems, command.jsonNaming(problems))
-        if (property.jsonIgnored(problems) || propertyName in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): Wow reads the " +
-                "aggregate's id from the command as its JSON writes the property"
-        }
         if (unaddressed) {
             problems += "command $name is @Unaddressed and has an @AggregateId property: a transformer finds an " +
                 "unaddressed command's aggregate, and the body names an @AggregateId command's"
@@ -149,13 +146,9 @@ internal object AggregateIdResolver {
             problems += "command $name is @Unaddressed and has an @AggregateId property: a transformer finds an " +
                 "unaddressed command's aggregate, and the body names an @AggregateId command's"
         }
-        // Named as Jackson writes the component (#6839): its @JsonProperty, else the record's @JsonNaming.
-        val ignored = command.jsonIgnoredProperties(problems)
+        // Named as Jackson writes the component (#6839): its @JsonProperty, else the record's @JsonNaming. Whether Wow's
+        // JSON writes and reads it is the Manifest generation's to ask (#7672).
         val wireName = wireNameAt(component.name, component.sites, problems, command.jsonNaming(problems))
-        if (jsonIgnoredAt(component.sites, problems) || component.name in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): Wow reads the " +
-                "aggregate's id from the command as its JSON writes the component"
-        }
         // A Java String is a platform type: a creation may leave it out, any other command must name one.
         return AggregateIdBinding(component.name, wireName, nullable = creation != "NONE")
     }
@@ -213,7 +206,8 @@ internal object AggregateIdResolver {
 
     /**
      * What [command]'s unmarked [id] is, and how it is marked: as it is, or once the generated model can read it and
-     * Wow's JSON writes it, as [of] refuses it otherwise.
+     * Wow's JSON writes it. A Jackson mark the compiler sees is said as a mark, not as Jackson's answer, which the
+     * Manifest generation gives with the class loaded (#7672); it shapes only this advice on a command reported anyway.
      */
     private fun unmarked(
         command: KSClassDeclaration,
@@ -224,14 +218,16 @@ internal object AggregateIdResolver {
         val hindrance = when {
             !id.readable(command) -> "not visible to the generated model"
             id.jsonIgnored(problems) || ID in ignored ||
-                id.wireName(problems, command.jsonNaming(problems)) in ignored -> "not written by Wow's JSON"
+                id.wireName(problems, command.jsonNaming(problems)) in ignored ->
+                "marked @JsonIgnore or listed in @JsonIgnoreProperties"
             else -> null
         }
         val mark = if (hindrance == null) {
             "mark it @AggregateId (an inherited $ID is marked where the command overrides it)"
         } else {
             "make it a public property Wow's JSON writes, then mark it @AggregateId: the mark is refused on a " +
-                "property the generated model cannot read or a body does not carry"
+                "property the generated model cannot read, and generating the Manifest refuses one Wow's JSON does not " +
+                "write"
         }
         return "a String property $ID ${originOf(command, id, hindrance)}" to mark
     }

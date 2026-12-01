@@ -307,6 +307,43 @@ class StateConstructorTest {
     }
 
     @Test
+    fun `a Java state should be built with its constructor of a shape of the fewest arguments, whatever their order`() {
+        // A Java class has no primary constructor: its first is not preferred (#7672).
+        val root = SourceFile.kotlin(
+            "Counter.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+
+            @CreateAggregate
+            data class Start(val by: Int)
+            data class Started(val by: Int)
+
+            @AggregateRoot
+            class Counter(private val state: CounterState) {
+                fun onCommand(command: Start): Started = Started(command.by)
+            }
+            """.trimIndent(),
+        )
+        listOf(
+            "public CounterState(String id, String tenantId) {}\n    public CounterState() {}",
+            "public CounterState() {}\n    public CounterState(String id, String tenantId) {}",
+        ).forEach { constructors ->
+            val state = SourceFile.java(
+                "CounterState.java",
+                "package sample;\npublic class CounterState {\n    $constructors\n" +
+                    "    public void onSourcing(Started event) {}\n}",
+            )
+            val (compilation, result) = compileModel("generate", ManifestFragmentFixtures.context, root, state)
+            result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+            compilation.workingDir.walkTopDown().single { it.name == "CounterModel.kt" }.readText().assert()
+                .describedAs(constructors).contains("initial { _ -> sample.CounterState() }")
+        }
+    }
+
+    @Test
     fun `a state with a secondary no-argument constructor should be built with it`() {
         // Every constructor the generated model can call is read, the primary one or not (#6838).
         val (result, source) = generate(
