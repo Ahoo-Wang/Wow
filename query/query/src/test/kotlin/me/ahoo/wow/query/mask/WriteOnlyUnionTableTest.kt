@@ -149,6 +149,8 @@ class WriteOnlyUnionTableTest {
                 refused(oneOf(card, cls("Attrs", "attributes" to map(string))), """{"attributes":{"number":"R1"}}"""),
             "a removing object beside a list" to refused(oneOf(card, list(string)), """["R1"]"""),
             "a removing object beside a scalar" to refused(oneOf(card, string), """"R1""""),
+            // A mark on one alternative of a property not write-only as a whole marks no property: no name to remove.
+            "a write-only mark on one alternative" to refused(oneOf(pin, mapOf("type" to "integer")), """"W1""""),
         )
     }
 
