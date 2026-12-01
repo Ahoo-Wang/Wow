@@ -37,20 +37,16 @@ import me.ahoo.wow.spi.SystemCommandSet
  * [CommandGateway.UNADDRESSED] when the request names none, and a mounted command, which no aggregate decides, has
  * [Creation.NONE].
  *
- * [vouched] says whether the caller is one a calling service vouches for, whose credential this node never saw.
+ * [vouched] says whether a calling service stated the caller: a caller's request made through a service's call (#7692),
+ * which carries the caller's tenant, scope, subject, reach and application and no roles or other attribute. An
+ * authorizer that decides by what a credential proves, such as CoSec's, denies such a caller.
  */
 class CommandAction @InternalWowApi constructor(
     val type: CommandType,
     val ref: AggregateRef,
     val scope: Scope,
     val creation: Creation,
-    /**
-     * Whether the caller is one a calling service vouches for (#7692): a caller's request made through a service's
-     * call on the internal port, which carries the caller's tenant, scope, subject, reach and application, and no
-     * roles, no other attribute and no credential. False for a request at this node's own port, for the service's own
-     * call, a saga's or one it makes as itself, and for the node's own code. An authorizer that decides by what a
-     * credential proves, such as CoSec's, denies such a caller.
-     */
+    /** Whether a calling service stated this caller, and no credential of it was proved on this node. */
     val vouched: Boolean = false,
 ) {
     /**
