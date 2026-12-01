@@ -204,6 +204,9 @@ class JsonReadFailures(private val mapper: JsonMapper) {
                 put(it.javaObjectType, INTEGER)
             }
             put(BigInteger::class.java, INTEGER)
+            listOf(UByte::class.java, UShort::class.java, UInt::class.java, ULong::class.java)
+                .forEach { put(it, INTEGER) }
+            put(Number::class.java, NUMBER)
             put(Year::class.java, INTEGER)
             listOf(Float::class, Double::class).forEach {
                 put(it.javaPrimitiveType!!, NUMBER)
@@ -285,9 +288,16 @@ class JsonReadFailures(private val mapper: JsonMapper) {
                 (if (name != null) node.get(name) else node.get(reference.index)) ?: return MissingNode.getInstance()
             }
 
-        /** The range of an integer [type], boxed or not; an `int`'s for a `Year`, which Jackson reads as one. */
+        /**
+         * The range of an integer [type], boxed or not, or of one of Kotlin's unsigned numbers; an `int`'s for a
+         * `Year`, which Jackson reads as one.
+         */
         fun rangeOf(type: Class<*>): String = when (type.kotlin.javaPrimitiveType ?: type) {
             Byte::class.javaPrimitiveType -> "Out of range: -128 to 127."
+            UByte::class.java -> "Out of range: 0 to 255."
+            UShort::class.java -> "Out of range: 0 to 65535."
+            UInt::class.java -> "Out of range: 0 to 4294967295."
+            ULong::class.java -> "Out of range: 0 to 18446744073709551615."
             Short::class.javaPrimitiveType -> "Out of range: -32768 to 32767."
             Long::class.javaPrimitiveType -> "Out of range: -9223372036854775808 to 9223372036854775807."
             else -> "Out of range: -2147483648 to 2147483647."
