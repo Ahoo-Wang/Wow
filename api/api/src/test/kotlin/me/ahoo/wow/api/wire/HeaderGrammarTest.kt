@@ -191,7 +191,7 @@ class HeaderGrammarTest {
         strings = [
             // An escape is % and two lowercase hex digits; the bytes are UTF-8; the id is not blank.
             "owner=%\"%E5%BC%A0\"", "owner=%\"%e\"", "owner=%\"%zz\"", "owner=%\"%ff\"", "owner=%\"%c3\"",
-            "owner=%\"%20\"", "owner=%\"\"",
+            "owner=%\"%20\"", "owner=%\"\"", "owner=%\"%", "owner=%\"%a",
             // A byte outside printable ASCII is escaped, never raw; the Display String opens and closes.
             "owner=%\"ü\"", "owner=%\"a\tb\"", "owner=%\"u1", "owner=%u1", "owner=%", "owner=%\"u1\";x=1",
             "tenant=(t1 %\"%E5\")",
@@ -271,6 +271,8 @@ class HeaderGrammarTest {
     fun `Wow-Scope reads tokens, keys with symbols, tabs and escapes`() {
         ScopeHeader.parse("owner=*u1/a:b,\tspace=s_1").assert().isEqualTo(TargetScope(null, Scope("*u1/a:b", "s_1")))
         ScopeHeader.parse("owner=u1 ,space=s1").scope.assert().isEqualTo(Scope("u1", "s1"))
+        // A token's letters are ASCII, either case.
+        ScopeHeader.parse("owner=Ab1Z").scope?.ownerId.assert().isEqualTo("Ab1Z")
         // A key RFC 8941 allows but Wow-Scope does not take.
         assertThrownBy<IllegalArgumentException> { ScopeHeader.parse("*x.y-z_1=a") }
         ScopeHeader.format(TargetScope(scope = Scope(spaceId = "s1"))).assert().isEqualTo("space=\"s1\"")
