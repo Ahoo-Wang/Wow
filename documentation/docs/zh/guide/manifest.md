@@ -17,6 +17,8 @@ outline: deep
 
 快照查询从补全后的片段读取状态 schema：只有插件补全之后，状态字段才能被过滤和排序。
 
+补全片段时，插件还要求每个命令类和事件类只读取其写出方写出的内容：类在这里已加载，Jackson 能说明两者。命令体在它经过的每一跳（转发、命令主题、对端转交、saga 或定时器的命令、调度）都从对象重新写出，写出的是其类读取的内容；事件按 Wow 的 JSON 写出的样子存储。类读取而其写出方不写出的值会在那里丢失，可为 null 时不声不响，必填的则无法读取。所以生成 Manifest 会失败，指出载荷、属性和类读取它的位置：没有属性持有的构造函数参数、不是只写的 Kotlin `private val`、没有 getter 的 setter、被构建的类没有 getter 的构建器属性，或者没有 `@JsonAnyGetter` 的 `@JsonAnySetter`，在类本身或它持有的值中都一样。在事件上，只写属性（`@JsonProperty(access = WRITE_ONLY)`）也属此列，因为 Wow 的 JSON 在它写出的一切中都不包含它；在命令上，节点写出的命令体包含它。把值放在写出方写出的属性里，或者用 `@JsonIgnore` 忽略它并由类给出默认值。由自有反序列化器或转换器、或通过委托创建器读取的类整体读取，不会被深入检查。
+
 ## 由自定义序列化器写出的类型 {#a-type-written-by-a-custom-serializer}
 
 插件通过询问 Jackson 怎样写出一个类来得知它的 schema。它看不到类自己的序列化器（`@JsonSerialize(using = …)`）或 `@JsonValue` 的内部，所以不去猜：`generateWowManifestFragment` 停下来，要求声明它的结构。对任何种类的类，包括接口、抽象类和枚举，只要 `@JsonSerialize` 给了它自己的序列化器或转换器（注解在它自己或某个超类型上），无论这个序列化器写出什么，构建也会停下来。
