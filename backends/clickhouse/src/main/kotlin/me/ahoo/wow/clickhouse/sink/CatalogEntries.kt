@@ -24,7 +24,8 @@ import me.ahoo.wow.spi.json.WowJson
 /**
  * The `wow_catalog` entries of one aggregate's tables ([CatalogEntry]), from the Manifest: the
  * aggregate's identity and ownership, and the `x-wow-sensitive`, `x-wow-mask` and `x-wow-reference` keywords of its
- * state's and its events' schemas in `$defs`, each at its path from the column that holds the value:
+ * state's and its events' schemas in `$defs`, each at its path from the column that holds the value, a `writeOnly`
+ * property marked whole, `confidential`, as a scheduled command is: never answered (#7711), and written as committed:
  *
  * | Table | Paths |
  * | --- | --- |
@@ -167,7 +168,10 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         // The Manifest names a level by its wire name, and the catalog's column keeps it as written, known to this
         // version or not: a reader that does not know a level reads it as the strongest it enforces
         // (SensitivityLevel), and a later one reads the level itself. Never dropped, which would read as no level.
+        // A write-only property is never answered (#7711), and the Sink writes records as committed: marked whole,
+        // confidential, as a scheduled command is, so a dataset masks its flat column and its documents are opaque.
         val level = ((node[SENSITIVE] as? Map<*, *>)?.get("level") as? String)?.takeIf { it.isNotBlank() }
+            ?: WireNames.of(SensitivityLevel.CONFIDENTIAL).takeIf { node[WRITE_ONLY] == true }
         val reference = node[REFERENCE] as? Map<*, *>
         val aggregate = reference?.get("aggregate") as? String
         if (level == null && aggregate == null) {
@@ -210,6 +214,7 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         const val KEY = "{key}"
         const val SENSITIVE = "x-wow-sensitive"
         const val MASK = "x-wow-mask"
+        const val WRITE_ONLY = "writeOnly"
         const val REFERENCE = "x-wow-reference"
         val COMPOSITIONS = listOf("allOf", "anyOf", "oneOf")
 

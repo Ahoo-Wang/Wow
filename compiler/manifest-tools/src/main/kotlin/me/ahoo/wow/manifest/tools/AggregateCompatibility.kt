@@ -25,7 +25,6 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.RouteManifest
-import me.ahoo.wow.manifest.WriteOnlySchemas
 
 // The comparison of an aggregate with its baseline, as [ManifestCompatibility] states it: its state, commands,
 // events, access attributes, query models and published stream.
@@ -169,7 +168,10 @@ private fun Changes.readerBreaks(
     readers: List<String>,
 ) {
     val ownBreaks = own.filter { it.kind == ChangeKind.BREAKING }.map { it.path }.toSet()
-    val breaks = schemas.compare(path, baseline, current, path.endsWith(".state"), SchemaDirection.OUTPUT)
+    val outputs = schemas.compare(path, baseline, current, path.endsWith(".state"), SchemaDirection.OUTPUT)
+    // A write-only mark removed gives the readers a property the service's own records always held: theirs alone.
+    list += outputs.filter { it.kind == ChangeKind.ADDITIVE && it.description == WRITE_ONLY_REMOVED }
+    val breaks = outputs
         // A change under one that already breaks the service's own records is reported there.
         .filter { change -> change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } }
     list.removeAll { change ->
@@ -344,8 +346,8 @@ private fun Changes.sensitiveAdded(
 }
 
 /**
- * A property of an event of a published stream that its baseline marked write-only and the current one does not, at
- * the same revision ([WriteOnlySchemas.places]): breaking, each by its path (#7711). During a rolling upgrade a node of
+ * A property of an event of a published stream that its baseline marked write-only and the current one holds without
+ * the mark, at the same revision ([SensitiveLeaves.writeOnly]): breaking, each by its path (#7711). During a rolling upgrade a node of
  * the baseline's code publishes the newer nodes' events too, and removes from each the property its schema still
  * marks write-only: their subscribers never get it, for good. A raised revision is the way out, as for a
  * `@Sensitive` value added ([sensitiveAdded]): a node does not publish an event of a revision it does not know.
@@ -357,8 +359,8 @@ private fun Changes.writeOnlyRemoved(
     topics: List<String>,
 ) {
     if (topics.isEmpty()) return
-    val before = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to baseline.schema), schemas.baselineDefs)
-    val after = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to current.schema), schemas.currentDefs)
+    val before = SensitiveLeaves(schemas.baselineDefs).writeOnly(baseline.schema)
+    val after = SensitiveLeaves(schemas.currentDefs).writeOnly(current.schema)
     before.filter { (place, writeOnly) -> writeOnly && after[place] == false }.keys.forEach { place ->
         breaking(
             "$path.schema.$place",

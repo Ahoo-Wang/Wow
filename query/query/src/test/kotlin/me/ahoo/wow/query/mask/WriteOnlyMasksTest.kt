@@ -107,9 +107,10 @@ class WriteOnlyMasksTest {
         val schema = runBlocking { ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest)) }
         val record = json("""{"state":$stored}""") as ObjectNode
         checkNotNull(SchemaMasker.create(schema)).mask(record)["state"].toString().assert().isEqualTo(answered)
-        // Nor is it a query path, as before.
-        checkNotNull(schema.root.properties["state"]).declaredNames.assert()
-            .containsExactlyInAnyOrder("note", "card", "cards", "byKey")
+        // Nor is it a query path, as before: a declared name, removed by it.
+        val state = checkNotNull(schema.root.properties["state"])
+        state.properties.keys.assert().containsExactlyInAnyOrder("note", "card", "cards", "byKey")
+        state.removedNames.assert().containsExactlyInAnyOrder("pan", "pin")
     }
 
     @Test

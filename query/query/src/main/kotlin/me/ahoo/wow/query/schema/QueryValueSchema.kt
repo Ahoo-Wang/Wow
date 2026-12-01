@@ -55,7 +55,14 @@ class QueryValueSchema @InternalWowApi constructor(
      */
     val text: Boolean = false,
     declaredNames: Set<String>? = null,
+    removedNames: Set<String> = emptySet(),
 ) {
+    /**
+     * The names of this object's properties its schema marks write-only (#7711): a masked read and a writer's mask
+     * remove them by their name (`DeclaredOnly`), whatever they hold, the object closed or open.
+     */
+    internal val removedNames: Set<String> = java.util.Collections.unmodifiableSet(LinkedHashSet(removedNames))
+
     /**
      * The names of every property this object may hold when its schema closes it: its [properties]' and those the
      * schema declares that no query path names. A masked read answers no other (`DeclaredOnly`). Null for an open

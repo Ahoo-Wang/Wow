@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -135,9 +136,7 @@ class WriteOnlyShapesTest {
     @Test
     fun `a write-only property in an object that stays open is taken, its declared name removed by its path`() {
         val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Labelled::class.java)).defs
-        val tagged = defs.getValue(Tagged::class.java.name) as Map<*, *>
-        ((tagged["properties"] as Map<*, *>)["secret"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
-        tagged["additionalProperties"].assert().isEqualTo(true)
+        SensitiveSchemas.writeOnlyIn(defs.getValue(Labelled::class.java.name), defs).assert().isEqualTo("secret")
     }
 
     @Test
@@ -153,8 +152,7 @@ class WriteOnlyShapesTest {
     @Test
     fun `a subtype holding its sibling is no recursion, and is taken`() {
         val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Login::class.java)).defs
-        val password = defs.getValue(Auth.Password::class.java.name) as Map<*, *>
-        ((password["properties"] as Map<*, *>)["secret"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
+        SensitiveSchemas.writeOnlyIn(defs.getValue(Login::class.java.name), defs).assert().isEqualTo("secret")
     }
 
     @Test

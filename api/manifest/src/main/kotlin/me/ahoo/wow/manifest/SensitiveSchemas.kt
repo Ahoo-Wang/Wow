@@ -38,11 +38,24 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * a keyword or a name is told in one place, for every walk here. The walks read by their own keywords, and a test holds
  * the reader's reading to [WALKED], both ways. What kind a schema is, an object, an array or both ([structures]), is
  * said here as well, for [reads] and for the reader's reading of a schema without `type`.
+ *
+ * It carries a second kind of rule: a property a schema marks `writeOnly` is never answered nor published (#7711), its
+ * value removed, of any type, where a sensitive one is masked as a string. A removal lands on the property, by its
+ * name in its object: a mark resolved over the property's schema ([writeOnly]: its own, its `$ref`'s, its `allOf`
+ * members', its alternatives' when they agree). [removals] states, for the build and the reader, where no node could
+ * remove one by its name, on the same paths a mask rule lands on. The two kinds differ in what an unmarked place says.
+ * For a mask, nothing: alternatives that mark a path and leave it unmarked mask it in both, and a mask over-applied
+ * hides more than the schema says. For a removal, an unmarked property declared at a path keeps its value there, and
+ * one marked at the same path in another alternative or part is refused: a removal over-applied would lose a readable
+ * value, for good where a writer publishes it.
  */
 @InternalWowApi
 object SensitiveSchemas {
     const val SENSITIVE: String = "x-wow-sensitive"
     const val MASK: String = "x-wow-mask"
+
+    /** The mark of a property a client sends and no node answers nor publishes (#7711). */
+    const val WRITE_ONLY: String = "writeOnly"
     private const val WOW_PREFIX = "x-wow-"
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
@@ -51,6 +64,10 @@ object SensitiveSchemas {
     private const val ADDITIONAL = "additionalProperties"
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
+
+    /** The keywords that say what a value is: a schema of none of them is a value of any type. */
+    private val SHAPES = setOf("type", REF, "enum", "const", PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL, "allOf") +
+        ALTERNATIVES
 
     /**
      * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
@@ -158,11 +175,14 @@ object SensitiveSchemas {
      * value: the build refuses it at generation, the reader refuses the schema, failing closed, and the compatibility
      * gate marks its place by the key.
      */
-    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> = schema.entries.mapNotNull { (key, value) ->
-        key.toString().takeIf { name ->
-            !reads(schema, name) && held(name, value).any { (_, below) -> holdsSensitive(below, defs, emptySet()) }
+    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> =
+        unread(schema) { holdsSensitive(it, defs, emptySet()) }
+
+    /** The keys of [schema] no walk reads in the shape they hold ([reads]) below which [holds] finds a value. */
+    private fun unread(schema: Map<*, *>, holds: (Any?) -> Boolean): List<String> =
+        schema.entries.mapNotNull { (key, value) ->
+            key.toString().takeIf { name -> !reads(schema, name) && held(name, value).any { (_, below) -> holds(below) } }
         }
-    }
 
     /**
      * The references [schema] holds that no walk follows, wherever they sit (below any key but those that hold values),
@@ -240,6 +260,164 @@ object SensitiveSchemas {
         if (shape.admitted()) return null
         return "is sensitive but holds ${shape.describe()}, which no read masks as a string"
     }
+
+    /**
+     * Whether [node], or a schema it holds or refers to through [defs], marks a property `writeOnly`, the definitions
+     * [seen] not entered again, as [holdsSensitive] finds a sensitive one. The reader asks it where it reads no further.
+     */
+    fun holdsWriteOnly(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean =
+        writeOnlyIn(node, defs, seen) != null
+
+    /**
+     * The first property [node] marks `writeOnly`, or a schema it holds or refers to through [defs] does, the
+     * definitions [seen] not entered again: by its name, or `null` when it holds none. A failure names it.
+     */
+    fun writeOnlyIn(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): String? = when (node) {
+        is Map<*, *> ->
+            (node[PROPERTIES] as? Map<*, *>)?.entries?.firstOrNull { (_, property) -> writeOnly(property, defs) }
+                ?.key?.toString()
+                ?: (if (node[WRITE_ONLY] == true) "value" else null)
+                ?: refKey(node)?.takeIf { it !in seen }?.let { key -> writeOnlyIn(defs[key], defs, seen + key) }
+                ?: node.entries.firstNotNullOfOrNull { (key, value) ->
+                    held(key.toString(), value).firstNotNullOfOrNull { (_, below) -> writeOnlyIn(below, defs, seen) }
+                }
+        is List<*> -> node.firstNotNullOfOrNull { writeOnlyIn(it, defs, seen) }
+        else -> null
+    }
+
+    /**
+     * Whether the property whose schema is [schema] is write-only: marked `writeOnly` on itself, on what its `$ref`
+     * refers to in [defs], on a member of its `allOf`, or on each of its alternatives but `null`. Alternatives that
+     * disagree are no answer: [removals] refuses them.
+     */
+    fun writeOnly(schema: Any?, defs: Map<String, Any?>): Boolean = markOf(schema, defs, emptySet()) == Mark.MARKED
+
+    /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
+    private enum class Mark { MARKED, UNMARKED, MIXED }
+
+    private fun markOf(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Mark {
+        val schema = node as? Map<*, *> ?: return Mark.UNMARKED
+        if (schema[WRITE_ONLY] == true) return Mark.MARKED
+        val parts = listOfNotNull(
+            refKey(schema)?.takeIf { it !in seen }?.let { key -> markOf(defs[key], defs, seen + key) },
+        ) + schema.list("allOf").map { markOf(it, defs, seen) }
+        if (Mark.MARKED in parts) return Mark.MARKED
+        if (Mark.MIXED in parts) return Mark.MIXED
+        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
+        return branches.map { markOf(it, defs, seen) }.toSet().singleOrNull()
+            ?: if (branches.isEmpty()) Mark.UNMARKED else Mark.MIXED
+    }
+
+    /**
+     * Where no node could remove a write-only property of the payload whose schema is [schema], by its name, each
+     * said with its path below [root] (`state.card.number`), as the build refuses it and the reader does, failing
+     * closed:
+     * - one path write-only in an alternative or a part and readable in another, at any depth, an alternative's own
+     *   alternatives that disagree on whether a property is write-only among them;
+     * - a mark on no property: the payload itself, an array's items, a tuple's position, a map's values;
+     * - an alternative that holds other names (a map, a free object, a value of no type) beside one that removes a
+     *   name it does not declare, whose entry of that name a removal would take;
+     * - a write-only property below a key no walk reads ([reads]), or below a name no query path takes ([isSegment]
+     *   says which a query path takes: the reader reads nothing below another).
+     *
+     * A declared write-only property in an object that holds other names too (`additionalProperties`) is removed by its
+     * name, which is never an entry's. Below a write-only property nothing is asked: its value is never given.
+     */
+    fun removals(
+        schema: Map<*, *>,
+        defs: Map<String, Any?>,
+        root: String,
+        isSegment: (String) -> Boolean,
+    ): List<String> = Removals(defs, isSegment).also { it.collect(schema, root, emptySet(), atProperty = false) }
+        .problems.distinct()
+
+    /** The removal rules met along a payload's paths, keep or remove, and where they cannot hold. */
+    private class Removals(private val defs: Map<String, Any?>, private val isSegment: (String) -> Boolean) {
+        private val rules = mutableMapOf<String, Boolean>()
+        val problems = mutableListOf<String>()
+
+        /** Walks [node], reached at [path] within the definitions [resolving]; [atProperty] when it is a property's. */
+        fun collect(node: Any?, path: String, resolving: Set<String>, atProperty: Boolean) {
+            val schema = node as? Map<*, *> ?: return
+            if (!atProperty && schema[WRITE_ONLY] == true) {
+                problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
+            }
+            unread(schema) { holdsWriteOnly(it, defs) }.forEach { key ->
+                problems += "${place(path)}: a write-only property below $key, which no walk reads"
+            }
+            refKey(schema)?.takeIf { it !in resolving }?.let { collect(defs[it], path, resolving + it, atProperty) }
+            schema.list("allOf").forEach { collect(it, path, resolving, atProperty) }
+            ALTERNATIVES.forEach { keyword ->
+                val branches = schema.list(keyword)
+                openBeside(branches, path, resolving)
+                branches.forEach { collect(it, path, resolving, atProperty) }
+            }
+            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) -> property("$name", child, path, resolving) }
+            (listOf(schema[ITEMS]) + schema.list(PREFIX_ITEMS)).forEach { collect(it, "$path[]", resolving, false) }
+            collect(schema[ADDITIONAL], "$path{}", resolving, false)
+        }
+
+        /** The property [name] of [child]'s schema at [path]: its rule, and below it unless it is write-only. */
+        private fun property(name: String, child: Any?, path: String, resolving: Set<String>) {
+            val at = if (path.isEmpty()) name else "$path.$name"
+            val mark = markOf(child, defs, resolving)
+            if (mark == Mark.MIXED) {
+                problems += "$at: its alternatives disagree on whether it is write-only, while a value takes one"
+                return
+            }
+            val writeOnly = mark == Mark.MARKED
+            if (rules.putIfAbsent(at, writeOnly)?.let { it != writeOnly } == true) {
+                problems += "$at: write-only in one alternative or part and readable in another, while a value takes one"
+            }
+            when {
+                writeOnly -> Unit
+                // A reader reads nothing below a name no query path takes, so it would answer what is there as stored.
+                !isSegment(name) -> writeOnlyIn(child, defs, resolving)?.let { found ->
+                    problems += "$at: the write-only $found below a name no query path takes, which no read reaches"
+                }
+                else -> collect(child, at, resolving, atProperty = true)
+            }
+        }
+
+        /** An alternative of [branches] that holds other names beside one that removes a name it does not declare. */
+        private fun openBeside(branches: List<*>, path: String, resolving: Set<String>) {
+            val objects = branches.map { objectOf(it, resolving) }
+            objects.forEachIndexed { index, removing ->
+                objects.filterIndexed { other, it -> other != index && it.open }.forEach { open ->
+                    val taken = removing.writeOnly - open.declared
+                    if (taken.isNotEmpty()) {
+                        problems += "${place(path)}: the write-only ${taken.joinToString(", ")} beside an " +
+                            "alternative that holds other names (a map, a free object or a value of no type), whose " +
+                            "entry of that name a removal would take"
+                    }
+                }
+            }
+        }
+
+        /** What one alternative is as an object: the names it declares, those write-only, and whether it is open. */
+        private fun objectOf(node: Any?, resolving: Set<String>): Branch {
+            val schema = node as? Map<*, *> ?: return Branch(emptySet(), emptySet(), open = false)
+            val parts = listOfNotNull(
+                refKey(schema)?.takeIf { it !in resolving }?.let { objectOf(defs[it], resolving + it) },
+            ) + schema.list("allOf").map { objectOf(it, resolving) }
+            val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
+            val own = Branch(
+                declared = properties.keys.mapTo(HashSet()) { "$it" },
+                writeOnly = properties.filter { (_, property) -> writeOnly(property, defs) }.keys.mapTo(HashSet()) { "$it" },
+                open = ADDITIONAL in schema && schema[ADDITIONAL] != false ||
+                    OBJECT in structures(schema) && properties.isEmpty() && parts.isEmpty() ||
+                    SHAPES.none { it in schema },
+            )
+            return parts.fold(own) { left, right ->
+                Branch(left.declared + right.declared, left.writeOnly + right.writeOnly, left.open || right.open)
+            }
+        }
+
+        private fun place(path: String) = path.ifEmpty { "the value" }
+    }
+
+    /** An alternative as an object: [declared] names, those [writeOnly], and whether it holds others ([open]). */
+    private data class Branch(val declared: Set<String>, val writeOnly: Set<String>, val open: Boolean)
 
     /**
      * Where the [alternatives] of one value, whose `$ref`s point into [defs], mask one path by two rules, said after

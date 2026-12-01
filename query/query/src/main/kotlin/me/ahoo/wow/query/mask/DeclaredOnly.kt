@@ -27,13 +27,20 @@ import tools.jackson.databind.node.ObjectNode
  * unknown shape is left alone. A value of a union is walked by its alternatives together: an object keeps every name
  * one of them declares, and every property when one of them is open.
  *
+ * Whether it prunes or not ([prunes]), it removes each property its schema marks write-only
+ * ([QueryValueSchema.removedNames]) by its name, in a closed object or an open one, never an entry of a map beside it
+ * (#7711): never answered nor published, whatever a stored payload holds. A writer's mask removes those alone.
+ *
  * Compiled once per schema ([of]): it descends only into what the schema says can hold a closed object, so a value
  * with nothing undeclared is answered as the same nodes, nothing copied for it.
  */
-internal class DeclaredOnly private constructor(private val root: Shape) {
-    /** [node] with every property its schema does not declare removed, in place: the same node. */
+internal class DeclaredOnly private constructor(private val root: Shape, private val prunes: Boolean) {
+    /**
+     * [node] with every property its schema marks write-only removed, and, when it [prunes], every one its schema does
+     * not declare: in place, the same node.
+     */
     fun prune(node: JsonNode): JsonNode {
-        root.prune(node)
+        root.prune(node, prunes)
         return node
     }
 
@@ -42,10 +49,13 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
         /** Whether a value of this shape may hold a closed object, so a walk descends into it. */
         val walks: Boolean = members?.walks == true || items != null
 
-        fun prune(node: JsonNode) {
+        /** Whether a value of this shape may hold a write-only property, so a walk that only removes descends. */
+        val removes: Boolean = members?.removes == true || items?.removes == true
+
+        fun prune(node: JsonNode, prunes: Boolean) {
             when (node) {
-                is ObjectNode -> members?.prune(node)
-                is ArrayNode -> items?.let { item -> node.forEach(item::prune) }
+                is ObjectNode -> members?.prune(node, prunes)
+                is ArrayNode -> items?.let { item -> node.forEach { item.prune(it, prunes) } }
                 else -> Unit
             }
         }
@@ -66,19 +76,28 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
         val properties: Map<String, Shape>,
         val named: Set<String>,
         val values: Shape?,
+        val removed: Set<String>,
     ) {
-        val walks: Boolean = declared != null || properties.isNotEmpty() || values != null
+        val walks: Boolean = declared != null || properties.isNotEmpty() || values != null || removed.isNotEmpty()
 
-        fun prune(node: ObjectNode) {
-            declared?.let { names ->
-                if (node.propertyNames().any { it !in names }) node.retain(names)
+        val removes: Boolean =
+            removed.isNotEmpty() || properties.values.any { it.removes } || values?.removes == true
+
+        fun prune(node: ObjectNode, prunes: Boolean) {
+            removed.forEach(node::remove)
+            if (prunes) {
+                declared?.let { names ->
+                    if (node.propertyNames().any { it !in names }) node.retain(names)
+                }
             }
             if (properties.size <= node.size()) {
-                properties.forEach { (name, shape) -> node.get(name)?.let(shape::prune) }
+                properties.forEach { (name, shape) -> node.get(name)?.let { shape.prune(it, prunes) } }
             } else {
-                node.forEachEntry { name, child -> properties[name]?.prune(child) }
+                node.forEachEntry { name, child -> properties[name]?.prune(child, prunes) }
             }
-            values?.let { shape -> node.forEachEntry { name, child -> if (name !in named) shape.prune(child) } }
+            values?.let { shape ->
+                node.forEachEntry { name, child -> if (name !in named) shape.prune(child, prunes) }
+            }
         }
 
         fun merge(other: Members): Members = Members(
@@ -88,15 +107,21 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
             },
             named = named + other.named,
             values = merge(values, other.values, Shape::merge),
+            removed = removed + other.removed,
         )
     }
 
     companion object {
-        /** The walk of values of [schema], or `null` when no value of it can hold a closed object. */
-        fun of(schema: QueryValueSchema): DeclaredOnly? = shapeOf(schema)?.takeIf { it.walks }?.let(::DeclaredOnly)
+        /**
+         * The walk of values of [schema] that [prunes] or only removes their write-only properties, or `null` when no
+         * value of it can hold what it removes.
+         */
+        fun of(schema: QueryValueSchema, prunes: Boolean = true): DeclaredOnly? = shapeOf(schema)
+            ?.takeIf { if (prunes) it.walks else it.removes }
+            ?.let { DeclaredOnly(it, prunes) }
 
         /** A value that may be an object of any property, unknown or free: one that leaves an object open. */
-        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null), null)
+        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null, emptySet()), null)
 
         private fun shapeOf(schema: QueryValueSchema): Shape? = when (schema.kind) {
             QueryValueKind.OBJECT -> Shape(
@@ -105,8 +130,10 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
                     properties = schema.properties.mapNotNull { (name, value) ->
                         shapeOf(value)?.takeIf { it.walks }?.let { name to it }
                     }.toMap(),
-                    named = schema.properties.keys,
+                    // A removed name is a declared property's, never an entry of the map beside it.
+                    named = schema.properties.keys + schema.removedNames,
                     values = schema.additionalProperties?.let(::shapeOf)?.takeIf { it.walks },
+                    removed = schema.removedNames,
                 ),
                 items = null,
             )

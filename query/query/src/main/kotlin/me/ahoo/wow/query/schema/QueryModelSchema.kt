@@ -260,12 +260,21 @@ class QueryModelSchema(
     internal val maskDefinition = QueryMaskDefinition.create(this)
 
     /**
-     * The walk that answers only what the model's schema declares of a response ([DeclaredOnly]): `null` when no value
-     * of it can hold a closed object, or the model masks no response through its schema (the `events` model masks
-     * each event's body by its own event's schema). Compiled on first use.
+     * The walk that answers only what the model's schema declares of a response ([DeclaredOnly]), its write-only
+     * properties removed: `null` when no value of it can hold a closed object or a write-only property. A model that
+     * masks no response through its schema (the `events` model masks each event's body by its own event's schema) only
+     * removes. Compiled on first use.
      */
     internal val declaredOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (profile?.masksResponses == true) DeclaredOnly.of(root) else null
+        DeclaredOnly.of(root, prunes = profile?.masksResponses == true)
+    }
+
+    /**
+     * The walk of a writer's mask ([DeclaredOnly]): the write-only properties removed, nothing else (#7711); `null` when
+     * no value of the model holds one. Compiled on first use.
+     */
+    internal val removalOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        DeclaredOnly.of(root, prunes = false)
     }
 
     /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
