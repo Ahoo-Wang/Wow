@@ -49,6 +49,7 @@ import me.ahoo.wow.spring.boot.store.StoreProperties
 import me.ahoo.wow.spring.boot.transport.TransportSelection
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.core.env.Environment
 import java.time.Duration
@@ -252,10 +253,20 @@ class WowProperties {
 
         /**
          * The `wow.*` settings [environment] gives, bound before the beans are, for a condition or an environment
-         * post-processor: the properties' own defaults are the only ones, as the bean's.
+         * post-processor: the properties' own defaults are the only ones, as the bean's. Bound as Spring binds the
+         * bean, it reads no value at `wow` itself, only the keys under it ([BIND_AS_THE_BEAN]), so a file's `wow:`
+         * with nothing after it hides no variable from either (#7663).
          */
         fun of(environment: Environment): WowProperties =
-            Binder.get(environment).bindOrCreate(PREFIX, WowProperties::class.java)
+            Binder.get(environment).bindOrCreate(PREFIX, BIND_AS_THE_BEAN)
+
+        /**
+         * How Spring binds the bean: the restriction its binder of a `@ConfigurationProperties` type adds to every
+         * target so annotated (`ConfigurationPropertiesBinder`'s handler), which here is the root alone, since none of
+         * the nested settings' types is annotated.
+         */
+        private val BIND_AS_THE_BEAN: Bindable<WowProperties> = Bindable.of(WowProperties::class.java)
+            .withBindRestrictions(Bindable.BindRestriction.NO_DIRECT_PROPERTY)
 
         /**
          * [of], for an environment post-processor, which runs before Spring Boot configures the application's logging:

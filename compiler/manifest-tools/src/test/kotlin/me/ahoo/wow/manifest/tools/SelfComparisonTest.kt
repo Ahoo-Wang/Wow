@@ -72,13 +72,15 @@ class SelfComparisonTest {
         )
         ManifestCompatibility.compare(manifest, manifest).changes.assert().isEmpty()
         // The recursion ends, and a change beside it is still reported: `value` made optional, at the state and at
-        // the node its nullable `next` refers to, a reference of its own, after which the recursion ends.
+        // the node its nullable `next` refers to, a reference of its own, after which the recursion ends. The state
+        // read's clients, which every aggregate has, read the state, so a field made optional breaks them.
         val node = manifest.defs.getValue(Node::class.java.name) as Map<*, *>
+        val readers = "the state read's clients read it"
         val changed = manifest.copyWith(defs = manifest.defs + (Node::class.java.name to node - "required"))
         ManifestCompatibility.compare(manifest, changed).changes.map { it.toString() }.assert()
             .containsExactlyInAnyOrder(
-                "ADDITIVE contexts[audit].aggregates[node].state.value: field made optional",
-                "ADDITIVE contexts[audit].aggregates[node].state.next.value: field made optional",
+                "BREAKING contexts[audit].aggregates[node].state.value: field made optional: $readers",
+                "BREAKING contexts[audit].aggregates[node].state.next.value: field made optional: $readers",
             )
     }
 

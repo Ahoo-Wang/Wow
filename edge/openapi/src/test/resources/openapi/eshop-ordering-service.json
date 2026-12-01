@@ -49,6 +49,8 @@
           }
         },
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -89,6 +91,8 @@
           }
         },
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -1902,6 +1906,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-ordering.order.snapshot.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2109,6 +2115,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-ordering.order.events.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2717,6 +2725,20 @@
           "required" : {
             "type" : "boolean"
           }
+        },
+        "if" : {
+          "properties" : {
+            "in" : {
+              "const" : "path"
+            }
+          }
+        },
+        "then" : {
+          "properties" : {
+            "required" : {
+              "const" : true
+            }
+          }
         }
       },
       "wow.Manifest.Aggregate" : {
@@ -2803,7 +2825,10 @@
           "name" : {
             "type" : "string",
             "pattern" : "^[a-z][A-Za-z0-9]*$",
-            "maxLength" : 40
+            "maxLength" : 40,
+            "not" : {
+              "enum" : [ "owner", "space" ]
+            }
           },
           "type" : {
             "type" : "string",
@@ -2839,7 +2864,9 @@
             "type" : "boolean"
           },
           "stateRevision" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : 1,
+            "maximum" : 2147483647
           }
         }
       },
@@ -2945,7 +2972,9 @@
             "description" : "The event's former names."
           },
           "revision" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "schema" : {
             "type" : "string",
@@ -2979,7 +3008,9 @@
             "type" : "string"
           },
           "status" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "description" : {
             "type" : "string"
@@ -2992,7 +3023,28 @@
           "retryAfter" : {
             "type" : "integer",
             "minimum" : 1,
+            "maximum" : 2147483647,
             "description" : "The seconds to wait before a retry, the problem's Retry-After; given with retry."
+          }
+        },
+        "if" : {
+          "required" : [ "retry" ]
+        },
+        "then" : {
+          "if" : {
+            "properties" : {
+              "retry" : {
+                "const" : "none"
+              }
+            }
+          },
+          "then" : {
+            "not" : {
+              "required" : [ "retryAfter" ]
+            }
+          },
+          "else" : {
+            "required" : [ "retryAfter" ]
           }
         }
       },
@@ -3134,7 +3186,9 @@
         "description" : "A subscription's retry budget.",
         "properties" : {
           "maxAttempts" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "initialBackoff" : {
             "type" : "string"
@@ -3830,7 +3884,7 @@
         }
       },
       "wow.datasets.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -3838,7 +3892,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.datasets.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -4052,7 +4106,7 @@
         "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.dataset-descriptor.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4060,7 +4114,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.dataset-descriptor.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -4893,7 +4947,7 @@
         "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.descriptor.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4901,7 +4955,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.descriptor.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",

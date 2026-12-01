@@ -175,8 +175,8 @@ class InheritedTypeIdsTest {
         board["bare"].has("kind").assert().isFalse()
         Polymorphs.constOf(Polymorphs.resolved(defs, properties["bare"] as Map<*, *>), "kind").assert().isNull()
         assertThrows<IllegalStateException> { complete(Badge::class.java) }.message.assert().contains(
-            "${Badge::class.java.name}.circle (${Shape.Round.Circle::class.java.name}): the property declares a " +
-                "type id",
+            "${Badge::class.java.name}.circle (${Shape.Round.Circle::class.java.name}): its type id " +
+                "(use = MINIMAL_CLASS, include = PROPERTY) is one no schema can name",
         )
     }
 

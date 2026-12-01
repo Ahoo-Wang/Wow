@@ -323,7 +323,6 @@ class QueryGatewayObservationTest {
             val cancelled = AtomicInteger()
             val provider = object : QueryModelSchemaProvider {
                 override suspend fun schema(): QueryModelSchema = awaitCancellation()
-                override suspend fun refresh(): QueryModelSchema = schema()
             }
             val observer = object : QueryObserver {
                 override fun onCancel(aggregateType: AggregateType, queryType: QueryType) {

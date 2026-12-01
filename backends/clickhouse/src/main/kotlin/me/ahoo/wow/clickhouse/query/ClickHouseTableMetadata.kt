@@ -15,8 +15,6 @@ package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 
 /**
@@ -24,16 +22,14 @@ import java.time.Duration
  *
  * The callers that find no fresh table share one load: the first leads it, the others wait for it and take its table,
  * or its failure. A failed load is not kept, so the next caller leads another. A leader cancelled while it loads
- * leaves the load to one of those waiting. Loads, a [refresh]'s included, run one at a time, and a leader that finds
- * the table fresh once its turn comes (a [refresh] read it meanwhile) takes it without loading.
+ * leaves the load to one of those waiting. Whether the table is fresh is decided under this object's monitor, beside
+ * the load in flight, so loads run one at a time and a caller that arrives as a load ends takes its table.
  */
 internal class ClickHouseTableMetadata(
     private val ttl: Duration,
     private val clock: () -> Long = System::nanoTime,
     private val load: suspend () -> ClickHouseTable,
 ) {
-    private val mutex = Mutex()
-
     @Volatile
     private var cached: Pair<ClickHouseTable, Long>? = null
 
@@ -46,8 +42,8 @@ internal class ClickHouseTableMetadata(
     /** The table, read again once [ttl] has passed since the last read. */
     suspend fun table(): ClickHouseTable {
         while (true) {
-            fresh()?.let { return it }
             val (pending, leads) = synchronized(this) {
+                fresh()?.let { return it }
                 val running = loading
                 if (running != null) {
                     running to false
@@ -58,9 +54,6 @@ internal class ClickHouseTableMetadata(
             (if (leads) lead(pending) else pending.await())?.let { return it }
         }
     }
-
-    /** The table, read now. */
-    suspend fun refresh(): ClickHouseTable = mutex.withLock { read() }
 
     /** The table as last read; a caller reads it ([table]) before. */
     fun current(): ClickHouseTable = checkNotNull(cached) { "The table is read before it is used." }.first
@@ -74,7 +67,7 @@ internal class ClickHouseTableMetadata(
     @Suppress("TooGenericExceptionCaught") // Any failure ends the load its waiters share, then is rethrown.
     private suspend fun lead(pending: CompletableDeferred<ClickHouseTable?>): ClickHouseTable {
         try {
-            val table = mutex.withLock { fresh() ?: read() }
+            val table = read()
             settle(pending) { it.complete(table) }
             return table
         } catch (cancelled: CancellationException) {

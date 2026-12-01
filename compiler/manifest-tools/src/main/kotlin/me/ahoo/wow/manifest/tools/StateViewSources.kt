@@ -318,12 +318,20 @@ internal class StateViewSources(
         fun fail(field: String, reason: String): Nothing =
             error("The state view cannot type the field $field: $reason. Reference a class of the api instead.")
 
+        /**
+         * The properties of [schema] and of its `allOf` parts, where an unwrapped member's are, named as Jackson writes
+         * them (#7524): the view reads what the snapshot holds, flat.
+         */
         @Suppress("UNCHECKED_CAST")
-        fun properties(schema: Map<*, *>): Map<String, Any?> =
-            schema[PROPERTIES] as? Map<String, Any?> ?: emptyMap()
+        fun properties(schema: Map<*, *>): Map<String, Any?> = parts(schema).fold(linkedMapOf()) { properties, part ->
+            properties.apply { putAll(part[PROPERTIES] as? Map<String, Any?> ?: emptyMap()) }
+        }
 
+        /** What [schema] and its `allOf` parts require: the `required` of `allOf` is that of all its parts together. */
         fun required(schema: Map<*, *>): Set<String> =
-            (schema[REQUIRED] as? List<*>).orEmpty().map { it.toString() }.toSet()
+            parts(schema).flatMap { (it[REQUIRED] as? List<*>).orEmpty() }.map { it.toString() }.toSet()
+
+        fun parts(schema: Map<*, *>): List<Map<*, *>> = SchemaShapes.parts(schema)
 
         fun alternatives(node: Map<*, *>): List<*>? = (node["anyOf"] ?: node["oneOf"]) as? List<*>
 

@@ -27,6 +27,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.RouteQuery
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
@@ -102,6 +103,8 @@ import kotlin.time.Duration
  * ([OpsPaths.READ]) on each entry's aggregate, since an entry shows its failure's message: a listing
  * leaves out the entries the caller may not read, and without such an [authorizer] both reads are refused too. Errors are
  * problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
+ * No route of these reads a query parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a
+ * parameter named in a violation and a `Wow-Scope` only when it does not parse (#7528).
  */
 @ExperimentalWowApi
 @InternalWowApi
@@ -131,7 +134,7 @@ fun parkedRoutes(
         POST("$parked/${OpsPaths.APPLY_RETRY_SPEC}") { request ->
             statuses.answering { handler.applyRetrySpec(request) }
         }
-    }
+    }.filter(RouteQuery(statuses).noneRead())
 }
 
 /** The paths of the operator's routes, under the reserved context `wow`. */

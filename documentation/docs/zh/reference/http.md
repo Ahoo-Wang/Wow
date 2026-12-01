@@ -71,7 +71,7 @@ outline: deep
 
 ### 公开端口拒绝什么 {#refused}
 
-客户端在请求体之外发送的内容，不会被当作别的东西读取，也不会被丢弃：
+客户端在请求体之外发送的内容，不会被当作别的东西读取，也不会被丢弃。不读取查询参数的路由拒绝每一个查询参数；以后新增的路由在声明它读取哪些之前，一个也不读取。这些是公开端口的规则：内部端口的发送方是 Wow 节点，它的路由继续读取下一个次版本的节点新增的内容。
 
 | 请求 | 回答 |
 | --- | --- |
@@ -88,6 +88,8 @@ outline: deep
 | 不是不带符号、不带前导零的 ASCII 数字的 `version`、`minVersion`、`from`、`to` 或 `limit`（`%2B1`、`001`、`١`） | `400 wow.query.invalid`，违规项指出它 |
 | 命令路由上的查询参数（`/shop/cart/c-1/add-item?x=1`），内部端口上也一样：命令只读取请求体和请求头 | `400 wow.request.malformed`，违规项指明它；命令不会执行 |
 | 服务路由没有声明的查询参数（`?limt=1`），或给了两次的已声明参数（`?limit=1&limit=2`） | `400 wow.route.malformed`，违规项指明它；处理器不会执行 |
+| 查询路由、查询模型的描述符或数据集路由（包括 `GET /wow/dataset`）上的查询参数：它们都不读取查询参数 | `400 wow.query.invalid`，违规项指明它；查询不会执行 |
+| `/wow/manifest`、`/wow/openapi` 或运营路由（`/wow/ops/…`）上的查询参数：它们都不读取查询参数 | `400 wow.request.malformed`，违规项指明它 |
 | 服务路由的数字参数不是 JSON 写法的数字（`NaN`、`Infinity`、空格、`+1`、`01`；整数带小数或指数） | `400 wow.route.malformed`，违规项指出它 |
 
 ### 服务器在路由之前拒绝什么 {#server-refusals}
@@ -182,7 +184,7 @@ hop  := "accepted" ["(" context ")"]
 | `type` | `urn:wow:error:<code>`；只属于 HTTP 本身的 problem（例如路由不存在）为 `about:blank` |
 | `code` | 错误码，框架错误码（`wow.*`）或领域错误码；`about:blank` 的 problem 没有它 |
 | `status` | HTTP 状态 |
-| `title` | 给人看的错误码简短摘要，每次出现都相同：框架错误码的标题（[错误码](./error-codes)），领域错误码的 `@ErrorCode(description)` |
+| `title` | 给人看的错误码简短摘要，每次出现都相同：框架错误码的标题（[错误码](./error-codes)），领域错误码在上下文中声明的 `@ErrorCode(description)`，在每个路由上都一样；服务路由列出的错误码取它在上下文错误中的声明的描述。没有任何声明给出描述的错误码，以 HTTP 原因短语为标题；两个上下文以不同描述声明的错误码也是如此，但在其中一个上下文的路由上，取该上下文自己的描述 |
 | `detail` | 给人看的、这次请求发生了什么：拒绝或失败的消息 |
 | `violations` | 字段级的违规：`path`、`code`、`message`。命令约束的 `code` 是约束名的小写 kebab 形式：`NotBlank` 是 `not-blank`。命令体不能读作其命令时（`wow.command.malformed`），给出一条违规：属性的路径，以及 `wrong-kind`、`out-of-range`、`invalid-format`、`not-in-enumeration`、`duplicate-property` 或 `unknown-property`（[JSON 中的值](./json-values)）。 |
 | `retry` | 每个 problem 都有：重试能做什么，`none`、`same-request`（用同一个 `Wow-Request-Id` 重发）或 `new-request`；不是 `none` 时带 `Retry-After`，`wow.auth.unavailable` 除外，它的响应头是 CoSec 的（见下） |
@@ -209,7 +211,7 @@ CoSec 拒绝的请求在任何路由之前回答，用 CoSec 的状态、响应�
 | 它调用的服务抛出 `ConstraintViolationException` | 什么也不说的 500：服务方法的约束是它自己的契约，不是请求的。`ProblemMapper` 可以认领它 |
 | 应用自己抛出 `ResponseStatusException` | 只有它的状态，`about:blank`，4xx 时以它的原因作 detail |
 
-除了状态本身没有更多可说的，就回答为 `about:blank`，即 RFC 9457 所说的只有状态的 problem；Wow 自己的路由也是这样。关掉 `wow.http.global-errors.enabled` 后，应用自己的路由按 Spring 的方式回答。
+除了状态本身没有更多可说的，就回答为 `about:blank`，即 RFC 9457 所说的只有状态的 problem；Wow 自己的路由也是这样。problem 保持它自己的状态，HTTP 没有给出原因短语的状态也一样：`WowProblemException` 的、转发的对端的（520）、映射器的、`wow.http.errors` 配置的（460）。带这种状态的 `ResponseStatusException` 回答为 500。关掉 `wow.http.global-errors.enabled` 后，应用自己的路由按 Spring 的方式回答。
 
 ### 应用自己的失败 {#mapped-failures}
 

@@ -16,6 +16,7 @@ package me.ahoo.wow.test.server
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
@@ -53,6 +54,15 @@ data class ParcelState(val address: String = "")
 data class ShipParcel(val address: String)
 
 data class ScheduleParcel(val parcelId: String, val day: String)
+
+/** A count of a parcel whose contract names its number as the aggregate's id, a number where an id is a string. */
+data class CountParcel(val parcelNo: Int)
+
+/** A parcel's move to another day, its aggregate id computed from its depot and its number (`@AggregateId`). */
+data class MoveParcel(val depot: String, val number: String, val day: String) {
+    @AggregateId
+    val parcelId: String get() = "$depot-$number"
+}
 
 /**
  * A fake peer of the shipping context, called by a service's client as a saga's synchronous call does; and one of the
@@ -118,6 +128,13 @@ class FakePeerTest {
         val request = CommandRequest.of(ScheduleParcel("parcel-9", "Monday"))
         runBlocking { commands(Caller.ANONYMOUS).wait(request) }.ref.id.assert().isEqualTo("parcel-9")
         shipping.called<ScheduleParcel>().ref.id.assert().isEqualTo("parcel-9")
+    }
+
+    @Test
+    fun `a body whose aggregate id is computed should be the call's aggregate, which the body leaves out`() {
+        val request = CommandRequest.of(MoveParcel("d-1", "9", "Monday"))
+        runBlocking { commands(Caller.ANONYMOUS).wait(request) }.ref.id.assert().isEqualTo("d-1-9")
+        shipping.called<MoveParcel>().ref.id.assert().isEqualTo("d-1-9")
     }
 
     @Test
@@ -239,6 +256,30 @@ class FakePeerTest {
         answer.status.assert().describedAs(answer.text).isEqualTo(200)
         val call = returns.calls.single { it.commandType == "returns.parcel.ReturnParcel" }
         (call.command as JsonNode)["reason"].asString().assert().isEqualTo("damaged")
+    }
+
+    @Test
+    fun `a command whose class the class path lacks should take its aggregate from the body's JSON`() {
+        val answer = WowHttp(returns.url).post(
+            "/returns/parcel/relabel-parcel",
+            """{"parcelId":"parcel-5","label":"fragile"}""",
+            mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme")),
+        )
+        answer.status.assert().describedAs(answer.text).isEqualTo(200)
+        returns.calls.single { it.commandType == "returns.parcel.RelabelParcel" }.ref.id.assert().isEqualTo("parcel-5")
+    }
+
+    @Test
+    fun `a body whose aggregate id is no string should be refused as malformed, as the peer refuses it`() {
+        val answer = WowHttp(shipping.url).post(
+            "/shipping/parcel/count-parcel",
+            """{"parcelNo":5}""",
+            mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme")),
+        )
+
+        answer.status.assert().describedAs(answer.text).isEqualTo(400)
+        answer.problem!!.code.assert().isEqualTo("wow.command.malformed")
+        shipping.calls.none { it.commandType == "shipping.parcel.CountParcel" }.assert().isTrue()
     }
 
     @Test

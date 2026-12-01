@@ -1,0 +1,238 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.matrix.MatrixCallers
+import me.ahoo.wow.http.matrix.matrixNode
+import me.ahoo.wow.http.ops.parkedRoutes
+import me.ahoo.wow.http.ops.subscriptionRoutes
+import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.DatasetQueryGateways
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.NodeSampler
+import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import org.junit.jupiter.api.Test
+import org.springframework.core.io.Resource
+import org.springframework.http.HttpMethod
+import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.HandlerFunction
+import org.springframework.web.reactive.function.server.RequestPredicate
+import org.springframework.web.reactive.function.server.RequestPredicates
+import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.RouterFunctions
+import org.springframework.web.reactive.function.server.ServerRequest
+import org.springframework.web.reactive.function.server.ServerResponse
+import reactor.core.publisher.Mono
+import java.util.function.Function
+
+/**
+ * Nothing a client sends outside the body is dropped (#7528): every public route, the operator's included, refuses a
+ * query parameter it does not read, naming it, and a `Wow-Scope` that does not parse. Each route is found by walking
+ * the routers as they are built, so that a route added later is held too.
+ */
+class PublicRouteParametersTest {
+    private val dataset = AggregateType(CONTEXT, "sales")
+
+    /** A node serving the dataset [dataset], beside the cart's routes. */
+    private val datasetNode: HttpNode = run {
+        val storage = InMemoryDatasetStorage()
+        val datasets = QueryDatasets(
+            listOf(
+                QueryDataset.of(dataset) {
+                    tenant("tenant_id")
+                    identity("id")
+                    storage(InMemoryDatasetStorage.binding("sales"))
+                    listOf("id", "tenant_id").forEach { name ->
+                        field(name) {
+                            types(QueryValueType.STRING)
+                            nullable(false)
+                        }
+                    }
+                },
+            ),
+        )
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        val gateways = DatasetQueryGateways.of(datasets, catalog, storage, policies = listOf(ScopeQueryPolicy()))
+        HttpNode(manifest = queryManifest()) { HttpQueries(datasets = gateways, displayShared = true) }
+    }
+
+    /** The operator's routes: the parked entries' and the subscriptions', over a node that is not started. */
+    private val operatorRoutes: RouterFunction<ServerResponse> = run {
+        val node = ServiceNode(
+            "shop-service",
+            "node-1",
+            "node-1.internal:9090",
+            listOf(cartModel),
+            cartManifest(),
+            BackendFactory {
+                ContextBackends(
+                    log = InMemoryEventLog(partitions = 2),
+                    checkpoints = InMemoryCheckpointStore(),
+                    leases = InMemoryLeaseStore(),
+                    ledger = InMemoryFailureLedger(),
+                    snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+                )
+            },
+            ClusterChannel { _, _ -> error("A single node forwards nothing.") },
+        )
+        parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), null, headerCallers)
+            .and(subscriptionRoutes(NodeSampler(node), cartManifest(), callerResolver = headerCallers))
+    }
+
+    /**
+     * Every public router: the query node's (commands, state reads, query models, documents), a dataset's, a service
+     * route's, the operator's.
+     */
+    private val routers: List<RouterFunction<ServerResponse>> =
+        listOf(QueryNode().http.routes, datasetNode.routes, matrixNode().routes, operatorRoutes)
+
+    @Test
+    fun `every public route should refuse a query parameter it does not read, naming it`() {
+        val refused = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+            .filterNot { (_, route) -> route.second.endsWith("/**") }
+            .mapNotNull { (routes, route) ->
+                val answer = send(routes, route, "?unknown=1")
+                val code = answer.body?.get("code")?.asString()
+                val named = answer.body?.get("violations")?.get(0)?.get("path")?.asString()
+                val expected = codeOf(route.second)
+                "${route.first} ${route.second}: ${answer.status} $code $named"
+                    .takeUnless { answer.status == 400 && code == expected && named == "unknown" }
+            }
+        refused.assert().isEmpty()
+    }
+
+    @Test
+    fun `every public route should refuse a Wow-Scope that does not parse`() {
+        val passed = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+            .filterNot { (_, route) -> route.second.endsWith("/**") }
+            .mapNotNull { (routes, route) ->
+                val answer = send(routes, route, "", mapOf(WowHeaders.SCOPE to "owner"))
+                val code = answer.body?.get("code")?.asString()
+                "${route.first} ${route.second}: ${answer.status} $code"
+                    .takeUnless { answer.status == 400 && code == FrameworkCodes.REQUEST_MALFORMED }
+            }
+        passed.assert().isEmpty()
+    }
+
+    /**
+     * The code a route refuses a query parameter it does not read with, by its family, as the reference's table goes:
+     * the read side's (a query, a descriptor, a dataset, a state read or trace) `wow.query.invalid`, a service route's
+     * `wow.route.malformed`, every other (a command, a document, an operator's route) `wow.request.malformed`.
+     */
+    private fun codeOf(path: String): String = when {
+        path.startsWith(WowPaths.DATASETS) || path.endsWith("/query") -> FrameworkCodes.QUERY_INVALID
+        path.endsWith("/${WowPaths.STATE}") || path.endsWith("/${WowPaths.TRACE}") -> FrameworkCodes.QUERY_INVALID
+        path.startsWith("/$CONTEXT/relay/") -> FrameworkCodes.ROUTE_MALFORMED
+        else -> FrameworkCodes.REQUEST_MALFORMED
+    }
+
+    /** [route] of [routes] sent with [query] and [headers], its path variables named, a body where it takes one. */
+    private fun send(
+        routes: RouterFunction<ServerResponse>,
+        route: Pair<HttpMethod, String>,
+        query: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Answer {
+        val (method, pattern) = route
+        val path = pattern
+            .replace("{context}", dataset.context)
+            .replace("{dataset}", dataset.name)
+            .replace("{how}", "plain")
+            .replace(Regex("\\{[^}]+}"), "c-1")
+        val body = if (path.endsWith("/query")) """{"kind":"list","filter":{"op":"match-all"}}""" else "{}"
+        val client = WebTestClient.bindToRouterFunction(routes).build()
+        return client.method(method).uri(path + query).headers { http ->
+            http.set("X-User", "alice")
+            http.set(MatrixCallers.HEADER, "alice")
+            headers.forEach { (name, value) -> http.set(name, value) }
+            if (method != HttpMethod.GET) http.set("Content-Type", "application/json")
+        }.let { spec -> if (method == HttpMethod.GET) spec else spec.bodyValue(body) }.answer()
+    }
+
+    /** Each route of [routes], by its method (`GET` for one that names none) and its path pattern. */
+    private fun routesOf(routes: RouterFunction<*>): List<Pair<HttpMethod, String>> {
+        val found = mutableListOf<Pair<HttpMethod, String>>()
+        routes.accept(
+            object : RouterFunctions.Visitor {
+                override fun startNested(predicate: RequestPredicate) = error("No public route nests: $predicate")
+                override fun endNested(predicate: RequestPredicate) = Unit
+                override fun route(predicate: RequestPredicate, handlerFunction: HandlerFunction<*>) {
+                    val verbs = mutableSetOf<HttpMethod>()
+                    var path: String? = null
+                    predicate.accept(
+                        object : RequestPredicates.Visitor {
+                            override fun method(methods: Set<HttpMethod>) {
+                                verbs += methods
+                            }
+
+                            override fun path(pattern: String) {
+                                path = pattern
+                            }
+
+                            override fun pathExtension(extension: String) = Unit
+                            override fun header(name: String, value: String) = Unit
+                            override fun queryParam(name: String, value: String) = Unit
+                            override fun version(version: String) = Unit
+                            override fun startAnd() = Unit
+                            override fun and() = Unit
+                            override fun endAnd() = Unit
+                            override fun startOr() = Unit
+                            override fun or() = Unit
+                            override fun endOr() = Unit
+                            override fun startNegate() = Unit
+                            override fun endNegate() = Unit
+                            override fun unknown(predicate: RequestPredicate) =
+                                error("An unknown predicate: $predicate")
+                        },
+                    )
+                    val pattern = checkNotNull(path) { "A route without a path: $predicate" }
+                    verbs.ifEmpty { setOf(HttpMethod.GET) }.forEach { found += it to pattern }
+                }
+
+                override fun resources(lookupFunction: Function<ServerRequest, Mono<Resource>>) = Unit
+
+                override fun attributes(attributes: Map<String, Any>) = Unit
+                override fun unknown(routerFunction: RouterFunction<*>) =
+                    error("A router no visitor sees: $routerFunction")
+            },
+        )
+        check(found.isNotEmpty()) { "No route found in $routes" }
+        return found
+    }
+}

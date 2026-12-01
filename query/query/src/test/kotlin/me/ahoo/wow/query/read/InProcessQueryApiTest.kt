@@ -107,6 +107,8 @@ class InProcessQueryApiTest {
     private val order = AggregateType("shop", "order")
     private val manifest = Manifest(
         contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate("cart"), aggregate("order")))),
+        // Open schemas: a state and an event body are answered as stored.
+        defs = listOf("cart", "order", "ItemAdded").associateWith { mapOf("type" to "object") },
     )
     private val storage = InMemoryQueryStorage()
     private val alice = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")

@@ -175,6 +175,14 @@ class StateViewSourcesTest {
         views(opaque).assert().isEmpty()
     }
 
+    @Test
+    fun `a state's unwrapped properties, in its schema's allOf parts, should be fields of its view`() {
+        // #7524: the snapshot holds them flat, as Jackson writes them, so the view reads them so.
+        val text = views(contract(PrefixedHome::class.java, "cart")).single().text
+        text.assert().contains("val sku: kotlin.String,").contains("val home_street: kotlin.String,")
+            .contains("val home_zip: kotlin.String,").contains("val home_note: kotlin.String? = null,")
+    }
+
     /** The view of a state whose one field [field] has the schema [schema], with [defs]. */
     private fun viewOf(
         schema: Map<String, Any?>,

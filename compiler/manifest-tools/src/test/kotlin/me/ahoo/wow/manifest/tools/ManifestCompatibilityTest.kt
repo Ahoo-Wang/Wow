@@ -236,16 +236,16 @@ class ManifestCompatibilityTest {
             row(
                 "event schema broken without a new revision",
                 BASELINE.def("shop.ItemAdded", NARROWED_EVENT),
-                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the subscribers of its " +
-                    "published stream read the event, which a new revision does not change",
+                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients and " +
+                    "the subscribers of its published stream read the event, which a new revision does not change",
             ),
             row(
                 "event schema broken with a new revision, of a published aggregate",
                 BASELINE.def("shop.ItemAdded", NARROWED_EVENT).itemAdded { it.copyWith(revision = 2) },
                 "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
                 "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the service upgrades its " +
-                    "records from revision 1, but the subscribers of its published stream read the event at its " +
-                    "current revision",
+                    "records from revision 1, but the state trace's clients and the subscribers of its published stream " +
+                    "read the event at its current revision",
             ),
             row(
                 "event field type changed with a new revision, of a published aggregate",
@@ -253,8 +253,8 @@ class ManifestCompatibilityTest {
                     .itemAdded { it.copyWith(revision = 2) },
                 "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
                 "BREAKING $CART.events[ItemAdded].schema.productId: type narrowed from [string] to [integer]: the " +
-                    "service upgrades its records from revision 1, but the subscribers of its published stream read " +
-                    "the event at its current revision",
+                    "service upgrades its records from revision 1, but the state trace's clients and the subscribers of " +
+                    "its published stream read the event at its current revision",
             ),
             row(
                 "event revised with an optional field",
@@ -289,8 +289,8 @@ class ManifestCompatibilityTest {
             row(
                 "query field removed",
                 BASELINE.def("shop.CartState", schema()),
-                "BREAKING $CART.state.items: field removed: the snapshot query's clients and the subscribers of " +
-                    "its published stream read the state, which a new state revision does not change",
+                "BREAKING $CART.state.items: field removed: the state read's clients and the snapshot query's clients " +
+                    "and the subscribers of its published stream read the state, which a new state revision does not change",
             ),
             row(
                 "state field removed with a new state revision, of a queried and published aggregate",
@@ -299,8 +299,8 @@ class ManifestCompatibilityTest {
                     schema()
                 ).cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
                 "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the " +
-                    "snapshot query's clients and the subscribers of its published stream read the state",
+                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the state " +
+                    "read's clients and the snapshot query's clients and the subscribers of its published stream read the state",
             ),
             row(
                 "state revision raised alone",

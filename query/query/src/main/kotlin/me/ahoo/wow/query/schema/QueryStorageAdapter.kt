@@ -30,16 +30,16 @@ import me.ahoo.wow.api.query.QueryValueKind
  */
 @WowSpi
 interface QueryStorageAdapter {
-    /** The storage's facts about [logicalSchema], from its current native structures. */
+    /**
+     * The storage's facts about [logicalSchema], from its current native structures. The Catalog asks until a schema
+     * of the model compiles from them, then never again on this node, unless they are
+     * [provisional][QueryStorageFacts.provisional].
+     */
     suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
-
-    /** The storage's facts about [logicalSchema], reloading native structures it caches. */
-    suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts = facts(logicalSchema)
 }
 
 /**
  * The storage adapter of an aggregate model that has no query backend: every load fails with [message].
- * [QuerySchemaCatalog] skips it, since there is nothing to load or revalidate.
  */
 internal class UnavailableQueryStorageAdapter(val message: String) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =

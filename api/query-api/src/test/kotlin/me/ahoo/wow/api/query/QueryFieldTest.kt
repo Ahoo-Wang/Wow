@@ -56,6 +56,22 @@ class QueryFieldTest {
     }
 
     @Test
+    fun `a segment should be exactly what a path takes after its first, as one segment`() {
+        // The one rule by which the build refuses a property's name and a read takes it (#7624).
+        val alphabet = listOf("a", "Z", "_", "-", "0", "9", "@", ".", " ")
+        var names = listOf("")
+        repeat(4) {
+            names = names.flatMap { prefix -> alphabet.map { prefix + it } }
+            names.forEach { name ->
+                QueryField.isSegment(name).assert().describedAs(name)
+                    .isEqualTo('.' !in name && QueryField.isPath("x.$name"))
+            }
+        }
+        QueryField.isSegment("").assert().isFalse()
+        QueryField.isSegment("contact.email").assert().isFalse()
+    }
+
+    @Test
     fun `should accept exactly the paths the published pattern accepts`() {
         val pattern = Regex(QueryField.PATTERN)
         val alphabet = listOf("a", "Z", "_", "-", "0", "9", "@", ".", "*", " ", "é")

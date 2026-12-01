@@ -24,6 +24,20 @@
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/schedule-parcel" }]
+            },
+            {
+              "name": "MoveParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.MoveParcel",
+              "creation": "none",
+              "idProperty": "parcelId",
+              "routes": [{ "method": "POST", "path": "/shipping/parcel/move-parcel" }]
+            },
+            {
+              "name": "CountParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.CountParcel",
+              "creation": "none",
+              "idProperty": "parcelNo",
+              "routes": [{ "method": "POST", "path": "/shipping/parcel/count-parcel" }]
             }
           ]
         }
@@ -41,6 +55,13 @@
               "schema": "#/$defs/me.ahoo.wow.test.server.ReturnParcel",
               "creation": "none",
               "routes": [{ "method": "POST", "path": "/returns/parcel/{id}/return-parcel" }]
+            },
+            {
+              "name": "RelabelParcel",
+              "schema": "#/$defs/me.ahoo.wow.test.server.RelabelParcel",
+              "creation": "none",
+              "idProperty": "parcelId",
+              "routes": [{ "method": "POST", "path": "/returns/parcel/relabel-parcel" }]
             }
           ]
         }

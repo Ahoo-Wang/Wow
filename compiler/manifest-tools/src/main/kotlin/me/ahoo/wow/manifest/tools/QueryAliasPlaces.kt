@@ -195,7 +195,7 @@ internal object QueryAliasPlaces {
                 }
             }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true && isSegment(name.toString())) {
+                if ((property as? Map<*, *>)?.get(WRITE_ONLY) != true && QueryField.isSegment(name.toString())) {
                     walk(property, "$path.$name")
                 }
             }
@@ -204,7 +204,4 @@ internal object QueryAliasPlaces {
             AT_PATH.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
         }
     }
-
-    /** Whether [name] is one query path segment, as the reader takes a property's name; a name with a dot is not. */
-    private fun isSegment(name: String): Boolean = '.' !in name && QueryField.isPath("x.$name")
 }

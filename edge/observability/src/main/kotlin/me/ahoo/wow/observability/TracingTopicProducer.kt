@@ -66,9 +66,9 @@ class TracingTopicProducer(
             failure: Exception,
         ) {
             outcome = ObservedOutcome.ERROR
+            // The class alone, as every Wow span records a failure ([OtelObservation.failed]).
             span.setAttribute(WowAttributes.ERROR_TYPE, failure.javaClass.name)
-            span.recordException(failure)
-            span.setStatus(StatusCode.ERROR, failure.message.orEmpty())
+            span.setStatus(StatusCode.ERROR, failure.javaClass.name)
             throw failure
         } finally {
             span.setAttribute(WowAttributes.OUTCOME, outcome.value)

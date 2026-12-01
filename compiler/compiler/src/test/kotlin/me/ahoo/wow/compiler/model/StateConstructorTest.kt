@@ -138,18 +138,41 @@ class StateConstructorTest {
     }
 
     @Test
-    fun `a state that takes the id and defaults the tenant id is built with the ref's`() {
+    fun `a state of two String parameters that defaults one is a problem, as the tenant id goes by position`() {
+        // #7519: (id, nickname = "") would receive the tenant id in nickname.
+        listOf(
+            "(val id: String, val tenantId: String = \"none\")" to "(id: String, tenantId: String = …)",
+            "(val id: String, val nickname: String = \"\")" to "(id: String, nickname: String = …)",
+            "(val id: String = \"\", val tenantId: String)" to "(id: String = …, tenantId: String)",
+        ).forEach { (parameters, written) ->
+            val (_, result) = compileModel(
+                "generate",
+                ManifestFragmentFixtures.context,
+                counter("class CounterState$parameters {\n    fun onSourcing(event: Started) = Unit\n}"),
+            )
+            result.exitCode.assert().describedAs(parameters).isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+            result.messages.assert().contains(
+                "(id: String) and (id: String, tenantId: String), with no default, are allowed when the domain needs " +
+                    "the id, which they receive by position; its constructor is $written",
+            )
+        }
+    }
+
+    @Test
+    fun `a primary that defaults one of two Strings should give way to another constructor of a shape`() {
+        // On main the primary took the tenant id in nickname; now it is of no shape, and the search goes on (#6838).
         val (result, source) = generate(
             """
-            class CounterState(val id: String, val tenantId: String = "none") {
+            class CounterState(val id: String, val nickname: String = "") {
+                constructor(id: String) : this(id, "none")
                 var count = 0
                 fun onSourcing(event: Started) { count += event.by }
-                fun describe() = tenantId + "/" + id + "=" + count
+                fun describe() = nickname + "/" + id + "=" + count
             }
             """,
         )
-        source.assert().contains("initial { ref -> sample.CounterState(ref.id, ref.tenantId) }")
-        result.run().assert().isEqualTo("t/c-1=3")
+        source.assert().contains("initial { ref -> sample.CounterState(ref.id) }")
+        result.run().assert().isEqualTo("none/c-1=3")
     }
 
     @Test
@@ -227,9 +250,43 @@ class StateConstructorTest {
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains(
             "the state CounterState needs a constructor () (recommended: the aggregate's id is in its ref), or one " +
-                "whose parameters all have default values; (id: String) and (id: String, tenantId: String) are " +
-                "allowed when the domain needs the id",
+                "whose parameters all have default values; (id: String) and (id: String, tenantId: String), with no " +
+                "default, are allowed when the domain needs the id, which they receive by position; its constructor " +
+                "is (count: Int)",
         )
+    }
+
+    @Test
+    fun `a state constructor of a type parameter is a problem, named as written`() {
+        val (_, result) = compileModel(
+            "generate",
+            ManifestFragmentFixtures.context,
+            SourceFile.kotlin(
+                "Counter.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+
+                @CreateAggregate
+                data class Start(val by: Int)
+                data class Started(val by: Int)
+
+                @AggregateRoot
+                class Counter(private val state: CounterState<String>) {
+                    fun onCommand(command: Start): Started = Started(command.by)
+                }
+
+                class CounterState<T>(val id: T) {
+                    fun onSourcing(event: Started) = Unit
+                }
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains("the state CounterState needs a constructor ()")
+            .contains("its constructor is (id: T)")
     }
 
     @Test
@@ -296,7 +353,9 @@ class StateConstructorTest {
             ),
         )
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        // A constructor the model cannot call is not named as the one written: its visibility is what to change.
         result.messages.assert().contains("the state CounterState needs a constructor ()")
+            .doesNotContain("its constructor is")
         // A Kotlin protected constructor is out of the generated model's reach too.
         val (_, guarded) = compileModel(
             "generate",
@@ -311,5 +370,6 @@ class StateConstructorTest {
         )
         guarded.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         guarded.messages.assert().contains("the state CounterState needs a constructor ()")
+            .doesNotContain("its constructor is")
     }
 }

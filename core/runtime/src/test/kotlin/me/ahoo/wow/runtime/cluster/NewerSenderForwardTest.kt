@@ -1,0 +1,362 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.cluster
+
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.admission.CommandBodies
+import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.Decoded
+import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.timer.ContextTimerFirer
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerOutcomes
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.seconds
+
+/** Release N+1's deposit: a note release N's [Deposit] does not have, unset unless a sender gives it. */
+data class NotedDeposit(val amount: Int = 1, val giftNote: String? = null)
+
+/** Release N+1's deposit with a computed getter release N's [Deposit] does not have. */
+data class DoubledDeposit(val amount: Int = 1) {
+    val doubled: Int get() = amount * 2
+}
+
+/** Release N+1's deposit with a defaulted property release N's [Deposit] does not have. */
+data class PrioritisedDeposit(val amount: Int = 1, val priority: Int = 0)
+
+/** A deposit of one release with a write-only property (#7574). */
+data class PinnedDeposit(
+    val amount: Int = 1,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
+)
+
+/** A deposit of one release with a nullable write-only property whose default is not null. */
+data class DefaultedPinDeposit(
+    val amount: Int = 1,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = "none",
+)
+
+/** A means of deposit whose type id its holder declares: a read-only getter of each means. */
+@JsonSubTypes(JsonSubTypes.Type(CardMeans::class, name = "card"))
+interface DepositMeans
+
+data class CardMeans(val last4: String) : DepositMeans {
+    @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    val kind: String get() = "card"
+}
+
+/** A deposit by a means whose type id it declares an existing property of the means. */
+data class MeansDeposit(
+    val amount: Int,
+    @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    val means: DepositMeans,
+)
+
+/** A deposit whose aggregate id is write-only, which Wow's JSON does not write (#7657). */
+data class RekeyDeposit(
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val accountId: String,
+    val amount: Int = 1,
+)
+
+/** An account imported from another system: when it was opened there is write-only. */
+data class ImportDeposit(
+    val amount: Int,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val openedAt: Long,
+)
+
+/** When an imported account was opened in the other system: a time the node's clock has passed. */
+private const val OPENED: Long = 1_764_000_000_000
+
+/** A deposit of one release with a write-only property that has no default (#7574). */
+data class RequiredPinDeposit(
+    val amount: Int,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+)
+
+/**
+ * #7534 in a forward between the nodes of one service during a rollout: node-1 runs release N+1, whose `Deposit` has a
+ * property node-2's release N does not have, and node-2 owns the aggregate. The command is built by node-1 as an object
+ * (a saga's derived command, a timer's command, an admitted command once read) and written by the forward. A property
+ * nobody gave is not on the wire as a value: an unset nullable one is `null`, which node-2 reads as absent, and a
+ * computed getter is not written. A value a sender gave is still refused, never committed without it; a default is a
+ * value its class gives, refused as well. Within one release a write-only property reaches the owner (#7574).
+ */
+class NewerSenderForwardTest : ClusterTestCase() {
+    init {
+        // These forwards are to reach their owner: one that runs out of time is answered unknown, which they are not
+        // about. With the fixture's 1 s, the first forward of a cold JVM on a loaded machine got no reply by its
+        // deadline and grace once in twelve runs (the first command node-2 executed, its decide never logged by then).
+        cluster = TestCluster(options = fastOptions(forwardTimeout = 10.seconds), leaseClock = FROZEN_LEASES)
+    }
+
+    private inline fun <reified C : Any> newer(received: MutableList<Any> = CopyOnWriteArrayList()): AggregateModel<Account> =
+        aggregate(CONTEXT, "account") {
+            initial { Account() }
+            decide<C>(Creation.ALLOWED, name = "$CONTEXT.account.Deposit") { _, body ->
+                received += body
+                Decision.events(Deposited(1))
+            }
+            evolve<Deposited> { balance += it.amount }
+        }
+
+    /** An account node-2 owns, once both nodes run. */
+    private suspend fun ownedByNodeTwo(): Pair<TestNode, TestNode> {
+        val (one, two) = cluster.start("node-1", "node-2")
+        cluster.awaitStable()
+        return one to two
+    }
+
+    private fun idOwnedBy(node: String): String = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == node }
+
+    private fun <C : Any> commandOf(id: String, body: C): Command<C> =
+        Command("c-$id", "r-$id", TestNode.ref(id), body, wait = WaitPlan.COMMITTED)
+
+    private fun CommandResult.assertRefused(property: String) {
+        status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        error!!.violations.assert()
+            .containsExactly(Violation.of(property, "unknown-property", "Not a property of its type."))
+    }
+
+    @Test
+    fun `a saga's command with a property its owner's release lacks, left unset, commits there`(): Unit = runBlocking {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+        val command = commandOf(id, NotedDeposit())
+
+        val settlement = one.coordinator.forward(newer<NotedDeposit>(), command, null)
+
+        settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        two.decided.assert().containsExactly(command.id)
+    }
+
+    @Test
+    fun `the property given a value is refused by the owner, never committed without it`(): Unit = runBlocking {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+
+        val settlement = one.coordinator.forward(newer<NotedDeposit>(), commandOf(id, NotedDeposit(1, "for you")), null)
+
+        settlement.committed.assertRefused("giftNote")
+        two.decided.assert().isEmpty()
+    }
+
+    @Test
+    fun `a computed getter its owner's release lacks is not written, and the command commits there`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val command = commandOf(id, DoubledDeposit())
+
+            val settlement = one.coordinator.forward(newer<DoubledDeposit>(), command, null)
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            two.decided.assert().containsExactly(command.id)
+        }
+
+    @Test
+    fun `a defaulted property its owner's release lacks is a value its class gives, still refused`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+
+            val settlement = one.coordinator.forward(
+                newer<PrioritisedDeposit>(),
+                commandOf(id, PrioritisedDeposit()),
+                null,
+            )
+
+            settlement.committed.assertRefused("priority")
+            two.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `an admitted command with the property left unset commits on its owner of release N`(): Unit = runBlocking {
+        val (one, two) = ownedByNodeTwo()
+        val id = idOwnedBy("node-2")
+        val command = commandOf(id, NotedDeposit())
+
+        val result = one.coordinator.execute(newer<NotedDeposit>(), command)
+
+        result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        two.decided.assert().containsExactly(command.id)
+    }
+
+    @Test
+    fun `a timer's own command scheduled by release N+1 commits on its owner of release N`(): Unit = runBlocking {
+        val (one, two) = ownedByNodeTwo()
+        val target = TestNode.ref(idOwnedBy("node-2"))
+        val firer = ContextTimerFirer(listOf(newer<NotedDeposit>()), one.coordinator, admissionOf())
+        // Its body as the schedule stores it: the command object written when it was scheduled.
+        val stored = EventCodec().commandBody(target.type, "bank.account.Deposit", NotedDeposit()) { _, _ -> null }
+        val body = WowJson.mapper.writeValueAsString(stored)
+        val timer = Timer(
+            id = "t-noted",
+            owner = target,
+            key = "deposit",
+            version = 1,
+            partition = 0,
+            rule = ScheduleRule.At(0),
+            dueAt = 0,
+            target = target,
+            commandType = "$CONTEXT.account.Deposit",
+            body = body,
+        )
+
+        firer.fire(timer).assert().isEqualTo(TimerOutcomes.COMMITTED)
+        two.decided.assert().containsExactly(timer.requestId)
+    }
+
+    @Test
+    fun `a timer's write-only value that held null fires as null, not as its default`() {
+        val type = "$CONTEXT.account.Deposit"
+        val target = TestNode.ref("acc-1")
+        // Its body as the schedule stores it, read back as the timer reads its own context's stored command.
+        val stored = EventCodec().commandBody(target.type, type, DefaultedPinDeposit(1, null)) { _, _ -> null }
+        val wire = CommandWire(type, "t-pin#1", "t-pin#1", target, stored)
+
+        stored.toString().assert().isEqualTo("""{"amount":1,"pin":null}""")
+        ClusterCodec.storedCommand(newer<DefaultedPinDeposit>(), wire)!!.body.assert()
+            .isEqualTo(DefaultedPinDeposit(1, null))
+    }
+
+    /**
+     * Routes a command of the [body] given an account's id from node-1 to node-2, which owns the account and decides
+     * it with [model].
+     */
+    private suspend fun forwardToTwo(model: AggregateModel<Account>, body: (String) -> Any): CommandResult {
+        val (one, two) = ownedByNodeTwo()
+        val command = commandOf(idOwnedBy("node-2"), body(idOwnedBy("node-2")))
+        val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+        val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+        return router.route(model, command, null) { error("${command.id} runs on its owner") }.committed
+    }
+
+    @Test
+    fun `a write-only aggregate id reaches its owner, which reads it from the command`(): Unit = runBlocking {
+        val received = CopyOnWriteArrayList<Any>()
+        val model = aggregate<Account>(CONTEXT, "account") {
+            initial { Account() }
+            decide<RekeyDeposit>(Creation.ALLOWED, name = "$CONTEXT.account.Deposit") { _, body ->
+                received += body
+                Decision.events(Deposited(1))
+            }
+            aggregateId<RekeyDeposit> { it.accountId }
+            evolve<Deposited> { balance += it.amount }
+        }
+
+        val committed = forwardToTwo(model) { id -> RekeyDeposit(id) }
+
+        committed.status.assert().describedAs("${committed.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+        received.assert().containsExactly(RekeyDeposit(committed.ref.id))
+        model.aggregateIdOf(received.single()).assert().isEqualTo(committed.ref.id)
+    }
+
+    @Test
+    fun `a creation whose write-only occurred-at is forwarded commits at the time it declares`(): Unit = runBlocking {
+        val decidedAt = CopyOnWriteArrayList<Long>()
+        val model = aggregate<Account>(CONTEXT, "account") {
+            initial { Account() }
+            decide<ImportDeposit>(Creation.REQUIRED, name = "$CONTEXT.account.Deposit") { _, _ ->
+                decidedAt += now
+                Decision.events(Deposited(1))
+            }
+            occurredAt<ImportDeposit> { it.openedAt }
+            evolve<Deposited> { balance += it.amount }
+        }
+
+        val committed = forwardToTwo(model) { ImportDeposit(1, OPENED) }
+
+        committed.status.assert().describedAs("${committed.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+        decidedAt.assert().containsExactly(OPENED)
+    }
+
+    @Test
+    fun `a value whose type id its holder declares, a read-only getter, reaches the owner of the same release`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val received = CopyOnWriteArrayList<Any>()
+            val model = newer<MeansDeposit>(received)
+            val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            val command = commandOf(id, MeansDeposit(1, CardMeans("4242")))
+
+            val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
+
+            settlement.committed.status.assert().describedAs("${settlement.committed.error}")
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            received.assert().containsExactly(MeansDeposit(1, CardMeans("4242")))
+        }
+
+    @Test
+    fun `a write-only property reaches the owner of the same release with the value its sender gave`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val received = CopyOnWriteArrayList<Any>()
+            val model = newer<PinnedDeposit>(received)
+            val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            val command = commandOf(id, PinnedDeposit(1, "1234"))
+
+            val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            received.assert().containsExactly(PinnedDeposit(1, "1234"))
+        }
+
+    @Test
+    fun `a write-only property a client gave, with no default, reaches the owner of the same release`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val received = CopyOnWriteArrayList<Any>()
+            val model = newer<RequiredPinDeposit>(received)
+            val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            // The body as the admitting node's port read it from the client's request.
+            val read = CommandBodies(ClusterCodec.mapper)
+                .decode(
+                    CommandBody.Bytes("""{"amount":1,"pin":"1234"}""".toByteArray()),
+                    RequiredPinDeposit::class.java,
+                )
+            val command = commandOf(id, (read as Decoded).value)
+
+            val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            received.assert().containsExactly(RequiredPinDeposit(1, "1234"))
+        }
+}

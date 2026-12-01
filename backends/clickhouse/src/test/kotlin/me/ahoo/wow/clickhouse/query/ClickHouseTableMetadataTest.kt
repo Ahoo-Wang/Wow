@@ -126,37 +126,4 @@ class ClickHouseTableMetadataTest {
         metadata.table()
         loads.assert().isEqualTo(1)
     }
-
-    @Test
-    fun `a caller waiting behind a refresh should take its table without loading`() = runTest {
-        var loads = 0
-        val gate = CompletableDeferred<Unit>()
-        val metadata = ClickHouseTableMetadata(ttl, { 0L }) {
-            loads++
-            gate.await()
-            table
-        }
-        val refresh = async { metadata.refresh() }
-        runCurrent()
-        val caller = async { metadata.table() }
-        runCurrent()
-        gate.complete(Unit)
-        refresh.await()
-        caller.await().assert().isSameAs(table)
-        loads.assert().isEqualTo(1)
-    }
-
-    @Test
-    fun `a refresh should load even while the table is fresh`() = runTest {
-        var loads = 0
-        val metadata = ClickHouseTableMetadata(ttl, { 0L }) {
-            loads++
-            table
-        }
-        metadata.table()
-        metadata.refresh()
-        metadata.refresh()
-        metadata.current().assert().isSameAs(table)
-        loads.assert().isEqualTo(3)
-    }
 }

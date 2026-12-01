@@ -157,13 +157,14 @@ class ServiceRouteCompatibilityTest {
         ManifestCompatibility.compare(typed(status, int), typed(more, long)).changes.map { it.toString() }.assert()
             .containsExactly(
                 "ADDITIVE $parameters[path:day]: enum value ARCHIVED added",
-                "ADDITIVE $parameters[query:limit]: format changed from int32 to int64",
+                "ADDITIVE $parameters[query:limit]: range changed from int32 (an Int) to int64 (a Long)",
             )
         // Narrowed, the parameter refuses what callers sent.
         ManifestCompatibility.compare(typed(more, long), typed(status, int)).changes.map { it.toString() }.assert()
             .containsExactly(
                 "BREAKING $parameters[path:day]: enum value ARCHIVED removed",
-                "BREAKING $parameters[query:limit]: format changed from int64 to int32",
+                "BREAKING $parameters[query:limit]: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold " +
+                    "every Long",
             )
     }
 
@@ -288,14 +289,16 @@ class ServiceRouteCompatibilityTest {
         ManifestCompatibility.compare(baseline, baseline.def("shop.Filter", schema("amount" to int))).changes
             .map { it.toString() }.assert()
             .containsExactly(
-                "BREAKING contexts[shop].routes[summary].request.amount: format changed from int64 to int32"
+                "BREAKING contexts[shop].routes[summary].request.amount: range changed from int64 (a Long) to int32 " +
+                    "(an Int): an Int cannot hold every Long"
             )
         ManifestCompatibility.compare(
             baseline,
             baseline.def("shop.Summary", schema("total" to long, required = listOf("total"))),
         ).changes.map { it.toString() }.assert()
             .containsExactly(
-                "BREAKING contexts[shop].routes[summary].response[].total: format changed from int32 to int64"
+                "BREAKING contexts[shop].routes[summary].response[].total: range changed from int32 (an Int) to int64 " +
+                    "(a Long): an Int cannot hold every Long"
             )
     }
 

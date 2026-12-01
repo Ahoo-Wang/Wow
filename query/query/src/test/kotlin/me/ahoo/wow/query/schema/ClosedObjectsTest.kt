@@ -162,9 +162,6 @@ class ClosedObjectsTest {
         assertThrownBy<IllegalArgumentException> {
             QueryValueSchema(QueryValueKind.OBJECT, additionalProperties = unknown, declaredNames = setOf("a"))
         }.hasMessage("Only an object value without dynamic properties is closed.")
-        val closed = QueryValueSchema(QueryValueKind.OBJECT, declaredNames = setOf("a"))
-        closed.sameDefinitionAs(QueryValueSchema(QueryValueKind.OBJECT, declaredNames = setOf("a"))).assert().isTrue()
-        closed.sameDefinitionAs(QueryValueSchema(QueryValueKind.OBJECT)).assert().isFalse()
     }
 
     private companion object {

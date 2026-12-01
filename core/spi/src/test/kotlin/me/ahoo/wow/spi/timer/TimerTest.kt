@@ -48,6 +48,13 @@ class TimerTest {
     )
 
     @Test
+    fun `a timer's text names its command's type, and nothing of its body, which holds its write-only values`() {
+        val text = timer().copyWith(body = """{"pin":"1234"}""").toString()
+
+        text.assert().contains("shop.order.Cancel").doesNotContain("1234")
+    }
+
+    @Test
     fun `a rule is written with its type and read back as written`() {
         listOf(
             ScheduleRule.At(5) to """{"type":"at","epochMillis":5}""",

@@ -20,6 +20,7 @@ outline: deep
 | 无法读取的 Wow 配置值 | 键接受不了、配置键检查之前也没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值 | 按说明写成该键接受的值；说明里指出设置这个值的属性源（[配置服务](./configuration#keys-are-checked)） |
 | 被读错的 Wow 配置键 | 给映射添加了 Spring 视为同名的第二项的键或变量（与 `wow.stores.main-store` 并存的 `WOW_STORES_MAINSTORE_TYPE`），或 Kubernetes 为某个 Service 给出、被 Spring 读作键的变量 | 改写成说明里指出的变量或项；若是 Service 的变量，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字（[Kubernetes](./kubernetes#service-links)） |
 | 值为空的项之下的 Wow 配置键 | 某个来源把映射的一项写成空值（`basket: {}`，或冒号后什么也没写的 `basket:`），Spring 按默认设置绑定它，不再从任何来源读取它之下的键 | 按说明处理：键能写出这一项的名字时，删除空值；变量写不出这个名字时（`ordering-service`），保留这一项，改为在应用的文件里给它一个自己的键，变量再以旧形式覆盖它（[配置服务](./configuration#keys-are-checked)） |
+| `wow` 本身上没有任何东西读取的值 | 任何来源以键的形式给 `wow` 本身写的值（`wow: x`、`-Dwow=x`、`--wow=x`）；Wow 的设置是它之下的键，变量 `WOW` 从不被拒绝 | 删除 `wow` 上的值（[配置服务](./configuration#keys-are-checked)） |
 | 值为空的 Wow 配置分组 | 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`），没有任何东西读取它，而它可能让所有来源中这个分组的键都不被读取 | 删除这个空值，设置这个分组的键（[配置服务](./configuration#keys-are-checked)） |
 | Failed to bind properties under 'wow.…' | 宿主的某个设置接受不了的值，Spring Boot 在绑定宿主的设置时、配置键检查之前就拒绝了它：`wow.peers.ordering.timeout: soon`，或名为 `wow-internal` 的 Service 给出的 `WOW_INTERNAL_PORT=tcp://…` | 写成该属性接受的值；来源是某个 Service 的变量时，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字 |
 | 节点不提供的订阅、聚合或上下文 | `wow.subscriptions`、`wow.aggregates` 或 `wow.contexts` 下有一个什么都不匹配的名字 | 修正名字，或删除这一项 |
@@ -132,6 +133,8 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 - **"…the contract and the types of its api module are of different versions."** 一个上下文的契约所列的类，类路径上只有一部分。消费方可以持有一个上下文的契约而没有它的任何类，通过 JSON 访问它；但不可以只持有其中一部分类。依赖该模块的同一个版本，它的 jar 与分类器 `contract` 一起。
 
 ## 查询被拒绝或很慢 {#queries-are-refused-or-slow}
+
+查询模型在每个节点上只读取一次存储的索引和映射，即它的 schema 第一次编译时，并一直保留到节点重启。所以在部署之外对存储做的改变，例如手工添加或删除文本索引，或者就地修改 Elasticsearch 的映射或 `max_result_window`，要等节点重启后才生效。在那之前，存储已不再支持的搜索会在存储里失败，而这次改变新增的能力仍会被拒绝。
 
 `wow.query.busy`（429）表示达到了存储的查询上限；存储的追加处于压力之下时，这个上限会自适应地降低。`wow.query.timeout`（504）表示查询运行的时间超出了它的预算：收窄它，而不是再运行一次。给查询一个单独的连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
 

@@ -166,7 +166,7 @@ class ElasticsearchEventQueriesTest {
             ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.VALIDATE)
         val warnings = ElasticsearchFixture.warningsOf(index) {
             schema(validating)
-            // Loaded again, as a schema is revalidated: the index is warned of once.
+            // Loaded again, as another Catalog of the process loads it: the index is warned of once.
             schema(validating)
         }
         fields().keys.none { it.startsWith("events.body.") || it.startsWith("access.") }.assert().isTrue()

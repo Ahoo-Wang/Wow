@@ -20,6 +20,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.wire.WireNames
+import java.math.BigDecimal
 
 /**
  * The JSON shape of a [Manifest], as a tree of plain values: a JSON object is a `Map<String, Any?>` (insertion
@@ -230,7 +231,7 @@ object ManifestTree {
      */
     fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
         val root = Node(tree, "manifest", warn)
-        val format = root.exactInt("format")
+        val format = root.int("format")
         require(format == Manifest.FORMAT) {
             "Manifest format $format is not supported; this reader reads format ${Manifest.FORMAT}."
         }
@@ -520,19 +521,18 @@ object ManifestTree {
 
         fun stringOrNull(field: String): String? = typed<String>(field, "a string")
         fun string(field: String): String = required(field, stringOrNull(field))
-        fun intOrNull(field: String): Int? = typed<Number>(field, "a number")?.toInt()
+
+        /**
+         * The number [field] as an Int, null when it is absent; refused when it is not a whole number an Int holds
+         * (`1.5`, `2^32 + 1`, `1e10`), which a narrowing would read as another value.
+         */
+        fun intOrNull(field: String): Int? = typed<Number>(field, "a number")?.let { value ->
+            val exact = runCatching { BigDecimal(value.toString()).intValueExact() }.getOrNull()
+            requireNotNull(exact) { "$path.$field is not a whole number an Int holds: $value" }
+        }
+
         fun doubleOrNull(field: String): Double? = typed<Number>(field, "a number")?.toDouble()
         fun int(field: String): Int = required(field, intOrNull(field))
-
-        /** The number [field] as an Int, refused when it is not a whole number an Int holds (`1.5`, `2^32`). */
-        fun exactInt(field: String): Int {
-            val value = required(field, typed<Number>(field, "a number"))
-            val number = value.toDouble()
-            require(number % 1.0 == 0.0 && number >= Int.MIN_VALUE && number <= Int.MAX_VALUE) {
-                "$path.$field is not a whole number an Int holds: $value"
-            }
-            return number.toInt()
-        }
         fun booleanOrNull(field: String): Boolean? = typed<Boolean>(field, "a boolean")
         fun objOrNull(field: String): Node? =
             typed<Map<*, *>>(field, "an object")?.let { Node(it, "$path.$field", warn) }

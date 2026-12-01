@@ -109,7 +109,6 @@ class QueryGatewayEntryTest {
             val schemaRequests = AtomicInteger()
             val provider = object : QueryModelSchemaProvider {
                 override suspend fun schema(): QueryModelSchema = SCHEMA.also { schemaRequests.incrementAndGet() }
-                override suspend fun refresh(): QueryModelSchema = schema()
             }
             val backend = GatewayBackend()
             val gateway = gateway(

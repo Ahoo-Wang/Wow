@@ -43,17 +43,27 @@ import java.util.TreeSet
  *   internal port alone, on every route.
  * - **Matrix parameters** in the path (`/shop/cart/c-1;x=1/add-item`, 400 `wow.request.malformed`), as the internal
  *   port's call routes refuse them too ([MatrixParameters]).
+ * - **A `Wow-Scope` that does not parse** (400 `wow.request.malformed`), on every route, whether it reads the header or
+ *   not ([RouteQuery.scopeRefusal]).
+ * - **A query parameter the route does not read** (#7528), named in a violation: a route of the read side
+ *   ([RouteParameters.read]) refuses it as `wow.query.invalid`, any other as `wow.request.malformed`; a route that reads
+ *   some checks them itself ([RouteParameters.own]). A route the [parameters] table does not name reads none.
  *
  * Its cost per request is one pass over the request's header names, a case-insensitive comparison of four characters
  * each and, for each `Wow-` one, a case-insensitive lookup in a sorted set of a dozen names (no copy of the name), and
- * one pass over the characters of the path's segments, which the router has parsed already.
+ * one pass over the characters of the path's segments, which the router has parsed already; then one lookup of the
+ * route's pattern, a look at the query parameters Spring has parsed, and, for a request that carries `Wow-Scope`, a
+ * parse of it, which the route that reads it parses again.
  */
 internal class PublicRequests(
     private val statuses: ErrorStatuses,
     listed: Collection<String> = emptyList(),
+    /** Which query parameters each route reads; every route reads none without it. */
+    private val parameters: RouteParameters = RouteParameters(),
 ) : HandlerFilterFunction<ServerResponse, ServerResponse> {
     private val known: Set<String> = (KNOWN + listed).toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
     private val matrix = MatrixParameters(statuses)
+    private val query = RouteQuery(statuses)
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
         val refusal = refusal(request) ?: return next.handle(request)
@@ -68,7 +78,18 @@ internal class PublicRequests(
                 refusal = header(name, values.size)
             }
         }
-        return refusal ?: matrix.refusal(request)
+        return refusal ?: matrix.refusal(request) ?: outsideTheBody(request)
+    }
+
+    /** The problem of what [request] carries outside its body that its route does not read, or null. */
+    private fun outsideTheBody(request: ServerRequest): Problem? {
+        val rule = parameters.ruleOf(request)
+        if (rule == RouteParameters.Rule.NO_ROUTE) return null
+        return query.scopeRefusal(request) ?: when (rule) {
+            RouteParameters.Rule.READ -> query.parameterRefusal(request, FrameworkCodes.QUERY_INVALID)
+            RouteParameters.Rule.NONE -> query.parameterRefusal(request, FrameworkCodes.REQUEST_MALFORMED)
+            else -> null
+        }
     }
 
     /** The problem of the Wow header [name] given in [lines] lines, or null when it is read. */

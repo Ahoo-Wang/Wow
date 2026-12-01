@@ -35,12 +35,8 @@ class SystemQuerySchemaSourceTest {
     }
 
     @Test
-    fun `the system source has the lowest priority and refreshes what it loads`() {
-        runTest {
-            val context = QuerySchemaContext(AggregateType("sales", "order"), QueryModel.SNAPSHOT)
-            SystemQuerySchemaSource.priority.assert().isEqualTo(Int.MIN_VALUE)
-            SystemQuerySchemaSource.refresh(context).assert().isEqualTo(SystemQuerySchemaSource.load(context))
-        }
+    fun `the system source has the lowest priority`() {
+        SystemQuerySchemaSource.priority.assert().isEqualTo(Int.MIN_VALUE)
     }
 
     @Test

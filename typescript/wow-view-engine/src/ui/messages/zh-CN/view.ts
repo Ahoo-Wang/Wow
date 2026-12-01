@@ -131,10 +131,6 @@ export const viewZhCN = {
     '「{field}」不能作为这份数据的列显示。',
   [wireKey(
     'runtime.query.failed',
-    QueryErrorCodes.EVENT_PROJECTION_TYPE_REQUIRED,
-  )]: '事件内容不能脱离它的类型显示；保留事件类型这一列。',
-  [wireKey(
-    'runtime.query.failed',
     QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED,
   )]: '「{field}」存的不是已知的日期或时间，不能按相对时间筛选。',
   [wireKey('runtime.query.failed', QueryErrorCodes.PARALLEL_ARRAY_SORT)]:

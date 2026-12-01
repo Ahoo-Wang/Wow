@@ -81,10 +81,13 @@ class PostgresTimerStore(
     private var registered: List<AggregateTimerTable>? = null
 
     /**
-     * Creates the registry of timer tables when missing; refuses one recorded in another format. Each aggregate type's
-     * table is created on its first use.
+     * Creates the registry of timer tables when missing; refuses one recorded in another format. Under a `ddl` that
+     * checks, then makes sure of each table the registry lists as its first use would ([ensure]), so a key or an index
+     * of one that differs refuses the start (#7686): those are the tables the due read reads. An aggregate type the
+     * registry does not list yet has its table made sure of at its first use.
      */
     fun createSchema() {
+        registered = null
         dataSource.autoCommitted { connection ->
             PostgresFormat.schema(
                 connection,
@@ -92,8 +95,10 @@ class PostgresTimerStore(
                 listOf(PostgresTimerTables.REGISTRY to PostgresTimerTables.FORMAT),
                 tables.ddl(),
             )
+            if (ddl.checks) {
+                register(connection).forEach { listed -> ensured.get(listed.aggregate) { ensure(connection, listed) } }
+            }
         }
-        registered = null
     }
 
     /** The table of [type]'s timers, created and registered when this store has not yet made sure it is. */

@@ -57,18 +57,16 @@ internal class OpenApiPaths(
     }
 
     /**
-     * Adds [operation] at [path], with `Wow-Space` among its parameters: the public port reads it on every route,
-     * where a space the caller does not act in is 403 (the authenticator's), so every operation takes it.
+     * Adds [operation] at [path], with `Wow-Scope` and `Wow-Space` among its parameters: the public port reads both on
+     * every route, where a `Wow-Scope` that does not parse is 400 (#7528) and a space the caller does not act in 403
+     * (the authenticator's), so every operation takes them.
      */
     private fun add(method: String, path: String, operation: Map<String, Any?>) {
         @Suppress("UNCHECKED_CAST")
         val parameters = operation["parameters"] as List<Map<String, Any?>>?
-        val space = OpenApiParameters.ref(Http.SPACE_HEADER)
-        val read = if (parameters.orEmpty().contains(space)) {
-            operation
-        } else {
-            operation + ("parameters" to parameters.orEmpty() + space)
-        }
+        val missing = listOf(Http.SCOPE_HEADER, Http.SPACE_HEADER).map(OpenApiParameters::ref)
+            .filterNot { parameters.orEmpty().contains(it) }
+        val read = if (missing.isEmpty()) operation else operation + ("parameters" to parameters.orEmpty() + missing)
         paths.getOrPut(path) { LinkedHashMap() }[method.lowercase()] = read
     }
 
@@ -367,8 +365,7 @@ internal class OpenApiPaths(
         "tags" to listOf(tag ?: ManifestOpenApi.FRAMEWORK_TAG),
         "summary" to "The model's capability descriptor",
         "operationId" to operationId,
-        "parameters" to (pathParameters + listOfNotNull(Http.SCOPE_HEADER.takeIf { dataset }))
-            .plus(Http.IF_NONE_MATCH_HEADER).map(OpenApiParameters::ref),
+        "parameters" to (pathParameters + Http.SCOPE_HEADER + Http.IF_NONE_MATCH_HEADER).map(OpenApiParameters::ref),
         "responses" to obj(
             "200" to obj(
                 "description" to "The descriptor, its version as the ETag.",

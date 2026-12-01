@@ -42,8 +42,8 @@ import me.ahoo.wow.query.schema.Temporal
  * a root column of a supported type whose family matches the declared types, a non-null declaration needs a
  * non-`Nullable` column, and the scope and identity columns must be neither `Nullable` nor arrays; the column of the
  * aggregate ids of a dataset bound to an aggregate is a `String`, as the Sink's `aggregate_id` is. `FINAL` needs an
- * engine that merges rows. Any mismatch fails the compile, so the Catalog keeps the previous schema and reports it; a
- * column the declaration does not name is never exposed.
+ * engine that merges rows. Any mismatch fails the compile: the dataset's queries are refused with it, and each one
+ * compiles the dataset again. A column the declaration does not name is never exposed.
  */
 internal class ClickHouseQuerySchemaAdapter(
     private val dataset: QueryDataset,
@@ -52,9 +52,6 @@ internal class ClickHouseQuerySchemaAdapter(
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
         resolved { facts(logicalSchema, metadata.table()) }
-
-    override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        resolved { facts(logicalSchema, metadata.refresh()) }
 
     @Suppress("TooGenericExceptionCaught") // Any failure to read the table leaves the dataset unavailable.
     private suspend fun resolved(block: suspend () -> QueryStorageFacts): QueryStorageFacts = try {

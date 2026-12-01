@@ -174,8 +174,6 @@ export const QueryErrorCodes = Object.freeze({
   METRIC_FILTER_ARRAY_FIELD: 'metric-filter-array-field',
   /** The field cannot be projected. */
   NOT_PROJECTABLE: 'not-projectable',
-  /** An event projection that keeps payloads must keep their `bodyType`. */
-  EVENT_PROJECTION_TYPE_REQUIRED: 'event-projection-type-required',
   /** A relative-time filter needs a field with a known temporal representation. */
   TEMPORAL_REPRESENTATION_REQUIRED: 'temporal-representation-required',
   /**

@@ -33,7 +33,6 @@ import me.ahoo.wow.api.ledger.LedgerEntry
 import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.LedgerRetrySpec
 import me.ahoo.wow.api.wire.WireNames
-import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.node.ParkedKey
@@ -43,6 +42,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.security.MessageDigest
 import java.time.Clock
@@ -355,7 +355,8 @@ class LedgerPublisher internal constructor(
         published[key] = observed
         // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
         val answer = if (unchanged != null && answering != null) "\nanswering:$answering" else ""
-        val requestId = digest(key, ClusterCodec.mapper.writeValueAsString(content) + answer, observed.at)
+        // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
+        val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
         trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
     }
 
@@ -390,7 +391,7 @@ class LedgerPublisher internal constructor(
             id = ids.next(),
             requestId = requestId,
             ref = target,
-            body = ClusterCodec.mapper.valueToTree(body),
+            body = CommandBodyJson.tree(body),
             operator = OPERATOR,
         )
         return try {

@@ -36,6 +36,7 @@ import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -139,6 +140,14 @@ class ContractSourcesTest {
                 "STATE__COMPUTED" to "state.computed",
             ),
         )
+    }
+
+    @Test
+    fun `a state's unwrapped properties, in its schema's allOf parts, should be paths as its JSON writes them`() {
+        // #7524: the reader queries them as any other property, so the contract names them (QueryFieldNames).
+        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(PrefixedHome::class.java)).defs
+        StateFields.of(Manifest.schemaRef(PrefixedHome::class.java.name), defs).map { it.path }.assert()
+            .containsExactlyInAnyOrder("state.sku", "state.home_street", "state.home_zip", "state.home_note")
     }
 
     @Test

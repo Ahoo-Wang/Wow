@@ -109,6 +109,16 @@ class SchedulesTest {
         assertThrownBy<IllegalArgumentException> { ScheduleContext("t", "k", 1, 0, skipped = 1) }
         ScheduleContext.HEADERS.assert().containsExactlyInAnyOrder(*skipped.headers().keys.toTypedArray())
     }
+
+    @Test
+    fun `a schedule's text names its command's type, and nothing of its body, which holds its write-only values`() {
+        val command = commandOf("pin" to "1234")
+
+        listOf(
+            SetSchedule("k", ScheduleRule.At(1), "shop.order.Unlock", command).toString(),
+            ScheduleSet("k", ScheduleRule.At(1), ref, "shop.order.Unlock", command).toString(),
+        ).forEach { it.assert().contains("shop.order.Unlock").doesNotContain("1234") }
+    }
 }
 
 private fun commandOf(vararg fields: Pair<String, String>): ObjectNode =

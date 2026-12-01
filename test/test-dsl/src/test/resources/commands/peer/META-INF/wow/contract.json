@@ -23,6 +23,11 @@
               "idProperty": "productId"
             },
             {
+              "name": "Replenish",
+              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Replenish",
+              "idProperty": "item"
+            },
+            {
               "name": "Import",
               "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Import",
               "mounted": true

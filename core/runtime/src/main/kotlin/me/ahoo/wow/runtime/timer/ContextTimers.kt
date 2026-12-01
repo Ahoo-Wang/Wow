@@ -61,15 +61,18 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
     }
 
     /**
-     * The id of [target]'s aggregate [command] names in its body: as the context's model reads it, or from the property of
-     * its JSON a contract names, for another context's.
+     * The id of [target]'s aggregate [command] names in its body: as the context's model reads it, or, for another
+     * context's, from the property a contract names, stored or computed ([BodyAggregateIds.ofCommand]).
      */
     override fun aggregateIdOf(target: AggregateType, command: Any): String? {
         models[target]?.let { model -> return model.aggregateIdOf(command) }
         val type = nameOf(target, command.javaClass) ?: return null
         val property = contracts.idPropertyOf(type) ?: return null
-        return BodyAggregateIds.of(ClusterCodec.mapper.valueToTree(command), property)
+        return BodyAggregateIds.ofCommand(command, property)
     }
+
+    /** The class one of the context's models decides for [name]; another context's commands are not known by class. */
+    override fun classOf(target: AggregateType, name: String): Class<*>? = models[target]?.findCommandType(name)?.type
 }
 
 /**

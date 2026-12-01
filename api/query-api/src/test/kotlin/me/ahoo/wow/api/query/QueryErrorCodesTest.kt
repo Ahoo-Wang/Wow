@@ -28,7 +28,7 @@ class QueryErrorCodesTest {
             "not-collection", "not-single-string", "model-search-unsupported", "cursor-not-allowed",
             "protected-aggregation", "protected-comparison", "missing-key-requires-string", "any-requires-single-value",
             "incomplete-projection", "metric-filter-search", "metric-filter-element-match", "metric-filter-array-field",
-            "not-projectable", "event-projection-type-required", "temporal-representation-required",
+            "not-projectable", "temporal-representation-required",
             "parallel-array-sort", "array-equality", "first-last-requires-single-value", "first-last-requires-order-by",
             "temporal-aggregation-unsupported", "sort-too-many", "sort-field-duplicate", "identity-undefined",
             "storage-unsupported", "previous-unshiftable",

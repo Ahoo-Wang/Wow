@@ -17,9 +17,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.databind.JsonNode
 
 /**
- * The id of the aggregate a command acts on, read from its JSON body by the property a contract names
- * (`idProperty`, the command class's `@AggregateId`): what a sender that has no class of the command reads, or one
- * that reads it as its contract describes it.
+ * The id of the aggregate a command acts on, by the property a contract names (`idProperty`, the command class's
+ * `@AggregateId`): read from a JSON body ([of]), as a reader that has no class of the command reads it, or from a
+ * command object ([ofCommand]), stored or computed, as a node that sends the command reads it.
  */
 @InternalWowApi
 object BodyAggregateIds {
@@ -35,4 +35,16 @@ object BodyAggregateIds {
         require(value.isString) { "The body's $property, the id of its aggregate, is no string: $value." }
         return value.asString()
     }
+
+    /**
+     * The id [command] holds in [property], stored, write-only or computed: as the body a node writes holds it
+     * ([CommandBodyJson], which carries a write-only value), and, where that holds none, as Wow's JSON writes the
+     * command ([WowJson]), which holds a computed one. Null when it holds none; an [IllegalArgumentException] when it
+     * holds anything but a string. A computed id is no part of the body a node writes, which holds what the command's
+     * class reads: the command's ref carries it, and a node that sends the command reads it here. A write-only id is,
+     * and every node reads it from the body: the same command names the same aggregate on its own node and through a
+     * peer.
+     */
+    fun ofCommand(command: Any, property: String): String? =
+        of(CommandBodyJson.tree(command), property) ?: of(WowJson.mapper.valueToTree(command), property)
 }

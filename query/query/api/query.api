@@ -1294,7 +1294,6 @@ public final class me/ahoo/wow/query/schema/QuerySensitivityPolicy$Companion {
 
 public abstract interface class me/ahoo/wow/query/schema/QueryStorageAdapter {
 	public abstract fun facts (Lme/ahoo/wow/query/schema/LogicalQuerySchema;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun refresh (Lme/ahoo/wow/query/schema/LogicalQuerySchema;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/query/schema/QueryStorageFacts {
@@ -1566,21 +1565,6 @@ public final class me/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired 
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired$Companion {
 	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$EventProjectionTypeRequired : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$EventProjectionTypeRequired$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getCode ()Ljava/lang/String;
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getMessage ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$EventProjectionTypeRequired;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$EventProjectionTypeRequired$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$EventProjectionTypeRequired;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled : me/ahoo/wow/query/schema/QueryViolation {

@@ -182,19 +182,18 @@ internal class CompensationPlan(
         private const val ORIGIN_END = "]"
 
         /**
-         * The reason of [execution]'s parked entry: `<error code>: <message> [9.x execution <id>]`, as V10 writes
-         * `<exception class>: <message>`, so the ops console groups the entries by the part before the colon;
-         * the colon stays when the message is blank. The stack trace stays behind.
+         * The reason of [execution]'s parked entry: `<error code>: [9.x execution <id>]`. A reason names what failed,
+         * never a value it failed on, as V10's do (`FailureReasons`): the 9.x message and stack trace stay behind, in
+         * the 9.x execution the mark names. The ops console groups the entries by the part before the colon, as it
+         * groups V10's by their class.
          *
          * The trailing mark names the execution the import parked the entry for ([originOf]): a later
          * import resolves the entry once 9.x no longer leaves the execution unresolved, and `compare` reports it until
          * then. An entry V10 parks itself, or re-parks after a failed resume, has a reason of its own and is never
          * touched.
          */
-        fun reasonOf(execution: NineXExecutionFailed): String {
-            val message = execution.errorMessage.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-            return "${execution.errorCode}:$message$ORIGIN_START${execution.id}$ORIGIN_END"
-        }
+        fun reasonOf(execution: NineXExecutionFailed): String =
+            "${execution.errorCode}:$ORIGIN_START${execution.id}$ORIGIN_END"
 
         /** The id of the 9.x execution the import parked an entry of [reason] for; null for any other entry. */
         fun originOf(reason: String): String? {
@@ -250,7 +249,8 @@ internal data class CompensationProgress(
  *   not read; `FAILED` and `PREPARED` ones are imported.
  * - **One entry per execution.** The 9.x processor function's mapped subscription ([CompensationPlan.parkedOf]) parks
  *   the failed event's V10 aggregate from its version, with the 9.x retries, retry spec, recoverable mark and error
- *   code and message; never the stack trace. An execution whose processor is not mapped, whose
+ *   code; never the message or the stack trace, which may hold a value the failure was about and which the 9.x
+ *   execution its reason names keeps. An execution whose processor is not mapped, whose
  *   aggregate's streams are not imported, or whose version the log does not hold is reported `UNRESOLVED` and not
  *   imported.
  * - **Idempotent.** An aggregate the subscription already parks from that version or an earlier one is left as it

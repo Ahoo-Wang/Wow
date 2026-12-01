@@ -80,12 +80,14 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "number"),
                 mapOf("type" to "integer"),
                 "BREAKING s: type narrowed from [number] to [integer]",
+                "BREAKING s: range changed from no format (a Double) to no format (a BigInteger): a BigInteger reads no Double, which Wow's JSON always writes with a point or an exponent",
             ),
             row(
                 "integer widened to number",
                 mapOf("type" to "integer"),
                 mapOf("type" to "number"),
                 "ADDITIVE s: type widened from [integer] to [number]",
+                "BREAKING s: range changed from no format (a BigInteger) to no format (a Double): a Double rounds a BigInteger past 2^53",
             ),
             row(
                 "type changed",
@@ -119,6 +121,7 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "array", "items" to mapOf("type" to "number")),
                 mapOf("type" to "array", "items" to mapOf("type" to "integer")),
                 "BREAKING s[]: type narrowed from [number] to [integer]",
+                "BREAKING s[]: range changed from no format (a Double) to no format (a BigInteger): a BigInteger reads no Double, which Wow's JSON always writes with a point or an exponent",
             ),
             row(
                 "map value field removed",
@@ -164,44 +167,44 @@ class SchemaCompatibilityTest {
                 "numeric format imposed",
                 mapOf("type" to "integer"),
                 mapOf("type" to "integer", "format" to "int64"),
-                "BREAKING s: format changed from any to int64",
+                "BREAKING s: range changed from no format (a BigInteger) to int64 (a Long): a Long cannot hold every BigInteger",
             ),
             row(
                 "Long narrowed to Int",
                 mapOf("type" to "integer", "format" to "int64"),
                 mapOf("type" to "integer", "format" to "int32"),
-                "BREAKING s: format changed from int64 to int32",
+                "BREAKING s: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long",
             ),
             row(
                 "Int widened to Long",
                 mapOf("type" to "integer", "format" to "int32"),
                 mapOf("type" to "integer", "format" to "int64"),
-                "ADDITIVE s: format changed from int32 to int64",
+                "ADDITIVE s: range changed from int32 (an Int) to int64 (a Long)",
             ),
             row(
                 "numeric format lifted",
                 mapOf("type" to "integer", "format" to "int64"),
                 mapOf("type" to "integer"),
-                "ADDITIVE s: format changed from int64 to any",
+                "ADDITIVE s: range changed from int64 (a Long) to no format (a BigInteger)",
             ),
             row(
                 "Double narrowed to Float",
                 NUMBER,
                 NUMBER + ("format" to "float"),
-                "BREAKING s: format changed from any to float",
+                "BREAKING s: range changed from no format (a Double) to float (a Float): a Float rounds a Double's digits, and reads one past its range as an infinity",
             ),
             row(
                 "numeric formats neither holding the other",
                 NUMBER + ("format" to "int64"),
                 NUMBER + ("format" to "float"),
-                "BREAKING s: format changed from int64 to float",
+                "BREAKING s: range changed from int64 (a Long) to float (a Float): a Float rounds a Long past 2^24",
             ),
             row(
                 "Long widened to BigDecimal",
                 mapOf("type" to "integer", "format" to "int64"),
                 mapOf("type" to "number", "format" to "decimal"),
                 "ADDITIVE s: type widened from [integer] to [number]",
-                "ADDITIVE s: format changed from int64 to decimal",
+                "ADDITIVE s: range changed from int64 (a Long) to decimal (a BigDecimal)",
             ),
             // The Jakarta constraints of a command's field (decision D380): a tighter one is breaking for the
             // input old clients send, a looser one additive (D349 ③).
@@ -428,31 +431,10 @@ class SchemaCompatibilityTest {
     }
 
     @Test
-    fun `a numeric format narrowed should break what is read, widened what is written`() {
-        val long = mapOf("type" to "integer", "format" to "int64")
-        val int = mapOf("type" to "integer", "format" to "int32")
-        fun compared(old: Any?, new: Any?, direction: SchemaDirection) =
-            SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
-                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
-                .map { it.toString() }
-        // A stored 2^31 no longer reads back as an Int; a reader generated as an Int cannot hold a Long.
-        compared(long, int, SchemaDirection.STORED).assert()
-            .containsExactly("BREAKING s: format changed from int64 to int32")
-        compared(long, int, SchemaDirection.OUTPUT).assert()
-            .containsExactly("ADDITIVE s: format changed from int64 to int32")
-        compared(int, long, SchemaDirection.STORED).assert()
-            .containsExactly("ADDITIVE s: format changed from int32 to int64")
-        compared(int, long, SchemaDirection.OUTPUT).assert()
-            .containsExactly("BREAKING s: format changed from int32 to int64")
-        // A format of no number keeps the general rule: a format imposed breaks an input.
-        compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
-            .containsExactly("BREAKING s: format uuid imposed")
-    }
-
-    @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
-        val integer = mapOf("type" to "integer")
-        fun alternatives(keyword: String, vararg types: String) = mapOf(keyword to types.map { mapOf("type" to it) })
+        val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
+        fun alternatives(keyword: String, vararg types: String) =
+            mapOf(keyword to types.map { if (it == "integer") integer else mapOf("type" to it) })
         // 7 matched [integer] alone; with number beside it, it matches two, and oneOf refuses it.
         changes(alternatives("oneOf", "integer"), alternatives("oneOf", "integer", "number")).assert()
             .containsExactlyInAnyOrder(

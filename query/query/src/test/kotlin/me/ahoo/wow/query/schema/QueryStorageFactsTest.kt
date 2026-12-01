@@ -130,7 +130,6 @@ class QueryStorageFactsTest {
             val definition = LogicalQuerySchema(objectFixture())
             assertThrows<QuerySchemaUnavailableException> { storage.facts(definition) }.message.assert()
                 .isEqualTo("No index.")
-            assertThrows<QuerySchemaUnavailableException> { storage.refresh(definition) }
         }
     }
 

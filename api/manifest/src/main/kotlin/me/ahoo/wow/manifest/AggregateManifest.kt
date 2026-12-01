@@ -166,8 +166,8 @@ class StateManifest @InternalWowApi constructor(
 /**
  * Whether the aggregate keeps snapshots ([enabled]), and the revision of its state's structure
  * the snapshots are written at ([stateRevision]): raised, the service rebuilds the stored snapshots in
- * place, and the compatibility gate accepts a state schema change of an aggregate whose state no one else reads (no
- * snapshot query, no published stream with the state).
+ * place. It keeps no breaking change of the state compatible: every aggregate's state has readers besides the service,
+ * the clients of its state read at least, who read it as its schema says.
  *
  * Fields may be added: pass the constructor's arguments by name.
  */

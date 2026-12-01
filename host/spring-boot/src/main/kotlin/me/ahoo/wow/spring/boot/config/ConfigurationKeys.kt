@@ -92,8 +92,8 @@ class ConfigurationKeys(
     /**
      * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
      * ([unknown]), those whose value the binder cannot read, those that make a second entry of a map, a Service's
-     * variables the binder reads, those under an entry a source gives an empty value, and an empty value at the name
-     * of a group of settings.
+     * variables the binder reads, those under an entry a source gives an empty value, an empty value at the name of a
+     * group of settings, and a value at `wow` itself written as a key ([rootValues]).
      */
     fun refused(environment: ConfigurableEnvironment): List<String> = refusals(environment).map { it.key }
 
@@ -103,8 +103,9 @@ class ConfigurationKeys(
      * an unknown variable under a map, how a variable writes a map's entry; of a key under an entry given an empty
      * value, the entry and the source that empties it, and whether to remove that value or, where no variable writes
      * the entry's name, keep the entry with a key of its own (#7656); a key of an earlier version is unknown as any
-     * other, the message pointing at the migration guide. It never prints a value. The variables of Kubernetes'
-     * Services it leaves alone are logged once.
+     * other, the message pointing at the migration guide. It never prints a value; the values it reads besides
+     * binding, of keys nothing reads, it reads only to see whether they are empty ([isEmptyGroup], [rootValues]). The
+     * variables of Kubernetes' Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
         val refusals = refusals(environment) { links ->
@@ -131,6 +132,7 @@ class ConfigurationKeys(
                     "it can hide the group's keys from every source: Spring binds settings given an empty value as " +
                     "their defaults."
             },
+            kinds[Kind.ROOT]?.let { "A value at wow itself, which nothing reads: ${linesOf(it)}." },
             VARIABLES.takeIf { kinds[Kind.UNKNOWN].orEmpty().any { it.variable } },
             ENTRIES.takeIf { refusals.any { it.entries } },
         ).joinToString(" ")
@@ -163,6 +165,12 @@ class ConfigurationKeys(
 
         /** An empty value at the name of a group of settings, which nothing reads and which can hide the group. */
         EMPTY("Remove the empty value at each group named (written {} or with nothing after it), and set its keys."),
+
+        /** A value at `wow` itself, which nothing reads. */
+        ROOT(
+            "Remove the value at wow: Wow's settings are the keys under it, as the configuration reference lists " +
+                "them.",
+        ),
     }
 
     /**
@@ -199,7 +207,8 @@ class ConfigurationKeys(
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
             }
             // A Service's variable or a second entry the binder cannot convert either is told as what it is.
-            unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound)
+            unknown + serviceLinks + secondEntries(source, checked, bound) + unreadable(source, checked, bound) +
+                rootValues(source)
         }
         return refused.distinctBy { it.key }
     }
@@ -334,6 +343,18 @@ class ConfigurationKeys(
             else -> "cannot be read as ${type.simpleName}"
         }
     }
+
+    /**
+     * The keys of [source] that give `wow` itself a value (`wow: x`), each with the source's name: nothing reads it,
+     * since Spring binds Wow's settings, as their bean, from the keys under `wow` alone, and so does
+     * `WowProperties.of` (#7663). Only keys are refused, never a variable (`WOW` may be another tool's), and never an
+     * empty value, which hides nothing.
+     */
+    private fun rootValues(source: EnumerablePropertySource<*>): List<Refusal> =
+        source.propertyNames.filter { key ->
+            !isVariable(source, key) && BoundKeys.single(source, key).any { it == WOW } &&
+                !ObjectUtils.isEmpty(source.getProperty(key))
+        }.map { key -> Refusal(key, WOW, "from ${source.name}", Kind.ROOT) }
 
     /** The constants of the enumeration [type] as the reference writes them: `auto, validate, none`. */
     private fun valuesOf(type: Class<*>): String =

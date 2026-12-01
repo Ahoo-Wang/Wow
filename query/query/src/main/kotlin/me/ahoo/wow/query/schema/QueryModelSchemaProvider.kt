@@ -28,40 +28,33 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.LongSupplier
 
-/** The current schema of one aggregate model, compiled once and recompiled on [refresh]. */
+/** The schema of one aggregate model, compiled once and kept for the node's life ([QuerySchemaCatalog]). */
 @InternalWowApi
 interface QueryModelSchemaProvider {
     suspend fun schema(): QueryModelSchema
-
-    suspend fun refresh(): QueryModelSchema
 }
 
 /** A provider of one fixed [schema], for a model whose schema is built in code (tests, tools, the query TCK). */
 @InternalWowApi
 class FixedQueryModelSchemaProvider(private val schema: QueryModelSchema) : QueryModelSchemaProvider {
     override suspend fun schema(): QueryModelSchema = schema
-
-    override suspend fun refresh(): QueryModelSchema = schema
 }
 
 /**
  * The schema provider of an aggregate model that has no query backend: every load fails with [message].
- * [QuerySchemaCatalog] skips it, since there is nothing to load or revalidate.
  */
 internal class UnavailableQueryModelSchemaProvider(
     private val message: String,
 ) : QueryModelSchemaProvider {
     override suspend fun schema(): QueryModelSchema = throw QuerySchemaUnavailableException(message)
-
-    override suspend fun refresh(): QueryModelSchema = schema()
 }
 
 /**
  * The Catalog's compilation of one aggregate model: merges the declarations of [sources] into the
  * logical model, asks the storage [adapter] for its facts about it, and compiles them into the published
- * [QueryModelSchema]. The first load is shared by concurrent callers; a refresh reloads the sources and the storage's
- * native structures and replaces the published schema only when it compiles to a different schema: when the
- * [version][QueryModelSchema.version] and the native facts are unchanged, the published instance is kept. A
+ * [QueryModelSchema]. A load is shared by the callers that arrive while it runs. The first schema that compiles is
+ * published and kept: the storage is not asked again, so a change to its native structures is seen by the next
+ * node's start. A load that fails publishes nothing, and the next caller loads again. A
  * [provisional][QueryModelSchema.provisional] schema is never published: it is answered for `provisionalTtl`, so a
  * storage that is never written is not asked again on every query, and the first load after that compiles the
  * storage again. Once the storage exists its schema is the one published, at most `provisionalTtl` after it does.
@@ -83,23 +76,15 @@ class DefaultQueryModelSchemaProvider(
     private val published = AtomicReference<QueryModelSchema>()
     private val kept = AtomicReference<Provisional?>()
     private val firstLoad = AtomicReference<CompletableDeferred<QueryModelSchema>?>()
-    private val refreshLoad = AtomicReference<CompletableDeferred<QueryModelSchema>?>()
     private val merger = QuerySchemaMerger()
 
     override suspend fun schema(): QueryModelSchema {
         published.get()?.let { return it }
         currentProvisional()?.let { return it }
         return shared(firstLoad) {
-            published.get() ?: resolve(refresh = false).also { schema ->
+            published.get() ?: resolve().also { schema ->
                 if (schema.provisional) keepProvisional(schema) else published.compareAndSet(null, schema)
             }
-        }
-    }
-
-    override suspend fun refresh(): QueryModelSchema = shared(refreshLoad) {
-        keepUnchanged(resolve(refresh = true)).also { schema ->
-            published.set(schema.takeUnless(QueryModelSchema::provisional))
-            if (schema.provisional) keepProvisional(schema) else kept.set(null)
         }
     }
 
@@ -134,13 +119,6 @@ class DefaultQueryModelSchemaProvider(
         }
     }
 
-    /** The published schema when [compiled] is the same schema, so its instance survives a refresh. */
-    private fun keepUnchanged(compiled: QueryModelSchema): QueryModelSchema {
-        if (compiled.provisional) return compiled
-        val current = published.get() ?: return compiled
-        return if (current.compilesSameAs(compiled)) current else compiled
-    }
-
     private fun currentProvisional(): QueryModelSchema? =
         kept.get()?.takeIf { nanoTime.asLong - it.expiresAt < 0 }?.schema
 
@@ -150,10 +128,9 @@ class DefaultQueryModelSchemaProvider(
 
     private class Provisional(val schema: QueryModelSchema, val expiresAt: Long)
 
-    private suspend fun resolve(refresh: Boolean): QueryModelSchema {
+    private suspend fun resolve(): QueryModelSchema {
         val loaded = sources.flatMap { source ->
-            val declarations = if (refresh) source.refresh(context) else source.load(context)
-            declarations.map { PrioritizedQuerySchemaDeclaration(source.priority, it) }
+            source.load(context).map { PrioritizedQuerySchemaDeclaration(source.priority, it) }
         }
         val profile = profile
             ?: throw QuerySchemaValidationException("Unsupported System query model: [${context.model}].")
@@ -162,7 +139,7 @@ class DefaultQueryModelSchemaProvider(
             setOfNotNull(payload, SnapshotFields.ACCESS.takeIf { QueryField(it) in profile.systemDeclaration.fields })
         }
         val logicalSchema = merger.merge(profile.systemDeclaration, loaded, sensitivity, roots)
-        return factsOf(logicalSchema, refresh).compile(context.model, logicalSchema, profile)
+        return factsOf(logicalSchema).compile(context.model, logicalSchema, profile)
     }
 
     /**
@@ -171,8 +148,8 @@ class DefaultQueryModelSchemaProvider(
      * and the next query asks again.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the backend threw is classified, then propagates.
-    private suspend fun factsOf(logicalSchema: LogicalQuerySchema, refresh: Boolean): QueryStorageFacts = try {
-        if (refresh) adapter.refresh(logicalSchema) else adapter.facts(logicalSchema)
+    private suspend fun factsOf(logicalSchema: LogicalQuerySchema): QueryStorageFacts = try {
+        adapter.facts(logicalSchema)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {

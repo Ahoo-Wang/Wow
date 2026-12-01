@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.call
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -34,6 +35,9 @@ class DecidingCommandTest {
 
     /** A body that is no data class: two of the same fields are not equal, and are written as the same JSON. */
     class Note(val text: String)
+
+    /** A body with a write-only value, which its target reads and no read answers (#7574). */
+    class Pinned(val sku: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
 
     private val ref = AggregateType("shop", "order").ref("t", "o-1")
     private val stock = AggregateType("stock", "item")
@@ -111,6 +115,51 @@ class DecidingCommandTest {
             failure.assert().describedAs("$changed").isInstanceOf(Misuse.State::class.java)
             failure!!.message.assert().contains("shop.order", "r-1", "call #1", "attemptKey()")
         }
+    }
+
+    @Test
+    fun `a call decided again with another write-only value is another call, its message keeping the values out`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Pinned("sku-1", "1234"), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Pinned("sku-1", "5678"), "i-1", stock)) }
+            .exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().contains("sku-1").doesNotContain("1234").doesNotContain("5678")
+            .contains("the two differ in a write-only value, which is not shown")
+    }
+
+    /** Another class of [Note]'s simple name, written as the same JSON. */
+    object Other {
+        class Note(val text: String)
+    }
+
+    @Test
+    fun `a call decided again as another class of the same name and JSON blames no write-only value`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Note("1"), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Other.Note("1"), "i-1", stock)) }
+            .exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().doesNotContain("write-only")
+            .contains(Note::class.java.name, Other.Note::class.java.name)
+    }
+
+    @Test
+    fun `a call decided again in another target scope names the scopes, and blames no write-only value`() {
+        val deciding = deciding()
+        deciding.nextRequestId(reserve())
+        deciding.nextAttempt()
+        val changed = CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of("other"))
+
+        val failure = runCatching { deciding.nextRequestId(changed) }.exceptionOrNull()
+
+        failure!!.message.assert().contains("target scope", "other").doesNotContain("write-only")
     }
 
     @Test

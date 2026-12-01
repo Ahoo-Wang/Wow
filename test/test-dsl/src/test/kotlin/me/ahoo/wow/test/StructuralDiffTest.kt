@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 
@@ -20,6 +21,10 @@ class StructuralDiffTest {
     data class Line(val sku: String, val price: Int)
     data class Order(val id: String, val lines: List<Line>, val note: Map<String, Any?> = emptyMap())
     data class Other(val id: String)
+
+    data class Card(val number: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String)
+
+    data class Pay(val order: String, val card: Card?)
 
     @Test
     fun `equal values should have no difference`() {
@@ -44,6 +49,30 @@ class StructuralDiffTest {
     fun `a property one side lacks should be nothing`() {
         StructuralDiff.of(Order("o", emptyList(), mapOf("k" to 1)), Order("o", emptyList()))
             .assert().containsExactly("note.k: expected 1, was nothing")
+        StructuralDiff.of(Order("o", emptyList()), Order("o", emptyList(), mapOf("k" to 1)))
+            .assert().containsExactly("note.k: expected nothing, was 1")
+    }
+
+    @Test
+    fun `a command's value against another should be shown without its write-only values`() {
+        StructuralDiff.ofCommands(Pay("o", Card("4111", "123")), Pay("o", null))
+            .assert().containsExactly("card: expected {\"number\":\"4111\"}, was null")
+    }
+
+    @Test
+    fun `a command's object against an array, or lists of other sizes, should show no write-only value`() {
+        StructuralDiff.ofCommands(mapOf("card" to Card("4111", "123")), mapOf("card" to listOf(1)))
+            .assert().containsExactly("card: expected {\"number\":\"4111\"}, was [1]")
+        StructuralDiff.ofCommands(listOf(Card("1", "123")), listOf(Card("1", "123"), Card("2", "456")))
+            .assert().containsExactly("the value: expected 1 items, was 2", "[1]: unexpected Card {\"number\":\"2\"}")
+        StructuralDiff.ofCommands(listOf(Card("1", "123"), Card("2", "456")), listOf(Card("1", "123")))
+            .assert().containsExactly("the value: expected 2 items, was 1", "[1]: missing Card {\"number\":\"2\"}")
+    }
+
+    @Test
+    fun `a command against none should show the command as Wow's JSON writes it`() {
+        StructuralDiff.ofCommands(null, Other("a"))
+            .assert().containsExactly("the value: expected null, was {\"id\":\"a\"}")
     }
 
     @Test

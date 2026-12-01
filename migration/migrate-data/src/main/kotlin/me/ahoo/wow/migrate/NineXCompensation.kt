@@ -56,7 +56,8 @@ internal data class NineXFunction(val context: String, val processor: String, va
  * [function] failed on the event of [aggregate]'s instance [aggregateId] at [version]. [executeAt] is when it last
  * ran; [retries] the automatic retries 9.x made, the last one started at [retryAt] (the failure itself before the
  * first); [maxRetries], [minBackoff] and [executionTimeout] (seconds) its retry spec; [recoverable] the 9.x
- * `RecoverableType`. The stack trace is not read.
+ * `RecoverableType`. Neither the message (`errorMsg`) nor the stack trace is read: a parked entry's reason names what
+ * failed, never a value it failed on ([CompensationPlan.reasonOf]), and the 9.x execution keeps both.
  */
 internal data class NineXExecutionFailed(
     val id: String,
@@ -66,7 +67,6 @@ internal data class NineXExecutionFailed(
     val aggregateId: NineXAggregateId,
     val version: Int,
     val errorCode: String,
-    val errorMessage: String,
     val executeAt: Long,
     val retries: Int,
     val retryAt: Long,
@@ -120,7 +120,6 @@ internal data class NineXExecutionFailed(
                 ),
                 version = number("eventId.version").toInt(),
                 errorCode = text("error.errorCode"),
-                errorMessage = state.get("error")?.text("errorMsg").orEmpty(),
                 executeAt = number("executeAt"),
                 retries = number("retryState.retries").toInt(),
                 retryAt = number("retryState.retryAt"),

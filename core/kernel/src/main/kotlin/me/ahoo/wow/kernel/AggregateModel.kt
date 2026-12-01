@@ -228,7 +228,7 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
 
     private val deciders: Map<Class<*>, DecideFunction<S>> =
         systemCommands.filterNot { it in deciders }
-            .associateWith { KernelLifecycle.decider<S>(it, ::decides) } + deciders
+            .associateWith { KernelLifecycle.decider<S>(it, ::scheduledClassOf) } + deciders
     private val evolvers: Map<Class<*>, (S, Any) -> S> =
         SYSTEM_EVENTS.values.filterNot { it in evolvers }.associateWith { { state: S, _: Any -> state } } +
             evolvers
@@ -502,10 +502,10 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
     fun findCommandType(name: String): CommandType? = commandsByName[name]
 
     /**
-     * Whether this aggregate decides the command type named [name] (or formerly named so): what a schedule set on it
-     * may send; a mounted command is not decided, so a schedule cannot send it.
+     * The class of the command type named [name] (or formerly named so) this aggregate decides: what a schedule set on
+     * it may send; null when it decides none, and a mounted command is not decided, so a schedule cannot send it.
      */
-    private fun decides(name: String): Boolean = findCommandType(name) != null
+    private fun scheduledClassOf(name: String): Class<*>? = findCommandType(name)?.type
 
     /** The command mounted under this aggregate named [name] (or formerly named so), or null when none is. */
     fun findMountedCommandType(name: String): CommandType? = mountedByName[name]

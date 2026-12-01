@@ -34,7 +34,6 @@ import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.tenant.TenantPolicy
-import tools.jackson.databind.json.JsonMapper
 
 /**
  * The admission of a command of a peer context's aggregate, which this node does not serve but sends to that context's
@@ -45,7 +44,6 @@ internal class PeerAdmission(
     private val tenants: TenantPolicy,
     private val validators: List<CommandValidator>,
     private val authorizer: CommandAuthorizer,
-    private val mapper: JsonMapper,
     private val bodies: CommandBodies,
     private val coordinators: Map<String, WaitCoordinator>,
 ) {
@@ -123,7 +121,7 @@ internal class PeerAdmission(
             val decoded = bodies.decode(request.body, commandType.type)
                 .orElse { return facts.undecodable(it, peer.name) }
             val named = bodyId(peer.name, request.aggregateId, peer.creation) {
-                BodyAggregateIds.of(mapper.valueToTree(decoded.value), idProperty)
+                BodyAggregateIds.ofCommand(decoded.value, idProperty)
             }
             when (named) {
                 is BodyId.Refused -> return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, named.message)

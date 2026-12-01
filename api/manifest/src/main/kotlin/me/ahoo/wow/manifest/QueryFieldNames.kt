@@ -34,7 +34,13 @@ object QueryFieldNames {
     private val ACRONYM_WORD = Regex("([A-Z]+)([A-Z][a-z])")
     private val NOT_IDENTIFIER = Regex("[^A-Za-z0-9_]")
 
-    /** Whether a query names the JSON property [name] as a segment of a path: an identifier, `-` allowed. */
+    /**
+     * Whether a query constant is made for the JSON property [name] as a segment of a path: an identifier, `-` allowed.
+     * These are the names a generated constant is made for (`QueryPropertiesSource`, `ContractSources`, the TypeScript
+     * generator's `SEGMENT`), fewer than the segments a query names (`QueryField.isSegment` of `wow-query-api`): a type
+     * id (`@type`) and an index (`0`) are segments a query takes but no constant is made for. Every name this takes, a
+     * query takes too, which `manifest-tools`' `SegmentRulesTest` holds.
+     */
     fun isSegment(name: String): Boolean = SEGMENT.matches(name)
 
     /** The constant of [path], a dotted path: `state.items.productId` as `STATE__ITEMS__PRODUCT_ID`. */
