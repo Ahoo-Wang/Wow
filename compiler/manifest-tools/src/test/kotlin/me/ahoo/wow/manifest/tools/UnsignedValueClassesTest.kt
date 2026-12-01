@@ -90,8 +90,8 @@ class UnsignedValueClassesTest {
     /** Read and not written: its read is as wrong as its writing. */
     data class WriteOnly(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val count: Units)
 
-    /** Written and not read. */
-    data class ReadOnly(@JsonProperty(access = JsonProperty.Access.READ_ONLY) val count: Units = Units(0u))
+    /** Written and not read: the mark on its getter. */
+    data class ReadOnly(@get:JsonProperty(access = JsonProperty.Access.READ_ONLY) val count: Units = Units(0u))
 
     /** The unsigned number itself, which Wow's JSON writes and reads as unsigned. */
     data class PlainUInt(val count: UInt)
