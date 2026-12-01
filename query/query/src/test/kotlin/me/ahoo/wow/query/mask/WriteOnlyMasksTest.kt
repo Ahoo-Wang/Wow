@@ -151,20 +151,83 @@ class WriteOnlyMasksTest {
         val written = classOf("A", "code" to pin, "a" to string)
         val readable = classOf("B", "code" to string)
         val node = classOf("Node", "next" to ref("Node"), "secret" to pin)
+        fun tuple(id: String, value: Map<String, Any?>) =
+            mapOf("type" to "array", "prefixItems" to listOf(mapOf("const" to id), value))
         mapOf(
-            "alternatives" to mapOf("oneOf" to listOf(written, readable)),
-            "parts" to mapOf("allOf" to listOf(written, readable)),
-            "siblings" to (ref("B") + ("properties" to mapOf("code" to pin))),
-            "an open object" to (written + ("additionalProperties" to true)),
+            "alternatives" to (mapOf("oneOf" to listOf(written, readable)) to "code"),
+            "parts" to (mapOf("allOf" to listOf(written, readable)) to "code"),
+            "siblings" to ((ref("B") + ("properties" to mapOf("code" to pin))) to "code"),
             "an open alternative" to
-                mapOf("oneOf" to listOf(written, mapOf("type" to "object", "additionalProperties" to string))),
-            "a recursion" to ref("Node"),
-        ).forEach { (shape, value) ->
+                (mapOf("oneOf" to listOf(written, mapOf("type" to "object", "additionalProperties" to string))) to "code"),
+            "a recursion" to (ref("Node") to "secret"),
+            "a disagreement one level down" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("ByCard", "card" to classOf("CardSecret", "number" to pin)),
+                        classOf("ByVoucher", "card" to classOf("Voucher", "number" to string)),
+                    ),
+                ) to "card.number"
+                ),
+            "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
+            "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
+            "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
+            "a tuple's position" to (mapOf("type" to "array", "prefixItems" to listOf(string, pin)) to "value"),
+            "an alternative" to (mapOf("oneOf" to listOf(pin, mapOf("type" to "integer"))) to "value"),
+            "below a key no walk reads" to
+                ((written + ("patternProperties" to mapOf("^x" to classOf("X", "p" to pin)))) to "patternProperties"),
+        ).forEach { (shape, case) ->
+            val (value, name) = case
             val extra = mapOf("B" to readable, "Node" to node)
             val shapes = ManifestFixtures.stateManifest(mapOf("value" to value), extra = extra)
-            val name = if (shape == "a recursion") "secret" else "code"
             assertThrows<QuerySchemaConflictException> { PayloadMasks(shapes).state(type, json("{}")) }.message
                 .assert().describedAs(shape).contains("write-only", name)
         }
+        val root = ManifestFixtures.manifest(
+            defs = mapOf("State" to mapOf("type" to "object", "writeOnly" to true, "properties" to mapOf("a" to string))),
+            state = "State",
+        )
+        assertThrows<QuerySchemaConflictException> { PayloadMasks(root).state(type, json("{}")) }.message
+            .assert().contains("write-only")
+    }
+
+    @Test
+    fun `a declared write-only property is removed by its path, beside other names, typed or free, read and written`() {
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf(
+                // A free object: its declared name removed, its other names kept.
+                "open" to (classOf("A", "code" to pin, "a" to string) + ("additionalProperties" to true)),
+                // A typed map beside a declared property with nothing to remove below it.
+                "box" to (
+                    classOf("Box", "note" to classOf("Note", "cvv" to string)) +
+                        ("additionalProperties" to classOf("Card", "cvv" to pin))
+                    ),
+            ),
+        )
+        val stored = """{"open":{"code":"k","a":"x","extra":"e"},"box":{"note":{"cvv":"1"},"k":{"cvv":"2"}}}"""
+        val answered = """{"open":{"a":"x","extra":"e"},"box":{"note":{"cvv":"1"},"k":{}}}"""
+        val masks = PayloadMasks(shapes)
+        masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+            .isEqualTo(answered)
+    }
+
+    @Test
+    fun `a mark resolved through a reference or a part removes the property, and a sibling held is no recursion`() {
+        val password = classOf("Password", "secret" to pin)
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf(
+                "byRef" to ref("Secret"),
+                "byPart" to mapOf("allOf" to listOf(string, mapOf("writeOnly" to true))),
+                "auth" to mapOf("oneOf" to listOf(ref("Password"), classOf("Mfa", "primary" to ref("Password")))),
+                "note" to string,
+            ),
+            extra = mapOf("Secret" to pin, "Password" to password),
+        )
+        val stored = """{"byRef":"r","byPart":"p","auth":{"primary":{"secret":"s"}},"note":"n"}"""
+        val answered = """{"auth":{"primary":{}},"note":"n"}"""
+        val masks = PayloadMasks(shapes)
+        masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+            .isEqualTo(answered)
     }
 }
