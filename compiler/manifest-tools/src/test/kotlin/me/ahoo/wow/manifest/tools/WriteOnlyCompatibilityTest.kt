@@ -53,6 +53,9 @@ class WriteOnlyCompatibilityTest {
             .containsExactly("ADDITIVE s.pin: field no longer write-only: its readers get it")
         changes(written, readable, SchemaDirection.INPUT).assert().isEmpty()
         changes(written, readable, SchemaDirection.STORED).assert().isEmpty()
+        // Kept, either way: no change.
+        changes(written, written, SchemaDirection.OUTPUT).assert().isEmpty()
+        changes(readable, readable, SchemaDirection.OUTPUT).assert().isEmpty()
     }
 
     @Test
@@ -71,5 +74,8 @@ class WriteOnlyCompatibilityTest {
                 "its @Upgrade from revision 1: an older node does not publish an event of a revision it does not know",
         )
         writeOnlyBreaks(current.itemAdded { it.copyWith(revision = 2) }).assert().isEmpty()
+        // The mark kept, or the property removed, takes nothing from the stream's subscribers.
+        writeOnlyBreaks(baseline).assert().isEmpty()
+        writeOnlyBreaks(BASELINE.def("shop.ItemAdded", schema("productId" to STRING))).assert().isEmpty()
     }
 }

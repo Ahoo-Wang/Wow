@@ -136,4 +136,52 @@ class WriteOnlySchemasTest {
         )
         WriteOnlySchemas.removal(ref("a.Plain"), defs).assert().isNull()
     }
+
+    @Test
+    fun `an alternative of a type list that names an object is open, and one of no object type is not`() {
+        val written = obj("code" to pin)
+        fun problems(alternative: Map<String, Any?>) =
+            WriteOnlySchemas.problems(mapOf("anyOf" to listOf(written, alternative)), emptyMap())
+        problems(mapOf("type" to listOf("object", "null"))).single().assert().contains("holds other names")
+        problems(mapOf("type" to listOf("string", "null"))).assert().isEmpty()
+        problems(mapOf("type" to 7)).assert().isEmpty()
+        problems(mapOf("enum" to listOf("a"))).assert().isEmpty()
+    }
+
+    @Test
+    fun `a recursive type's write-only property is found below a list and a reference, and none where it holds none`() {
+        val defs = mapOf(
+            "a.Inner" to obj("secret" to pin),
+            "a.Loop" to obj(
+                "next" to ref("a.Loop"),
+                "parts" to mapOf("allOf" to listOf(obj("hidden" to pin))),
+            ),
+            "a.Chain" to obj("next" to ref("a.Chain"), "inner" to ref("a.Inner")),
+            "a.Plain" to obj("next" to ref("a.Plain"), "list" to mapOf("allOf" to listOf(obj("a" to string)))),
+        )
+        WriteOnlySchemas.problems(ref("a.Loop"), defs).single().assert().contains("a.Loop holds the write-only hidden")
+        WriteOnlySchemas.problems(ref("a.Chain"), defs).single().assert().contains("a.Chain holds the write-only secret")
+        WriteOnlySchemas.problems(ref("a.Plain"), defs).assert().isEmpty()
+    }
+
+    @Test
+    fun `places and removals merge what parts say of one name, and a root of items or values alone`() {
+        val defs = mapOf("a.Card" to obj("cvv" to pin))
+        WriteOnlySchemas.places(mapOf("allOf" to listOf(obj("code" to string), obj("code" to pin))), defs).assert()
+            .isEqualTo(mapOf("code" to true))
+        val card = WriteOnlySchemas.Removal(setOf("cvv"), emptyMap(), null, null)
+        WriteOnlySchemas.removal(mapOf("type" to "array", "items" to ref("a.Card")), defs).assert()
+            .isEqualTo(WriteOnlySchemas.Removal(emptySet(), emptyMap(), card, null))
+        WriteOnlySchemas.removal(mapOf("type" to "object", "additionalProperties" to ref("a.Card")), defs).assert()
+            .isEqualTo(WriteOnlySchemas.Removal(emptySet(), emptyMap(), null, card))
+        val nested = obj("x" to obj("y" to ref("a.Card")))
+        WriteOnlySchemas.removal(mapOf("oneOf" to listOf(nested, nested)), defs).assert().isEqualTo(
+            WriteOnlySchemas.Removal(
+                emptySet(),
+                mapOf("x" to WriteOnlySchemas.Removal(emptySet(), mapOf("y" to card), null, null)),
+                null,
+                null,
+            ),
+        )
+    }
 }
