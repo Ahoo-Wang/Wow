@@ -290,6 +290,11 @@ class HostClientsTest {
             RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").revealed()
                 .events(account)
         }.message.assert().contains("cannot ask it to reveal")
+        // Nor read in a target, which only wow-client's HTTP query API sends to the peer (#7665).
+        assertThrows<IllegalStateException> {
+            RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
+                .of(Caller.of("t1"), TargetScope.of("t2")).events(account)
+        }.message.assert().contains("cannot read in a target")
     }
 
     @Test
