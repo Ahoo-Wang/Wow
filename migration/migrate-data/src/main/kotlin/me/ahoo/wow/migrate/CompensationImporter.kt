@@ -249,7 +249,8 @@ internal data class CompensationProgress(
  *   not read; `FAILED` and `PREPARED` ones are imported.
  * - **One entry per execution.** The 9.x processor function's mapped subscription ([CompensationPlan.parkedOf]) parks
  *   the failed event's V10 aggregate from its version, with the 9.x retries, retry spec, recoverable mark and error
- *   code and message; never the stack trace. An execution whose processor is not mapped, whose
+ *   code; never the message or the stack trace, which may hold a value the failure was about and which the 9.x
+ *   execution its reason names keeps. An execution whose processor is not mapped, whose
  *   aggregate's streams are not imported, or whose version the log does not hold is reported `UNRESOLVED` and not
  *   imported.
  * - **Idempotent.** An aggregate the subscription already parks from that version or an earlier one is left as it

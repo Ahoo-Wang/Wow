@@ -44,7 +44,8 @@ data class Twig(val label: String, val next: Twig?)
 data class TwigHolder(@JsonProperty("first twig") val first: Twig)
 
 /**
- * What the check of the sensitive values no query path names ([UnmaskableSensitives]) leaves to the reader: a
+ * The check of the sensitive values no query path names ([UnmaskableSensitives]): it refuses a sensitive value under
+ * a name of more than one segment (`contact.email`), as every masked read refuses it, and leaves to the reader a
  * `writeOnly` property, which no read answers, and a name over values of nothing sensitive, recursive ones included.
  */
 class UnmaskableNamesTest {

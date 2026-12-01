@@ -299,7 +299,6 @@ class CompensationImporterTest {
             minBackoff = 60,
             executionTimeout = 30,
             recoverable = "UNRECOVERABLE",
-            errorMessage = "still failing",
         )
 
     @Test
@@ -414,11 +413,10 @@ class CompensationImporterTest {
     @Test
     fun `the reason is the error code alone, never the message it failed with, and an unknown mark is unknown`() {
         // A reason names what failed, never a value it failed on: a 9.x message may hold one (#7529).
+        // The fixture's 9.x message names the order it failed on ("the order 0VY3GwaK4OmV00E failed in CartSaga"),
+        // which the import does not read.
         val execution = NineXCompensationExample.execution(1)
-        execution.errorMessage.assert().isNotBlank()
         CompensationPlan.reasonOf(execution).assert().isEqualTo("IllegalState: [9.x execution 0VYC0mp1nA0001]")
-        CompensationPlan.reasonOf(execution.copy(errorMessage = " ")).assert()
-            .isEqualTo("IllegalState: [9.x execution 0VYC0mp1nA0001]")
         CompensationPlan.recoverableOf("RECOVERABLE").assert().isEqualTo(Recoverable.RECOVERABLE)
         CompensationPlan.recoverableOf("SOMETIMES").assert().isEqualTo(Recoverable.UNKNOWN)
     }

@@ -37,7 +37,9 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
  *
  * Two schemas' places compare as what a reader of each would mask: a place the current schema holds and the baseline's
  * does not is a sensitive value an older reader does not know of, whether the property is new and marked, new and
- * holds a marked one, under an array or a map, in a new alternative or in a definition that gained it.
+ * holds a marked one, under an array or a map, in a new alternative or in a definition that gained it. For a tuple the
+ * gate is the stricter of the two: it names each position (`shape[1].code`), where the reader masks every position as
+ * one, so a value moved from one position to another is reported though an older reader still masks it.
  */
 internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     /** The places of the schema [ref] refers to. */
