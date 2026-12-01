@@ -25,15 +25,19 @@ package me.ahoo.wow.api.annotation
  * - a [RouteQuery] parameter binds the query parameter of its name: nullable when it is optional;
  * - a `me.ahoo.wow.api.route.RouteCall` parameter is the call: the authenticated caller, the tenant and scope the call
  *   acts in (the `Wow-Scope` target the caller may name, else its own), and the commands and queries it runs there;
- * - the one other parameter, on a `POST`, `PUT` or `PATCH`, is the request body.
+ * - the one other parameter, on a `POST`, `PUT` or `PATCH`, is the request body, which takes a JSON `null` when it is
+ *   nullable.
+ *
+ * No parameter has a default value, which the binding cannot take: it passes every parameter. An optional query
+ * parameter or body is nullable instead, and the function takes its default.
  *
  * The return type is the response, written as JSON; `Unit` answers `204 No Content`, and so does a nullable return
  * type when the function returns `null`, which the Manifest marks `responseOptional`. A body and a response are a
  * class of their own, or a `List`, a `Set` or a `Collection` of one; a map, a scalar, a bare `JsonNode` or a stream
- * (a `Flow`, a `Publisher`) fails the compilation. A Jackson `ObjectNode`, a JSON object of any shape, is for a route
- * that relays a body it does not own, such as another service's command: a route of your own takes a class, so its
- * contract is typed. A handler refuses a call by throwing a
- * `me.ahoo.wow.api.route.RouteRefusal` with one of its [errors].
+ * (a `Flow`, a `Publisher`) fails the compilation. A Jackson `ObjectNode` (`tools.jackson.databind`; a Jackson 2 tree
+ * fails the compilation), a JSON object of any shape, is for a route that relays a body it does not own, such as
+ * another service's command: a route of your own takes a class, so its contract is typed. A handler refuses a call by
+ * throwing a `me.ahoo.wow.api.route.RouteRefusal` with one of its [errors].
  *
  * @param method the HTTP method.
  * @param path the path below the context, `system-views/{id}`: its variables in braces, no reserved segment, and in a

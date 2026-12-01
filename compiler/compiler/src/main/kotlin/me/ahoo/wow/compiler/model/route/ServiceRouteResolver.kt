@@ -28,6 +28,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
 import me.ahoo.wow.compiler.model.symbol.render
+import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.Manifest
 
@@ -95,10 +96,14 @@ internal object ServiceRouteResolver {
      * Jackson's object tree, a body or an answer that is a JSON object of any shape, such as a relayed command's.
      * A bare `JsonNode` may be a scalar or an array, so it is refused as they are.
      */
-    private val TREES: Map<String, Map<String, Any?>> = listOf(
-        "tools.jackson.databind",
-        "com.fasterxml.jackson.databind",
-    ).associate { "$it.node.ObjectNode" to mapOf("type" to "object") }
+    private val TREES: Map<String, Map<String, Any?>> =
+        mapOf("tools.jackson.databind.node.ObjectNode" to mapOf("type" to "object"))
+
+    /**
+     * Jackson 2's package: its tree, refused as everywhere else, since Wow's JSON is Jackson 3's, which writes it as a
+     * bean of its getters, not as the JSON it holds.
+     */
+    private const val JACKSON_2 = "com.fasterxml.jackson.databind."
 
     /** The JSON Schema of each scalar a path variable or a query parameter may be, by Kotlin type. */
     private val SCALARS: Map<String, Map<String, Any?>> = mapOf(
@@ -119,7 +124,6 @@ internal object ServiceRouteResolver {
         "reactor.core.publisher.Mono",
         "kotlin.Any",
         "tools.jackson.databind.JsonNode",
-        "com.fasterxml.jackson.databind.JsonNode",
     ) + SCALARS.keys
 
     /**
@@ -220,7 +224,7 @@ internal object ServiceRouteResolver {
             val query = parameter.annotations.firstOrNull {
                 it.annotationType.resolve().declaration.qualifiedName?.asString() == ROUTE_QUERY
             }
-            return when {
+            val argument = when {
                 type.declaration.qualifiedName?.asString() == ROUTE_CALL -> RouteArgument.Call
                 query != null -> {
                     val name = parameter.argumentsOf(RouteQuery::class, problems)?.string(NAME_ARGUMENT)
@@ -235,6 +239,25 @@ internal object ServiceRouteResolver {
                 }
                 else -> body(parameterName, type)
             }
+            if (parameter.hasDefault) problems += defaultRefusal(argument, parameterName)
+            return argument
+        }
+
+        /**
+         * Why the parameter [parameterName], bound as [argument], may not have a default value, and what to write
+         * instead: the generated binding passes every parameter, so it never takes one, whichever kind it is.
+         */
+        private fun defaultRefusal(argument: RouteArgument, parameterName: String): String {
+            val takeIt = "declare it nullable and take the default in the function ($parameterName ?: …)"
+            val given = "is always given: remove the default"
+            val (what, instead) = when (argument) {
+                is RouteArgument.Query -> "query parameter ${argument.name}" to "a missing one is null: $takeIt"
+                is RouteArgument.Body -> "body $parameterName" to "a body of JSON null is null: $takeIt"
+                is RouteArgument.Path -> "path variable {${argument.name}}" to "a path variable $given"
+                RouteArgument.Call -> "the RouteCall $parameterName" to "the call $given"
+            }
+            return "service route $where: $what has a default value, which the generated binding cannot take, since " +
+                "it passes every parameter; $instead"
         }
 
         private fun body(parameterName: String, type: KSType): RouteArgument {
@@ -246,7 +269,8 @@ internal object ServiceRouteResolver {
                     "@RouteQuery or the RouteCall"
             }
             request = schemaType(type, "body")
-            return RouteArgument.Body(type.render())
+            // The body's own `?` too: the edge reads a JSON null as the value of a nullable type alone.
+            return RouteArgument.Body(type.renderInFull())
         }
 
         fun checkBound(arguments: List<RouteArgument>) {
@@ -284,6 +308,12 @@ internal object ServiceRouteResolver {
             val name = type.declaration.qualifiedName?.asString()
             TREES[name]?.let { return it }
             val items = type.arguments.singleOrNull()?.type?.resolve()
+            if (jackson2(type) || items != null && jackson2(items)) {
+                problems += "service route $where: its $what is a ${type.render()}, a Jackson 2 tree: Wow's JSON is " +
+                    "Jackson 3's, which writes it as a bean of its getters, not as the JSON it holds; take a " +
+                    "tools.jackson.databind one"
+                return null
+            }
             if (name in COLLECTIONS && items != null) {
                 val item = schemaClassOf(items)?.let(Manifest::refSchema) ?: return refuse(type, what)
                 return Manifest.arraySchema(
@@ -294,6 +324,9 @@ internal object ServiceRouteResolver {
             if (type.arguments.isNotEmpty()) return refuse(type, what)
             return schemaClassOf(type)?.let(Manifest::refSchema) ?: refuse(type, what)
         }
+
+        private fun jackson2(type: KSType): Boolean =
+            type.declaration.qualifiedName?.asString()?.startsWith(JACKSON_2) == true
 
         /** The binary name of [type]'s class when it has a schema of its own. */
         private fun schemaClassOf(type: KSType): String? {
