@@ -524,7 +524,6 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.failed.duplicate-property` | The query this view sent gives a property twice: {reason} |
 | `runtime.query.failed.element-scope-required` | {field} can only be filtered inside its list, with a condition on the list's elements. |
 | `runtime.query.failed.empty-body` | The service received an empty query: {reason} |
-| `runtime.query.failed.event-projection-type-required` | An event's payload cannot be shown without its type; keep the event type column. |
 | `runtime.query.failed.expensive-operator-disabled` | The service does not allow this costly query here: {reason} |
 | `runtime.query.failed.filter-too-large` | The conditions are more than the service accepts in one query: {reason} |
 | `runtime.query.failed.first-last-requires-order-by` | “First value” and “Last value” of {field} need a field to order by here: this data has no event time in that place. |

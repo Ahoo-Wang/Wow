@@ -1760,7 +1760,7 @@ export interface ScheduleRule {
 // @public
 export interface ScheduleSet {
     // (undocumented)
-    readonly command: Readonly<Record<string, unknown>>;
+    readonly command: Readonly<Record<string, unknown>> | null;
     // (undocumented)
     readonly commandType: string;
     // (undocumented)

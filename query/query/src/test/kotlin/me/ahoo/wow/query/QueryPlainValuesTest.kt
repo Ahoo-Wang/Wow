@@ -155,7 +155,6 @@ class QueryPlainValuesTest {
             QueryViolation.MissingKeyRequiresString.of(FIELD),
             QueryViolation.MetricFilterArrayField.of(FIELD),
             QueryViolation.NotProjectable.of(FIELD),
-            QueryViolation.EventProjectionTypeRequired.of(FIELD),
             QueryViolation.TemporalRepresentationRequired.of(FIELD),
             QueryViolation.TemporalAggregationUnsupported.of(FIELD),
             QueryViolation.FirstLastRequiresSingleValue.of(FIELD),

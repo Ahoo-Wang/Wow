@@ -1175,7 +1175,6 @@ export const QueryErrorCodes: Readonly<{
     readonly METRIC_FILTER_ELEMENT_MATCH: "metric-filter-element-match";
     readonly METRIC_FILTER_ARRAY_FIELD: "metric-filter-array-field";
     readonly NOT_PROJECTABLE: "not-projectable";
-    readonly EVENT_PROJECTION_TYPE_REQUIRED: "event-projection-type-required";
     readonly TEMPORAL_REPRESENTATION_REQUIRED: "temporal-representation-required";
     readonly PARALLEL_ARRAY_SORT: "parallel-array-sort";
     readonly ARRAY_EQUALITY: "array-equality";

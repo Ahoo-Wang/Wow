@@ -102,7 +102,6 @@ A rejected query request (`wow.query.malformed` or `wow.query.invalid`; `wow.que
 | `metric-filter-element-match` | Admission against the query model. Experimental: only an aggregation query gives it. |
 | `metric-filter-array-field` | Admission against the query model. Experimental: only an aggregation query gives it. |
 | `not-projectable` | Admission against the query model. |
-| `event-projection-type-required` | Admission against the query model. |
 | `temporal-representation-required` | Admission against the query model. |
 | `parallel-array-sort` | Admission against the query model. |
 | `array-equality` | Admission against the query model. |

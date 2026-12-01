@@ -179,11 +179,6 @@ export const viewMessages = {
     '{field} cannot be shown as a column of this data.',
   [wireKey(
     'runtime.query.failed',
-    QueryErrorCodes.EVENT_PROJECTION_TYPE_REQUIRED,
-  )]:
-    "An event's payload cannot be shown without its type; keep the event type column.",
-  [wireKey(
-    'runtime.query.failed',
     QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED,
   )]:
     '{field} is not stored as a known date or time, so a relative time cannot be asked of it.',

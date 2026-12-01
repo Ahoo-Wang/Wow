@@ -82,8 +82,6 @@ class QueryViolationTest {
         ),
         QueryViolation.NotProjectable(field) to
             Row(QueryErrorCodes.NOT_PROJECTABLE, "Field [state.name] cannot be projected."),
-        QueryViolation.EventProjectionTypeRequired(field) to
-            Row(QueryErrorCodes.EVENT_PROJECTION_TYPE_REQUIRED, "Event payload projection must retain bodyType."),
         QueryViolation.TemporalRepresentationRequired(field) to Row(
             QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED,
             "Relative-time field requires a known temporal representation.",
