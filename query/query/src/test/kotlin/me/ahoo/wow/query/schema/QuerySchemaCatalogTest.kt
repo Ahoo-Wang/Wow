@@ -305,6 +305,22 @@ class QuerySchemaCatalogTest {
         }
     }
 
+    @Test
+    fun `a schema follows its storage as it was at the first schema(), and a fact changed after it is not seen`() {
+        runTest {
+            // The storage would sort as well from its second read on: an index added after the node started.
+            val storage = SequenceStorage(exact, sortable)
+            val catalog = QuerySchemaCatalog(snapshots { storage })
+            val schema = catalog.schema(order, QueryModel.SNAPSHOT)
+            repeat(3) {
+                catalog.schema(order, QueryModel.SNAPSHOT).assert().isSameAs(schema)
+                catalog.provider(order, QueryModel.SNAPSHOT).schema().assert().isSameAs(schema)
+            }
+            schema.field(QueryField("aggregateId"))!!.capabilities.assert().isEqualTo(exact)
+            storage.loads.get().assert().isOne()
+        }
+    }
+
     private fun snapshots(storage: () -> QueryStorageAdapter) = QueryStorageLocator { _, model ->
         if (model == QueryModel.SNAPSHOT) storage() else null
     }
