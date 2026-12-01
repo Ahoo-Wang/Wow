@@ -71,7 +71,15 @@ The prefix `Wow-` is Wow's. Besides the headers above, the public port takes `Wo
 
 ### Wow-Scope {#wow-scope}
 
-`Wow-Scope` is an RFC 8941 dictionary whose members, each optional, are `tenant`, `owner` and `space`. A member's value is a string (`"u1"`) or a token (`u1`); `owner` and `space` also take the Boolean `?0`, which names none. Its lines are one dictionary, joined by commas.
+`Wow-Scope` is an RFC 8941 dictionary whose members, each optional, are `tenant`, `owner` and `space`; `owner` and `space` also take the Boolean `?0`, which names none. Its lines are one dictionary, joined by commas. An id, in any member and in a tenant list, is one of:
+
+| Writing | Holds | Example |
+| --- | --- | --- |
+| String | Printable ASCII, a quote and a backslash escaped with `\` | `owner="o\"neil x"` |
+| Token | ASCII: a letter or `*` first, then letters, digits and RFC 8941's token characters, `:` and `/` among them | `owner=u1` |
+| Display String (RFC 9651) | Any id: its UTF-8, a quote, a `%` and every byte outside printable ASCII as `%` and two lowercase hex digits; a backslash is itself | `owner=%"%e5%bc%a0%e4%b8%89"` (`张三`) |
+
+Wow's clients write an id a string holds as a string, and any other id (outside printable ASCII, control characters included) as a Display String; they write no token. The three that spell one id mean the same.
 
 - `tenant` names the tenant to act in; without it, the caller's own. On a query route it may instead be `*`, every tenant, or an inner list, `("t1" "t2")`, which read across tenants when `wow.query.allow-cross-tenant` is on.
 - `owner` and `space` name the scope to act in, as a whole:
@@ -87,7 +95,7 @@ A named member may be `?0`, none. No owner and no space is written `owner=?0, sp
 
 A `Wow-Scope` that acts in exactly the caller's own tenant and scope (`tenant="t1"` alone from a caller of `t1`) is no target: the request is the caller's own, which any caller may send. Any other is a target, which only a caller allowed to act across scopes names, else `403 wow.auth.forbidden`, but for a target the service reserves ([Platform roles](../operate/security#platform-roles)).
 
-`400 wow.request.malformed`, on every route: a member other than these three; one without a value (`owner`, RFC 8941's true), `?1`, or `?0` on `tenant` or in a list; a value that is neither a string nor a token; a member with parameters; a member given twice, which a proxy that appends a line would otherwise choose; no member at all; and several tenants on a route other than a query's. A node older than `?0` refuses it the same way, so nodes are upgraded before their clients.
+`400 wow.request.malformed`, on every route: a member other than these three; one without a value (`owner`, RFC 8941's true), `?1`, or `?0` on `tenant` or in a list; a value that is none of the three writings, such as a string or a token holding a character outside ASCII (`owner=ü`), a Display String with an escape other than `%` and two lowercase hex digits, bytes that are not UTF-8, or a blank id; a member with parameters; a member given twice, which a proxy that appends a line would otherwise choose; no member at all; and several tenants on a route other than a query's. A node older than `?0` and the Display String refuses either the same way, so nodes are upgraded before their clients.
 
 ### What the public port refuses {#refused}
 
