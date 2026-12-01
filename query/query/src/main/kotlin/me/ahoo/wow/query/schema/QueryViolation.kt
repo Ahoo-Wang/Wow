@@ -397,30 +397,6 @@ sealed interface QueryViolation {
         }
     }
 
-    /** An event projection that keeps payloads must keep their type, so each payload can be read. */
-    class EventProjectionTypeRequired @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
-        override val code: String
-            get() = QueryErrorCodes.EVENT_PROJECTION_TYPE_REQUIRED
-
-        override val message: String
-            get() = "Event payload projection must retain bodyType."
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is EventProjectionTypeRequired && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "EventProjectionTypeRequired(field=$field)"
-
-        private fun valueFields(): List<Any?> = listOf(field)
-
-        companion object {
-            /** A [EventProjectionTypeRequired] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): EventProjectionTypeRequired = EventProjectionTypeRequired(field)
-        }
-    }
-
     class TemporalRepresentationRequired @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
         override val code: String
             get() = QueryErrorCodes.TEMPORAL_REPRESENTATION_REQUIRED

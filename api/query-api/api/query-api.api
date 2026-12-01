@@ -1756,7 +1756,6 @@ public final class me/ahoo/wow/api/query/QueryErrorCodes {
 	public static final field DUPLICATE_PROPERTY Ljava/lang/String;
 	public static final field ELEMENT_SCOPE_REQUIRED Ljava/lang/String;
 	public static final field EMPTY_BODY Ljava/lang/String;
-	public static final field EVENT_PROJECTION_TYPE_REQUIRED Ljava/lang/String;
 	public static final field EXPENSIVE_OPERATOR_DISABLED Ljava/lang/String;
 	public static final field FILTER_TOO_LARGE Ljava/lang/String;
 	public static final field FIRST_LAST_REQUIRES_ORDER_BY Ljava/lang/String;

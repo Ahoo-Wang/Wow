@@ -3230,7 +3230,6 @@ const enCatalogue: {
     "runtime.query.failed.cursor-sort-duplicate": string;
     "runtime.query.failed.cursor-sort-too-many": string;
     "runtime.query.failed.not-projectable": string;
-    "runtime.query.failed.event-projection-type-required": string;
     "runtime.query.failed.temporal-representation-required": string;
     "runtime.query.failed.parallel-array-sort": string;
     "runtime.query.failed.array-equality": string;

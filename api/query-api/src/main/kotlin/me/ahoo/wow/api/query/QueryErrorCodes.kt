@@ -89,7 +89,6 @@ object QueryErrorCodes {
     const val METRIC_FILTER_ARRAY_FIELD = "metric-filter-array-field"
 
     const val NOT_PROJECTABLE = "not-projectable"
-    const val EVENT_PROJECTION_TYPE_REQUIRED = "event-projection-type-required"
     const val TEMPORAL_REPRESENTATION_REQUIRED = "temporal-representation-required"
     const val PARALLEL_ARRAY_SORT = "parallel-array-sort"
     const val ARRAY_EQUALITY = "array-equality"
