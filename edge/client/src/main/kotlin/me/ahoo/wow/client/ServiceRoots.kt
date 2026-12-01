@@ -32,7 +32,7 @@ import me.ahoo.wow.api.wire.TargetWire
  * - Any other caller's request, the anonymous caller and another service's identity included: the caller as this
  *   service vouches for it (its tenant and scope, its subject as the operator, its application as `app_id`), no
  *   causation, and, apart, its request (#7509): whether it may act across scopes, and the [target] it names, null for
- *   none, its scope as `Wow-Scope` writes it (the caller's own where it names none). The peer decides it as that
+ *   none, its scope in full (the caller's own owner and space where it names none). The peer decides it as that
  *   caller's request by its own rules: where it may land, the aggregate's owner and space, its access policy and its
  *   authorizer. A read runs as that caller, the peer's scope and access policies restricting it.
  */

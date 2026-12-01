@@ -62,7 +62,7 @@ object CallHeaders {
         request = request?.let { CallRequest(it.crossScope, it.target?.toTarget()) },
     )
 
-    /** This target on the wire, its scope as `Wow-Scope` writes it: the caller's own, [own], where it names none. */
+    /** This target on the wire, its scope in full: the caller's own, [own], where it names none. */
     private fun TargetScope.toWire(own: Scope): TargetWire =
         scopeFor(own).let { TargetWire(tenantId, it.ownerId, it.spaceId) }
 

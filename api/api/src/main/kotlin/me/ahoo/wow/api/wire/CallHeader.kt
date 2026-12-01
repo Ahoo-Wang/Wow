@@ -86,8 +86,9 @@ data class CallWire(
 /**
  * The request of a caller a service makes a call for ([CallWire.request]): whether the caller may act across scopes
  * ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for none: its
- * tenant as named ([TargetWire.tenantId], null for none) and its scope as `Wow-Scope` writes it, the caller's own where
- * the request names none. The target decides whether the caller may name it: it alone knows the targets it reserves.
+ * tenant as named ([TargetWire.tenantId], null for none) and its scope in full ([TargetWire.ownerId],
+ * [TargetWire.spaceId]), the caller's own owner and space where the request names no scope. The target decides
+ * whether the caller may name it: it alone knows the targets it reserves.
  */
 @InternalWowApi
 data class RequestWire(val crossScope: Boolean = false, val target: TargetWire? = null)
