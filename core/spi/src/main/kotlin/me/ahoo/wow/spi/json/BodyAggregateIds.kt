@@ -37,12 +37,14 @@ object BodyAggregateIds {
     }
 
     /**
-     * The id [command] holds in [property], stored or computed, as Wow's JSON writes the command ([WowJson]): null
-     * when it holds none, and when the property is write-only, which Wow's JSON does not write, whatever it holds (the
-     * build does not refuse such an `@AggregateId` yet); an [IllegalArgumentException] when it holds anything but a
-     * string. A computed id is no part
-     * of the body a node writes, which holds what the command's class reads ([CommandBodyJson]): the command's ref
-     * carries it, and a node that sends the command reads it here.
+     * The id [command] holds in [property], stored, write-only or computed: as the body a node writes holds it
+     * ([CommandBodyJson], which carries a write-only value), and, where that holds none, as Wow's JSON writes the
+     * command ([WowJson]), which holds a computed one. Null when it holds none; an [IllegalArgumentException] when it
+     * holds anything but a string. A computed id is no part of the body a node writes, which holds what the command's
+     * class reads: the command's ref carries it, and a node that sends the command reads it here. A write-only id is,
+     * and every node reads it from the body: the same command names the same aggregate on its own node and through a
+     * peer.
      */
-    fun ofCommand(command: Any, property: String): String? = of(WowJson.mapper.valueToTree(command), property)
+    fun ofCommand(command: Any, property: String): String? =
+        of(CommandBodyJson.tree(command), property) ?: of(WowJson.mapper.valueToTree(command), property)
 }

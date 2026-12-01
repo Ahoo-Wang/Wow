@@ -144,19 +144,7 @@ internal fun requireQueryPathSegment(value: String) {
     require(value.isValidQueryPathSegment()) { "Invalid query path segment: [$value]." }
 }
 
-internal fun String.isValidQueryPathSegment(): Boolean {
-    if (isEmpty()) return false
-    val start = if (first() == '@') 1 else 0
-    if (start == length) return false
-    if (this[start] in '0'..'9') return start == 0 && all { it in '0'..'9' }
-    if (!this[start].isQueryLetter()) return false
-    for (index in start + 1 until length) {
-        val char = this[index]
-        if (!char.isQueryLetter() && char !in '0'..'9' && char != '-') return false
-    }
-    return true
-}
-
-private fun Char.isQueryLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this == '_'
+/** Whether this is one segment of a query path, by the rule the build refuses a name by ([QueryField.isSegment]). */
+internal fun String.isValidQueryPathSegment(): Boolean = QueryField.isSegment(this)
 
 internal fun QueryField<*>.toPathTemplate(): QueryPathTemplate = QueryPathTemplate.fromField(this)

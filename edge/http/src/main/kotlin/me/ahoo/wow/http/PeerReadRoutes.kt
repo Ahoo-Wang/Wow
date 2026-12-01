@@ -22,7 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
-import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.Authenticator
@@ -45,6 +45,7 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
+import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.state.StateReads
@@ -72,17 +73,20 @@ import org.springframework.web.reactive.function.server.coRouter
  * request names, [me.ahoo.wow.http.caller.DeclaredServices]), and carry `Wow-Call`, the root context it
  * reads for; any other, one that names no service too, is answered 403 `wow.auth.forbidden`, and so is a model
  * [permits] does not let the service read
- * ([CallPermits.readRefusal]). The read then runs as the root context's caller: its tenant (the aggregate type's fixed
- * one, when it has one), its owner and space, its operator as the subject and its application (`app_id` of the root
- * request's facts) as the caller's [app][Caller.app], so the scope policy, the access policies and the application's
- * query policies restrict it as they would the root request's, and it is masked alike. A root no end user sent, one
- * whose operator is a service (`service:<name>`) or a framework component (`system:<component>`), reads as that
- * service: a [service][Caller.service] identity, trusted, which no access policy restricts, bounded by the models
- * [permits] let the calling service read. The root carries its end user's identity and scope, not the claims the end
+ * ([CallPermits.readRefusal]). The read then runs as the root context's caller ([PeerRoots.rootOf]): its tenant and
+ * its owner and space, its operator as the subject, its application (`app_id` of the root request's facts) as the
+ * caller's [app][Caller.app] and its reach across scopes, in the target its request names, which the read side's
+ * admission decides as it decides a `Wow-Scope` on the public port (the caller's reach or a target this service
+ * reserves, a type's fixed tenant, a reserved subject), so the scope policy, the access policies and the application's
+ * query policies restrict it as they would the root request's, and it is masked alike. The calling service's own root,
+ * a subscription handler's read for a commit of its own, reads as that service: a [service][Caller.service] identity,
+ * trusted, which no access policy restricts, bounded by the models [permits] let the calling service read. A root
+ * whose subject the framework reserves (`service:`, `system:`) and is not the calling service's own is refused as the
+ * edge refuses such a caller (#7509). The root carries its end user's identity and scope, not the claims the end
  * user's credential holds: an access policy reads such a root's claims as missing, and denies on them. Its command id
- * and causation say nothing here. A `Wow-Scope` is refused, as for any caller that may not act across scopes. None of these routes is in the
- * OpenAPI document: they are the services' own. The streamed answers are produced in [scope], as
- * [wowRoutes]'s are.
+ * and causation say nothing here. A `Wow-Scope` is refused, `wow.request.malformed`: a peer's read names its target
+ * in its root. None of these routes is in the OpenAPI document: they are the services' own. The streamed answers are
+ * produced in [scope], as [wowRoutes]'s are.
  */
 @InternalWowApi
 fun peerReadRoutes(
@@ -99,7 +103,8 @@ fun peerReadRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val roots = PeerRoots(callerResolver, permits, statuses, queries.displayShared)
     val authenticator = rootAuthenticator(statuses, options.platformRoles)
-    val headers = RequestHeaders(statuses)
+    // A peer's read names its target in its root, where a request on the public port names it in Wow-Scope.
+    val headers = RequestHeaders(statuses, targetOf = PeerRoots::targetOf)
     // The read side's scope rules are:query's, over the tenants commands act in.
     val targets = QueryTargets(gateway.tenants, queries.crossTenant)
     // A peer's reads: the failures the framework knows, never the application's mappers.
@@ -163,6 +168,9 @@ private const val DATASET_NAME = "dataset"
 /** The request attribute that holds the root context's caller a peer read runs as. */
 private const val ROOT_CALLER = "me.ahoo.wow.http.peerReadCaller"
 
+/** The request attribute that holds the target a peer read's root names, when it names one. */
+private const val ROOT_TARGET = "me.ahoo.wow.http.peerReadTarget"
+
 /**
  * The caller of a peer's read: the root caller [PeerRoots] put on the request, on the internal port, held to this
  * node's [platformRoles] as on its public port.
@@ -196,8 +204,9 @@ internal class PeerRoots(
     suspend fun reading(request: ServerRequest, model: String?, read: suspend () -> ServerResponse): ServerResponse =
         try {
             val root = rootOf(request, model)
-            request.attributes()[ROOT_CALLER] = root
-            if (reveals(request, root)) request.attributes()[REVEALS_DISPLAY] = true
+            request.attributes()[ROOT_CALLER] = root.caller
+            root.target?.let { request.attributes()[ROOT_TARGET] = it }
+            if (reveals(request, root.caller)) request.attributes()[REVEALS_DISPLAY] = true
             read()
         } catch (problem: ProblemException) {
             problem.problem.respond()
@@ -208,9 +217,18 @@ internal class PeerRoots(
             Problem.ofFailure(failure).respond()
         }
 
-    /** The caller of the root context [request] reads for, once it may read [model] (any service when null). */
+    /** A peer read's root: the [caller] it runs as, and the [target] it names, null for none. */
+    class Root(val caller: Caller, val target: TargetScope?)
+
+    /**
+     * The root context [request] reads for, once it may read [model] (any service when null): its caller as the
+     * calling service asserts it ([CallContext.callerOf]: of its tenant and scope, its operator as the subject, its
+     * application, its reach across scopes; a service identity only when it is the calling service itself), and the
+     * target its request names ([CallContext.request]), which the read side's admission decides as it decides a
+     * `Wow-Scope`. A `Wow-Scope` is refused: a peer's read names its target in its root alone.
+     */
     @Suppress("ThrowsCount") // Each refusal of a read, answered with its own problem.
-    suspend fun rootOf(request: ServerRequest, model: String?): Caller {
+    suspend fun rootOf(request: ServerRequest, model: String?): Root {
         val service = services.resolve(request) ?: Caller.ANONYMOUS
         val value = request.headers().firstHeader(WowHeaders.CALL)
         if (!service.service || value == null) {
@@ -226,14 +244,15 @@ internal class PeerRoots(
                 statuses.problemOf(FrameworkCodes.COMMAND_MALFORMED, invalid.message ?: "Wow-Call does not parse.")
             )
         }
-        val subject = call.operator?.id
-        return Caller.of(
-            tenantId = call.tenantId,
-            scope = call.scope,
-            subject = subject,
-            attributes = call.facts[RequestFacts.APP_ID]?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
-            service = subject != null && SERVICES.any(subject::startsWith),
-        )
+        if (request.headers().firstHeader(WowHeaders.SCOPE) != null) {
+            throw ProblemException(
+                statuses.problemOf(
+                    FrameworkCodes.REQUEST_MALFORMED,
+                    "A peer's read names its target in its root (${WowHeaders.CALL}), not in ${WowHeaders.SCOPE}.",
+                ),
+            )
+        }
+        return Root(call.callerOf(service), call.request?.target)
     }
 
     /**
@@ -269,14 +288,11 @@ internal class PeerRoots(
     private fun forbidden(detail: String) =
         ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail))
 
-    private companion object {
-        val logger = KotlinLogging.logger {}
+    internal companion object {
+        private val logger = KotlinLogging.logger {}
 
-        /**
-         * The operators no end user is: a service's own commit, or a framework component's. Compared exactly, which is
-         * sound because no request's caller with such a subject is admitted: the edge and admission refuse them in any
-         * letter case ([Caller.reservedSubjectRefusal], #7364), a refusal wider than this trust on purpose.
-         */
-        val SERVICES = Caller.RESERVED_SUBJECT_PREFIXES
+        /** The target the root of [request], a peer's read [PeerRoots] admitted, names; null for none. */
+        fun targetOf(request: ServerRequest): TargetScope? =
+            request.attribute(ROOT_TARGET).orElse(null) as TargetScope?
     }
 }

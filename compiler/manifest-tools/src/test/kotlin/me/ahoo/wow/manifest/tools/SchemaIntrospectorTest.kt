@@ -202,6 +202,36 @@ class SchemaIntrospectorTest {
     }
 
     @Test
+    fun `an override that holds another value where the reader takes a schema object should be refused, naming it`() {
+        // Wow's reader takes a schema object for a property, a member of allOf, an alternative and a tuple's position,
+        // and refuses a boolean schema there; a module that declares one would build and fail at its start.
+        val declared = mapOf(
+            """{"type":"object","properties":{"note":true}}""" to "properties.note (true)",
+            """{"allOf":[true]}""" to "allOf[0] (true)",
+            """{"anyOf":[{"type":"string"},false]}""" to "anyOf[1] (false)",
+            """{"type":"array","prefixItems":[true]}""" to "prefixItems[0] (true)",
+            """{"type":"array","items":{"type":"object","properties":{"n":true}}}""" to "items.properties.n (true)",
+            """{"oneOf":[{"type":"string"},true]}""" to "oneOf[1] (true)",
+            // Below a property and below a member, as far down as the reader reads.
+            """{"type":"object","properties":{"a":{"type":"object","properties":{"b":true}}}}""" to
+                "properties.a.properties.b (true)",
+            """{"allOf":[{"type":"object","properties":{"n":false}}]}""" to "allOf[0].properties.n (false)",
+        )
+        declared.forEach { (schema, place) ->
+            assertThrows<IllegalArgumentException> {
+                SchemaIntrospector(javaClass.classLoader, mapOf(Money::class.java.name to schema)).complete(fragment())
+            }.message.assert().describedAs(schema).isEqualTo(
+                "The schema override of ${Money::class.java.name} holds $place where Wow's reader takes a schema " +
+                    "object: write {} for true (any value) and {\"not\": {}} for false (no value).",
+            )
+        }
+        // A map's values may be a boolean: the reader takes `additionalProperties` of true or false.
+        val closed = """{"type":"object","properties":{"note":{}},"additionalProperties":false}"""
+        SchemaIntrospector(javaClass.classLoader, mapOf(Money::class.java.name to closed)).complete(fragment())
+            .defs.assert().isNotEmpty()
+    }
+
+    @Test
     fun `a Java class should have no required or nullable property`() {
         val java = fragment().let { fragment ->
             val aggregate = fragment.contexts.single().aggregates.single()

@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
@@ -30,9 +29,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.sendable
 import me.ahoo.wow.api.client.targetTenantOf
 import me.ahoo.wow.api.client.typeOf
-import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Misuse
-import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.RetryAdvice
@@ -66,10 +63,11 @@ import kotlin.time.Duration.Companion.seconds
  * one whose contract lists the class when the request leaves it out), on the port [transport]'s mode calls, as
  * [caller]:
  *
- * - in service mode, on the internal port with `Wow-Call`: the caller's tenant (or the tenant of
- *   [CommandRequest.targetScope]), scope (or its scope, when it names one), operator and application as the root
- *   context, a new command id its own root; the peer answers once the command is committed, so [send], [wait] and
- *   [stream] answer that one result, whatever the request's wait plan;
+ * - in service mode, on the internal port with `Wow-Call`: the caller's own tenant, scope, operator and application as
+ *   the root context, a new command id its own root, and beside them its reach across scopes and the
+ *   [CommandRequest.targetScope] it names ([rootOf]): the peer decides by its own rules whether that caller may send it
+ *   there and where it lands (#7509), and runs it as this service's derived command (#7692); the peer answers once the
+ *   command is committed, so [send], [wait] and [stream] answer that one result, whatever the request's wait plan;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
  *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop.
  *
@@ -207,21 +205,15 @@ internal class HttpCommandClient(
         val type = aggregateTypeOf(request)
         val targetTenant = targetTenantOf(request, caller.tenantId)
         val targeted = targetTenant != null || request.targetScope?.scope != null
-        val root = if (transport.mode is ClientMode.Service) {
-            rootOf(
-                targetTenant ?: caller.tenantId,
-                request.targetScope?.scopeFor(caller.scope) ?: caller.scope,
-                targeted
-            )
-        } else {
-            null
-        }
+        // The target as the client names it on either port: its tenant unless it is the caller's own.
+        val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
+        val root = if (transport.mode is ClientMode.Service) rootOf(target) else null
         val id = request.aggregateId
         val declared = declaredOf(command, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
-        val headers = headersOf(request, plan, targetTenant, targeted)
+        val headers = headersOf(request, plan, target)
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(
             context = type.context,
@@ -246,8 +238,7 @@ internal class HttpCommandClient(
     private suspend fun headersOf(
         request: CommandRequest<*>,
         plan: WaitPlan?,
-        targetTenant: String?,
-        targeted: Boolean,
+        target: TargetScope?,
     ): Map<String, String> = buildMap {
         put(WowHeaders.REQUEST_ID, currentCoroutineContext().requestIdOf(request) ?: ids.next())
         request.expectedVersion?.let { put(WowHeaders.IF_MATCH, "\"$it\"") }
@@ -256,12 +247,7 @@ internal class HttpCommandClient(
         if (transport.mode is ClientMode.User) {
             // The default plan sends no wait: the service picks it, the snapshot or the commit where there is none.
             plan?.takeUnless { it.isDefault }?.let { put(WowHeaders.WAIT, WaitHeader.format(it)) }
-            if (targeted) {
-                put(
-                    WowHeaders.SCOPE,
-                    ScopeHeader.format(TargetScope(targetTenant, request.targetScope?.scope), caller.scope)
-                )
-            }
+            target?.let { put(WowHeaders.SCOPE, ScopeHeader.format(it, caller.scope)) }
         }
     }
 
@@ -285,7 +271,7 @@ internal class HttpCommandClient(
         val peers = described ?: throw Misuse.Argument(
             "$context is not described by its Manifest: list it in wow.peers with contract: manifest.",
         )
-        val call = if (transport.mode is ClientMode.Service) rootOf(caller.tenantId, caller.scope, false) else null
+        val call = if (transport.mode is ClientMode.Service) rootOf(target = null) else null
         return peers.manifestOf(context, caller, call)
     }
 
@@ -351,21 +337,10 @@ internal class HttpCommandClient(
         )
 
     /**
-     * The root context a service-mode command asserts: a command of its own, in [tenantId] (the caller's, or the
-     * target's) and [scope] (the caller's, or the target's), sent by the caller's operator from its application.
+     * The root context a service-mode command asserts ([rootOf][me.ahoo.wow.client.rootOf]): the caller's request, in
+     * [target] when it names one, a command id its own root.
      */
-    private fun rootOf(tenantId: String, scope: Scope, actedElsewhere: Boolean): CallWire {
-        val commandId = ids.next()
-        return CallWire(
-            commandId = commandId,
-            tenantId = tenantId,
-            ownerId = scope.ownerId,
-            spaceId = scope.spaceId,
-            causation = Causation(commandId, commandId),
-            operator = caller.toOperator(actedElsewhere = actedElsewhere),
-            facts = caller.app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty(),
-        )
-    }
+    private fun rootOf(target: TargetScope?): CallWire = caller.rootOf(ids.next(), target)
 
     private companion object {
         /** The event a command's stream ends with once whole, after its last result; never a result. */

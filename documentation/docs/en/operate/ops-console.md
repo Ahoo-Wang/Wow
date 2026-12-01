@@ -83,7 +83,7 @@ The services' ledgers publish to Wow's default tenant, `(0)`. Where CoSec decide
 
 Retrying re-reads the aggregate's events from the version it stopped at and hands them to the subscription again, including events it had not reached yet. Skipping moves past them. Choose skip only when you know the subscription's effect for those events is not needed, or you have made up for it some other way.
 
-The console does not show stack traces: a service records a failure as its exception type and message, which is what an operator groups and searches by.
+The console does not show stack traces: a service records a failure as its error type and a description without the values it failed on ([What a parked aggregate records](../guide/failures#what-a-parked-aggregate-records)), which is what an operator groups and searches by.
 
 ## Without the ops service
 

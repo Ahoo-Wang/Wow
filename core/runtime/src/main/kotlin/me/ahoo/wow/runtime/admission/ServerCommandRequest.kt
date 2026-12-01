@@ -262,6 +262,13 @@ sealed interface CommandBody {
  * existing one is not checked against them, its propagating facts are [facts] (not the calling service's own), and its
  * result is the one at COMMITTED.
  *
+ * A call made for a caller's [request] (a service's `wow-client` in service mode) has [tenantId], [scope] and
+ * [operator] of the caller's own. Admission decides it for that caller, as [callerOf] reads it, in the target the
+ * request names: its reserved subject, its reach or a target this node reserves, a type's fixed tenant, the platform
+ * tenant (#7509). The command then runs as a derived one, as a saga's call does: under the root's causation, no caller
+ * recorded, so the kernel asks nothing of the caller of the aggregate it changes, nor do its access policy and the
+ * authorizer (#7692).
+ *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
 class CallContext @InternalWowApi constructor(
@@ -277,13 +284,48 @@ class CallContext @InternalWowApi constructor(
      * [tenantId] that is it names none. Null when the caller does not say, [tenantId] then counting as named.
      */
     val actingTenant: String? = null,
+    /**
+     * The request of a caller this call is made for, whose own tenant, scope and operator [tenantId], [scope] and
+     * [operator] are; null for a saga's call, the service's own.
+     */
+    @property:InternalWowApi
+    val request: CallRequest? = null,
 ) {
     /** The root request's facts that propagate ([RequestFacts.PROPAGATED]), such as `app_id`. */
     val facts: Map<String, String> = RequestFacts.propagatedOf(facts)
 
+    /**
+     * The caller this call's root is, as [service], the identity of the calling service, asserts it: of [tenantId] and
+     * [scope], its subject [operator]'s id, its application the `app_id` of [facts], acting across scopes as [request]
+     * says; a [service][Caller.service] identity only when its subject is [service]'s own, since a service asserts no
+     * other service as a root (#7509). A subject the framework reserves that is not [service]'s is then an ordinary
+     * caller's, which admission refuses ([Caller.reservedSubjectRefusal]).
+     */
+    @InternalWowApi
+    fun callerOf(service: Caller): Caller {
+        val subject = operator?.id
+        return Caller.of(
+            tenantId = tenantId,
+            scope = scope,
+            subject = subject,
+            crossScope = request?.crossScope == true,
+            attributes = facts[RequestFacts.APP_ID]?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
+            service = subject != null && subject == service.subject,
+        )
+    }
+
+    /** This call without its [wait], every other member kept: a wait of another origin, which the target drops. */
+    @InternalWowApi
+    fun withoutWait(): CallContext =
+        CallContext(commandId, tenantId, scope, causation, operator, null, facts, actingTenant, request)
+
     init {
         require(commandId.isNotBlank()) { "A call names its command id." }
         require(tenantId.isNotBlank()) { "A call names its tenant." }
+        // A reach across scopes is an authenticated caller's: one with no subject has none to claim (#7509).
+        require(request?.crossScope != true || operator != null) {
+            "A call's root that names no operator, an anonymous caller, may not act across scopes."
+        }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -293,10 +335,10 @@ class CallContext @InternalWowApi constructor(
 
     override fun toString(): String =
         "CallContext(commandId=$commandId, tenantId=$tenantId, scope=$scope, causation=$causation, " +
-            "operator=$operator, wait=$wait, facts=$facts, actingTenant=$actingTenant)"
+            "operator=$operator, wait=$wait, facts=$facts, actingTenant=$actingTenant, request=$request)"
 
     private fun valueFields(): List<Any?> =
-        listOf(commandId, tenantId, scope, causation, operator, wait, facts, actingTenant)
+        listOf(commandId, tenantId, scope, causation, operator, wait, facts, actingTenant, request)
 
     companion object {
         /**
@@ -316,4 +358,19 @@ class CallContext @InternalWowApi constructor(
             facts: Map<String, String> = emptyMap(),
         ): CallContext = CallContext(commandId, tenantId, scope, causation, operator, wait, facts)
     }
+}
+
+/**
+ * The request of a caller a service's call is made for ([CallContext.request]): whether the caller may act across
+ * scopes ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for
+ * none. Whether the caller may name it is the target's to decide: it alone knows the targets it reserves.
+ */
+@InternalWowApi
+class CallRequest(val crossScope: Boolean = false, val target: TargetScope? = null) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is CallRequest && crossScope == other.crossScope && target == other.target
+
+    override fun hashCode(): Int = listOf(crossScope, target).hashCode()
+
+    override fun toString(): String = "CallRequest(crossScope=$crossScope, target=$target)"
 }

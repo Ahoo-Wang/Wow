@@ -42,7 +42,6 @@ class NineXCompensationTest {
                 aggregateId = NineXAggregateId(NineXCompensationExample.ORDER_ID, NineXCompensationExample.TENANT),
                 version = 1,
                 errorCode = "Conflict",
-                errorMessage = "stock reserved twice",
                 executeAt = 1_792_004_371_000,
                 retries = 1,
                 retryAt = 1_792_004_370_000,
@@ -72,15 +71,12 @@ class NineXCompensationTest {
     }
 
     @Test
-    fun `a missing field is named, a missing message or mark has a default`() {
+    fun `a missing field is named, a missing mark has a default, and the message is not read`() {
         val node = WowJson.mapper.readTree(NineXCompensationExample.resource(1)) as ObjectNode
         val state = node.get("state") as ObjectNode
         (state.get("error") as ObjectNode).remove("errorMsg")
         state.remove("recoverable")
-        NineXExecutionFailed.parse(node).also {
-            it.errorMessage.assert().isEmpty()
-            it.recoverable.assert().isEqualTo("UNKNOWN")
-        }
+        NineXExecutionFailed.parse(node).recoverable.assert().isEqualTo("UNKNOWN")
         (state.get("retryState") as ObjectNode).put("retries", "one")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("9.x execution 0VYC0mp1nA0001 has no number at retryState.retries.")

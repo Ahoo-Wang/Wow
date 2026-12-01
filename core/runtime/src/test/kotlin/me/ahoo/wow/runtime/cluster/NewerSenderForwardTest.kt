@@ -80,6 +80,21 @@ data class MeansDeposit(
     val means: DepositMeans,
 )
 
+/** A deposit whose aggregate id is write-only, which Wow's JSON does not write (#7657). */
+data class RekeyDeposit(
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val accountId: String,
+    val amount: Int = 1,
+)
+
+/** An account imported from another system: when it was opened there is write-only. */
+data class ImportDeposit(
+    val amount: Int,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val openedAt: Long,
+)
+
+/** When an imported account was opened in the other system: a time the node's clock has passed. */
+private const val OPENED: Long = 1_764_000_000_000
+
 /** A deposit of one release with a write-only property that has no default (#7574). */
 data class RequiredPinDeposit(
     val amount: Int,
@@ -231,6 +246,57 @@ class NewerSenderForwardTest : ClusterTestCase() {
         stored.toString().assert().isEqualTo("""{"amount":1,"pin":null}""")
         ClusterCodec.storedCommand(newer<DefaultedPinDeposit>(), wire)!!.body.assert()
             .isEqualTo(DefaultedPinDeposit(1, null))
+    }
+
+    /**
+     * Routes a command of the [body] given an account's id from node-1 to node-2, which owns the account and decides
+     * it with [model].
+     */
+    private suspend fun forwardToTwo(model: AggregateModel<Account>, body: (String) -> Any): CommandResult {
+        val (one, two) = ownedByNodeTwo()
+        val command = commandOf(idOwnedBy("node-2"), body(idOwnedBy("node-2")))
+        val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+        val router = PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+        return router.route(model, command, null) { error("${command.id} runs on its owner") }.committed
+    }
+
+    @Test
+    fun `a write-only aggregate id reaches its owner, which reads it from the command`(): Unit = runBlocking {
+        val received = CopyOnWriteArrayList<Any>()
+        val model = aggregate<Account>(CONTEXT, "account") {
+            initial { Account() }
+            decide<RekeyDeposit>(Creation.ALLOWED, name = "$CONTEXT.account.Deposit") { _, body ->
+                received += body
+                Decision.events(Deposited(1))
+            }
+            aggregateId<RekeyDeposit> { it.accountId }
+            evolve<Deposited> { balance += it.amount }
+        }
+
+        val committed = forwardToTwo(model) { id -> RekeyDeposit(id) }
+
+        committed.status.assert().describedAs("${committed.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+        received.assert().containsExactly(RekeyDeposit(committed.ref.id))
+        model.aggregateIdOf(received.single()).assert().isEqualTo(committed.ref.id)
+    }
+
+    @Test
+    fun `a creation whose write-only occurred-at is forwarded commits at the time it declares`(): Unit = runBlocking {
+        val decidedAt = CopyOnWriteArrayList<Long>()
+        val model = aggregate<Account>(CONTEXT, "account") {
+            initial { Account() }
+            decide<ImportDeposit>(Creation.REQUIRED, name = "$CONTEXT.account.Deposit") { _, _ ->
+                decidedAt += now
+                Decision.events(Deposited(1))
+            }
+            occurredAt<ImportDeposit> { it.openedAt }
+            evolve<Deposited> { balance += it.amount }
+        }
+
+        val committed = forwardToTwo(model) { ImportDeposit(1, OPENED) }
+
+        committed.status.assert().describedAs("${committed.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+        decidedAt.assert().containsExactly(OPENED)
     }
 
     @Test

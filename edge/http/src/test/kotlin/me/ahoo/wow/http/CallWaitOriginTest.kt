@@ -16,9 +16,11 @@ package me.ahoo.wow.http
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
@@ -29,6 +31,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
@@ -38,6 +41,7 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -54,7 +58,10 @@ class CallWaitOriginTest {
     /** The signals the target sends to other nodes: what an attacker's address would receive. */
     private val sent = CopyOnWriteArrayList<Pair<Origin, WaitSignal>>()
     private val commands = CopyOnWriteArrayList<Command<*>>()
-    private val gateway: CommandGateway = run {
+    private val gateway: CommandGateway = gatewayOf()
+
+    /** The target's gateway, its cart in the tenant [tenants] gives it. */
+    private fun gatewayOf(tenants: TenantPolicy = TenantPolicy.CALLERS): CommandGateway = run {
         val registry = WaitRegistry()
         val origin = Origin(TARGET_SERVICE, "shop-node-1", "127.0.0.1:9090")
         val coordinator = WaitCoordinator(
@@ -69,17 +76,24 @@ class CallWaitOriginTest {
             ModelRegistry(listOf(cartModel(commands))),
             mapOf(CONTEXT to coordinator),
             committed = CommittedRequests.NONE,
+            tenants = tenants,
         )
     }
     private val tokens = DeclaredServices.resolver(TENANT)
     private val calls: WebTestClient =
         WebTestClient.bindToRouterFunction(callRoutes(cartManifest(), gateway, tokens)).build()
 
-    private fun callWith(origin: Origin): Answer {
+    private fun callWith(
+        origin: Origin,
+        request: CallRequest? = null,
+        acting: String? = null,
+        calls: WebTestClient = this.calls,
+    ): Answer {
         val wait = WaitContext("w-1", origin, listOf(Hop.committed(CONTEXT)), System.currentTimeMillis() + 60_000)
         val root = Causation("root-1", "basket/acme/alice@2")
         val facts = mapOf(RequestFacts.APP_ID to "console")
-        val call = CallContext("call-1", TENANT, Scope("alice"), root, Operator("alice", TENANT), wait, facts)
+        val alice = Operator("alice", TENANT)
+        val call = CallContext("call-1", TENANT, Scope("alice"), root, alice, wait, facts, acting, request)
         return calls.post().uri("/shop/cart/open-cart")
             .header(WowHeaders.SERVICE, CALLER_SERVICE)
             .header(WowHeaders.CALL, CallHeaders.format(call))
@@ -111,6 +125,29 @@ class CallWaitOriginTest {
         // The target would send this signal naming its own service.
         callWith(Origin("payment-service", "n", "attacker.example:80")).status.assert().isEqualTo(200)
         commands.assert().hasSize(1)
+        sent.assert().isEmpty()
+    }
+
+    @Test
+    fun `a dropped wait should keep the rest of the call, so a caller's request is still admitted as that caller's`() {
+        // Were the request dropped with the wait, the call would pass as the calling service's own derived command,
+        // which names any scope (#7509).
+        val elsewhere = CallRequest(crossScope = false, target = TargetScope.of("other"))
+        val refused = callWith(Origin(TARGET_SERVICE, "n", "attacker.example:80"), elsewhere)
+        refused.status.assert().isEqualTo(403)
+        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        commands.assert().isEmpty()
+        sent.assert().isEmpty()
+    }
+
+    @Test
+    fun `a dropped wait should keep the tenant the calling saga acts for, so a fixed tenant takes the call`() {
+        // The cart fixed to another tenant: the root's tenant, the one the saga acts for, names none (#7509).
+        val fixed = gatewayOf(TenantPolicy.fixed(mapOf(cartType to "warehouse")))
+        val routes = WebTestClient.bindToRouterFunction(callRoutes(cartManifest(), fixed, tokens)).build()
+        callWith(Origin(TARGET_SERVICE, "n", "attacker.example:80"), acting = TENANT, calls = routes)
+            .status.assert().isEqualTo(200)
+        commands.single().ref.tenantId.assert().isEqualTo("warehouse")
         sent.assert().isEmpty()
     }
 

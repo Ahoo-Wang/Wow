@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregateIdFilter
@@ -53,6 +54,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -209,6 +211,51 @@ class PeerReadsTest {
     }
 
     @Test
+    fun `a peer's read should name its target in its root alone, decided as the public port decides a Wow-Scope`() {
+        saveCarts()
+        val routes = org.springframework.test.web.reactive.server.WebTestClient.bindToRouterFunction(
+            peerRoutes()
+        ).build()
+        val alice = Operator.of("alice", TENANT)
+        fun rooted(request: CallRequest?) = CallHeaders.format(
+            CallContext(
+                commandId = "c",
+                tenantId = TENANT,
+                scope = Scope("alice"),
+                causation = me.ahoo.wow.api.decide.Causation("c", "c"),
+                operator = alice,
+                request = request,
+            ),
+        )
+        fun post(headers: Map<String, String>) = routes.post().uri("/shop/cart/events/query")
+            .headers { http -> headers.forEach { (name, value) -> http.set(name, value) } }
+            .header("Content-Type", "application/json").bodyValue("""{"kind":"list","filter":{"op":"match-all"}}""")
+            .answer()
+        val service = mapOf(WowHeaders.SERVICE to SERVICE)
+        // A Wow-Scope is refused, whatever the root may name, one that does not parse too (#7509).
+        for (call in listOf(rooted(null), rooted(CallRequest(crossScope = true)))) {
+            for (scope in listOf("owner=\"bob\"", "owner")) {
+                post(service + (WowHeaders.CALL to call) + (WowHeaders.SCOPE to scope)).problemCode().assert()
+                    .isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            }
+        }
+        // The target the root names: read in with the caller's reach, refused without it (#7665).
+        val bob = TargetScope.of(scope = Scope("bob"))
+        post(service + (WowHeaders.CALL to rooted(CallRequest(true, bob)))).status.assert().isEqualTo(200)
+        post(service + (WowHeaders.CALL to rooted(CallRequest(false, bob)))).problemCode().assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // The state read alike: bob's cart in his scope with the reach, refused without it, and out of alice's own.
+        node.http.post("/shop/cart/b-1/add-item", """{"sku":"pear"}""", user = "bob").status.assert().isEqualTo(200)
+        fun state(request: CallRequest) = routes.get().uri("/shop/cart/b-1/state").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(WowHeaders.CALL, rooted(request))
+        }.answer()
+        state(CallRequest(true, bob)).body!!["ownerId"].asString().assert().isEqualTo("bob")
+        state(CallRequest(false, bob)).problemCode().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        state(CallRequest(true)).status.assert().isEqualTo(404)
+    }
+
+    @Test
     fun `a read without a service identity, without Wow-Call or not permitted should be refused`() {
         saveCarts()
         val routes = org.springframework.test.web.reactive.server.WebTestClient
@@ -232,11 +279,6 @@ class PeerReadsTest {
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         post("/shop/cart/events/query", service + (WowHeaders.CALL to "!")).problemCode().assert()
             .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        post("/shop/cart/events/query", service + (WowHeaders.CALL to root) + (WowHeaders.SCOPE to "owner=\"bob\""))
-            .problemCode().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        // One that does not parse is the request's, as on every route.
-        post("/shop/cart/events/query", service + (WowHeaders.CALL to root) + (WowHeaders.SCOPE to "owner"))
-            .problemCode().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
         routes.get().uri("/shop/cart/events/query").headers {
             it.set(WowHeaders.SERVICE, SERVICE)
             it.set(WowHeaders.CALL, root)
@@ -267,7 +309,7 @@ class PeerReadsTest {
     }
 
     @Test
-    fun `a root no end user sent should read as a service, and one an end user sent as that user (D298)`() {
+    fun `the calling service's own root should read as that service, and an end user's as that user (D298, #7509)`() {
         val roots = PeerRoots(services, CallPermits(emptyMap()), ErrorStatuses(manifest), displayShared = true)
         fun rootOf(operator: Operator?): Caller {
             val call = CallHeaders.format(
@@ -277,19 +319,22 @@ class PeerReadsTest {
                 .header(WowHeaders.SERVICE, SERVICE)
                 .header(WowHeaders.CALL, call)
                 .build()
-            return runBlocking { roots.rootOf(request, model = null) }
+            return runBlocking { roots.rootOf(request, model = null) }.caller
         }
-        // A service's own commit, and a framework component's: no access policy reads them, the tenant bounds them.
-        rootOf(Operator.of(Caller.SERVICE_SUBJECT_PREFIX + "ordering", TENANT)).service.assert().isTrue()
-        rootOf(Operator.system("timer", TENANT)).service.assert().isTrue()
+        // The calling service's own, a subscription handler's read for a commit of its own: no access policy reads it,
+        // the tenant bounds it.
+        rootOf(Operator.of(Caller.SERVICE_SUBJECT_PREFIX + SERVICE, TENANT)).service.assert().isTrue()
+        // Another service's, or a framework component's: no service of this one, so an ordinary caller whose reserved
+        // subject the read's admission refuses (Caller.reservedSubjectRefusal).
+        rootOf(Operator.of(Caller.SERVICE_SUBJECT_PREFIX + "ordering", TENANT)).service.assert().isFalse()
+        rootOf(Operator.system("timer", TENANT)).service.assert().isFalse()
         // An end user's, anonymous or not: evaluated as that user.
         rootOf(Operator.of("alice", TENANT)).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), "alice"))
         rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
-        // A timer-fired command's own operator is a framework component's, read as a service; the caller it records
-        // names no subject (#7642), so a peer read as that recorded caller, whose root a service-mode client asserts
-        // with its operator, roots no operator and is read as the anonymous caller of the command's scope.
+        // The caller a timer-fired command records names no subject (#7642), so a peer read as that recorded caller,
+        // whose root a service-mode client asserts with its operator, roots no operator and is read as the anonymous
+        // caller of the command's scope.
         val fired = Command("c", "r", cartType.ref(TENANT, "c-1"), "body", operator = Operator.system("timer", TENANT))
-        rootOf(fired.operator).service.assert().isTrue()
         rootOf(fired.recordedCaller.toOperator()).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
     }
 

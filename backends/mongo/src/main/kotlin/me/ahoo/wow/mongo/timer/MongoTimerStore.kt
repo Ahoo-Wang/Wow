@@ -134,12 +134,17 @@ class MongoTimerStore(
     fun collectionName(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
 
     /**
-     * Claims the registry's format; refuses one recorded in another format version ([MongoFormat]).
-     * Each aggregate type's collection is created on its first use.
+     * Claims the registry's format; refuses one recorded in another format version ([MongoFormat]). Under a `ddl` that
+     * checks, then makes sure of each collection the registry lists as its first use would ([ensure]), so an index of
+     * one that differs refuses the start (#7599): those are the collections the due read reads. An aggregate type the
+     * registry does not list yet has its collection made sure of at its first use.
      */
     fun createSchema() {
         MongoFormat.claim(database, REGISTRY, FORMAT, ddl)
         registered = null
+        if (ddl.checks) {
+            register().forEach { listed -> ensured.get(listed.aggregate) { ensure(listed.aggregate) } }
+        }
     }
 
     /** The collection of [type]'s timers, created and registered when this store has not yet made sure it is. */

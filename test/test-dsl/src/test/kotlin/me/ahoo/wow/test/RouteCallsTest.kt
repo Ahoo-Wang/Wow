@@ -170,7 +170,8 @@ class RouteCallsTest {
         val inTarget: Queries = mockk()
         val node: TenantQueryApi = mockk()
         val bob = Scope(ownerId = "bob")
-        every { node.of(ops.copyWith(tenantId = "t2", scope = bob), TargetScope.of("t2", bob)) } returns inTarget
+        // As its caller, and acting in the target: a peer's models read as the caller itself (#7509).
+        every { node.of(ops, ops.copyWith(tenantId = "t2", scope = bob), TargetScope.of("t2", bob)) } returns inTarget
         routeCall(caller = ops, tenantId = "t2", scope = bob, queries = node).queries.assert().isSameAs(inTarget)
     }
 

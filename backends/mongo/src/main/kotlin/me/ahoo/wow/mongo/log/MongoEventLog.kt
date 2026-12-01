@@ -226,10 +226,9 @@ class MongoEventLog(
     )
 
     /**
-     * Creates the partition counters when missing; refuses a different partition count, and a log recorded in another
-     * format version ([MongoFormat]), and an account that may not record the walks of the types its node walks
-     * ([serve], [MongoLogAccess.verifyWalkGrant]). The aggregate collections are created on first use, or by
-     * [createCollection].
+     * Creates the partition counters when missing; refuses another partition count, a log of another format
+     * ([MongoFormat]), an account that may not record the walks of the types its node walks ([serve],
+     * [MongoLogAccess.verifyWalkGrant]), and a listed collection of such a type that differs ([MongoLogCollections.ensureServed]).
      */
     fun createSchema() {
         MongoFormat.claim(database, countersName, FORMAT, ddl)
@@ -252,6 +251,7 @@ class MongoEventLog(
             "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
         }
         logAccess.verifyWalkGrant(context, collections.served.keys)
+        collections.ensureServed()
     }
 
     /** Inserts the document [id] of [collection] with [fields] unless it exists; a concurrent insert wins. */

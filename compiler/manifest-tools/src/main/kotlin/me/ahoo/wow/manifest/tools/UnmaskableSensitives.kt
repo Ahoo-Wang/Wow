@@ -44,8 +44,8 @@ internal object UnmaskableSensitives {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
     private const val WRITE_ONLY = "writeOnly"
-    private val NESTED = listOf("items", "additionalProperties")
-    private val BRANCHES = listOf("allOf", "anyOf", "oneOf", "prefixItems")
+    private val NESTED = SchemaShapes.CONTAINED.keys
+    private val BRANCHES = SchemaShapes.BRANCHES
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private const val STATE = "state"
     private const val BODY = "body"
@@ -115,7 +115,7 @@ internal object UnmaskableSensitives {
             refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
                 if ((property as? Map<*, *>)?.get(WRITE_ONLY) == true) return@forEach
-                if (!QueryField.isPath("x.$name")) {
+                if (!QueryField.isSegment(name.toString())) {
                     if (holdsSensitive(defs, property, emptySet())) found("$path[\"$name\"]")
                 } else {
                     walk(property, "$path.$name")

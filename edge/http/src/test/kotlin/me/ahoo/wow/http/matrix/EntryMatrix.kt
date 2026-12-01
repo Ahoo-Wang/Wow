@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -26,12 +27,14 @@ import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.http.AddItem
 import me.ahoo.wow.http.CONTEXT
 import me.ahoo.wow.http.HttpNode
+import me.ahoo.wow.http.ItemAdded
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.Manifest
@@ -40,6 +43,7 @@ import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.matrix.MatrixKey
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
@@ -136,6 +140,8 @@ class EntryCase(
     val expected: EntryAnswer,
     /** The tenant the cart is fixed to, on the node and in the DSL; none when null. */
     val fixedTenant: String? = null,
+    /** The owner of the cart the node holds before the case's command ([matrixNode]); no cart yet when null. */
+    val seededOwner: String? = null,
     /** The cells of the case the matrix does not judge, by column, each saying what holds it. */
     val outside: Map<EntryColumn, Outside> = emptyMap(),
 ) : MatrixKey {
@@ -173,9 +179,10 @@ val RESERVED: List<TargetScope> = listOf(
 /**
  * A node of [tenants] serving the cart and the service route `relay`, whose handler sends the case's command through
  * `call.commands` (`/relay/plain/{id}`) or through `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its
- * commands going through the node's own client, as the host gives its service routes one.
+ * commands going through the node's own client, as the host gives its service routes one. With a [seededOwner], its log
+ * holds the cart `c-1` of [TENANT] already, at version 1, owned by that owner.
  */
-fun matrixNode(tenants: TenantPolicy = TenantPolicy.CALLERS): HttpNode {
+fun matrixNode(tenants: TenantPolicy = TenantPolicy.CALLERS, seededOwner: String? = null): HttpNode {
     lateinit var node: HttpNode
     node = HttpNode(
         manifest = relayManifest,
@@ -183,6 +190,22 @@ fun matrixNode(tenants: TenantPolicy = TenantPolicy.CALLERS): HttpNode {
         tenants = tenants,
         serviceRoutes = ServiceRoutes(listOf(relay), commands = NodeCommands { node }),
     )
+    seededOwner?.let { owner ->
+        runBlocking {
+            node.log.append(
+                EventStreamRecord(
+                    ref = cartModel.type.ref(TENANT, CART),
+                    version = 1,
+                    commandId = "seed-1",
+                    requestId = "seed-1",
+                    commandType = "shop.cart.AddItem",
+                    commitTime = 1000L,
+                    events = listOf(EventCodec().encode(cartModel, ItemAdded("pear", 1))),
+                    scope = Scope(owner),
+                ),
+            )
+        }
+    }
     return node
 }
 

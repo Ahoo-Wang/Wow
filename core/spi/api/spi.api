@@ -1172,6 +1172,7 @@ public abstract interface class me/ahoo/wow/spi/read/StateMasks {
 }
 
 public abstract interface class me/ahoo/wow/spi/read/TenantQueryApi : me/ahoo/wow/api/read/NodeQueryApi {
+	public fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/api/read/Queries;
 	public abstract fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/api/read/Queries;
 	public abstract fun tenant (Ljava/lang/String;)Lme/ahoo/wow/api/read/SubscriptionQueries;
 }

@@ -38,6 +38,8 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.kernel.FailureClassification
@@ -143,7 +145,9 @@ class HttpCommandClientTest {
                     "/mail/box/x/deliver-items"
                 )
             val roots = peer.taken.map { CallWires.decode(it.headers.getValue(WowHeaders.CALL)) }
-            roots.map { it.tenantId }.assert().containsExactly("t1", "t1", "t2")
+            // The root is the caller's own; the target it names goes apart, for the peer to admit (#7509).
+            roots.map { it.tenantId }.assert().containsExactly("t1", "t1", "t1")
+            roots.map { it.request?.target?.tenantId }.assert().containsExactly(null, null, "t2")
             roots.map { it.operator!!.actedElsewhere }.assert().containsExactly(false, false, true)
             caught<Misuse.Argument> { runBlocking { client().wait("no command of a contract") } }
                 .message.assert().contains("decided by no aggregate")
@@ -234,7 +238,7 @@ class HttpCommandClientTest {
         }
 
     @Test
-    fun `a service-mode command to another scope should assert that scope, acting elsewhere`(): Unit = runBlocking {
+    fun `a service-mode command to another scope should assert the caller's own root, and the target apart (#7509)`(): Unit = runBlocking {
         peer.reply(Reply.json(committed()))
         val sent = CommandRequest.builder(ref, DeliverItems(listOf("mug")))
             .targetScope(TargetScope.of("t2", Scope("bob")))
@@ -247,9 +251,10 @@ class HttpCommandClientTest {
         request.headers[WowHeaders.IF_MATCH].assert().isEqualTo("\"4\"")
         request.headers.containsKey(WowHeaders.SCOPE).assert().isFalse()
         val root = CallWires.decode(request.headers.getValue(WowHeaders.CALL))
-        root.tenantId.assert().isEqualTo("t2")
-        Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("bob"))
-        root.operator!!.actedElsewhere.assert().isTrue()
+        root.tenantId.assert().isEqualTo("t1")
+        Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("alice"))
+        root.operator.assert().isEqualTo(Operator("alice", "t1", actedElsewhere = true))
+        root.request.assert().isEqualTo(RequestWire(crossScope = false, target = TargetWire("t2", "bob")))
     }
 
     @Test

@@ -330,7 +330,7 @@ Each unresolved execution becomes one parked entry:
 | Subscription | the mapping of its function |
 | Aggregate | the mapped V10 type of its aggregate, with its id and tenant |
 | From version | its event's version |
-| Reason | `<errorCode>: <errorMsg> [9.x execution <id>]`, without the stack trace |
+| Reason | `<errorCode>: [9.x execution <id>]`: what failed, never the 9.x message or stack trace, which may hold a value it failed on; they stay in the 9.x execution the mark names |
 | Failed at | its last attempt |
 | Retries, retry at | its retry count, and its last retry time |
 | Retry spec | its retry spec |

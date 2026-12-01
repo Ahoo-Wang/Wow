@@ -60,7 +60,8 @@ class PublishedState private constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "PublishedState(version=$version, schemaFingerprint=$schemaFingerprint, state=$state)"
+    /** Its version and its schema, never a value of the state: the text goes to logs and exceptions (#7529). */
+    override fun toString(): String = "PublishedState(version=$version, schemaFingerprint=$schemaFingerprint)"
 
     private fun valueFields(): List<Any?> = listOf(version, schemaFingerprint, state)
 

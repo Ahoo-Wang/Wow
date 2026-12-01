@@ -17,12 +17,14 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.DecideFunction
 import me.ahoo.wow.kernel.RejectionCodes
@@ -56,13 +58,16 @@ internal class Transformations(
     }.groupBy({ it.first }, { it.second })
 
     /**
-     * [commandType], its body [decoded] in [tenantId] with [headers], transformed by [transformer]: the command it
-     * becomes, for the aggregate it names in the tenant [tenants] gives that aggregate's type for [target], in [scope];
-     * or the refusal of [facts]' request.
+     * [commandType], its body [decoded] in [tenantId] with [headers], sent by [caller], transformed by [transformer]:
+     * the command it becomes, for the aggregate it names in the tenant [tenants] gives that aggregate's type, decided
+     * as admission decides the request's ([CallerAdmission.tenantOf]: [caller] in [target], or a saga's [called] call
+     * acting for [acting]), in [scope]; or the refusal of [facts]' request. [caller] is the one admission admitted:
+     * the request's, or the caller a service's call is made for ([CallContext.callerOf]).
      */
     suspend fun transform(
         transformer: CommandTransformer,
         request: ServerCommandRequest,
+        caller: Caller,
         facts: Facts,
         commandType: CommandType,
         decoded: Decoded,
@@ -70,6 +75,8 @@ internal class Transformations(
         tenantId: String,
         target: TargetScope?,
         scope: Scope,
+        called: Boolean,
+        acting: String?,
     ): Transformed {
         val input = CommandInput(
             commandType,
@@ -77,7 +84,7 @@ internal class Transformations(
             request.aggregateId,
             headers,
             facts.requestId,
-            request.caller,
+            caller,
             tenantId,
         )
         val result = try {
@@ -94,7 +101,7 @@ internal class Transformations(
         val targetType = targetModel.type
         facts.function = functionOf(targetType, result.type)
         val targetTenant = try {
-            tenants.tenantOf(targetType, request.caller, target)
+            CallerAdmission.tenantOf(targetType, caller, target, tenants, called, acting)
         } catch (conflict: TenantConflictException) {
             return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
         }

@@ -67,8 +67,9 @@ class PeerClients(
     /** The mode of [client], the one the application uses directly. */
     private val defaultMode: PeerMode,
     /**
-     * The service's own name, its Manifest's: the identity a subscription handler reads a peer as
-     * ([RoutedQueryApi.tenant]).
+     * The service's own name, the one its service-mode client states on a peer's internal port (`Wow-Service`): the
+     * identity a subscription handler reads a peer as ([RoutedQueryApi.tenant]), which the peer takes as the calling
+     * service itself, and no other (#7509).
      */
     val serviceName: String,
     /** The contexts of [modes] described by their Manifest alone. */
@@ -226,13 +227,18 @@ class RoutedQueryApi(
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
+    /** [caller]'s queries in [target], [caller] already in it: [of] a call's, its caller and acting caller alike. */
+    override fun of(caller: Caller, target: TargetScope): Queries = of(caller, caller, target)
+
     /**
-     * [caller]'s queries, acting in [target]: the node's own models through the local API's ([TenantQueryApi.of] a
-     * target), held to the read side's rule of a target; a peer's read as [caller], with no target, which the peer
-     * holds to its own rules: a peer's type whose tenant is fixed is not held to the target here (#7665).
+     * The queries of a call whose entry authenticated [caller] and admitted it into [target] as [acting]: the node's
+     * own models through the local API's ([TenantQueryApi.of] a target), as [acting], held to the read side's rule of a
+     * target; a peer's as [caller] in [target], the caller its entry authenticated, whose request the peer's read side
+     * admits by its own rules, as it decides a `Wow-Scope` on its own routes (#7509, #7665): whether the caller may name
+     * the target (its reach, or a target the peer reserves), and a type's fixed tenant.
      */
-    override fun of(caller: Caller, target: TargetScope): Queries =
-        Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller)
+    override fun of(caller: Caller, acting: Caller, target: TargetScope): Queries =
+        Routed((local as? TenantQueryApi)?.of(acting, target) ?: local.of(acting), caller, target = target)
 
     override fun trusted(): TrustedQueries = local.trusted()
 
@@ -267,6 +273,7 @@ class RoutedQueryApi(
         private val local: Queries,
         private val caller: Caller,
         private val revealing: Boolean = false,
+        private val target: TargetScope? = null,
     ) : Queries {
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
             if (stateType in localStates || peers.contexts.isEmpty()) return local.snapshots(stateType)
@@ -286,9 +293,11 @@ class RoutedQueryApi(
         private fun peerOf(context: String): Queries? {
             if (!peers.reaches(context)) return null
             val queries = peers.clientOf(context).queries
-            if (!revealing) return queries.of(caller)
-            check(queries is HttpQueryApi) { "The queries of the peer $context, $queries, cannot ask it to reveal." }
-            return queries.revealing(caller)
+            if (!revealing && target == null) return queries.of(caller)
+            check(queries is HttpQueryApi) {
+                "The queries of the peer $context, $queries, cannot ${if (target != null) "read in a target" else "ask it to reveal"}."
+            }
+            return if (target != null) queries.of(caller, target) else queries.revealing(caller)
         }
     }
 }

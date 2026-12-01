@@ -304,6 +304,17 @@ internal class MongoLogCollections(
      */
     fun lists(name: String): Boolean = known().any { it.name == name }
 
+    /**
+     * Under a `ddl` that checks, makes sure of the collection of each type the node serves ([served]) that the registry
+     * lists, as its first use would ([of]): what a log checks as it starts, so an index of one that differs refuses the
+     * start (#7599). A type the registry does not list yet has its collection made sure of at its first use.
+     */
+    fun ensureServed() {
+        if (!ddl.checks || served.isEmpty()) return
+        val listed = register().mapTo(HashSet()) { it.aggregate }
+        served.keys.filter { it in listed }.forEach { of(it) }
+    }
+
     /** Reads the registry again: the aggregate collections of the context, in registry order. */
     fun register(): List<AggregateCollection> =
         registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))

@@ -20,6 +20,8 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
@@ -80,14 +82,25 @@ class HttpCommandTargetsTest {
     }
 
     @Test
-    fun `a service-mode target naming only a scope should assert it as the root's, acting elsewhere`(): Unit =
+    fun `a service-mode target naming only a scope should assert it beside the caller's own root, acting elsewhere`(): Unit =
         runBlocking {
             peer.reply(Reply.json(resultOf(BOX.ref("t1", "x"))))
             client(ClientMode.Service(SERVICE)).wait(request(TargetScope.of(scope = Scope("bob"))))
             val root = CallWires.decode(peer.taken.single().headers.getValue(WowHeaders.CALL))
             root.tenantId.assert().isEqualTo("t1")
-            Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("bob"))
+            Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("alice"))
             root.operator!!.actedElsewhere.assert().isTrue()
+            root.request.assert().isEqualTo(RequestWire(crossScope = true, target = TargetWire(null, "bob")))
+        }
+
+    @Test
+    fun `a service-mode target naming the caller's own tenant alone should target nothing, as in user mode`(): Unit =
+        runBlocking {
+            peer.reply(Reply.json(resultOf(BOX.ref("t1", "x"))))
+            client(ClientMode.Service(SERVICE)).wait(request(TargetScope.of("t1")))
+            val root = CallWires.decode(peer.taken.single().headers.getValue(WowHeaders.CALL))
+            root.request.assert().isEqualTo(RequestWire(crossScope = true, target = null))
+            root.operator!!.actedElsewhere.assert().isFalse()
         }
 
     private companion object {

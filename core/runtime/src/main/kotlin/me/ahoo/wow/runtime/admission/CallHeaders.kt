@@ -14,7 +14,10 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.spi.wait.toContext
 import me.ahoo.wow.spi.wait.toWire
 import me.ahoo.wow.spi.wire.CallWires
@@ -44,6 +47,7 @@ object CallHeaders {
         wait = wait?.toWire(),
         facts = facts,
         actingTenant = actingTenant,
+        request = request?.let { RequestWire(it.crossScope, it.target?.toWire(scope)) },
     )
 
     private fun CallWire.toContext(): CallContext = CallContext(
@@ -55,5 +59,12 @@ object CallHeaders {
         wait = wait?.toContext(),
         facts = facts,
         actingTenant = actingTenant,
+        request = request?.let { CallRequest(it.crossScope, it.target?.toTarget()) },
     )
+
+    /** This target on the wire, its scope as `Wow-Scope` writes it: the caller's own, [own], where it names none. */
+    private fun TargetScope.toWire(own: Scope): TargetWire =
+        scopeFor(own).let { TargetWire(tenantId, it.ownerId, it.spaceId) }
+
+    private fun TargetWire.toTarget(): TargetScope = TargetScope(tenantId, Scope(ownerId, spaceId))
 }

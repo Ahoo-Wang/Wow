@@ -72,7 +72,7 @@ outline: deep
 | 查询 | 每个查询一个 span |
 | Kafka 发送 | 每次发送一个 producer span |
 
-span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wow.context`、`wow.aggregate.name`、`wow.tenant.id`、`wow.command.name`、`wow.subscription` 等），所以一条追踪可以跨服务跟随一条命令经过它的 Saga。
+span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wow.context`、`wow.aggregate.name`、`wow.tenant.id`、`wow.command.name`、`wow.subscription` 等），所以一条追踪可以跨服务跟随一条命令经过它的 Saga。失败只以它的类名记录在 Span 上；它的消息和堆栈留在节点的日志中（[可观测性](../reference/observability#spans)）。
 
 **指标。** 主要的指标，标签与 Span 的属性同名（`wow.context`、`wow.aggregate.name`、`wow.subscription`……）：
 

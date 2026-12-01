@@ -63,6 +63,14 @@ sealed interface QueryField<T> {
         fun isPath(path: String): Boolean = isValidPath(path)
 
         /**
+         * Whether [name] is one segment of a field's path ([PATTERN]), after its first: a property's name (`@` before
+         * it allowed) or an index. A JSON property whose name holds a `.` is no segment, as a path reads it as two:
+         * the one rule by which the build refuses a name and a read takes it.
+         */
+        @JvmStatic
+        fun isSegment(name: String): Boolean = segmentEnd(name, 0, first = false) == name.length
+
+        /**
          * Matches [PATTERN] without a regex: admission builds a field per reference on every request,
          * so the check sits on the query hot path.
          */

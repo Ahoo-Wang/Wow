@@ -72,7 +72,7 @@ Put `wow-observability` on the class path. The spans go through the application'
 | A query | A span per query |
 | A Kafka send | A producer span per send |
 
-The spans carry the context, aggregate, tenant, command and subscription as attributes (`wow.context`, `wow.aggregate.name`, `wow.tenant.id`, `wow.command.name`, `wow.subscription`, …), so a trace follows a command through its sagas across services.
+The spans carry the context, aggregate, tenant, command and subscription as attributes (`wow.context`, `wow.aggregate.name`, `wow.tenant.id`, `wow.command.name`, `wow.subscription`, …), so a trace follows a command through its sagas across services. A failure is on its span by its class alone; its message and stack trace stay in the node's log ([Observability](../reference/observability#spans)).
 
 **Metrics.** The main ones, tagged with the spans' attributes (`wow.context`, `wow.aggregate.name`, `wow.subscription`, …):
 

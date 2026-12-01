@@ -32,6 +32,9 @@ import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.PeerClients
+import me.ahoo.wow.client.PeerMode
+import me.ahoo.wow.client.RoutedQueryApi
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.Answer
@@ -95,18 +98,25 @@ enum class ReadColumn(override val key: String) : MatrixKey {
     /** The node's own `QueryApi` (`InProcessQueryApi`), as the caller. */
     IN_PROCESS("in-process"),
 
-    /** The Kotlin client in user mode: the caller's credential forwarded to the public routes. */
+    /**
+     * A service's own `QueryApi` reading the node as a peer through the Kotlin client in user mode
+     * (`RoutedQueryApi.of(caller, target)`): the caller's credential forwarded to the public routes, the target as
+     * `Wow-Scope`.
+     */
     KOTLIN_CLIENT_USER("kotlin-client-user"),
 
-    /** The Kotlin client in service mode: on the internal read routes, the caller asserted as `Wow-Call`'s root. */
+    /**
+     * The same through the Kotlin client in service mode: on the internal read routes, the caller and the target
+     * asserted as `Wow-Call`'s root.
+     */
     KOTLIN_CLIENT_SERVICE("kotlin-client-service"),
     ;
 
     override fun toString(): String = key
 
     companion object {
-        /** The entries whose read names no target: `QueryApi.of(caller)` and the Kotlin client's. */
-        val WITHOUT_TARGET: List<ReadColumn> = listOf(IN_PROCESS, KOTLIN_CLIENT_USER, KOTLIN_CLIENT_SERVICE)
+        /** The entries whose read names no target: `QueryApi.of(caller)` in process. */
+        val WITHOUT_TARGET: List<ReadColumn> = listOf(IN_PROCESS)
 
         /** The entries on the public port, which takes no service identity. */
         val PUBLIC: List<ReadColumn> = listOf(STATE_READ_ROUTE, QUERY_ROUTE, SERVICE_ROUTE_QUERIES, KOTLIN_CLIENT_USER)
@@ -225,11 +235,24 @@ private class ReadNode(case: ReadCase) {
                 )
                 .apply {
                     val credential = UserCredential { mapOf(MatrixCallers.HEADER to case.row.caller) }
-                    if (user) user(credential) else service(SERVICE)
+                    if (user) user(credential) else service(serviceOf(case.row.sender))
                 }
                 .contracts(listOf(ManifestFragment(CONTEXT, http.manifest)))
                 .build()
-            listing { client.queries.of(case.row.sender) }
+            // The node read as a peer, as a service's own QueryApi reads one: in the row's target when it names one.
+            val mode = if (user) PeerMode.USER else PeerMode.SERVICE
+            val peers = PeerClients(
+                modes = mapOf(CONTEXT to mode),
+                local = emptySet(),
+                contracts = setOf(CONTEXT),
+                service = lazyOf(client),
+                user = lazyOf(client),
+                defaultMode = mode,
+                serviceName = SERVICE,
+            )
+            val routed = RoutedQueryApi(api, peers, emptySet())
+            val sender = case.row.sender
+            listing { case.row.target?.let { routed.of(sender, it) } ?: routed.of(sender) }
         }
     }
 

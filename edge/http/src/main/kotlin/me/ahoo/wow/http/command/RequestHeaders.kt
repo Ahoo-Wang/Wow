@@ -46,11 +46,15 @@ import kotlin.time.Duration
  * [publicPort] is whether the requests come to the public port, the one port whose commands carry the client's address
  * and `User-Agent` ([facts]), unless [clientFacts] is off: on the internal port the peer is a service
  * of the cluster, not the client.
+ *
+ * [targetOf] is where a request names its target, when not in `Wow-Scope`: a peer's read names it in its root
+ * (`Wow-Call`, [me.ahoo.wow.http.PeerRoots]), which [target] and [queryTarget] then answer.
  */
 internal class RequestHeaders(
     private val statuses: ErrorStatuses,
     private val publicPort: Boolean = false,
     private val clientFacts: Boolean = true,
+    private val targetOf: ((ServerRequest) -> TargetScope?)? = null,
 ) {
     /**
      * The wait plan of `Wow-Wait` and `Wow-Wait-Timeout`; null when neither is given (the default plan, within the
@@ -73,15 +77,21 @@ internal class RequestHeaders(
     /**
      * The target scope of `Wow-Scope`, or null without it; one that does not parse, or names several tenants (a query
      * route's alone, [queryTarget]), is [FrameworkCodes.REQUEST_MALFORMED], on every route: a header of the request's,
-     * not of its command, query or call.
+     * not of its command, query or call. With [targetOf], the target it gives instead.
      */
-    fun target(request: ServerRequest): TargetScope? = scope(request, ScopeHeader::parse)
+    fun target(request: ServerRequest): TargetScope? =
+        if (targetOf != null) targetOf(request) else scope(request, ScopeHeader::parse)
 
     /**
      * What `Wow-Scope` names on a query route, or null without it: a target scope, or the tenants of a
-     * cross-tenant query; one that does not parse is [FrameworkCodes.REQUEST_MALFORMED].
+     * cross-tenant query; one that does not parse is [FrameworkCodes.REQUEST_MALFORMED]. With [targetOf], the target it
+     * gives instead, which names no tenants to read across.
      */
-    fun queryTarget(request: ServerRequest): ScopeHeader.QueryTarget? = scope(request, ScopeHeader::parseQuery)
+    fun queryTarget(request: ServerRequest): ScopeHeader.QueryTarget? = if (targetOf != null) {
+        targetOf(request)?.let { ScopeHeader.QueryTarget(it, crossTenant = null) }
+    } else {
+        scope(request, ScopeHeader::parseQuery)
+    }
 
     private fun <T> scope(request: ServerRequest, parse: (String) -> T): T? =
         request.lines(WowHeaders.SCOPE)?.let {
@@ -128,7 +138,8 @@ internal class RequestHeaders(
      * A call's wait context goes on only when its origin is a node of the calling service: the target
      * sends the wait's signals, with a credential, to the origin's address, so a caller must not point them at another
      * service's nodes, this one's among them, or at an address of its choosing in their name. A wait of another
-     * origin is dropped, logged: the command runs, and the waiter, if any, times out instead of seeing its signals.
+     * origin is dropped, logged, and the rest of the call kept ([CallContext.withoutWait]): the command runs, and the
+     * waiter, if any, times out instead of seeing its signals.
      */
     fun call(request: ServerRequest, caller: Caller, internal: Boolean): CallContext? {
         val value = request.header(WowHeaders.CALL)
@@ -153,14 +164,7 @@ internal class RequestHeaders(
             "Dropped the wait ${wait.waitId} of call ${call.commandId} from service $service: its origin is a node " +
                 "of service ${wait.origin.service}, not of the caller's."
         }
-        return CallContext.of(
-            call.commandId,
-            call.tenantId,
-            call.scope,
-            call.causation,
-            call.operator,
-            facts = call.facts
-        )
+        return call.withoutWait()
     }
 
     private fun parseCall(value: String): CallContext = try {
