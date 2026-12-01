@@ -208,7 +208,7 @@ object ManifestTools {
      *   ([SystemCommandGroups.ALL]: the framework decides each, and the saga sends it through a command topic). Here
      *   the build is stricter than a node, which refuses such a command only when it has no command transport;
      * - a command called the same way, a system command called (by its name, its class, or the reference of its
-     *   body's schema, which `$defs` keys by its name), and a command of the service's own context called (by its full
+     *   body's schema, which `$defs` keys by its name and an aggregate lists among its commands), and a command of the service's own context called (by its full
      *   name, or by the class one of its aggregates decides): a call goes to another context's gateway, which takes no system command,
      *   and a node refuses a call of a context it serves. Here too the build is stricter: it refuses a call of any of
      *   the service's contexts, where a node that serves only some of them would call another through its gateway.
@@ -217,7 +217,8 @@ object ManifestTools {
         val decided = (listOf(manifest) + contracts).flatMap { it.contexts }.flatMap { it.aggregates }
             .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted }.map { it.schema } }.toSet()
         val own = manifest.contexts.map { it.name }.toSet()
-        // The class of each command one of the service's own aggregates decides, with its context.
+        // The class of each command one of the service's own aggregates decides, with its context (a system command an
+        // aggregate lists is told as a system command's first).
         val ownSchemas = manifest.contexts.flatMap { context ->
             context.aggregates.flatMap { it.commands }.filterNot { it.mounted }.map { it.schema to context.name }
         }.toMap()

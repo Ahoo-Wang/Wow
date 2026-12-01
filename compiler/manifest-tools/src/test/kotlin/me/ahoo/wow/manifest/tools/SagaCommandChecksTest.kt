@@ -100,9 +100,11 @@ class SagaCommandChecksTest {
 
     @Test
     fun `a saga's call by a reference keyed by a system command's name should be refused as a system command's`() {
-        // A system command's body is keyed by its name in `$defs`: a reference to it names the system command.
+        // A system command's body is keyed by its name in `$defs`, and every aggregate lists the system commands it
+        // takes so, as decided commands: a reference to one names the system command, which no gateway takes.
         val keyed = schemaRef("wow.lifecycle.TransferOwner")
-        assertThrows<IllegalStateException> { merge(calls = listOf(keyed)) }.message.assert()
+        val listed = CommandManifest("wow.lifecycle.TransferOwner", schema = keyed, system = true)
+        assertThrows<IllegalStateException> { merge(calls = listOf(keyed), commands = listOf(listed)) }.message.assert()
             .contains("- shop/CartSaga.onEvent calls wow.lifecycle.TransferOwner, a system command")
             .contains(SYSTEM).doesNotContain(CALLED)
     }
