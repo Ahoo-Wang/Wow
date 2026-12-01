@@ -16,6 +16,8 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AfterNowFilter
+import me.ahoo.wow.api.query.AggregationDatePart
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -27,6 +29,7 @@ import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -34,8 +37,15 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.Sort.Direction.ASC
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.api.query.TodayFilter
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -44,7 +54,12 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.querySchema
+import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DAY
+import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.spi.StorageRefusedException
 import org.junit.jupiter.api.Test
@@ -264,8 +279,100 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         }
     }
 
+    @Test
+    fun `matrix - an array of epochs grouped by date`() = blocking {
+        val declaration = querySchema {
+            field("state.remindAt") {
+                items {
+                    types(QueryValueType.INTEGER)
+                    temporalEpoch()
+                }
+            }
+        }
+        val fixture = given(
+            listOf(
+                snapshot("r1", """{"remindAt":[$T0,${T0 + DAY}]}"""),
+                snapshot("r2", """{"remindAt":[$T0]}"""),
+            ),
+            declared(declaration),
+        )
+        val remindAt = QueryField("state.remindAt")
+        cell(SnapshotMatrixKnown.EPOCH_ARRAY) {
+            listOf(
+                "date-histogram" to AggregationGroup.DateHistogram(remindAt, "day", AggregationDateUnit.DAY),
+                "date-part" to AggregationGroup.DatePart(remindAt, "weekday", AggregationDatePart.DAY_OF_WEEK),
+            ).map { (label, group) ->
+                val query = AggregationQuery(groupBy = listOf(group), metrics = listOf(AggregationMetric.Count("n")))
+                "$label ${outcome(answerOf { fixture.aggregate(query).map { canonical(it) }.sorted() })}"
+            }
+        }
+    }
+
+    @Test
+    fun `matrix - a pattern not written from the year down ranged, sorted and by relative time`() = blocking {
+        val declaration = querySchema {
+            field("state.issuedOn") {
+                types(QueryValueType.STRING)
+                temporalFormatted("dd/MM/yyyy")
+            }
+        }
+        val fixture = given(
+            listOf(snapshot("p1", """{"issuedOn":"02/01/2026"}"""), snapshot("p2", """{"issuedOn":"01/02/2026"}""")),
+            declared(declaration),
+        )
+        val issuedOn = QueryField("state.issuedOn")
+        cell(SnapshotMatrixKnown.PATTERN_TEXT) {
+            unordered(fixture, listOf(issuedOn), "01/01/2026", "02/01/2026") +
+                "today ${outcome(answerOf { fixture.ids(TodayFilter(issuedOn)) })}"
+        }
+    }
+
+    @Test
+    fun `matrix - a duration, a period and an offset time ranged and sorted`() = blocking {
+        val properties = mapOf(
+            "handlingTime" to mapOf("type" to "string", "format" to "duration"),
+            "warranty" to mapOf("type" to "string", "format" to "duration", CLASS_KEYWORD to "java.time.Period"),
+            "opensAt" to mapOf("type" to "string", "format" to "time"),
+        )
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    type.context,
+                    aggregates = listOf(
+                        AggregateManifest(type.name, state = StateManifest(Manifest.schemaRef("State"))),
+                    ),
+                ),
+            ),
+            defs = mapOf("State" to mapOf("type" to "object", "properties" to properties)),
+        )
+        val fixture = given(
+            listOf(
+                snapshot("t1", """{"handlingTime":"PT10M","warranty":"P1Y","opensAt":"09:00+08:00"}"""),
+                snapshot("t2", """{"handlingTime":"PT5M","warranty":"P2M","opensAt":"10:00Z"}"""),
+            ),
+            listOf(ManifestQuerySchemaSource(manifest)),
+        )
+        cell(SnapshotMatrixKnown.TIME_AMOUNTS) {
+            val values = listOf("handlingTime" to "PT10M", "warranty" to "P1Y", "opensAt" to "09:00+08:00")
+            values.flatMap { (name, value) -> unordered(fixture, listOf(QueryField("state.$name")), value, value) }
+        }
+    }
+
+    /**
+     * What a range, a sort and an equality on each of [fields] answer, each query on its own: a field whose text does
+     * not order as its values is compared by equality only.
+     */
+    private suspend fun unordered(fixture: Fixture, fields: List<QueryField<*>>, bound: Any, equal: Any) =
+        fields.flatMap { field ->
+            listOf(
+                "gt ${field.path} ${outcome(answerOf { fixture.ids(GreaterThanFilter(field, bound)) })}",
+                "sort ${field.path} ${outcome(answerOf { fixture.ids(MatchAllFilter, listOf(Sort(field, ASC))) })}",
+                "eq ${field.path} ${outcome(answerOf { fixture.ids(EqualFilter(field, equal)).sorted() })}",
+            )
+        }
+
     private fun names(vararg names: String) =
-        names.map { snapshot(it.lowercase(), """{"name":"$it","status":"NEW","createdAt":${QueryBackendSpec.T0}}""") }
+        names.map { snapshot(it.lowercase(), """{"name":"$it","status":"NEW","createdAt":$T0}""") }
 
     private fun gateway(fixture: Fixture, budget: QueryBudget) = DefaultQueryGateway(
         type,

@@ -41,7 +41,9 @@ import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
+import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DAY
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DECLARATION
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.OTHER_TENANT
@@ -101,11 +103,24 @@ abstract class SnapshotQueryFixtures internal constructor() {
             backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList()
     }
 
-    protected suspend fun given(snapshots: List<SnapshotRecord>): Fixture {
+    /**
+     * The sources of this test's state schema, which [store] maps a store's schema from where it needs one: the order
+     * state [DECLARATION]'s, or a test's own ([given]), such as a matrix row's whose fields the order state lacks.
+     */
+    protected var schemaSources: List<QuerySchemaSource> = declared(DECLARATION)
+        private set
+
+    /** Stores [snapshots] and compiles the schema from [sources], this test's from then on. */
+    protected suspend fun given(snapshots: List<SnapshotRecord>, sources: List<QuerySchemaSource>? = null): Fixture {
+        sources?.let { schemaSources = it }
         store(snapshots)
         val binding = binding(type)
         return Fixture(binding.backend, schemaOf(binding))
     }
+
+    /** The schema sources of [declaration], this test's state. */
+    internal fun declared(declaration: QuerySchemaDeclaration): List<QuerySchemaSource> =
+        listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration))))
 
     /**
      * The plan the host makes of [indexes], each a name and its keys (logical paths of the spec's order state, such as
@@ -117,11 +132,7 @@ abstract class SnapshotQueryFixtures internal constructor() {
         QueryIndexPlan.of(schemaOf(binding(type)), indexes.map { (name, keys) -> QueryIndexDeclaration(name, keys) })
 
     private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema =
-        DefaultQueryModelSchemaProvider(
-            context,
-            listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, DECLARATION)))),
-            binding.storage,
-        ).schema()
+        DefaultQueryModelSchemaProvider(context, schemaSources, binding.storage).schema()
 
     /** A snapshot of this test's [type] whose state is [state], a JSON object. */
     protected fun snapshot(
