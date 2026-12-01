@@ -253,7 +253,7 @@
             "type" : "object",
             "properties" : {
               "array" : {
-                "type" : "array",
+                "type" : [ "array", "null" ],
                 "items" : {
                   "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
                 },
@@ -266,7 +266,7 @@
                 }
               },
               "byName" : {
-                "type" : "object",
+                "type" : [ "object", "null" ],
                 "additionalProperties" : {
                   "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
                 },
@@ -279,7 +279,7 @@
                 }
               },
               "list" : {
-                "type" : "array",
+                "type" : [ "array", "null" ],
                 "items" : {
                   "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.JavaIban"
                 },

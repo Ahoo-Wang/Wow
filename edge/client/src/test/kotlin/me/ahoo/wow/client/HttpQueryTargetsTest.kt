@@ -102,6 +102,43 @@ class HttpQueryTargetsTest {
         headers.containsKey(WowHeaders.CALL).assert().isFalse()
     }
 
+    @Test
+    fun `a user-mode read in a tenant alone should send the scope it reads in, and one naming nothing no Wow-Scope`() {
+        val user = queries(ClientMode.User(UserCredential.FORWARDED))
+        fun scopeOf(target: TargetScope, caller: Caller = admin): String? = runBlocking {
+            withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
+                peer.reply(Reply.json(emptyList<Any>()))
+                user.of(caller, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+                peer.taken.last().headers[WowHeaders.SCOPE]
+            }
+        }
+        // The caller's own owner and space beside a tenant alone, which a node of the release before reads alike (#7498).
+        scopeOf(TargetScope.of("t2")).assert().isEqualTo("tenant=\"t2\", owner=\"admin\"")
+        scopeOf(TargetScope.of("t2"), Caller.of(tenantId = "t1", subject = "ops", crossScope = true))
+            .assert().isEqualTo("tenant=\"t2\"")
+        val inSpace = Caller.of(tenantId = "t1", scope = Scope(spaceId = "s1"), subject = "ops", crossScope = true)
+        scopeOf(TargetScope.of("t2"), inSpace).assert().isEqualTo("tenant=\"t2\", space=\"s1\"")
+        scopeOf(TargetScope.of()).assert().isNull()
+    }
+
+    @Test
+    fun `a user-mode read should drop its caller's own tenant alone, and keep it named beside a scope`() {
+        val user = queries(ClientMode.User(UserCredential.FORWARDED))
+        fun scopeOf(target: TargetScope): String? = runBlocking {
+            withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
+                peer.reply(Reply.json(emptyList<Any>()))
+                user.of(admin, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+                peer.taken.last().headers[WowHeaders.SCOPE]
+            }
+        }
+        // The node resolves its own caller from the credential, whose scope may not be the client's caller's: its own
+        // tenant alone is no target, written out in no scope. Beside a scope it names the target as admission reads
+        // it, a reserved one naming the caller's own tenant included.
+        scopeOf(TargetScope.of("t1")).assert().isNull()
+        scopeOf(TargetScope.of("t1", Scope("bob"))).assert().isEqualTo("tenant=\"t1\", owner=\"bob\"")
+        scopeOf(TargetScope.of("t1", Scope.NONE)).assert().isEqualTo("tenant=\"t1\", owner=?0, space=?0")
+    }
+
     private companion object {
         const val SERVICE = "basket-service"
     }

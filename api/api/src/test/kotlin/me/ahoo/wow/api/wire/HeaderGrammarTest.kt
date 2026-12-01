@@ -132,13 +132,133 @@ class HeaderGrammarTest {
         ScopeHeader.parse("""tenant="t1", owner="u1", space="s1"""")
             .assert().isEqualTo(TargetScope("t1", Scope("u1", "s1")))
         ScopeHeader.parse("owner=u1").assert().isEqualTo(TargetScope(null, Scope("u1")))
-        // The header always names a scope: a tenant alone acts there with no owner or space, never the sender's own.
-        ScopeHeader.parse("""tenant="t1"""").assert().isEqualTo(TargetScope("t1", Scope.NONE))
-        ScopeHeader.format(TargetScope("t1"), Scope("u1", "s1")).assert()
-            .isEqualTo("""tenant="t1", owner="u1", space="s1"""")
         ScopeHeader.parse("""space="a \"b\" \\ c"""").scope?.spaceId.assert().isEqualTo("""a "b" \ c""")
         val target = TargetScope("t1", Scope("u\"1", "s1"))
-        ScopeHeader.parse(ScopeHeader.format(target, Scope.NONE)).assert().isEqualTo(target)
+        ScopeHeader.parse(ScopeHeader.format(target)).assert().isEqualTo(target)
+    }
+
+    @Test
+    fun `a Wow-Scope that names neither an owner nor a space keeps the sender's own scope`() {
+        // A tenant alone acts there in the sender's own owner and space: no scope of the target's (#7498).
+        ScopeHeader.parse("""tenant="t1"""").assert().isEqualTo(TargetScope("t1"))
+        ScopeHeader.format(TargetScope("t1")).assert().isEqualTo("""tenant="t1"""")
+        // Naming an owner or a space names the scope as a whole: a member it leaves out is none.
+        ScopeHeader.parse("""tenant="t1", owner="u1"""").assert().isEqualTo(TargetScope("t1", Scope("u1")))
+        ScopeHeader.parse("""space="s1"""").assert().isEqualTo(TargetScope(null, Scope(spaceId = "s1")))
+    }
+
+    @Test
+    fun `?0 names no owner or no space, and both are written for none`() {
+        ScopeHeader.parse("""tenant="t1", owner=?0, space=?0""").assert().isEqualTo(TargetScope("t1", Scope.NONE))
+        ScopeHeader.format(TargetScope("t1", Scope.NONE)).assert().isEqualTo("""tenant="t1", owner=?0, space=?0""")
+        ScopeHeader.format(TargetScope(scope = Scope.NONE)).assert().isEqualTo("owner=?0, space=?0")
+        // One member of none names the scope, the member it leaves out being none as well.
+        ScopeHeader.parse("owner=?0").assert().isEqualTo(TargetScope(scope = Scope.NONE))
+        ScopeHeader.parse("""owner=?0, space="s1"""").assert().isEqualTo(TargetScope(scope = Scope(spaceId = "s1")))
+        ScopeHeader.parse("""space=?0,owner="u1"""").assert().isEqualTo(TargetScope(scope = Scope("u1")))
+        ScopeHeader.parseQuery("tenant=*, owner=?0, space=?0").assert()
+            .isEqualTo(ScopeHeader.QueryTarget(TargetScope(scope = Scope.NONE), CrossTenant.ALL))
+    }
+
+    @Test
+    fun `an id outside printable ASCII is a Display String, read as the id it spells (#7700)`() {
+        ScopeHeader.parse("""owner=%"%e5%bc%a0%e4%b8%89"""").assert().isEqualTo(TargetScope(scope = Scope("张三")))
+        // A Display String and a string that spell one id mean the same; a backslash is itself in a Display String.
+        ScopeHeader.parse("""tenant=%"t1", space=%"a\b"""").assert()
+            .isEqualTo(ScopeHeader.parse("""tenant="t1", space="a\\b""""))
+        ScopeHeader.parse("""space=%"a b %25%22"""").scope?.spaceId.assert().isEqualTo("a b %\"")
+        // A tenant in a list, on a query route.
+        ScopeHeader.parseQuery("""tenant=("t1" %"%e5%bc%a0"), owner=?0""").assert().isEqualTo(
+            ScopeHeader.QueryTarget(TargetScope(scope = Scope.NONE), CrossTenant(setOf("t1", "张"))),
+        )
+    }
+
+    @Test
+    fun `each id is written as a string when a string holds it, else as a Display String (#7700)`() {
+        // Every id written before is written as before.
+        ScopeHeader.format(TargetScope("acme corp", Scope("o\"neil"))).assert()
+            .isEqualTo("""tenant="acme corp", owner="o\"neil"""")
+        ScopeHeader.format(TargetScope("张", Scope(spaceId = "é"))).assert()
+            .isEqualTo("""tenant=%"%e5%bc%a0", space=%"%c3%a9"""")
+        // A quote and a percent sign are escaped, and nothing else that is printable.
+        ScopeHeader.format(TargetScope(scope = Scope("é\"%\\ x"))).assert().isEqualTo("""owner=%"%c3%a9%22%25\ x"""")
+        // UTF-16 that no UTF-8 encodes is no id a header can name.
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope("t\uD800")) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            // An escape is % and two lowercase hex digits; the bytes are UTF-8; the id is not blank.
+            "owner=%\"%E5%BC%A0\"", "owner=%\"%e\"", "owner=%\"%zz\"", "owner=%\"%ff\"", "owner=%\"%c3\"",
+            "owner=%\"%20\"", "owner=%\"\"", "owner=%\"%", "owner=%\"%a",
+            // A byte outside printable ASCII is escaped, never raw; the Display String opens and closes.
+            "owner=%\"ü\"", "owner=%\"a\tb\"", "owner=%\"u1", "owner=%u1", "owner=%", "owner=%\"u1\";x=1",
+            "tenant=(t1 %\"%E5\")",
+        ],
+    )
+    fun `a Display String that does not decode does not parse (#7700)`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
+    }
+
+    @Test
+    fun `no id holds a control character or a line separator, read or written`() {
+        // C0, DEL and C1: a line of the audit log or a NUL a store keeps no more than it reads (#7498 review), and the
+        // line and paragraph separators, which break a line in most viewers as a line feed does.
+        listOf("a\tb", "a\u0000", "a\u007f", "a\u0085", "\n", "a\u2028b", "b\u2029").forEach { id ->
+            assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope(scope = Scope(id))) }
+            assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope(id)) }
+        }
+        // A format character is kept: an id in some scripts holds a zero-width joiner or a direction mark.
+        listOf("a\u200db", "\u200f\u05d0").forEach { id ->
+            ScopeHeader.parse(ScopeHeader.format(TargetScope(scope = Scope(id)))).assert()
+                .isEqualTo(TargetScope(scope = Scope(id)))
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "owner=%\"a%09b\"", "owner=%\"%00\"", "owner=%\"a%0ab\"", "space=%\"%7f\"", "owner=%\"%c2%80\"",
+            "owner=%\"%c2%85x\"", "tenant=%\"t%0d\"", "tenant=(t1 %\"t%0a\")", "owner=%\"a%e2%80%a8b\"",
+            "space=%\"s%e2%80%a9\"",
+        ],
+    )
+    fun `a Display String decoding to a control character or a line separator does not parse`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
+    }
+
+    @Test
+    fun `only the bare token * is every tenant, and no writer writes an id *`() {
+        ScopeHeader.parseQuery("tenant=*").crossTenant.assert().isEqualTo(CrossTenant.ALL)
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope("*")) }
+        // A tenant id that only starts with one is an id, a token's included.
+        ScopeHeader.format(TargetScope("*t1")).assert().isEqualTo("tenant=\"*t1\"")
+        ScopeHeader.parse("tenant=*abc").assert().isEqualTo(TargetScope("*abc"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "tenant=\"*\"", "tenant=%\"*\"", "tenant=%\"%2a\"", "tenant=(\"*\")", "tenant=(* t1)", "tenant=(t1 %\"*\")",
+            "tenant=(*)",
+        ],
+    )
+    fun `a string, a Display String or a list that spells * names no tenant`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            // True is no scope a member can name, nor is a bare key (RFC 8941's true).
+            "owner=?1", "space=?1", "owner", "owner=?", "owner=?0;x=1", "owner=?00", "owner=?0 space=?0",
+            // A target names a tenant or leaves it out: no tenant is no target's.
+            "tenant=?0", "tenant=?1", "tenant=(?0)", "tenant=(t1 ?0)", "owner=(?0)",
+        ],
+    )
+    fun `a Boolean other than ?0 on owner or space does not parse`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
     }
 
     @ParameterizedTest
@@ -147,7 +267,7 @@ class HeaderGrammarTest {
             "", "owner", "owner=", "region=eu", "owner=u1;x=1", "owner=\"u1", "owner=u1,", "Owner=u1",
             "owner=\"\"", "owner=1", "owner=u1 space=s1",
             // A member given twice: no proxy that appends one chooses the scope.
-            "owner=\"u1\",owner=\"u2\"", "tenant=a, tenant=b",
+            "owner=\"u1\",owner=\"u2\"", "tenant=a, tenant=b", "owner=?0, owner=u1",
         ],
     )
     fun `what is not such a dictionary does not parse`(value: String) {
@@ -162,7 +282,9 @@ class HeaderGrammarTest {
         ScopeHeader.parseQuery("""tenant=( "t1"  t2 "t1" )""").crossTenant
             .assert().isEqualTo(CrossTenant(setOf("t1", "t2")))
         ScopeHeader.parseQuery("""tenant="t1"""").assert()
-            .isEqualTo(ScopeHeader.QueryTarget(TargetScope("t1", Scope.NONE), null))
+            .isEqualTo(ScopeHeader.QueryTarget(TargetScope("t1"), null))
+        // Every tenant, in the sender's own owner and space.
+        ScopeHeader.parseQuery("tenant=*").assert().isEqualTo(ScopeHeader.QueryTarget(TargetScope(), CrossTenant.ALL))
         ScopeHeader.parseQuery("tenant=*t1").targetScope.tenantId.assert().isEqualTo("*t1")
         CrossTenant(setOf("t1")).covers("t2").assert().isFalse()
         CrossTenant.ALL.covers("t2").assert().isTrue()
@@ -178,7 +300,7 @@ class HeaderGrammarTest {
     @ValueSource(
         strings = [
             "tenant=()", "tenant=(t1", "tenant=(\"t1\"\"t2\")", "tenant=(t1;x=1)", "tenant=(t1);x=1",
-            "owner=(u1)", "tenant=(\"\")",
+            "owner=(u1)", "tenant=(\"\")", "tenant=(t1 ü)",
         ],
     )
     fun `a malformed tenant list does not parse`(value: String) {
@@ -196,14 +318,14 @@ class HeaderGrammarTest {
     fun `Wow-Scope reads tokens, keys with symbols, tabs and escapes`() {
         ScopeHeader.parse("owner=*u1/a:b,\tspace=s_1").assert().isEqualTo(TargetScope(null, Scope("*u1/a:b", "s_1")))
         ScopeHeader.parse("owner=u1 ,space=s1").scope.assert().isEqualTo(Scope("u1", "s1"))
+        // A token's letters are ASCII, either case.
+        ScopeHeader.parse("owner=Ab1Z").scope?.ownerId.assert().isEqualTo("Ab1Z")
         // A key RFC 8941 allows but Wow-Scope does not take.
         assertThrownBy<IllegalArgumentException> { ScopeHeader.parse("*x.y-z_1=a") }
-        ScopeHeader.format(TargetScope("t1"), Scope.NONE).assert().isEqualTo("tenant=\"t1\"")
-        ScopeHeader.format(TargetScope(scope = Scope(spaceId = "s1")), Scope("own")).assert().isEqualTo("space=\"s1\"")
-        ScopeHeader.format(
-            TargetScope(scope = Scope(ownerId = "a\\b")),
-            Scope.NONE
-        ).assert().isEqualTo("owner=\"a\\\\b\"")
+        ScopeHeader.format(TargetScope(scope = Scope(spaceId = "s1"))).assert().isEqualTo("space=\"s1\"")
+        ScopeHeader.format(TargetScope(scope = Scope(ownerId = "a\\b"))).assert().isEqualTo("owner=\"a\\\\b\"")
+        // A target of neither a tenant nor a scope is no target: nothing to write.
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope()) }
     }
 
     @ParameterizedTest
@@ -211,6 +333,8 @@ class HeaderGrammarTest {
         strings = [
             "owner u1", "owner=u1 space=s1", "owner=\"a\\nb\"", "owner=\"a\u0001\"", "owner=\"ü\"", "owner=@x",
             "1owner=u1", "owner=\"a\\", " ",
+            // A token is ASCII (RFC 8941): a letter or * first, then token characters, as a string is printable ASCII.
+            "owner=ü", "owner=uü", "owner=u\u0661", "tenant=Ω1",
         ],
     )
     fun `what breaks the dictionary grammar does not parse`(value: String) {

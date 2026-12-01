@@ -31,6 +31,9 @@ typescript/storybook/stories/view-engine/integration/ordersDescriptor.json
 # The wire names of Wow's enumerations, written byte for byte by api's
 # TypeScriptWireNamesTest and held by wow-client's wireNames.test.ts.
 typescript/wow-client/test/fixtures/wire-names.json
+# The Wow-Scope spellings, written byte for byte by api's
+# TypeScriptScopeSpellingsTest and held by wow-client's scopeSpellings.test.ts.
+typescript/wow-client/test/fixtures/scope-spellings.json
 # Generated from the view store's Manifest baseline, held byte for byte by
 # typescript/wow-view-store/test/generated.test.ts.
 typescript/wow-view-store/src/generated/

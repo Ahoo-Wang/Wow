@@ -38,6 +38,8 @@ dependencies {
     testImplementation(project(":test-dsl"))
     // The answers of the routes, checked against the schemas of the document GET /wow/openapi serves.
     testImplementation(libs.json.schema.validator)
+    // The shape matrix's build column (#7613): what the build accepts is what the start and every read take.
+    testImplementation(project(":manifest-tools"))
 }
 
 // DocumentedQueriesTest reads the query examples of the user documentation, the skills and the READMEs: declare them
