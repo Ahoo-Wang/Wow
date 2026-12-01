@@ -364,6 +364,34 @@ class ServiceCallRoutesTest {
     }
 
     /**
+     * #7692: a root that is a request naming the calling service's own subject is the service's identity as a caller's
+     * request, not its own call: admitted as the service, recorded as its caller with no causation, so it is no derived
+     * command and meets the public port's refusals ([CallContext.isOwn]).
+     */
+    @Test
+    fun `a request root naming the calling service's own subject should be the service's request, not its own call`() {
+        val itself = CallHeaders.format(
+            CallContext(
+                "call-s",
+                TENANT,
+                Scope.NONE,
+                null,
+                Operator(Caller.SERVICE_SUBJECT_PREFIX + SERVICE, TENANT),
+                request = CallRequest(),
+            ),
+        )
+        val answer = internalPost(
+            "/shop/cart/cart-s/add-item",
+            mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to itself),
+        )
+        answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(200)
+        val command = node.commands.last()
+        command.causation.assert().isNull()
+        command.caller!!.service.assert().isTrue()
+        command.caller!!.subject.assert().isEqualTo(Caller.SERVICE_SUBJECT_PREFIX + SERVICE)
+    }
+
+    /**
      * #7692, between releases: a sender of the release before (`10.0.0-beta.22`) writes every service-mode root, a
      * caller's request too, in this one shape: the caller's tenant, scope and operator, a causation of the call's own,
      * and no request. A node of this release cannot tell it from the service's own call, so it takes it as one, derived

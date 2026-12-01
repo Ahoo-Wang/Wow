@@ -18,11 +18,14 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 
@@ -128,6 +131,43 @@ class InternalCommandRoutesTest {
             refused.body["detail"].asString().assert().isEqualTo("No route POST $path.")
         }
         node.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
+    }
+
+    /**
+     * #7692, between releases: a root as the release before writes it, a causation and no request whomever it is made
+     * for, is the service's own call, exempt from the three refusals the public port gives a caller's request until
+     * its sender is upgraded: an internal command, an operational command no authorizer decides, and a request id in
+     * the framework's namespace.
+     */
+    @Test
+    fun `an older sender's root should be exempt from the public port's refusals`() {
+        val rebuilding = HttpNode(manifest = manifest, rebuilds = true)
+        val permits = CallPermits(mapOf(SERVICE to listOf(SnapshotRebuilds.REBUILD_SNAPSHOT)))
+        val routes = WebTestClient
+            .bindToRouterFunction(
+                callRoutes(manifest, rebuilding.gateway, DeclaredServices.resolver(TENANT), permits = permits),
+            )
+            .build()
+        rebuilding.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
+        fun older(id: String) = CallHeader.encode(
+            (
+                """{"format":1,"commandId":"$id","tenantId":"$TENANT","ownerId":"alice",""" +
+                    """"causation":{"correlationId":"$id","causationId":"$id"},""" +
+                    """"operator":{"id":"alice","tenantId":"$TENANT"}}"""
+                ).toByteArray(),
+        )
+        fun post(path: String, body: String, id: String): Answer = routes.post().uri(path)
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, older(id))
+            .header(WowHeaders.REQUEST_ID, "wow:$id")
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer()
+        val checkout = post("/shop/cart/cart-1/checkout", "{}", "older-1")
+        checkout.status.assert().withFailMessage { checkout.body.toString() }.isEqualTo(200)
+        val rebuild = post("/shop/cart/wow.snapshot.rebuild-snapshot", """{"ids":["cart-1"]}""", "older-2")
+        rebuild.status.assert().withFailMessage { rebuild.body.toString() }.isEqualTo(200)
+        rebuilding.commands.map { it.requestId }.assert().contains("wow:older-1")
     }
 
     /**
