@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.Manifest
 import org.junit.jupiter.api.Test
 
 /** A Kotlin class whose property's type is inferred from a Java method's: a platform type, which may hold `null`. */
@@ -26,12 +25,14 @@ class PlatformTyped {
 /** A Kotlin class that extends a Java class: the property it inherits is a Java reference. */
 class KotlinOfJava(val own: String) : JavaNamedBase()
 
+/** A Kotlin class a Java class extends ([JavaOfKotlin]): its own constructor gives the property a default. */
+open class KotlinCounted(val count: Int = 0)
+
 /**
  * A property's schema says whether it takes `null` as Wow's JSON reads and writes it (#7706): a Java reference does,
- * unless a mark the generator reads at run time names it never `null` (Jakarta's `@NotNull`, `@NotEmpty` and
- * `@NotBlank`, JSpecify's `@NonNull`, or a JSpecify `@NullMarked` scope) on any member Jackson takes the property from;
- * JetBrains' marks, of class retention, are not read; a primitive never does. A Kotlin property of a platform type
- * does. And a primitive a creator takes is required, as Wow's JSON refuses a body without it.
+ * whatever marks it, since Wow's JSON reads one a body leaves out as `null` and writes it back so; a Java primitive
+ * never does. A Kotlin property of a platform type does. And a primitive the described class's creator takes is
+ * required, as Wow's JSON refuses a body without it, wherever the field is declared.
  */
 class JavaNullabilityTest {
     private fun defsOf(type: Class<*>): Map<String, Any?> =
@@ -58,24 +59,27 @@ class JavaNullabilityTest {
     }
 
     @Test
-    fun `a Java reference takes null unless a mark the generator reads names it never null, and a primitive never does`() {
+    fun `a Java reference takes null whatever marks it, and a primitive never does`() {
         val record = schemaOf(JavaNullsRecord::class.java)
-        record.nullables().assert().containsExactly("boxed", "item", "jetbrains", "marked", "plain", "tags")
+        record.nullables().assert().containsExactly(
+            "blank", "boxed", "item", "jakarta", "jetbrains", "jspecify", "marked", "maybe", "plain", "tags",
+        )
         record.property("plain")["type"].assert().isEqualTo(listOf("string", "null"))
         record.property("boxed")["type"].assert().isEqualTo(listOf("integer", "null"))
         record.property("count")["type"].assert().isEqualTo("integer")
-        record.property("jakarta")["type"].assert().isEqualTo("string")
-        record.property("blank")["type"].assert().isEqualTo("string")
+        record.property("jakarta")["type"].assert().isEqualTo(listOf("string", "null"))
+        // A Jakarta constraint's validation keywords stay.
         record.property("blank")["minLength"].assert().isEqualTo(1)
-        record.property("jspecify")["type"].assert().isEqualTo("string")
+        record.property("maybe")["type"].assert().isEqualTo(listOf("string", "null"))
         // Only a property's own nullability is read: a list's elements are as written.
         (record.property("tags")["items"] as Map<*, *>)["type"].assert().isEqualTo("string")
     }
 
     @Test
-    fun `a mark counts on any member Jackson takes the property from, the field, the getter or the creator's parameter`() {
+    fun `a bean's references take null, marked on the field, the getter or the creator's parameter or not`() {
         // A computed property, a getter with no field, is a reference like any other.
-        schemaOf(JavaNullsBean::class.java).nullables().assert().containsExactly("none", "summary")
+        schemaOf(JavaNullsBean::class.java).nullables().assert()
+            .containsExactly("none", "onField", "onGetter", "onParameter", "summary")
     }
 
     @Test
@@ -87,17 +91,22 @@ class JavaNullabilityTest {
     }
 
     @Test
-    fun `a JSpecify null-marked scope names a reference never null, but where @Nullable marks it, nested classes too`() {
+    fun `a JSpecify null-marked scope changes nothing, its references take null all the same`() {
         val defs = defsOf(JavaNullMarked::class.java)
         val record = defs.getValue(JavaNullMarked::class.java.name) as Map<*, *>
-        record.nullables().assert().containsExactly("marked")
+        record.nullables().assert().containsExactly("loose", "marked", "nested", "plain")
         record.required().assert().containsExactly("count")
-        fun resolved(name: String) = record.property(name).let { node ->
-            (node[SchemaShapes.REF] as? String)?.let { defs.getValue(Manifest.schemaKey(it)) as Map<*, *> } ?: node
-        }
-        resolved("nested").nullables().assert().isEmpty()
-        // A class marked @NullUnmarked within the scope leaves it.
-        resolved("loose").nullables().assert().containsExactly("code")
+    }
+
+    @Test
+    fun `a primitive the described class's creator takes is required, wherever its field is declared`() {
+        val sub = schemaOf(JavaCountedSub::class.java)
+        sub.required().assert().containsExactly("count")
+        sub.nullables().assert().containsExactly("label")
+        // A Java class's creator decides, not the Kotlin constructor of the class it extends.
+        val ofKotlin = schemaOf(JavaOfKotlin::class.java)
+        ofKotlin.required().assert().containsExactly("count")
+        ofKotlin.nullables().assert().containsExactly("label")
     }
 
     @Test

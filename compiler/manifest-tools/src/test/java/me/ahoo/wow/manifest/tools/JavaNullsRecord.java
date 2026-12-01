@@ -19,12 +19,13 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
- * A Java record of each nullability a property may have (#7706): a reference nothing marks, one each mark the
- * generator reads names as never null (Jakarta's, which a record component gives its field, accessor and constructor
- * parameter, and JSpecify's, on their types), one JetBrains' marks, whose class retention hides it from reflection, one
- * JSpecify's {@code @Nullable} marks, a primitive, a class and a list.
+ * A Java record of references and a primitive (#7706): a reference nothing marks and one each non-null mark names
+ * (Jakarta's, JSpecify's, JetBrains'), which Wow's JSON reads as {@code null} when a body leaves it out all the same, one
+ * JSpecify's {@code @Nullable} marks, a class, a list and an {@code Optional}; and a primitive, which a body may not
+ * leave out.
  */
 public record JavaNullsRecord(
     String plain,
@@ -36,7 +37,8 @@ public record JavaNullsRecord(
     @org.jetbrains.annotations.NotNull String jetbrains,
     @Nullable String marked,
     Item item,
-    List<String> tags
+    List<String> tags,
+    Optional<String> maybe
 ) {
     /** A class a property holds: a nullable reference to it. */
     public record Item(String code) {
