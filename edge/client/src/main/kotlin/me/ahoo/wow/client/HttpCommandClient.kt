@@ -215,14 +215,17 @@ internal class HttpCommandClient(
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
-        val headers = headersOf(request, plan, target)
+        // The request's id, else one derived from the command being decided when sent from a decide function, which a
+        // caller's request marks as the framework's (#7692), else a new one.
+        val requestId = currentCoroutineContext().requestIdOf(request)
+        val headers = headersOf(request, plan, target, requestId ?: ids.next())
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(
             context = type.context,
             path = CommandRoutes.pathOf(route, id?.takeIf { byId }?.let(HttpTransport::encode)),
             method = route.method,
             caller = caller,
-            call = root,
+            call = root?.markingDerivedId(request.requestId == null && requestId != null),
             headers = headers,
             body = CommandBodies.of(declared.name, body, declared.idProperty, id),
             // A command with a wait is answered within it: the peer answers 504 at its end, so the request waits no
@@ -234,15 +237,16 @@ internal class HttpCommandClient(
     }
 
     /**
-     * The headers of [request] waiting with [plan]: its request id (derived from the command being decided when sent
-     * from a decide function, else a new one) and expected version; in user mode its wait and the scope it targets.
+     * The headers of [request] waiting with [plan]: its [requestId] and expected version; in user mode its wait and the
+     * scope it targets.
      */
-    private suspend fun headersOf(
+    private fun headersOf(
         request: CommandRequest<*>,
         plan: WaitPlan?,
         target: TargetScope?,
+        requestId: String,
     ): Map<String, String> = buildMap {
-        put(WowHeaders.REQUEST_ID, currentCoroutineContext().requestIdOf(request) ?: ids.next())
+        put(WowHeaders.REQUEST_ID, requestId)
         request.expectedVersion?.let { put(WowHeaders.IF_MATCH, "\"$it\"") }
         // The wait the request is bounded by, stated so the peer answers within it, on either port.
         plan?.timeout?.let { put(WowHeaders.WAIT_TIMEOUT, WaitHeader.formatTimeout(it)) }

@@ -47,7 +47,7 @@ object CallHeaders {
         wait = wait?.toWire(),
         facts = facts,
         actingTenant = actingTenant,
-        request = request?.let { RequestWire(it.crossScope, it.target?.toWire(scope)) },
+        request = request?.let { RequestWire(it.crossScope, it.target?.toWire(scope), it.frameworkRequestId) },
     )
 
     private fun CallWire.toContext(): CallContext = CallContext(
@@ -59,7 +59,7 @@ object CallHeaders {
         wait = wait?.toContext(),
         facts = facts,
         actingTenant = actingTenant,
-        request = request?.let { CallRequest(it.crossScope, it.target?.toTarget()) },
+        request = request?.let { CallRequest(it.crossScope, it.target?.toTarget(), it.frameworkRequestId) },
     )
 
     /** This target on the wire, its scope in full: the caller's own, [own], where it names none. */

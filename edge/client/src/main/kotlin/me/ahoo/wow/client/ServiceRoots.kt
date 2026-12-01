@@ -66,3 +66,13 @@ internal fun Caller.rootOf(commandId: String, target: TargetScope?, service: Str
 
 /** A target on the wire: [tenantId] and [scope]. */
 private fun targetOf(tenantId: String?, scope: Scope): TargetWire = TargetWire(tenantId, scope.ownerId, scope.spaceId)
+
+/**
+ * This root, its request marking the call's request id as one the framework derived ([RequestWire.frameworkRequestId])
+ * when [derived]: a decide function's call that names no id of its own, which the peer then takes in the framework's
+ * namespace (#7692). The service's own call needs no mark: the peer takes its id there whatever it is.
+ */
+internal fun CallWire.markingDerivedId(derived: Boolean): CallWire {
+    val asked = request?.takeIf { derived } ?: return this
+    return copy(request = asked.copy(frameworkRequestId = true))
+}

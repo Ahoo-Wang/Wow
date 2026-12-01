@@ -340,11 +340,12 @@ class CallAdmissionTest {
 
     /**
      * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
-     * refuses it from a caller's request, and takes it on a service's call (a decide function's call to a peer carries
-     * its derived id) and on the in-process client's derived id, which alone carries the mark.
+     * refuses it from a caller's request, one through a call too (#7692), and takes it on the service's own call and on
+     * an id the framework derived, which a decide function's call carries marked: the in-process client's, and a
+     * caller's request through a call whose root marks it.
      */
     @Test
-    fun `a request id the framework's prefix starts should be refused, but on a call or the framework's own`(): Unit =
+    fun `a request id the framework's prefix starts should be refused, but on the service's own call or the framework's own`(): Unit =
         runBlocking {
             val framework = "wow:call-of-request-1"
             val refused = gateway().execute(request(buyer, null, requestId = framework))
@@ -363,7 +364,14 @@ class CallAdmissionTest {
                 ),
             )
             derived.status.assert().describedAs(derived.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-            commands.map { it.requestId }.assert().containsExactly(framework, "wow:derived-1")
+            val requested = gateway().execute(request(service, requested("call-2"), "cart-3", "wow:named-1"))
+            requested.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            requested.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            val marked = gateway().execute(
+                request(service, requested("call-3"), "cart-3", "wow:derived-2").copyWith(frameworkRequestId = true),
+            )
+            marked.status.assert().describedAs(marked.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.map { it.requestId }.assert().containsExactly(framework, "wow:derived-1", "wow:derived-2")
         }
 
     @Test

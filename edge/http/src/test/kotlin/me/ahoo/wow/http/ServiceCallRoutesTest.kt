@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
@@ -46,6 +47,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
@@ -392,6 +394,38 @@ class ServiceCallRoutesTest {
         }
     }
 
+    /**
+     * #7692: a caller's request through a call takes a request id in the framework's namespace only when its root marks
+     * it as one the calling service's client derived, for a decide function's call; one the calling code named is
+     * malformed, as at the public port.
+     */
+    @Test
+    fun `a caller's request should take a framework request id only when its root marks it as derived`() {
+        fun requested(id: String, marked: Boolean) = CallHeaders.format(
+            CallContext(
+                id,
+                TENANT,
+                Scope("alice"),
+                null,
+                Operator("alice", TENANT),
+                request = CallRequest(frameworkRequestId = marked),
+            ),
+        )
+        fun post(id: String, marked: Boolean) = internalPost(
+            "/shop/cart/cart-1/add-item",
+            mapOf(
+                WowHeaders.SERVICE to SERVICE,
+                WowHeaders.CALL to requested(id, marked),
+                WowHeaders.REQUEST_ID to "wow:$id",
+            ),
+        )
+        val named = post("call-n", marked = false)
+        named.status.assert().isEqualTo(400)
+        named.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        post("call-d", marked = true).status.assert().isEqualTo(200)
+        node.commands.map { it.requestId }.assert().containsExactly("wow:call-d")
+    }
+
     @Test
     fun `a service's call should be answered as JSON even when it accepts an event stream`() {
         val answer = internalPost(
@@ -488,6 +522,15 @@ class ServiceCallRoutesTest {
         val wait = WaitContext("w-1", Origin("basket", "n-1", "127.0.0.1:9191"), listOf(Hop.committed(CONTEXT)), 9L)
         val call = CallContext("c-1", TENANT, Scope("alice", "s-1"), root, Operator("alice", TENANT, true), wait)
         CallHeaders.parse(CallHeaders.format(call)).assert().isEqualTo(call)
+        val requested = CallContext(
+            "c-4",
+            TENANT,
+            Scope("alice"),
+            null,
+            Operator("alice", TENANT),
+            request = CallRequest(true, TargetScope.of("t2", Scope("bob")), frameworkRequestId = true),
+        )
+        CallHeaders.parse(CallHeaders.format(requested)).assert().isEqualTo(requested)
         val bare = CallContext("c-2", Caller.DEFAULT_TENANT, Scope.NONE, root)
         CallHeaders.parse(" ${CallHeaders.format(bare)} ").assert().isEqualTo(bare)
         val withFacts =

@@ -91,9 +91,17 @@ data class CallWire(
  * tenant as named ([TargetWire.tenantId], null for none) and its scope in full ([TargetWire.ownerId],
  * [TargetWire.spaceId]), the caller's own owner and space where the request names no scope. The target decides
  * whether the caller may name it: it alone knows the targets it reserves.
+ *
+ * [frameworkRequestId] says that the call's request id (`Wow-Request-Id`) is one the framework derived for a call a
+ * decide function sent without one, which the target takes in the framework's namespace (`wow:`). An id the calling
+ * code named is never marked, and the target refuses it there, as its public port does (#7692).
  */
 @InternalWowApi
-data class RequestWire(val crossScope: Boolean = false, val target: TargetWire? = null)
+data class RequestWire(
+    val crossScope: Boolean = false,
+    val target: TargetWire? = null,
+    val frameworkRequestId: Boolean = false,
+)
 
 /** A target scope on the wire ([RequestWire.target]): its [tenantId] (null for none), [ownerId] and [spaceId]. */
 @InternalWowApi

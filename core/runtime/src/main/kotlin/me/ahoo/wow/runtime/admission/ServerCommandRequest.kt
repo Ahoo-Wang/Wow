@@ -50,8 +50,9 @@ import tools.jackson.databind.JsonNode
  * admission takes it only from a caller that is a [service][Caller.service] identity.
  *
  * [frameworkRequestId] says that [requestId] is one the framework derived while deciding a command, for a call the
- * decide function sends: admission takes its prefix (`wow:`), which it refuses from any other request but a service's
- * call (#7064). Only the in-process client sets it.
+ * decide function sends: admission takes its prefix (`wow:`), which it refuses from any other request but the
+ * service's own call ([CallContext.isOwn], #7064, #7692). The in-process client sets it, and the internal port for a
+ * caller's request whose root marks its id so ([CallRequest.frameworkRequestId]).
  *
  * Fields may be added: construct a request with [of], naming the facts it has; the constructor is internal to Wow.
  */
@@ -377,13 +378,22 @@ class CallContext @InternalWowApi constructor(
  * The request of a caller a service's call is made for ([CallContext.request]): whether the caller may act across
  * scopes ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for
  * none. Whether the caller may name it is the target's to decide: it alone knows the targets it reserves.
+ * [frameworkRequestId] says that the call's request id is one the framework derived for a call a decide function sent
+ * without one ([ServerCommandRequest.frameworkRequestId]).
  */
 @InternalWowApi
-class CallRequest(val crossScope: Boolean = false, val target: TargetScope? = null) {
+class CallRequest(
+    val crossScope: Boolean = false,
+    val target: TargetScope? = null,
+    val frameworkRequestId: Boolean = false,
+) {
     override fun equals(other: Any?): Boolean =
-        this === other || other is CallRequest && crossScope == other.crossScope && target == other.target
+        this === other || other is CallRequest && valueFields() == other.valueFields()
 
-    override fun hashCode(): Int = listOf(crossScope, target).hashCode()
+    override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CallRequest(crossScope=$crossScope, target=$target)"
+    override fun toString(): String =
+        "CallRequest(crossScope=$crossScope, target=$target, frameworkRequestId=$frameworkRequestId)"
+
+    private fun valueFields(): List<Any?> = listOf(crossScope, target, frameworkRequestId)
 }

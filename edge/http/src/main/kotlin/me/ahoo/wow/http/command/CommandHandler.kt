@@ -181,6 +181,8 @@ internal class CommandHandler(
             wait = headers.wait(request, gateway.defaultWaitTimeout(target.context)),
             trace = traceOf(request),
             call = call,
+            // A request id the calling service's client derived, which its root marks (#7692).
+            frameworkRequestId = call?.request?.frameworkRequestId == true,
         )
         val ifMatch = request.headers().firstHeader(WowHeaders.IF_MATCH) != null
         return if (eventStream) stream(command, ifMatch) else execute(command, ifMatch)
