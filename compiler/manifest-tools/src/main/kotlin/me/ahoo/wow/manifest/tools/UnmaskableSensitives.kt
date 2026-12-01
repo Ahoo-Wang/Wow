@@ -170,12 +170,7 @@ internal object UnmaskableSensitives {
 
         fun walk(node: Any?, path: String) {
             val schema = node as? Map<*, *> ?: return
-            if (SensitiveSchemas.SENSITIVE in schema) {
-                SensitiveSchemas.unmaskable(schema, defs)?.let { found("$path $it") }
-            }
-            SensitiveSchemas.unwalked(schema, defs)?.let { keyword ->
-                found("$path holds a @Sensitive value below $keyword, which no read walks")
-            }
+            own(schema, path)
             ALTERNATIVES.forEach { key ->
                 (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>()?.takeIf { it.size > 1 }?.let { branches ->
                     SensitiveSchemas.conflict(branches, defs)?.let { found("$path: its alternatives $it") }
@@ -187,6 +182,16 @@ internal object UnmaskableSensitives {
             }
             NESTED.forEach { walk(schema[it], path) }
             BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+        }
+
+        /** What [schema] at [path] holds itself that no read masks: its own sensitive values, or one no walk reads. */
+        private fun own(schema: Map<*, *>, path: String) {
+            if (SensitiveSchemas.SENSITIVE in schema) {
+                SensitiveSchemas.unmaskable(schema, defs)?.let { found("$path $it") }
+            }
+            SensitiveSchemas.unwalked(schema, defs)?.let { keyword ->
+                found("$path holds a @Sensitive value below $keyword, which no read walks")
+            }
         }
     }
 
