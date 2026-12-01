@@ -326,7 +326,12 @@ class WriteOnlyMasksTest {
                 "parts" to mapOf("allOf" to listOf(readable, mapOf("properties" to mapOf("code" to pin)))),
                 "siblings" to (ref("B") + ("properties" to mapOf("code" to pin))),
                 // A sealed type's `data object`, a class of no property, beside a subtype holding a write-only name.
-                "lock" to mapOf("oneOf" to listOf(classOf("Keyed", "key" to pin), classOf("Open"))),
+                "lock" to mapOf(
+                    "oneOf" to listOf(
+                        classOf("Keyed", "key" to pin),
+                        mapOf("type" to "object", "x-wow-class" to "shop.Open"),
+                    ),
+                ),
             ),
             extra = mapOf("B" to readable),
         )
