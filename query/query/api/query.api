@@ -946,6 +946,7 @@ public final class me/ahoo/wow/query/schema/LogicalQuerySchema {
 	public final fun canonical (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/QueryField;
 	public final fun getAliases ()Ljava/util/Map;
 	public final fun getDeprecations ()Ljava/util/Map;
+	public final fun getIndexes ()Ljava/util/List;
 	public final fun getRoot ()Lme/ahoo/wow/query/schema/QueryValueSchema;
 	public final fun getSensitivity ()Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
 	public final fun getValues ()Ljava/util/Map;
@@ -1258,6 +1259,7 @@ public final class me/ahoo/wow/query/schema/QuerySchemaDeclaration {
 	public static final field Companion Lme/ahoo/wow/query/schema/QuerySchemaDeclaration$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFields ()Ljava/util/Map;
+	public final fun getIndexes ()Ljava/util/List;
 	public fun hashCode ()I
 	public static final fun of (Ljava/util/Map;)Lme/ahoo/wow/query/schema/QuerySchemaDeclaration;
 	public fun toString ()Ljava/lang/String;

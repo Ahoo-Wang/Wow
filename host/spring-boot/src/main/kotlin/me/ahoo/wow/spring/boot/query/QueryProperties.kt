@@ -175,7 +175,10 @@ class QueryProperties {
 
         /**
          * Whether a sort the storage runs without an index counts as an expensive operator, so that
-         * `allow-expensive-operators: false` refuses it too.
+         * `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote,
+         * which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own
+         * must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc
+         * values sort every field.
          */
         var unindexedSortExpensive: Boolean = defaults.unindexedSortExpensive
 

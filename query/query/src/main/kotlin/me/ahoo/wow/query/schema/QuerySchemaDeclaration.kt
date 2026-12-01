@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import tools.jackson.databind.JsonNode
 
 /**
@@ -63,19 +64,23 @@ data class QuerySchemaRegistration(
     val declaration: QuerySchemaDeclaration,
 )
 
-/** What one source declares about a model's fields, by logical field. */
+/**
+ * What one source declares about a model's fields, by logical field, and the [indexes] it declares of the model (a
+ * state's `x-wow-index`, its access attributes'), which a storage that sorts by its indexes alone reports from.
+ */
 @ExperimentalWowApi
 class QuerySchemaDeclaration @InternalWowApi constructor(
     val fields: Map<QueryField<*>, QueryFieldDeclaration>,
+    val indexes: List<QueryIndexDeclaration> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is QuerySchemaDeclaration && valueFields() == other.valueFields()
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "QuerySchemaDeclaration(fields=$fields)"
+    override fun toString(): String = "QuerySchemaDeclaration(fields=$fields, indexes=$indexes)"
 
-    private fun valueFields(): List<Any?> = listOf(fields)
+    private fun valueFields(): List<Any?> = listOf(fields, indexes)
 
     companion object {
         /** A [QuerySchemaDeclaration] of the given values. */

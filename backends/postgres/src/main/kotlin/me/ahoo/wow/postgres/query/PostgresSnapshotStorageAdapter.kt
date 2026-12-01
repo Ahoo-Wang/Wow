@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
@@ -108,24 +109,56 @@ internal object PostgresSnapshotStorageAdapter : QueryStorageAdapter {
         logicalSchema: LogicalQuerySchema,
         columns: Map<String, String>,
         provisional: Boolean = false,
-    ): QueryStorageFacts = QueryStorageFacts(
-        bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
-            val type = typeOf(path, value)
-            val storageTypes = setOf(type.storageType)
-            val capabilities = if (proven(
-                    path,
-                    columns
-                )
-            ) {
-                capabilitiesOf(value, type)
-            } else {
-                setOf(QueryCapability.PRESENCE)
-            }
-            QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, storageTypes) }, path, path)
-        },
-        storage = SUPPORT,
-        provisional = provisional,
-    )
+    ): QueryStorageFacts {
+        val leads = sortLeads(logicalSchema, PostgresSnapshotTables.INDEX_LEADS, PostgresSnapshotQueryExpressions)
+        return QueryStorageFacts(
+            bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
+                val type = typeOf(path, value)
+                val storageTypes = setOf(type.storageType)
+                val capabilities = if (proven(
+                        path,
+                        columns
+                    )
+                ) {
+                    capabilitiesOf(value, type)
+                } else {
+                    setOf(QueryCapability.PRESENCE)
+                }
+                val bindings = capabilities.associateWith { capability ->
+                    QueryFieldBindingTemplate(path, storageTypes, indexed = sortIndexed(capability, path, leads))
+                }
+                QueryValueBindings(bindings, path, path)
+            },
+            storage = SUPPORT,
+            provisional = provisional,
+        )
+    }
+
+    /**
+     * The logical paths a sort reads in an index's order: the leading key of each index the model declares
+     * ([LogicalQuerySchema.indexes], whether or not the table holds it yet), and the field of each column of [own], the
+     * columns the table's own key and indexes lead with ([expressions] names their fields).
+     */
+    internal fun sortLeads(
+        logicalSchema: LogicalQuerySchema,
+        own: Set<String>,
+        expressions: PostgresQueryExpressions,
+    ): Set<QueryPathTemplate> {
+        val declared = logicalSchema.indexes.map { it.keys.first() }
+        val builtIn = expressions.COLUMNS.filterValues { it in own }.keys
+        return (declared + builtIn).mapTo(linkedSetOf()) { field ->
+            QueryPathTemplate.of(field.split('.').map(QueryPathSegment::Property))
+        }
+    }
+
+    /** Whether an index backs [capability] at [path]: for a sort, whether [path] is one of [leads]; null otherwise. */
+    internal fun sortIndexed(
+        capability: QueryCapability,
+        path: QueryPathTemplate,
+        leads: Set<QueryPathTemplate>,
+    ): Boolean? = if (capability in SORTS) path in leads else null
+
+    private val SORTS = setOf(QueryCapability.SORT, QueryCapability.CURSOR_SORT)
 
     /** Whether the column [path] is stored in has the type this module creates it with. */
     private fun proven(path: QueryPathTemplate, columns: Map<String, String>): Boolean {
