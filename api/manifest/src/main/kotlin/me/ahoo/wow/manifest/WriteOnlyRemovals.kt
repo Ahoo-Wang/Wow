@@ -32,11 +32,7 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
         val schema = node as? Map<*, *> ?: return null
         val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(SensitiveSchemas::isNullAlternative)
         val positions = schema.list(PREFIX_ITEMS)
-        // A tuple's positions are its `prefixItems` and what follows them: `items` a schema, or any value where it is
-        // `true` or absent (which the reader reads as the prefix's), none where it is `false`.
-        val rest = if (ITEMS in schema) schema[ITEMS]?.takeIf { it != false } else true
-        val tuple = (positions + listOfNotNull(rest)).takeIf { positions.isNotEmpty() }.orEmpty()
-            .filterNot(SensitiveSchemas::isNullAlternative)
+        val tuple = tupleOf(schema, positions)
         val union = branches.takeIf { it.size > 1 } ?: tuple.takeIf { it.size > 1 }
         union?.firstNotNullOfOrNull { removalIn(it, resolving) }?.let { found ->
             return SensitiveSchemas.belowUnion(path, found)
@@ -52,6 +48,17 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
             }
             ?: (listOf(schema[ITEMS]) + positions).firstNotNullOfOrNull { first(it, "$path[]", resolving) }
             ?: first(schema[ADDITIONAL], "$path{}", resolving)
+    }
+
+    /**
+     * A tuple's positions, its [positions] (`prefixItems`) and what follows them: `items` a schema, or any value where
+     * it is `true` or absent (which the reader reads as the prefix's), none where it is `false`; its nulls not counted.
+     * Empty for an array of no `prefixItems`.
+     */
+    private fun tupleOf(schema: Map<*, *>, positions: List<*>): List<Any?> {
+        if (positions.isEmpty()) return emptyList()
+        val rest = if (ITEMS in schema) schema[ITEMS]?.takeIf { it != false } else true
+        return (positions + listOfNotNull(rest)).filterNot(SensitiveSchemas::isNullAlternative)
     }
 
     /**
@@ -160,8 +167,9 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
     /** What to change where the key [key] holds a write-only property no walk reads ([SensitiveSchemas.reads]). */
     private fun unreadWayOut(key: String): String = when (key) {
         PROPERTIES, ADDITIONAL -> "a schema reads $key as an object's, and its type names no object: name object in it"
-        ITEMS, PREFIX_ITEMS -> "a schema reads $key as an array's (items a schema, prefixItems a list), and its type " +
-            "names no array, or the key holds another shape: name array in it, or write the key so"
+        ITEMS, PREFIX_ITEMS ->
+            "a schema reads $key as an array's (items a schema, prefixItems a list), and its type names no array, " +
+                "or the key holds another shape: name array in it, or write the key so"
         in SensitiveSchemas.BRANCHES -> "write $key as a list of schemas"
         else -> "declare it under properties, items, prefixItems, additionalProperties, allOf, anyOf or oneOf"
     }
