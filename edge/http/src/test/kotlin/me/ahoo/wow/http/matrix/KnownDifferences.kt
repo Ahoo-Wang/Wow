@@ -21,10 +21,6 @@ import me.ahoo.wow.test.matrix.KnownDifference
 
 /** The cells of the entry matrix that answer otherwise on `main`, by the issue that holds each (#7610). */
 object KnownDifferences {
-    /** #7630: a service route admits its call by the read side's target rule, whose refusal says "read". */
-    private val READ_REFUSAL =
-        Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope.")
-
     /** The cross-scope refusal of admission. */
     private val ACT_REFUSAL = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
 
@@ -36,8 +32,6 @@ object KnownDifferences {
         KnownDifference(row.key, column.key, issue, answer)
 
     val ALL: List<KnownDifference<EntryAnswer>> = listOf(
-        listed(TargetRows.ELSEWHERE_WITHOUT_REACH, EntryColumn.SERVICE_ROUTE, 7630, READ_REFUSAL),
-        listed(TargetRows.ELSEWHERE_WITHOUT_REACH, EntryColumn.SERVICE_ROUTE_OF_CALLER, 7630, READ_REFUSAL),
         // #7564: the Kotlin clients drop a target tenant that is the caller's own before admission compares it, so a
         // reserved target naming the caller's own tenant is no longer the one reserved.
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.SERVICE_ROUTE, 7564, ACT_REFUSAL),

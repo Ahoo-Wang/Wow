@@ -361,6 +361,19 @@ class ServiceRoutesTest {
     }
 
     @Test
+    fun `a caller that may not act across scopes is refused another scope in admission's sentence (#7630)`() {
+        val elsewhere = mapOf(WowHeaders.SCOPE to "tenant=\"other\", owner=\"bob\"")
+        // Whether its handler reads or sends, a route's call acts there: the command route's refusal, not a query's.
+        listOf(node.get("/$CONTEXT/read", headers = elsewhere), node.post("/$CONTEXT/relay", null, headers = elsewhere))
+            .forEach { refused ->
+                refused.status.assert().isEqualTo(403)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.body["detail"].asString().assert().isEqualTo("The caller may not act in another scope.")
+            }
+        readers.assert().isEmpty()
+    }
+
+    @Test
     fun `a handler should read as the caller it acts for, in the scope it names`() {
         node.get(
             "/$CONTEXT/read",
