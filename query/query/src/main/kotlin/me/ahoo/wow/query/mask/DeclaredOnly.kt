@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.mask
 
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
@@ -54,10 +55,19 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
 
         fun prune(node: JsonNode, prunes: Boolean) {
             when (node) {
-                is ObjectNode -> members?.prune(node, prunes)
-                is ArrayNode -> items?.let { item -> node.forEach { item.prune(it, prunes) } }
+                is ObjectNode -> if (members != null) members.prune(node, prunes) else undeclared(items)
+                is ArrayNode -> if (items != null) node.forEach { items.prune(it, prunes) } else undeclared(members)
                 else -> Unit
             }
+        }
+
+        /**
+         * A stored container of another kind than the schema's, where the schema removes a name at or below [other]:
+         * the read fails, as a masked path's does ([SchemaMasker]), since a write-only value may be in it (#7711).
+         */
+        private fun undeclared(other: Any?) {
+            val removes = (other as? Shape)?.removes ?: (other as? Members)?.removes
+            if (removes == true) throw QueryExecutionException("Masked response has an undeclared container shape.")
         }
 
         /** This shape and [other]'s together, the shape of a value of either: a union's. */
