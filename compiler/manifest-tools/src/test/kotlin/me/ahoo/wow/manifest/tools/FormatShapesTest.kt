@@ -23,6 +23,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Date
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 
 /** An enumeration of a class-wide format: Jackson writes each value as its index. */
 @JsonFormat(shape = JsonFormat.Shape.NUMBER)
@@ -49,7 +51,10 @@ data class InstantOnly(@field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val at
 @JsonFormat(shape = JsonFormat.Shape.ARRAY)
 data class Point(val x: Int, val y: Int)
 
-/** The other shapes and patterns: each type a shape writes, a pattern on each kind of formatted value. */
+/**
+ * The other shapes and patterns: each type a shape writes, a pattern on each kind of formatted value, and a reference
+ * whose content Jackson writes in the property's format.
+ */
 data class OtherShapes(
     @field:JsonFormat(shape = JsonFormat.Shape.ARRAY) val instantArray: Instant,
     @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val instantObject: Instant,
@@ -64,6 +69,8 @@ data class OtherShapes(
     @field:JsonFormat(pattern = "#.00") val doublePattern: Double,
     @field:JsonFormat(pattern = "x") val uuidPattern: java.util.UUID,
     val point: Point,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantOptional: Optional<Instant>,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantReference: AtomicReference<Instant>,
 )
 
 /** A `@JsonFormat` that writes what the schema describes: a string as a string, a pattern on text, a time zone. */
@@ -140,6 +147,8 @@ class FormatShapesTest {
             "$owner.uuidPattern (java.util.UUID): @JsonFormat(pattern = \"x\")",
             "$owner.point (${Point::class.java.name}): @JsonFormat(shape = ARRAY) writes it as an array, which its " +
                 "schema describes as an object",
+            "$owner.instantOptional (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
+            "$owner.instantReference (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
         )
     }
 
