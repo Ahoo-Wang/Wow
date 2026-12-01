@@ -193,6 +193,24 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `a reference into the definitions that names none is one no walk follows, wherever it sits`() {
+        val dangling = mapOf("\$ref" to "#/\$defs/a.Card/properties/number")
+        val defs = mapOf(
+            "a.Card" to card,
+            "a.Holder" to mapOf("type" to "object", "properties" to mapOf("c" to dangling)),
+        )
+        listOf(
+            mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to dangling)),
+            mapOf("type" to "object", "properties" to mapOf("a.b" to dangling)),
+            mapOf("type" to "object", "properties" to mapOf("card" to dangling)),
+            mapOf("\$ref" to "#/\$defs/a.Holder"),
+        ).forEach { schema ->
+            assertThrows<QuerySchemaConflictException> { read(defs, schema) }.message.assert().describedAs("$schema")
+                .contains("refers where no walk follows", "a.Card/properties/number", "which names no definition")
+        }
+    }
+
+    @Test
     fun `a key that holds values and no schema should be read as before, whatever it holds`() {
         val values = mapOf(
             "type" to "object",
