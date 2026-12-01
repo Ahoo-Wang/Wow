@@ -33,6 +33,7 @@ import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
 import me.ahoo.wow.architecture.ArchitectureRules.TCK
 import me.ahoo.wow.architecture.ArchitectureRules.TCK_CONTAINERS
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
+import me.ahoo.wow.architecture.ArchitectureRules.TEST_MATRIX
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_QUERY
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_SPRING_BOOT
 
@@ -276,7 +277,7 @@ object DependencyRules {
      */
     val TEST_MODULES_ARE_FRAMEWORK_FREE = DependencyRule(
         name = "wow-test and wow-tck import no Spring, Reactor, HTTP, driver or Testcontainers types",
-        modules = listOf(TEST_DSL, TEST_QUERY, TCK, QUERY_TCK).map { it.dir },
+        modules = listOf(TEST_DSL, TEST_QUERY, TCK, QUERY_TCK, TEST_MATRIX).map { it.dir },
         forbidden = SPRING + REACTOR_TYPES + HTTP_TYPES + DRIVERS + listOf("org.testcontainers"),
     )
 

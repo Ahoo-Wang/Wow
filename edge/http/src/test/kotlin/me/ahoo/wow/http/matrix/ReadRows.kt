@@ -17,7 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.matrix.ReadAnswer.Allowed
 import me.ahoo.wow.http.matrix.ReadAnswer.Refused
-import me.ahoo.wow.runtime.matrix.MatrixKey
+import me.ahoo.wow.test.matrix.MatrixKey
 
 /** What a read of the cart answers: where it reads, or its refusal. */
 sealed interface ReadAnswer {

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.matrix
+package me.ahoo.wow.test.matrix
 
 /**
  * A row or a column of a [Matrix], named by a stable [key]: a short kebab string that a cell's name and the table of
@@ -21,7 +21,11 @@ interface MatrixKey {
     val key: String
 }
 
-/** What one cell of a [Matrix] gives: an answer the matrix's rule judges, or a cell out of contract. */
+/**
+ * What one cell of a [Matrix] gives: an answer the matrix's rule judges, or a cell out of contract.
+ *
+ * No case is added within 10.x, so a `when` over it may name every case.
+ */
 sealed interface Cell<out A> {
     /** The cell's [answer]. */
     class Answered<out A>(val answer: A) : Cell<A>

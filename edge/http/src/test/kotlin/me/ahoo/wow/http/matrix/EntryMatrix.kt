@@ -42,9 +42,9 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.client.InProcessCommandClient
-import me.ahoo.wow.runtime.matrix.MatrixKey
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import me.ahoo.wow.test.matrix.MatrixKey
 
 /**
  * What an entry answers for a case (#7610): the command admitted, in which tenant and scope and recorded as whose,

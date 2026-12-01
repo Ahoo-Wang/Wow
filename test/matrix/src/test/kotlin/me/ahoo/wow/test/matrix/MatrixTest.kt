@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.matrix
+package me.ahoo.wow.test.matrix
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
