@@ -118,6 +118,36 @@ class UnsignedNumbersTest {
     }
 
     @Test
+    fun `the gate names the bounds an unsigned range imposes, moves or lifts beside its range`() {
+        val schemas = propertiesOf(UnsignedNumbers::class.java)
+        fun entries(old: String, new: String, direction: SchemaDirection): List<String> =
+            SchemaCompatibility(mapOf("t" to schemas.getValue(old)), mapOf("t" to schemas.getValue(new)))
+                .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
+                .filterNot { it.description.startsWith("range changed") }
+                .map { "${it.kind.name} ${it.description}" }
+        val imposed = listOf("maximum 4294967295 imposed", "minimum 0 imposed")
+        val lifted = listOf("maximum 4294967295 lifted", "minimum 0 lifted")
+        val liftedLong = listOf("maximum 18446744073709551615 lifted", "minimum 0 lifted")
+        fun all(kind: String, descriptions: List<String>) = descriptions.map { "$kind $it" }
+        mapOf(
+            // A bound a command's body is checked against, imposed: an old client's value out of it is refused; a
+            // stored record is not checked against it, and an output's readers take what is within it.
+            ("int" to "uInt") to listOf(all(BREAKING, imposed), all(ADDITIVE, imposed), all(ADDITIVE, imposed)),
+            ("uInt" to "long") to listOf(all(ADDITIVE, lifted), all(ADDITIVE, lifted), all(BREAKING, lifted)),
+            ("uByte" to "uShort") to listOf(
+                listOf("$ADDITIVE maximum raised from 255 to 65535"),
+                listOf("$ADDITIVE maximum raised from 255 to 65535"),
+                listOf("$BREAKING maximum raised from 255 to 65535"),
+            ),
+            ("uLong" to "bigInteger") to
+                listOf(all(ADDITIVE, liftedLong), all(ADDITIVE, liftedLong), all(BREAKING, liftedLong)),
+        ).forEach { (pair, expected) ->
+            DIRECTIONS.map { entries(pair.first, pair.second, it) }.assert()
+                .describedAs("${pair.first} to ${pair.second}").isEqualTo(expected)
+        }
+    }
+
+    @Test
     fun `a state view reads each back as the class its schema names`() {
         fun viewOf(state: Class<*>): String {
             val contract = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(state))
