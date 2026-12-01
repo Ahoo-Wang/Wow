@@ -20,10 +20,11 @@ import tools.jackson.databind.json.JsonMapper
 
 /** The Manifest fragment the compiler wrote for the Java domain, completed with the schemas of its Java types. */
 class JavaManifestTest {
-    private val context: JsonNode = javaClass.classLoader.getResourceAsStream("META-INF/wow/manifest/java-smoke.json")
+    private val fragment: JsonNode = javaClass.classLoader.getResourceAsStream("META-INF/wow/manifest/java-smoke.json")
         .let { requireNotNull(it) { "The fragment of java-smoke is not on the class path." } }
         .use { JsonMapper.builder().build().readTree(it) }
-        .path("contexts").single()
+
+    private val context: JsonNode = fragment.path("contexts").single()
 
     @Test
     fun `the Java aggregate should be in the context with its commands and events`() {
@@ -40,6 +41,19 @@ class JavaManifestTest {
         val account = context.path("aggregates").single { it.path("name").asString() == "account" }
         val rename = account.path("commands").single { it.path("name").asString() == "RenameAccount" }
         rename.path("idProperty").asString().assert().isEqualTo("id")
+    }
+
+    @Test
+    fun `a Java record's reference should take null, and a primitive its creator takes should be required`() {
+        // #7706: what Wow's JSON reads, a reference left out read as null, a primitive left out refused.
+        val defs = fragment.path("\$defs")
+        val open = defs.path(OpenAccount::class.java.name)
+        open.path("properties").path("owner").path("type").toList().map { it.asString() }.assert()
+            .containsExactly("string", "null")
+        open.has("required").assert().isFalse()
+        val deposit = defs.path(Deposit::class.java.name)
+        deposit.path("properties").path("amount").path("type").asString().assert().isEqualTo("integer")
+        deposit.path("required").toList().map { it.asString() }.assert().containsExactly("amount")
     }
 
     @Test
