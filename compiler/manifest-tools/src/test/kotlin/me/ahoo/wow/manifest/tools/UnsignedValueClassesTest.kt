@@ -87,6 +87,26 @@ class UnsignedValueClassesTest {
 
     data class InNestedMap(val items: Map<String, List<Totals>>)
 
+    /** A map's key. */
+    data class InMapKey(val items: Map<Units, String>)
+
+    /** An abstract class whose property is its type parameter: Kotlin declares `T`, Jackson resolves the argument. */
+    abstract class PagedBase<T>(val item: T)
+
+    class PagedUnits(item: Units) : PagedBase<Units>(item)
+
+    /** An interface's property of its type parameter, implemented by a generic base. */
+    interface Holding<T> {
+        val item: T
+    }
+
+    open class HoldingBase<T>(override val item: T) : Holding<T>
+
+    class HeldUnits(item: Units) : HoldingBase<Units>(item)
+
+    /** The argument bound by the supertype, itself holding the value class. */
+    class PagedList(item: List<Units>) : PagedBase<List<Units>>(item)
+
     /** Read and not written: its read is as wrong as its writing. */
     data class WriteOnly(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val count: Units)
 
@@ -176,6 +196,23 @@ class UnsignedValueClassesTest {
         refusal(fragment(event = InNestedMap::class.java)).assert().contains(
             "${InNestedMap::class.java.name}#items, a value class over ULong in its type",
         )
+    }
+
+    @Test
+    fun `a map's key, and a type argument a supertype binds, should fail the generation too`() {
+        refusal(fragment(command = InMapKey::class.java)).assert()
+            .contains(REFUSED, "${InMapKey::class.java.name}#items, a value class over UInt in its type")
+        // Kotlin reflection gives a subclass's inherited property its bound type; a Java subclass has no Kotlin
+        // metadata, and Jackson resolves it.
+        listOf(
+            PagedUnits::class.java,
+            HeldUnits::class.java,
+            PagedList::class.java,
+            JavaPagedUnits::class.java
+        ).forEach { type ->
+            refusal(fragment(command = type)).assert().describedAs(type.name)
+                .contains(REFUSED, "${type.name}#item, a value class over UInt")
+        }
     }
 
     @Test
