@@ -82,7 +82,7 @@ internal class PeerAdmission(
         // The peer decides the tenant of its type, which this node cannot know: it is told the tenant the caller acts
         // for when the request names none, its own target's or its ref's, so a type it fixes lands in its fixed tenant.
         // A target of the caller's own tenant and scope is none, as admission keeps it (#7498).
-        val named = request.targetScope?.elsewhereFor(request.caller)
+        val named = tenants.targetOf(request.caller, request.targetScope)
         val acting = request.caller.tenantId.takeIf { named?.tenantId == null && request.tenantId == null }
         val relay = peers.relayOf(type.context, peer.name, acting) ?: return facts.refuse(
             FrameworkCodes.COMMAND_UNHANDLED,

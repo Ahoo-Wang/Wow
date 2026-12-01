@@ -47,7 +47,8 @@ class CallerAdmission private constructor(
     val facts: Map<String, String>,
     /**
      * The target the command acts in, as admission kept it: the request's, none when it acts in the caller's own
-     * tenant and scope ([TargetScope.elsewhereFor], #7498); a call's root as it stands. What else decides the command's
+     * tenant and scope and the service does not reserve it ([TenantPolicy.targetOf], #7498); a call's root as it
+     * stands. What else decides the command's
      * tenant (a transformation's result) reads this one.
      */
     val target: TargetScope?,
@@ -100,8 +101,9 @@ class CallerAdmission private constructor(
          * The admission of a command of [type] that [caller] sends, acting in [target] when it names one, to an
          * aggregate whose ref names the tenant [named] (null for none), or why it is refused:
          *
-         * - a target that acts in exactly the caller's own tenant and scope is no target ([TargetScope.elsewhereFor],
-         *   #7498): the request is the caller's own, which any caller sends. A [called] one's root stands as it is;
+         * - a target that acts in exactly the caller's own tenant and scope is no target ([TenantPolicy.targetOf],
+         *   #7498): the request is the caller's own, which any caller sends; one the service reserves stays a target.
+         *   A [called] one's root stands as it is;
          * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]) or the service
          *   reserves it ([TenantPolicy.reservedTargets], which any caller names and which reaches nothing else):
          *   [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous call ([called]) names its root's scope, which
@@ -136,8 +138,9 @@ class CallerAdmission private constructor(
             acting: String? = null,
         ): CallerAnswer {
             Caller.reservedSubjectRefusal(caller)?.let { return Refused(FrameworkCodes.AUTH_FORBIDDEN, it) }
-            // A request's target of the caller's own tenant and scope is none; a call's root is checked apart.
-            val kept = if (called) target else target?.elsewhereFor(caller)
+            // A request's target of the caller's own tenant and scope is none, unless the service reserves it; a call's
+            // root is checked apart.
+            val kept = if (called) target else tenants.targetOf(caller, target)
             // A target only a cross-scope caller names: one the service does not reserve.
             val elsewhere = kept != null && !caller.crossScope && kept !in tenants.reservedTargets
             if (!called && elsewhere) {

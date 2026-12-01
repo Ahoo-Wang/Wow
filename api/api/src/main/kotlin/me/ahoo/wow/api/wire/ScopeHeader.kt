@@ -21,14 +21,15 @@ import java.io.ByteArrayOutputStream
 
 /**
  * The `Wow-Scope` header: an RFC 8941 dictionary whose members, all optional, are `tenant`, `owner` and
- * `space`, each a string or a token, and for `owner` and `space` also the Boolean `?0`:
+ * `space`, each an id, and for `owner` and `space` also the Boolean `?0`, none:
  * `Wow-Scope: tenant="t1", owner="u1", space="s1"`.
  *
  * An id, in any member and in a tenant list, is a string (printable ASCII, `"` and `\` escaped), a token (ASCII: a
  * letter or `*` first, then RFC 8941's token characters) or an RFC 9651 Display String, `%"…"`: its UTF-8, `%`, `"`
  * and every byte outside printable ASCII written `%` and two lowercase hex digits, for an id no string holds
  * (`owner=%"%e5%bc%a0%e4%b8%89"`, #7700). The three that spell one id mean the same. [format] writes an id a string
- * holds as a string, and any other as a Display String; it writes no token.
+ * holds as a string, and any other as a Display String; it writes no token. No id holds a control character (C0, DEL
+ * or C1): a Display String that decodes to one is malformed, and [format] refuses to write one.
  *
  * - `tenant` names the tenant to act in; without it, the sender's own.
  * - `owner` and `space` name the scope as a whole. A header that names neither keeps the sender's own owner and space
@@ -37,11 +38,13 @@ import java.io.ByteArrayOutputStream
  *   none outright. No owner and no space is written `owner=?0, space=?0`, which [format] writes for [Scope.NONE];
  *   `owner=?0` alone reads the same. A Boolean is no id: no string or token a host gives an owner or a space is one.
  *
- * On a query route alone ([parseQuery]), `tenant` may name several tenants instead: `tenant=*` for
- * every tenant, or an inner list of strings or tokens, `tenant=("t1" "t2")`.
+ * On a query route alone ([parseQuery]), `tenant` may name several tenants instead: the bare token `tenant=*` for
+ * every tenant, or an inner list of ids, `tenant=("t1" "t2")`. Only the bare token means every tenant: a string or a
+ * Display String that spells `*`, and a `*` in a list, name no tenant and are malformed, and [format] refuses a tenant
+ * `*`, so no spelling of it means one thing to one reader and another to the next.
  *
- * A member that is not one of them, one without a value (RFC 8941's true), a value that is not a string or a token
- * (or, for a query's `tenant`, an inner list of them; for `owner` and `space`, `?0`), `?1`, a member with parameters,
+ * A member that is not one of them, one without a value (RFC 8941's true), a value that is no id (or, for a query's
+ * `tenant`, an inner list of them; for `owner` and `space`, `?0`), `?1`, a member with parameters,
  * a member given twice, and a dictionary without members are malformed. RFC 8941 lets a member given twice take its
  * last value; here it is refused, so no proxy that appends one chooses the scope. The lines of a header given more
  * than once are one dictionary, joined by commas, as the routes read them.
@@ -87,6 +90,9 @@ object ScopeHeader {
         val tenant = members[TENANT]?.also {
             require(!it.none) { "Wow-Scope's tenant is a string or a token: a target names a tenant or leaves it out." }
         }
+        require(tenant == null || ALL_TENANTS !in tenant.values || tenant.token) {
+            "Wow-Scope's tenant names * as no tenant: every tenant is the bare token tenant=*, alone."
+        }
         return when {
             tenant == null -> QueryTarget(TargetScope(scope = scope), null)
             tenant.inner -> QueryTarget(TargetScope(scope = scope), CrossTenant(tenant.values.toSet()))
@@ -118,7 +124,12 @@ object ScopeHeader {
      * A member's value: a string or a token, the strings and tokens of an [inner] list, or the Boolean `?0`, [none],
      * which holds no value.
      */
-    private class Member(val values: List<String>, val inner: Boolean, val none: Boolean = false)
+    private class Member(
+        val values: List<String>,
+        val inner: Boolean,
+        val none: Boolean = false,
+        val token: Boolean = false,
+    )
 
     /**
      * [target] as [parse] reads it: its tenant when it names one; its scope when it names one, the owner and the space
@@ -129,6 +140,9 @@ object ScopeHeader {
     fun format(target: TargetScope): String {
         val scope = target.scope
         require(target.tenantId != null || scope != null) { "A target that names nothing is no target." }
+        require(target.tenantId != ALL_TENANTS) {
+            "A target's tenant is not *, which Wow-Scope reads as every tenant: no writer writes a tenant of that id."
+        }
         val members = buildList {
             target.tenantId?.let { add("$TENANT=${idOf(it)}") }
             if (scope == Scope.NONE) {
@@ -142,13 +156,18 @@ object ScopeHeader {
         return members.joinToString(", ")
     }
 
-    /** [value] as a string when a string holds it (printable ASCII), else as a Display String (#7700). */
-    private fun idOf(value: String): String =
-        if (value.all { it.code in PRINTABLE }) {
+    /**
+     * [value] as a string when a string holds it (printable ASCII), else as a Display String (#7700); an id that holds
+     * a control character is none a header names.
+     */
+    private fun idOf(value: String): String {
+        require(value.none(Char::isISOControl)) { CONTROL }
+        return if (value.all { it.code in PRINTABLE }) {
             "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         } else {
             displayString(value)
         }
+    }
 
     /**
      * [value] as an RFC 9651 Display String: its UTF-8, `%`, `"` and every byte outside printable ASCII written `%` and
@@ -177,6 +196,9 @@ object ScopeHeader {
     /** The characters a string holds: printable ASCII. */
     private val PRINTABLE = 0x20..0x7E
 
+    /** Why an id holding a control character is refused, read or written; the id is not echoed. */
+    private const val CONTROL = "A Wow-Scope id holds no control character (C0, DEL or C1)."
+
     /** A parser of the subset of RFC 8941 §4.2.2 dictionaries whose members are strings or tokens. */
     private class Dictionary(private val input: String) {
         private var at = 0
@@ -192,7 +214,10 @@ object ScopeHeader {
                 members[key] = when (peek()) {
                     '(' -> innerList()
                     '?' -> boolean(key)
-                    else -> Member(listOf(item()), inner = false)
+                    // A bare token, not a string or a Display String: only it spells every tenant, `*`.
+                    else -> peek().let { first ->
+                        Member(listOf(item()), inner = false, token = first != '"' && first != '%')
+                    }
                 }
                 skipSpaces()
                 if (at == input.length) {
@@ -295,10 +320,6 @@ object ScopeHeader {
         }
 
         /**
-         * An RFC 8941 token: ASCII alone, as a string is printable ASCII, so a letter of another script ends it, and
-         * the dictionary then refuses what follows.
-         */
-        /**
          * An RFC 9651 Display String, `%"…"`: printable ASCII, `%` and two lowercase hex digits an escaped byte, the
          * bytes UTF-8 (#7700).
          */
@@ -319,11 +340,13 @@ object ScopeHeader {
                     }
                 }
             }
-            return try {
+            val id = try {
                 bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
             } catch (invalid: CharacterCodingException) {
                 throw IllegalArgumentException("A Wow-Scope Display String holds UTF-8 only.", invalid)
             }
+            require(id.none(Char::isISOControl)) { CONTROL }
+            return id
         }
 
         /** The byte of a Display String's escape: two lowercase hex digits after its `%`. */
@@ -336,6 +359,10 @@ object ScopeHeader {
             return digits.toInt(HEX_RADIX)
         }
 
+        /**
+         * An RFC 8941 token: ASCII alone, as a string is printable ASCII, so a letter of another script ends it, and
+         * the dictionary then refuses what follows.
+         */
         private fun token(): String {
             val start = at
             while (peek()?.let { it.isAsciiLetter() || it in '0'..'9' || it in TOKEN_CHARS } == true) {

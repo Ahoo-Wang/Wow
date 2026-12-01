@@ -132,8 +132,9 @@ internal class ServiceRouteHandling(
     ): ServerResponse {
         val caller = authenticator.authenticate(request)
         refuseCall(request)
-        // A target of the caller's own tenant and scope is none (#7498): the call, its reads and its commands name none.
-        val target = headers.target(request)?.elsewhereFor(caller)
+        // A target of the caller's own tenant and scope is none, unless the service reserves it (#7498): the call, its
+        // reads and its commands name none.
+        val target = targets.targetOf(caller, headers.target(request))
         val acting = admit(request, context, route, caller, target)
         // As a command's: an Accept it cannot answer is 406, a body it takes is JSON or 415 (#6818), and a POST takes
         // its type with no body too, which a cross-site page cannot send without a preflight (#7331).

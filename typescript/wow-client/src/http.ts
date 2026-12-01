@@ -72,17 +72,20 @@ export interface WowClientOptions {
  * The scope a caller allowed to act across scopes acts in: the `Wow-Scope`
  * header.
  *
- * - `tenantId`: the tenant to act in; the caller's own when absent.
+ * - `tenantId`: the tenant to act in; the caller's own when absent. `'*'`, on
+ *   a query route, reads every tenant.
  * - `ownerId` and `spaceId`: the scope to act in, as a whole. When both are
- *   absent, the caller acts in its own owner and space, so a target naming
- *   only a tenant keeps them there. When either is given, it names the scope:
- *   a member it leaves out is none, and `null` names none outright. So
+ *   absent, a node keeps the caller's own owner and space, so a target naming
+ *   only a tenant acts there in them; a node of the release before reads a
+ *   tenant alone as no owner and no space, so name the owner and space where
+ *   such a node may answer. When either is given, it names the scope: a member
+ *   it leaves out is none, and `null` names none outright. So
  *   `{ tenantId: 't2', ownerId: null, spaceId: null }` acts in `t2` with no
  *   owner and no space.
  *
  * A target naming exactly the caller's own tenant and scope is no target: the
  * service takes it as the caller's own request, which a caller not allowed to
- * act across scopes may send too.
+ * act across scopes may send too. No id holds a control character.
  */
 export interface TargetScope {
   readonly tenantId?: string;
@@ -92,9 +95,16 @@ export interface TargetScope {
 
 /**
  * An id as `Wow-Scope` writes it: a string when a string holds it (printable
- * ASCII), else an RFC 9651 Display String (#7700).
+ * ASCII), else an RFC 9651 Display String (#7700). One that holds a control
+ * character (C0, DEL or C1) is no id a header names.
  */
 function idOf(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the characters it refuses
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) {
+    throw new TypeError(
+      'A Wow-Scope id holds no control character (C0, DEL or C1).',
+    );
+  }
   return /^[\x20-\x7e]*$/.test(value)
     ? `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
     : displayString(value);
@@ -140,13 +150,16 @@ function scopeMember(
  * dictionary: `tenant="t1", owner="u1", space="s1"`. A member that is `null`
  * is none, `?0` (`owner=?0, space=?0` for no owner and no space), and one
  * that is absent is left out. An id outside printable ASCII is an RFC 9651
- * Display String: `owner=%"%e5%bc%a0%e4%b8%89"` for `张三`.
+ * Display String: `owner=%"%e5%bc%a0%e4%b8%89"` for `张三`. A tenant of `'*'`
+ * is every tenant, the bare token `tenant=*`.
  *
  * @param scope - The scope; at least one of its members is set
  */
 export function formatScope(scope: TargetScope): string {
   const members = [
-    scope.tenantId === undefined ? undefined : `tenant=${idOf(scope.tenantId)}`,
+    scope.tenantId === undefined
+      ? undefined
+      : `tenant=${scope.tenantId === '*' ? '*' : idOf(scope.tenantId)}`,
     scopeMember('owner', scope.ownerId),
     scopeMember('space', scope.spaceId),
   ].filter(member => member !== undefined);

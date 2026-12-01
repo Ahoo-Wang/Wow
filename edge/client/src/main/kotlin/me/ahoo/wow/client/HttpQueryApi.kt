@@ -52,7 +52,6 @@ import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
-import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
@@ -157,15 +156,13 @@ internal class HttpQueryApi(
         fun root(): CallWire? = if (transport.mode is ClientMode.Service) caller.rootOf(ids.next(), target) else null
 
         /**
-         * The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`, its
-         * scope written only when it names one (the node keeps the caller's own otherwise, #7498); a target that names
-         * nothing is none.
+         * The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`, the
+         * scope the read acts in ([scopeHeaderOf]); a target that names nothing is none.
          */
         fun headers(): Map<String, String> = buildMap {
             if (revealing) putAll(REVEAL_HEADER)
-            val named = target?.takeIf { it.tenantId != null || it.scope != null }
-            if (named != null && transport.mode is ClientMode.User) {
-                put(WowHeaders.SCOPE, ScopeHeader.format(named))
+            if (transport.mode is ClientMode.User) {
+                caller.scopeHeaderOf(target)?.let { put(WowHeaders.SCOPE, it) }
             }
         }
     }

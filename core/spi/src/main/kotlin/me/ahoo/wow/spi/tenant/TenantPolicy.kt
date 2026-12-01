@@ -61,8 +61,9 @@ fun interface TenantPolicy {
     /**
      * The tenant [caller] addresses an aggregate of [type] in, with the cross-scope [target] it may name (whether the
      * caller may name one is checked apart), by the one rule ([tenantOf]): a target's tenant is named, whoever names
-     * it, the caller's own included, since a request names it on purpose; with none, the caller's tenant is the acting
-     * one.
+     * it, the caller's own beside another scope included; with none, the caller's tenant is the acting one. A target
+     * of the caller's own tenant and scope is none by then ([targetOf], #7498), so a type of a fixed tenant is in it,
+     * as for a request without one.
      */
     fun tenantOf(type: AggregateType, caller: Caller, target: TargetScope? = null): String =
         target?.tenantId?.let { tenantOf(type, it, null) } ?: tenantOf(type, null, caller.tenantId)
@@ -77,6 +78,16 @@ fun interface TenantPolicy {
      * [Caller.crossScope] alone, so naming one reaches no other tenant and no other target. None by default.
      */
     val reservedTargets: Set<TargetScope> get() = emptySet()
+
+    /**
+     * The target [target] that [caller] names, as admission keeps it (#7498): one this service reserves
+     * ([reservedTargets]) stays a target whatever the caller's own scope is, since a resolver may make the reserved
+     * owner the caller's own (the view store's does) and the command still records that its operator acted elsewhere;
+     * any other that acts in exactly the caller's own tenant and scope is none ([TargetScope.elsewhereFor]). The one
+     * rule of the write side's admission (`CallerAdmission`) and the read side's (`QueryTargets`).
+     */
+    fun targetOf(caller: Caller, target: TargetScope?): TargetScope? =
+        target?.let { if (it in reservedTargets) it else it.elsewhereFor(caller) }
 
     /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
     fun withReserved(targets: Collection<TargetScope>): TenantPolicy {

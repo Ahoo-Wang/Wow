@@ -79,19 +79,21 @@ The prefix `Wow-` is Wow's. Besides the headers above, the public port takes `Wo
 | Token | ASCII: a letter or `*` first, then letters, digits and RFC 8941's token characters, `:` and `/` among them | `owner=u1` |
 | Display String (RFC 9651) | Any id: its UTF-8, a quote, a `%` and every byte outside printable ASCII as `%` and two lowercase hex digits; a backslash is itself | `owner=%"%e5%bc%a0%e4%b8%89"` (`张三`) |
 
-Wow's clients write an id a string holds as a string, and any other id (outside printable ASCII, control characters included) as a Display String; they write no token. The three that spell one id mean the same.
+Wow's clients write an id a string holds as a string, and any other id (outside printable ASCII) as a Display String; they write no token. The three that spell one id mean the same. No id holds a control character (C0, DEL or C1): a Display String that decodes to one is refused, and the clients refuse to write one.
 
-- `tenant` names the tenant to act in; without it, the caller's own. On a query route it may instead be `*`, every tenant, or an inner list, `("t1" "t2")`, which read across tenants when `wow.query.allow-cross-tenant` is on.
+- `tenant` names the tenant to act in; without it, the caller's own. On a query route it may instead be the bare token `*`, every tenant, or an inner list, `("t1" "t2")`, which read across tenants when `wow.query.allow-cross-tenant` is on. Only the bare token means every tenant: a string or a Display String that spells `*` (`tenant="*"`), and a `*` in a list, name no tenant and are refused. The TypeScript client writes a tenant of `'*'` as the token; the Kotlin clients refuse a tenant `*`.
 - `owner` and `space` name the scope to act in, as a whole:
 
 | `owner` | `space` | Acts in |
 | --- | --- | --- |
-| Left out | Left out | The caller's own owner and space: `tenant="t1"` alone acts in `t1` as the caller's own owner and space, and `tenant=*` reads every tenant in them |
+| Left out | Left out | The caller's own owner and space: `tenant="t1"` alone acts in `t1` as the caller's own owner and space, and `tenant=*` reads every tenant in them. A node of the release before reads them as no owner and no space |
 | Named | Left out | That owner, and no space |
 | Left out | Named | No owner, and that space |
 | Named | Named | That owner and that space |
 
 A named member may be `?0`, none. No owner and no space is written `owner=?0, space=?0`, as Wow's clients write it (Kotlin's `Scope.NONE`, TypeScript's `ownerId: null, spaceId: null`); `owner=?0` alone reads the same, its `space` left out. A Boolean is no id, so no owner or space a host gives is ever read as none.
+
+The Kotlin clients, which know their caller, write the scope a request acts in: a target's own scope, else each member the caller has beside the tenant (`tenant="t2", owner="u1"`), and the tenant alone only for a caller with no owner and no space, so a node of this release and one of the release before read the same scope. The TypeScript client writes what the application names: a tenant alone keeps the caller's own owner and space on a node of this release, and a node of the release before reads it as no owner and no space, so name the owner and the space where such a node may answer.
 
 A `Wow-Scope` that acts in exactly the caller's own tenant and scope (`tenant="t1"` alone from a caller of `t1`) is no target: the request is the caller's own, which any caller may send. Any other is a target, which only a caller allowed to act across scopes names, else `403 wow.auth.forbidden`, but for a target the service reserves ([Platform roles](../operate/security#platform-roles)).
 

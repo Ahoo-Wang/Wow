@@ -33,8 +33,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
  *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
  *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. A target that acts in exactly the caller's own
- *   tenant and scope is no target ([TargetScope.elsewhereFor], #7498), which any caller names: [of], [acting] and
- *   [admit] take it as none. The tenants it reads across (`reads`) take a cross-scope caller alone.
+ *   tenant and scope is no target unless the service reserves it ([TenantPolicy.targetOf], #7498), which any caller
+ *   names: [of], [acting] and [admit] take it as none. The tenants it reads across (`reads`) take a cross-scope caller
+ *   alone.
  * - A cross-tenant read is refused while [crossTenant] is off (`wow.query.allow-cross-tenant`),
  *   [QueryErrors.FORBIDDEN] too.
  * - The tenant follows [tenants]: a type whose tenant is fixed is read in that tenant alone, so a
@@ -58,7 +59,7 @@ class QueryTargets(
         reads: CrossTenant? = null,
         entry: QueryEntry = QueryEntry.HTTP,
     ): QueryCaller {
-        val named = target?.elsewhereFor(caller)
+        val named = targetOf(caller, target)
         check(caller, named, reads)
         val scope = named?.scope ?: caller.scope
         if (reads != null) {
@@ -84,7 +85,7 @@ class QueryTargets(
      * [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun acting(caller: Caller, target: TargetScope? = null): Caller {
-        val named = target?.elsewhereFor(caller)
+        val named = targetOf(caller, target)
         check(caller, named, null)
         return caller.copyWith(tenantId = named?.tenantId ?: caller.tenantId, scope = named?.scope ?: caller.scope)
     }
@@ -95,8 +96,14 @@ class QueryTargets(
      * target of its own tenant and scope is none. Throws the [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun admit(caller: Caller, target: TargetScope? = null, reads: CrossTenant? = null) {
-        check(caller, target?.elsewhereFor(caller), reads)
+        check(caller, targetOf(caller, target), reads)
     }
+
+    /**
+     * The target [caller] names, as the read side keeps it ([TenantPolicy.targetOf], #7498): none for its own tenant
+     * and scope, unless the service reserves it. A service route hands its call this one.
+     */
+    fun targetOf(caller: Caller, target: TargetScope?): TargetScope? = tenants.targetOf(caller, target)
 
     /**
      * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
