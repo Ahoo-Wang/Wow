@@ -93,11 +93,21 @@ class RecreatedTopicReadTest {
             }.exceptionOrNull()
         }
         eventually { shared.assignment() == setOf(zero) }
-        shared.updateEndOffsets(mapOf(zero to epochs.size.toLong()))
-        epochs.forEachIndexed { offset, epoch -> shared.addRecord(record(offset.toLong(), epoch)) }
+        arriveInOnePoll(shared, epochs)
         val ended = withTimeout(10.seconds) { reading.await() }
         seen.toList() to ended
     }
+
+    /**
+     * Records at the leader epochs [epochs] (by offset) arriving at [consumer] in its next poll, all of them: added one
+     * by one from the test's thread, a read that a lower epoch ends could close the consumer before the last was added,
+     * and the add would fail (#7652). The task runs inside the reading thread's poll, which the read cannot leave.
+     */
+    private fun arriveInOnePoll(consumer: MockConsumer<String, ByteArray>, epochs: List<Int?>) =
+        consumer.schedulePollTask {
+            consumer.updateEndOffsets(mapOf(zero to epochs.size.toLong()))
+            epochs.forEachIndexed { offset, epoch -> consumer.addRecord(record(offset.toLong(), epoch)) }
+        }
 
     @Test
     fun `a record at a lower leader epoch than the one before it ends the read as a gap, after what came before`(): Unit =
@@ -196,10 +206,13 @@ class RecreatedTopicReadTest {
             shared.addRecord(record(0, 3))
             shared.addRecord(record(1, 3))
             eventually { seen.size == 2 }
-            // The topic created again: its partition ends before the read's offset, and holds a record of its own.
-            shared.updateEndOffsets(mapOf(zero to 1L))
-            shared.setPollException(OffsetOutOfRangeException(mapOf(zero to 2L)))
-            shared.addRecord(record(0, 0))
+            // The topic created again: its partition ends before the read's offset, and holds a record of its own. All
+            // of it in one poll, since that poll ends the read and closes the consumer (#7652).
+            shared.schedulePollTask {
+                shared.updateEndOffsets(mapOf(zero to 1L))
+                shared.setPollException(OffsetOutOfRangeException(mapOf(zero to 2L)))
+                shared.addRecord(record(0, 0))
+            }
 
             val ended = withTimeout(10.seconds) { reading.await() }
             ended.assert().isInstanceOf(OffsetGapException::class.java)
@@ -241,8 +254,7 @@ class RecreatedTopicReadTest {
             runCatching { source.read(topic, 0, 0).collect { seen += it.offset } }.exceptionOrNull()
         }
         eventually { own.assignment() == setOf(zero) }
-        own.updateEndOffsets(mapOf(zero to 4L))
-        listOf(4, 4, 0, 0).forEachIndexed { offset, epoch -> own.addRecord(record(offset.toLong(), epoch)) }
+        arriveInOnePoll(own, listOf(4, 4, 0, 0))
 
         val ended = withTimeout(10.seconds) { second.await() }
         ended.assert().isInstanceOf(RecreatedTopicException::class.java)

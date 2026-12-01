@@ -13,11 +13,13 @@
 
 package me.ahoo.wow.postgres
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -39,7 +41,9 @@ import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,10 +101,18 @@ class PostgresEventLogTest : EventLogSpec() {
     override fun refused(stream: EventStreamRecord): EventStreamRecord =
         stream.withEvents(listOf(EventRecord.of("x.aggregate.Named", 1, """{"name":"a\u0000b"}""")))
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `a commit of this log costs its idle tail one read`(): Unit = runBlocking {
         // B.D diagnostics: the poll a commit wakes finds the entry and keeps the backoff, without a run of short polls.
-        val counted = CountedDataSource(PostgresFixture.dataSource)
+        // What makes the count certain (#7709): the tail waits on a clock the test holds, so only a commit or the test
+        // ends a wait and no idle poll falls among the commits, however slow the runner; and its last idle read is held
+        // once its query has answered, so the first commit lands while no read is under way. A read that took its mark
+        // before a commit and queried after it would find the entry unwoken, and rightly bring the tail back to its
+        // poll interval.
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val counted = CountedDataSource(holdingTailRead(PostgresFixture.dataSource, IDLE_POLLS + 1, held, release))
         val context = PostgresFixture.newContext()
         val log = PostgresEventLog(
             counted.dataSource,
@@ -110,27 +122,72 @@ class PostgresEventLogTest : EventLogSpec() {
         ).also { it.createSchema() }
         val type = AggregateType(context, "order")
         log.append(stream("a", 1, aggregate = type))
-        fun reads(mark: Int) = counted.since(mark).count { it.contains("AS head") }
-        val start = counted.begin()
+        fun reads(mark: Int) = counted.since(mark).count { it.contains(TAIL_READ) }
+        val clock = TestCoroutineScheduler()
         val received = Channel<LogEntry>(Channel.UNLIMITED)
-        val tail = launch(Dispatchers.Default) { log.tail(0).collect { received.send(it) } }
+        val tail = launch(UnconfinedTestDispatcher(clock)) { log.tail(0).collect { received.send(it) } }
         try {
             withTimeout(tailTimeout) { received.receive() }
-            // Twelve empty polls back the tail off to seconds between polls.
+            // Twelve empty polls, each fired by the clock, back the tail off to seconds between polls. The read after
+            // them is held.
             withTimeout(tailTimeout) {
-                while (reads(start) < IDLE_POLLS) {
-                    delay(10)
+                while (held.count > 0) {
+                    clock.advanceUntilIdle()
+                    delay(1)
                 }
             }
             val mark = counted.begin()
-            for (version in 2..COMMITS + 1) {
+            val idleSince = clock.currentTime
+            // A commit the held read cannot find: released, the tail sees it in its wait, and its next poll is woken.
+            log.append(stream("a", 2, aggregate = type))
+            release.countDown()
+            withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(2)
+            for (version in 3..COMMITS + 1) {
                 log.append(stream("a", version, aggregate = type))
                 withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(version)
             }
-            delay(SETTLE_MS)
             reads(mark).assert().isEqualTo(COMMITS)
+            // The backoff is kept: the clock moved on, the tail polls next once the wait it had backed off to is over,
+            // not after its poll interval.
+            withTimeout(tailTimeout) {
+                while (clock.currentTime == idleSince) {
+                    clock.advanceUntilIdle()
+                    delay(1)
+                }
+            }
+            (clock.currentTime - idleSince).milliseconds.assert().isEqualTo(BACKED_OFF)
         } finally {
+            release.countDown()
             tail.cancel()
+        }
+    }
+
+    /**
+     * [target], whose [nth] read of a tail, once its query has answered, counts [held] down and waits for [release]:
+     * what is committed meanwhile, that read cannot find.
+     */
+    private fun holdingTailRead(
+        target: DataSource,
+        nth: Int,
+        held: CountDownLatch,
+        release: CountDownLatch,
+    ): DataSource {
+        val reads = AtomicInteger()
+        return proxy(DataSource::class.java, target) { name, _ ->
+            if (name != "getConnection") return@proxy null
+            val connection = target.connection
+            proxy(Connection::class.java, connection) { method, arguments ->
+                val sql = arguments.firstOrNull() as? String
+                if (method != "prepareStatement" || sql?.contains(TAIL_READ) != true) return@proxy null
+                val statement = connection.prepareStatement(sql)
+                proxy(PreparedStatement::class.java, statement) { call, _ ->
+                    if (call != "executeQuery" || reads.incrementAndGet() != nth) return@proxy null
+                    statement.executeQuery().also {
+                        held.countDown()
+                        release.await()
+                    }
+                }
+            }
         }
     }
 
@@ -155,9 +212,14 @@ class PostgresEventLogTest : EventLogSpec() {
 
     private companion object {
         const val CLOCKED_PARTITIONS = 4
-        const val IDLE_POLLS = 13
+        const val IDLE_POLLS = 12
         const val COMMITS = 5
-        const val SETTLE_MS = 100L
+
+        /** The wait [IDLE_POLLS] empty polls back a tail off to from a poll interval of 1 ms, each doubling it. */
+        val BACKED_OFF = (1 shl IDLE_POLLS).milliseconds
+
+        /** A tail's read: its statement, and no other here, names the partition's head. */
+        const val TAIL_READ = "AS head"
 
         /** A group's statement ([PostgresEventLogTables.appendGroup]). */
         const val GROUP_STATEMENT = "WITH input"

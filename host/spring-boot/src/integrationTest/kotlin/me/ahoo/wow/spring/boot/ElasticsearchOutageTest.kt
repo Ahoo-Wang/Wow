@@ -62,29 +62,30 @@ class OutageElasticsearchClient {
 class ElasticsearchOutageTest {
     private val run: String = UUID.randomUUID().toString().take(SUFFIX)
 
+    private val settings: Array<Pair<String, Any>> = arrayOf(
+        "wow.log.partitions" to 2,
+        "wow.state-cache.capacity" to 0,
+        "wow.stores.mongo.type" to "mongo",
+        "wow.stores.mongo.database" to "outage_log_$run",
+        "test.mongo.url" to WowContainers.mongoUrl,
+        "wow.log.store" to "mongo",
+        "wow.stores.es.type" to "elasticsearch",
+        "wow.stores.es.index-prefix" to "outage$run",
+        "wow.aggregates.[$BANK.account].snapshot.store" to "es",
+        "wow.health.stores.down-after" to "PT2S",
+        "wow.node.sample-interval" to "PT1S",
+        // Longer than the store's bound: a paused store's load fails, and the command commits, before it ends.
+        "wow.wait.default-timeout" to "PT6S",
+    )
+
+    /**
+     * The host the outage is seen from, its store's requests bounded by 2 s. A host's first start creates the store's
+     * indexes, which a loaded runner's Elasticsearch may take longer than that to answer (#7689, #7103): a host bounded
+     * by the store's default creates them first, so the 2 s bound holds the requests of the outage, not the creation.
+     */
     private val host: Host by lazy {
-        startHost(
-            "wow.log.partitions" to 2,
-            "wow.state-cache.capacity" to 0,
-            "wow.stores.mongo.type" to "mongo",
-            "wow.stores.mongo.database" to "outage_log_$run",
-            "test.mongo.url" to WowContainers.mongoUrl,
-            "wow.log.store" to "mongo",
-            "wow.stores.es.type" to "elasticsearch",
-            "wow.stores.es.index-prefix" to "outage$run",
-            "wow.stores.es.operation-timeout" to "PT2S",
-            "wow.aggregates.[$BANK.account].snapshot.store" to "es",
-            "wow.health.stores.down-after" to "PT2S",
-            "wow.node.sample-interval" to "PT1S",
-            // Longer than the store's bound: a paused store's load fails, and the command commits, before it ends.
-            "wow.wait.default-timeout" to "PT6S",
-            sources = listOf(
-                HostTestApp::class.java,
-                OutageElasticsearchClient::class.java,
-                OutageMeters::class.java,
-                MongoClientConfiguration::class.java,
-            ),
-        )
+        startHost(*settings, sources = SOURCES).close()
+        startHost(*settings, "wow.stores.es.operation-timeout" to "PT2S", sources = SOURCES)
     }
 
     @AfterAll
@@ -177,6 +178,12 @@ class ElasticsearchOutageTest {
 
         /** The address of the test's own Elasticsearch, which it pauses and stops. */
         val address: String get() = elasticsearch.httpHostAddress
+        private val SOURCES = listOf(
+            HostTestApp::class.java,
+            OutageElasticsearchClient::class.java,
+            OutageMeters::class.java,
+            MongoClientConfiguration::class.java,
+        )
         private const val OK = 200
         private const val UNAVAILABLE = 503
         private const val TIMED_OUT = 504
