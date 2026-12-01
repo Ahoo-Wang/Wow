@@ -202,6 +202,14 @@ class RecordValuesTest {
         // A payload printed in a log or an exception names its event, never a value of its body (#7529).
         StateEventPayload.of("a.b.C", 1, json.objectNode().put("card", "4111")).toString().assert()
             .isEqualTo("StateEventPayload(name=a.b.C, revision=1)")
+        // A state names its version and schema, never a value of it; a record names its access attributes, never their
+        // values (#7529).
+        val card = json.objectNode().put("card", "4111")
+        PublishedState.of(1, "f", card).toString().assert().isEqualTo("PublishedState(version=1, schemaFingerprint=f)")
+        stateEvent().copyWith(state = PublishedState.of(1, "f", card), access = mapOf("region" to "north-7"))
+            .toString().assert().doesNotContain("4111", "north-7").contains("access=[region]")
+        snapshot().copyWith(state = card.toString(), access = mapOf("region" to "north-7")).toString().assert()
+            .doesNotContain("4111", "north-7").contains("version=1", "stateRevision=1", "access=[region]")
         valueSemantics(
             { Origin.of("sales-service", "node-1", "10.0.0.1:8081") },
             Origin.of("sales-service", "node-2", "")
