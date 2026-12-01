@@ -171,6 +171,8 @@ internal class PeerAdmission(
             operator = origin.operator,
             wait = plan.within(minOf(plan.timeout, options.maxTimeout)),
             caller = caller,
+            // The body as received travels to the peer's intake in place of the object.
+            received = request.body.receivedAs(decoded.value),
         )
         return Admission.Relayed(admitted, facts.function, relay)
     }

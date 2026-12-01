@@ -50,6 +50,11 @@ import me.ahoo.wow.api.schedule.ScheduleContext
  * command to the node that decides it, through the cluster channel and the command topics. A command no caller sent
  * has none: a derived one ([causation]), or one a producer wrote on a command topic without one.
  *
+ * [received] is the body as a port or a command topic received it, while [body] is the object it was read into
+ * ([ReceivedBody]): the runtime carries it to the node that decides the command in place of writing the object again,
+ * so a default nobody gave is not on the wire. Wow's own: never recorded, compared or logged, and dropped by a copy
+ * with another body. A command a transformer made, a derived one and a timer's carry none.
+ *
  * Fields may be added: admission builds a command, and the test DSL builds one for a test; the
  * constructor is internal to Wow.
  */
@@ -66,6 +71,8 @@ class Command<C : Any> @InternalWowApi constructor(
     val wait: WaitPlan = WaitPlan.DEFAULT,
     @property:InternalWowApi
     val caller: Caller? = null,
+    @property:InternalWowApi
+    val received: ReceivedBody? = null,
 ) {
     init {
         require(id.isNotBlank()) { "A command needs an id." }
@@ -103,7 +110,10 @@ class Command<C : Any> @InternalWowApi constructor(
             subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
         )
 
-    /** This Command with the given fields replaced: Wow's own copy, left out of the ABI. */
+    /**
+     * This Command with the given fields replaced: Wow's own copy, left out of the ABI. Its [received] body is kept
+     * only while its body is the object that body was read into.
+     */
     @InternalWowApi
     fun copyWith(
         id: String = this.id,
@@ -117,6 +127,7 @@ class Command<C : Any> @InternalWowApi constructor(
         operator: Operator? = this.operator,
         wait: WaitPlan = this.wait,
         caller: Caller? = this.caller,
+        received: ReceivedBody? = this.received,
     ): Command<C> = Command(
         id,
         requestId,
@@ -129,6 +140,8 @@ class Command<C : Any> @InternalWowApi constructor(
         operator,
         wait,
         caller,
+        // Only while the body is still the object the JSON was read into.
+        received?.takeIf { it.of === body },
     )
 
     override fun equals(other: Any?): Boolean =
@@ -136,7 +149,7 @@ class Command<C : Any> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // The caller is left out, its claims with it: a command is logged.
+    // The caller is left out, its claims with it, and so is the body as received: a command is logged.
     override fun toString(): String =
         "Command(id=$id, requestId=$requestId, ref=$ref, body=$body, expectedVersion=$expectedVersion, " +
             "scope=$scope, headers=$headers, causation=$causation, operator=$operator, wait=$wait)"

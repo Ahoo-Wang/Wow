@@ -20,6 +20,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.ReceivedBody
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
@@ -460,8 +461,10 @@ object ClusterCodec {
 
     /**
      * [command], of the command type named [type], in its wire form, with the [replyTo] of a rejection, sent for the
-     * [actingTenant] ([CommandWire.actingTenant]). Its body is written with exactly what its class reads
-     * ([CommandBodyJson]): a write-only property in, a computed one out, a `null` as `null` (#7534, #7574).
+     * [actingTenant] ([CommandWire.actingTenant]). Its body is the one it was received with while its body is still the
+     * object that was read into ([Command.received]): what its sender gave, so a property nobody set is not on the
+     * wire (#7534). Otherwise it is written with exactly what its class reads ([CommandBodyJson]): a write-only
+     * property in, a computed one out, a `null` as `null` (#7534, #7574).
      */
     fun wire(type: String, command: Command<*>, replyTo: ReplyTo? = null, actingTenant: String? = null): CommandWire =
         CommandWire(
@@ -469,7 +472,7 @@ object ClusterCodec {
             id = command.id,
             requestId = command.requestId,
             ref = command.ref,
-            body = CommandBodyJson.tree(command.body),
+            body = receivedOf(command) ?: CommandBodyJson.tree(command.body),
             expectedVersion = command.expectedVersion,
             scope = command.scope,
             headers = command.headers,
@@ -479,6 +482,19 @@ object ClusterCodec {
             caller = command.caller?.let(CallerWire::of),
             actingTenant = actingTenant,
         )
+
+    /**
+     * The body [command] was received with, as a tree, while its body is still the object it was read into: a port's
+     * bytes parsed, one parse in place of the object's one write, or a command topic's tree as it is. Null otherwise.
+     */
+    private fun receivedOf(command: Command<*>): JsonNode? {
+        val received = command.received?.takeIf { it.of === command.body } ?: return null
+        return when (val json = received.json) {
+            is JsonNode -> json
+            is ByteArray -> mapper.readTree(json)
+            else -> null
+        }
+    }
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
     private val bodies = CommandBodies(mapper, unknownNullIsAbsent = true)
@@ -499,7 +515,8 @@ object ClusterCodec {
     fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
         val type = model.findCommandType(wire.type) ?: return WireCommand.UnknownType
         return when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
-            is Decoded -> WireCommand.Of(commandOf(wire, read.value))
+            // Its tree travels on in place of the object if this node writes the command again.
+            is Decoded -> WireCommand.Of(commandOf(wire, read.value, ReceivedBody(read.value, wire.body)))
             is Undecodable -> WireCommand.Malformed(read.error(type.name))
         }
     }
@@ -517,7 +534,11 @@ object ClusterCodec {
         return commandOf(wire, mapper.treeToValue(wire.body, type.type))
     }
 
-    private fun commandOf(wire: CommandWire, body: Any): Command<*> =
+    /**
+     * The command [wire] holds, its body read into [body], with the body as [received]: none for a timer's stored
+     * command, which may hold a property its class has since dropped, and is written from its object.
+     */
+    private fun commandOf(wire: CommandWire, body: Any, received: ReceivedBody? = null): Command<*> =
         Command(
             id = wire.id,
             requestId = wire.requestId,
@@ -529,6 +550,7 @@ object ClusterCodec {
             causation = wire.causation,
             operator = wire.operator,
             caller = wire.caller?.caller(),
+            received = received,
         )
 }
 

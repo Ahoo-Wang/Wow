@@ -93,4 +93,19 @@ class CommandTest {
         assertThrownBy<IllegalArgumentException> { Causation(" ", "upstream") }
         assertThrownBy<IllegalArgumentException> { Causation("root", "") }
     }
+
+    @Test
+    fun `the body as received is kept by a copy with the same body only, and no comparison or text holds it`() {
+        val body = mapOf("amount" to 1)
+        val ref = AggregateType("bank", "account").ref("t", "a-1")
+        val received = ReceivedBody(body, """{"amount":1}""".toByteArray())
+        val command = Command("c-1", "r-1", ref, body, received = received)
+
+        command.copyWith(requestId = "r-2").received.assert().isSameAs(received)
+        command.copyWith(body = mapOf("amount" to 1)).received.assert().isNull()
+        command.assert().isEqualTo(Command("c-1", "r-1", ref, body))
+        command.hashCode().assert().isEqualTo(Command("c-1", "r-1", ref, body).hashCode())
+        command.toString().assert().doesNotContain("received", "amount\":1")
+        received.toString().assert().isEqualTo("ReceivedBody")
+    }
 }

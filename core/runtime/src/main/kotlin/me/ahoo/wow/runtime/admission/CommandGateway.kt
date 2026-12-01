@@ -575,6 +575,9 @@ class CommandGateway @InternalWowApi constructor(
             operator = operator,
             wait = plan.within(minOf(plan.timeout, coordinator.options.maxTimeout)),
             caller = caller,
+            // The body as received travels in place of the object, unless a transformer ran: it is the one place
+            // meant to change a command, and its result is written from its object, even when it is the same one.
+            received = if (transformer == null) request.body.receivedAs(decoded.value) else null,
         )
         return Admission.Admitted(command.model, admitted, facts.transformedFrom, call)
     }

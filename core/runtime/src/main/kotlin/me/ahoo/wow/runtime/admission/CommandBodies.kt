@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.admission
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.decide.ReceivedBody
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
@@ -161,3 +162,14 @@ internal fun Undecodable.error(name: String): ErrorInfo =
 /** The refusal of a body that does not read as the command [name]. */
 internal fun Facts.undecodable(body: Undecodable, name: String): Admission.Refused =
     body.error(name).let { refuse(it.code, it.message, violations = it.violations) }
+
+/**
+ * This body as received, beside [decoded], the object it was read into: a port's bytes or a parsed tree, which the
+ * runtime writes in place of the object ([me.ahoo.wow.api.decide.Command.received]); none for a command object, which
+ * nobody sent as JSON.
+ */
+internal fun CommandBody.receivedAs(decoded: Any): ReceivedBody? = when (this) {
+    is CommandBody.Bytes -> ReceivedBody(decoded, bytes)
+    is CommandBody.Tree -> ReceivedBody(decoded, node)
+    else -> null
+}
