@@ -77,7 +77,9 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   that breaks the loading of its history. A name no longer retired breaks too; one newly retired is additive.
  *
  * - Schemas follow [SchemaCompatibility]: a removed field, a narrowed type, a newly required field or a removed enum
- *   value break; an optional field or an enum value added does not. A state and an event are outputs as well
+ *   value break; an optional field or an enum value added does not, but for one added to a command's body, or to a
+ *   value type it reaches, whose schema admits no `null`: the node that admits the command writes its default, which
+ *   a node of the release before refuses during a rollout (#7534). A state and an event are outputs as well
  *   ([SchemaDirection.OUTPUT]): their readers (the state read's and the state trace's clients, the query models',
  *   the published stream's subscribers) read what the service writes now, so a field made optional or nullable, a
  *   type widened or an enum value added breaks, whatever the revision, which only rebuilds or upgrades the service's
