@@ -38,6 +38,7 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -73,7 +74,9 @@ class EventsWriteOnlyFieldsTest {
         ),
     )
 
-    private val schema: QueryModelSchema = runBlocking {
+    private val schema: QueryModelSchema = compiled()
+
+    private fun compiled(): QueryModelSchema = runBlocking {
         val binding = InMemoryEventQueryStorage({ emptyList() }).binding(type)
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
             .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
@@ -100,6 +103,13 @@ class EventsWriteOnlyFieldsTest {
         return queries.mapValues { (_, admit) ->
             runCatching { admit() }.exceptionOrNull()?.let { (it as QuerySchemaValidationException).violation?.code }
         }
+    }
+
+    @Test
+    fun `an aggregate one of whose events marks a name write-only is taken, its events no union`() {
+        // Each record's body is masked by its own event's schema, so the model's variants are no union a removal is
+        // below: the model is built, and each body's own write-only name is removed by its own event's schema.
+        assertDoesNotThrow { compiled() }
     }
 
     @Test

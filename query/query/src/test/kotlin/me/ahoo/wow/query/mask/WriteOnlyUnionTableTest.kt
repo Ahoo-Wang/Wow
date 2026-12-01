@@ -94,27 +94,6 @@ class WriteOnlyUnionTableTest {
             Build.ACCEPTS,
             Read.DECIDES,
         ),
-        "a sealed type, its id a property" to Row(
-            anyOf(
-                mapOf("allOf" to listOf(card, mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "Card"))))),
-                mapOf("allOf" to listOf(note, mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "Note"))))),
-            ),
-            listOf("""{"kind":"Note","number":"R1","text":"R2"}"""),
-            Build.REFUSES,
-            Read.REFUSES,
-        ),
-        "a sealed type, its id a tuple's first position" to Row(
-            anyOf(tuple(mapOf("const" to "Card"), card), tuple(mapOf("const" to "Note"), note)),
-            listOf("""["Note",{"number":"R1","text":"R2"}]"""),
-            Build.REFUSES,
-            Read.REFUSES,
-        ),
-        "a sealed type, its id a wrapper's name" to Row(
-            anyOf(cls("ByCard", "Card" to card), cls("ByNote", "Note" to note)),
-            listOf("""{"Note":{"number":"R1","text":"R2"}}"""),
-            Build.REFUSES,
-            Read.REFUSES,
-        ),
         "a sealed type's data object beside a subtype that removes" to Row(
             oneOf(card, mapOf("type" to "object", "x-wow-class" to "shop.None")),
             listOf("{}"),
@@ -122,6 +101,91 @@ class WriteOnlyUnionTableTest {
             Read.REFUSES,
         ),
     )
+
+    /**
+     * The forms the generator writes for a sealed type whose base property `pin` (`val pin: String` of the sealed
+     * type, which each subtype overrides) a declared schema marks write-only: copied into each subtype's own properties,
+     * so it lies below the union in each form that has one. Without `@JsonTypeInfo` the type is its base class alone.
+     * The wrapper's ids are named by `@JsonTypeName`: a nested class's default id (`Outer${'$'}Inner`) is a name no query
+     * path takes, below which the build refuses a write-only property for any payload.
+     */
+    private val polymorphic: Map<String, Map<String, Any?>> = mapOf(
+        "without @JsonTypeInfo" to """{"type":"object","properties":{"pin":$PIN},"required":["pin"],""" +
+            """"x-wow-class":"shop.Untyped"}""",
+        "its id a property (PROPERTY)" to """{"anyOf":[""" +
+            """{"allOf":[{"type":"object","properties":{"last4":$STRING,"pin":$PIN},"required":["last4","pin"],""" +
+            """"x-wow-class":"shop.P${'$'}Card"},{"type":"object","properties":{"kind":{"const":"P${'$'}Card"}},""" +
+            """"required":["kind"]}],"x-wow-class":"shop.P${'$'}Card"},""" +
+            """{"allOf":[{"type":"object","properties":{"pin":$PIN,"text":$STRING},"required":["pin","text"],""" +
+            """"x-wow-class":"shop.P${'$'}Note"},{"type":"object","properties":{"kind":{"const":"P${'$'}Note"}},""" +
+            """"required":["kind"]}],"x-wow-class":"shop.P${'$'}Note"}],"x-wow-class":"shop.P"}""",
+        "its id a tuple's first position (WRAPPER_ARRAY)" to """{"anyOf":[""" +
+            """{"type":"array","prefixItems":[{"type":"string","const":"A${'$'}Card"},{"type":"object",""" +
+            """"properties":{"last4":$STRING,"pin":$PIN},"required":["last4","pin"],"x-wow-class":"shop.A${'$'}Card"}],""" +
+            """"x-wow-class":"shop.A${'$'}Card"},""" +
+            """{"type":"array","prefixItems":[{"type":"string","const":"A${'$'}Note"},{"type":"object",""" +
+            """"properties":{"pin":$PIN,"text":$STRING},"required":["pin","text"],"x-wow-class":"shop.A${'$'}Note"}],""" +
+            """"x-wow-class":"shop.A${'$'}Note"}],"x-wow-class":"shop.A"}""",
+        "its id a wrapper's name (WRAPPER_OBJECT)" to """{"anyOf":[""" +
+            """{"type":"object","properties":{"OCard":{"type":"object","properties":{"last4":$STRING,"pin":$PIN},""" +
+            """"required":["last4","pin"],"x-wow-class":"shop.OCard"}},"required":["OCard"],""" +
+            """"x-wow-class":"shop.OCard"},""" +
+            """{"type":"object","properties":{"ONote":{"type":"object","properties":{"pin":$PIN,"text":$STRING},""" +
+            """"required":["pin","text"],"x-wow-class":"shop.ONote"}},"required":["ONote"],""" +
+            """"x-wow-class":"shop.ONote"}],"x-wow-class":"shop.O"}""",
+    ).mapValues { (_, json) -> schemaOf(json) }
+
+    /** A value of each [polymorphic] form, as Jackson writes it, its `pin` stored `W1`. */
+    private val polymorphicValues: Map<String, String> = mapOf(
+        "without @JsonTypeInfo" to """{"pin":"W1"}""",
+        "its id a property (PROPERTY)" to """{"kind":"P${'$'}Note","pin":"W1","text":"R1"}""",
+        "its id a tuple's first position (WRAPPER_ARRAY)" to """["A${'$'}Note",{"pin":"W1","text":"R1"}]""",
+        "its id a wrapper's name (WRAPPER_OBJECT)" to """{"ONote":{"pin":"W1","text":"R1"}}""",
+    )
+
+    /** A state of each [polymorphic] form: taken where no union is above `pin`, else refused by both. */
+    private fun generatedForms(): Map<String, Row> = polymorphic.mapKeys { (form, _) -> "a sealed type, $form" }
+        .mapValues { (name, schema) ->
+            val form = name.removePrefix("a sealed type, ")
+            val taken = form == "without @JsonTypeInfo"
+            Row(
+                schema,
+                listOf(checkNotNull(polymorphicValues[form])),
+                if (taken) Build.ACCEPTS else Build.REFUSES,
+                if (taken) Read.DECIDES else Read.REFUSES,
+            )
+        }
+
+    /** The several kinds one `type` names, or a schema without `type` holding the keywords of both, read as a union. */
+    private fun severalKinds(): Map<String, Row> {
+        val named = mapOf("pin" to pin, "a" to string)
+        return mapOf(
+            "an object or an array, by its type" to Row(
+                mapOf("type" to listOf("object", "array"), "properties" to named, "items" to string),
+                listOf("""{"pin":"W1","a":"R1"}""", """["R2"]"""),
+                Build.REFUSES,
+                Read.REFUSES,
+            ),
+            "an object or a string, by its type" to Row(
+                mapOf("type" to listOf("object", "string"), "properties" to named),
+                listOf("""{"pin":"W1","a":"R1"}""", """"R2""""),
+                Build.REFUSES,
+                Read.REFUSES,
+            ),
+            "an object or an array, by its keywords" to Row(
+                mapOf("properties" to named, "items" to string),
+                listOf("""{"pin":"W1","a":"R1"}""", """["R2"]"""),
+                Build.REFUSES,
+                Read.REFUSES,
+            ),
+            "an object or null, by its type" to Row(
+                mapOf("type" to listOf("object", "null"), "properties" to named),
+                listOf("""{"pin":"W1","a":"R1"}""", "null"),
+                Build.ACCEPTS,
+                Read.DECIDES,
+            ),
+        )
+    }
 
     /** The shapes the four review rounds named. */
     private fun reviewed(): Map<String, Row> {
@@ -247,7 +311,7 @@ class WriteOnlyUnionTableTest {
 
     @Test
     fun `the build and the read side decide each shape as the table says`() {
-        val rows = generated() + reviewed() + probed()
+        val rows = generated() + generatedForms() + severalKinds() + reviewed() + probed()
         val verdicts = rows.mapValues { (_, row) -> buildOf(row) to readOf(row) }
         verdicts.assert().isEqualTo(rows.mapValues { (_, row) -> row.build to row.read })
         verdicts.values.assert().noneMatch { (build, read) -> build == Build.ACCEPTS && read == Read.ANSWERS }
@@ -282,11 +346,32 @@ class WriteOnlyUnionTableTest {
     }
 
     @Test
+    fun `a scheduled command of each generated form is answered null below a union, and decided without one`() {
+        polymorphic.mapValues { (form, schema) -> scheduled(schema, checkNotNull(polymorphicValues[form])) }.assert()
+            .isEqualTo(
+                mapOf(
+                    "without @JsonTypeInfo" to listOf("""{"v":{}}""", """{"v":{}}"""),
+                    "its id a property (PROPERTY)" to listOf("null", "null"),
+                    "its id a tuple's first position (WRAPPER_ARRAY)" to listOf("null", "null"),
+                    "its id a wrapper's name (WRAPPER_OBJECT)" to listOf("null", "null"),
+                ),
+            )
+    }
+
+    @Test
     fun `a scheduled command is answered null where the read side does not decide its removal, as it reads it`() {
         val tuple = mapOf("type" to "array", "prefixItems" to listOf(card), "items" to note)
         scheduled(tuple, """[{"number":"W1","last4":"R1"}]""").assert().containsOnly("null")
         val parts = mapOf("anyOf" to listOf(card), "oneOf" to listOf(cls("K", "k" to string)))
         scheduled(parts, """{"number":"W1","last4":"R1","k":"R2"}""").assert()
             .containsOnly("""{"v":{"last4":"R1","k":"R2"}}""")
+    }
+
+    private companion object {
+        const val STRING = """{"type":"string"}"""
+        const val PIN = """{"type":"string","writeOnly":true}"""
+
+        @Suppress("UNCHECKED_CAST")
+        fun schemaOf(json: String): Map<String, Any?> = WowJson.mapper.readValue(json, Map::class.java) as Map<String, Any?>
     }
 }
