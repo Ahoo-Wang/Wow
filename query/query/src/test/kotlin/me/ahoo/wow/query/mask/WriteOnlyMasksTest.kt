@@ -83,6 +83,7 @@ class WriteOnlyMasksTest {
                 "note" to string,
                 "card" to ref("Card"),
                 "cards" to mapOf("type" to "array", "items" to ref("Card")),
+                "byKey" to mapOf("type" to "object", "additionalProperties" to ref("Card")),
             ),
             "Card" to classOf("Card", "cvv" to pan, "last4" to string),
             "Paid" to mapOf("type" to "object", "properties" to mapOf("pan" to pan, "sku" to string)),
@@ -95,8 +96,10 @@ class WriteOnlyMasksTest {
     private fun json(text: String): JsonNode = WowJson.mapper.readTree(text)
 
     private val stored = """{"pan":"4111111111111111","pin":"1234","note":"n",""" +
-        """"card":{"cvv":"123","last4":"1111"},"cards":[{"cvv":"456","last4":"2222"}]}"""
-    private val answered = """{"note":"n","card":{"last4":"1111"},"cards":[{"last4":"2222"}]}"""
+        """"card":{"cvv":"123","last4":"1111"},"cards":[{"cvv":"456","last4":"2222"}],""" +
+        """"byKey":{"k":{"cvv":"789","last4":"3333"}}}"""
+    private val answered = """{"note":"n","card":{"last4":"1111"},"cards":[{"last4":"2222"}],""" +
+        """"byKey":{"k":{"last4":"3333"}}}"""
 
     @Test
     fun `a state read and a snapshot's record leave it out, sensitive or not, at any depth`() {
@@ -106,7 +109,7 @@ class WriteOnlyMasksTest {
         checkNotNull(SchemaMasker.create(schema)).mask(record)["state"].toString().assert().isEqualTo(answered)
         // Nor is it a query path, as before.
         checkNotNull(schema.root.properties["state"]).declaredNames.assert()
-            .containsExactlyInAnyOrder("note", "card", "cards")
+            .containsExactlyInAnyOrder("note", "card", "cards", "byKey")
     }
 
     @Test
