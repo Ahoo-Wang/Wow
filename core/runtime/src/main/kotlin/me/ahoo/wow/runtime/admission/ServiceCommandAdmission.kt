@@ -129,13 +129,11 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Whether [command], of [model], is a caller's request for an internal command (`@InternalCommand`, its class's own
-     * mark), which this context answers as one it does not have, as its public port does (#7676). The service's own
-     * command, with no caller or as its own identity, is not.
+     * Whether [command], of [model], is an internal command (`@InternalCommand`, its class's own mark), which this
+     * context answers as one it does not have to a caller's request a relaying node relayed (#7676).
      */
-    fun internalToItsCaller(model: AggregateModel<*>, command: Command<*>): Boolean =
-        command.caller?.service == false &&
-            model.commandType(command.body.javaClass).type.isAnnotationPresent(InternalCommand::class.java)
+    fun internal(model: AggregateModel<*>, command: Command<*>): Boolean =
+        model.commandType(command.body.javaClass).type.isAnnotationPresent(InternalCommand::class.java)
 
     private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
         val caller = command.caller ?: return null

@@ -98,8 +98,17 @@ class PeerCommands(
         return object : CommandRelay {
             override val topic: String = commands.topicOf(context)
 
-            override suspend fun send(command: Command<*>, wait: WaitContext?) =
-                commands.send(ClusterCodec.wire(name, command, actingTenant = actingTenant, target = target), wait)
+            // A caller's request is marked as one, which the target's intake reads (#7676); the service as itself is not.
+            override suspend fun send(command: Command<*>, wait: WaitContext?) = commands.send(
+                ClusterCodec.wire(
+                    name,
+                    command,
+                    actingTenant = actingTenant,
+                    target = target,
+                    relayed = command.caller?.service == false,
+                ),
+                wait,
+            )
         }
     }
 

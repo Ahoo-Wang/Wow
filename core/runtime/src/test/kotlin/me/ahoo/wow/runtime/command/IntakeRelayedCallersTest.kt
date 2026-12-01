@@ -151,31 +151,35 @@ class IntakeRelayedCallersTest {
                 .assert().containsExactly(false, true)
         }
 
-    /** A seal of box `b-1`, sent by [caller]: none for the service's own code. */
-    private fun seal(id: String, caller: Caller?) = ClusterCodec.wire(
+    /** A seal of box `b-1`, sent by [caller], none for the service's own code; [relayed] as a relaying node marks it. */
+    private fun seal(id: String, caller: Caller?, relayed: Boolean) = ClusterCodec.wire(
         "shop.box.Seal",
         Command(id, id, box.ref("acme", "b-1"), Seal("audit"), caller = caller),
         ReplyTo("desk", "DeskSaga.onAsked", box.ref("acme", "order-1"), 1),
         actingTenant = "acme",
+        relayed = relayed,
     )
 
     /**
-     * #7676: a caller's request relayed for an internal command (`@InternalCommand`) is one this context does not have,
-     * as its public port answers it: `wow.command.unhandled` with its REJECTED result, as an unknown command type, by the
-     * resolved command's own mark. The service's own command, with no caller or as its own identity, runs as before.
+     * #7676: a caller's request a relaying node relayed for an internal command (`@InternalCommand`) is one this
+     * context does not have, as its public port answers it: `wow.command.unhandled` with its REJECTED result, as an
+     * unknown command type, by the resolved command's own mark. The intake knows such a record by the mark the relaying
+     * node writes (`CommandWire.relayed`), not by its caller's kind: a record no relaying node marked, the service's own
+     * topic-routed command or an older relaying node's, runs as before, with a caller or without one.
      */
     @Test
-    fun `a caller's request for an internal command is unhandled, and the service's own runs`(): Unit = runBlocking {
-        val intake = intake(TenantPolicy.CALLERS)
-        intake.execute(seal("c-1", alice), null)
-        val refused = refusals().single()
-        refused.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
-        refused.message.assert().isEqualTo("shop.box has no command type shop.box.Seal.")
-        log.read(box.ref("acme", "b-1")).toList().assert().isEmpty()
-        intake.execute(seal("c-2", null), null)
-        intake.execute(seal("c-3", Caller.ofService(SHOP_SERVICE, "acme")), null)
-        log.read(box.ref("acme", "b-1")).toList().assert().hasSize(2)
-    }
+    fun `a relayed caller's request for an internal command is unhandled, and an unmarked record runs`(): Unit =
+        runBlocking {
+            val intake = intake(TenantPolicy.CALLERS)
+            intake.execute(seal("c-1", alice, relayed = true), null)
+            val refused = refusals().single()
+            refused.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+            refused.message.assert().isEqualTo("shop.box has no command type shop.box.Seal.")
+            log.read(box.ref("acme", "b-1")).toList().assert().isEmpty()
+            intake.execute(seal("c-2", alice, relayed = false), null)
+            intake.execute(seal("c-3", null, relayed = false), null)
+            log.read(box.ref("acme", "b-1")).toList().assert().hasSize(2)
+        }
 
     @Test
     fun `a caller of another tenant is refused a type this node fixes to the platform tenant`(): Unit = runBlocking {

@@ -172,9 +172,10 @@ class CommandIntake internal constructor(
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
             is WireCommand.Malformed -> return refuse(wire, wait, read.error)
         }
-        // A caller's request for an internal command is one this context does not have, as its public port answers it,
-        // and one for any other is admitted as that port admits it, by this node's own policy (#7676).
-        if (admission.internalToItsCaller(model, received)) {
+        // A caller's request a relaying node relayed for an internal command is one this context does not have, as its
+        // public port answers it, and one for any other is admitted as that port admits it, by this node's own policy
+        // (#7676). Who wrote the record decides, not its caller's kind: the service's own records are not marked.
+        if (wire.relayed && admission.internal(model, received)) {
             return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
         }
         admission.callerRefusalOf(received, wire.target, wire.actingTenant)?.let { return refuse(wire, wait, it) }

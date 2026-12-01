@@ -70,6 +70,12 @@ import tools.jackson.databind.json.JsonMapper
  * type admits it as that caller's request at its own port, by its own tenant policy and reserved targets. A relaying
  * node of an older version writes no target and a caller moved to where it acts, which the target reads as acting in
  * its own scope. A reader of an older version ignores it.
+ *
+ * [relayed] (an addition within format 1 too) says that a relaying node wrote it for a caller's request
+ * ([me.ahoo.wow.runtime.admission.PeerCommands.relayOf] alone sets it): the target's intake answers such a record for
+ * an internal command (`@InternalCommand`) as one it does not have, as its public port answers that caller (#7676).
+ * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
+ * carry, and neither is a relaying node's of an older version.
  */
 @InternalWowApi
 class CommandWire(
@@ -87,6 +93,7 @@ class CommandWire(
     val caller: CallerWire? = null,
     val actingTenant: String? = null,
     val target: TargetScope? = null,
+    val relayed: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is CommandWire && valueFields() == other.valueFields()
@@ -95,10 +102,10 @@ class CommandWire(
 
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandWire(" +
-        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target)"
+        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed)"
 
     private fun valueFields(): List<Any?> =
-        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target)
+        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed)
 
     /** This CommandWire with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -117,6 +124,7 @@ class CommandWire(
         caller: CallerWire? = this.caller,
         actingTenant: String? = this.actingTenant,
         target: TargetScope? = this.target,
+        relayed: Boolean = this.relayed,
     ): CommandWire = CommandWire(
         type,
         id,
@@ -132,6 +140,7 @@ class CommandWire(
         caller,
         actingTenant,
         target,
+        relayed,
     )
 
     /**
@@ -471,9 +480,10 @@ object ClusterCodec {
 
     /**
      * [command], of the command type named [type], in its wire form, with the [replyTo] of a rejection, sent for the
-     * [actingTenant] ([CommandWire.actingTenant]), the [target] its caller's request named ([CommandWire.target]). Its
-     * body is written with exactly what its class reads ([CommandBodyJson]): a write-only property in, a computed one
-     * out, a `null` as `null` (#7534, #7574).
+     * [actingTenant] ([CommandWire.actingTenant]), the [target] its caller's request named ([CommandWire.target]),
+     * [relayed] when a relaying node writes it for a caller's request ([CommandWire.relayed]). Its body is written with
+     * exactly what its class reads ([CommandBodyJson]): a write-only property in, a computed one out, a `null` as
+     * `null` (#7534, #7574).
      */
     fun wire(
         type: String,
@@ -481,6 +491,7 @@ object ClusterCodec {
         replyTo: ReplyTo? = null,
         actingTenant: String? = null,
         target: TargetScope? = null,
+        relayed: Boolean = false,
     ): CommandWire =
         CommandWire(
             type = type,
@@ -497,6 +508,7 @@ object ClusterCodec {
             caller = command.caller?.let(CallerWire::of),
             actingTenant = actingTenant,
             target = target,
+            relayed = relayed,
         )
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
