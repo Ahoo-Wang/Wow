@@ -31,24 +31,34 @@ class CommandBodyStoredTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
-    fun `every value of the stored command is Wow's JSON's at its path, or null`(row: BodyRow) {
+    fun `every value of the stored command is Wow's JSON's at a path the body writer writes, or a null it may hold`(
+        row: BodyRow,
+    ) {
         val shown = tree(WowJson.mapper.writeValueAsString(row.body))
+        val written = tree(CommandBodyJson.text(row.body))
 
-        val stored = CommandBodyJson.stored(row.body, shown).tree
+        val stored = CommandBodyJson.stored(row.body, shown)
 
-        assertFromShown(JsonPointer.empty(), stored, shown)
+        // Where the two writings do not pair the schedule is refused, and the tree holds Wow's JSON's value there.
+        assertFromShown(JsonPointer.empty(), stored.tree, shown, written.takeIf { stored.unpaired.isEmpty() })
     }
 
-    /** Each scalar of [stored] below [at] is `null` or the scalar [shown] holds at its path. */
-    private fun assertFromShown(at: JsonPointer, stored: JsonNode, shown: JsonNode) {
+    /**
+     * Each node of [stored] below [at] is at a path [written] holds, the body writer's, when it is given; a scalar is
+     * the one [shown] holds there; and a null stands where [shown] holds null or has no such path.
+     */
+    private fun assertFromShown(at: JsonPointer, stored: JsonNode, shown: JsonNode, written: JsonNode?) {
+        written?.let { it.at(at).isMissingNode.assert().describedAs("the body writer writes $at").isFalse() }
         when {
             stored.isObject -> stored.properties().forEach { (name, value) ->
-                assertFromShown(at.appendProperty(name), value, shown)
+                assertFromShown(at.appendProperty(name), value, shown, written)
             }
             stored.isArray -> stored.forEachIndexed { index, item ->
-                assertFromShown(at.appendIndex(index), item, shown)
+                assertFromShown(at.appendIndex(index), item, shown, written)
             }
-            !stored.isNull -> shown.at(at).assert().describedAs("$at").isEqualTo(stored)
+            stored.isNull -> shown.at(at).let { it.isMissingNode || it.isNull }.assert().describedAs("a null at $at")
+                .isTrue()
+            else -> shown.at(at).assert().describedAs("$at").isEqualTo(stored)
         }
     }
 
