@@ -136,9 +136,16 @@ private const val GETTER = "getter"
 private const val SETTER = "setter"
 private const val FIELD = "field"
 
-/** Whether this declaration holds a field of its own: one declared here, not a supertype's it overrides. */
+/**
+ * Whether this declaration holds a field of its own: one declared here, or an override its class declares anew. A
+ * property a class inherits with its type substituted is a member KSP gives the class (an override of another origin
+ * than its class's, a library's), whose field is the supertype's: not one of its own.
+ */
 private fun KSPropertyDeclaration.declaresField(): Boolean =
-    hasBackingField && (findOverridee() == null || Modifier.OVERRIDE in modifiers)
+    hasBackingField && (
+        findOverridee() == null ||
+            Modifier.OVERRIDE in modifiers && origin == (parentDeclaration as? KSClassDeclaration)?.origin
+        )
 
 /**
  * The annotations of this declaration at its [accessor] ([GETTER], [SETTER] or [FIELD]), with the declaration that
