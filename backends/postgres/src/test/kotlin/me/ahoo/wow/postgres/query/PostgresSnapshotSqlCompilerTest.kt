@@ -223,10 +223,24 @@ class PostgresSnapshotSqlCompilerTest {
             statement.sql.assert().contains("(version = ?)")
             statement.parameters.assert().contains(SqlParameter.Int8(3))
         }
-        list(InFilter(QueryField("lastEventTime"), listOf(1, 2))).parameters.assert()
-            .contains(SqlParameter.Array("numeric", listOf(BigDecimal.ONE, BigDecimal.valueOf(2))))
         list(DeletionFilter(DeletionState.DELETED)).sql.assert().contains("WHERE deleted ORDER BY")
         list(DeletionFilter(DeletionState.ALL)).sql.assert().contains("WHERE TRUE ORDER BY")
+    }
+
+    @Test
+    fun `a membership of an integer column binds int8 when every operand is within a long`() {
+        fun member(field: String, vararg values: Any?) = list(InFilter(QueryField(field), values.toList())).parameters
+        // As equality binds one operand: the column is compared as it is, so its index serves (#7593).
+        member("lastEventTime", 1, 2).assert().contains(SqlParameter.Array("int8", listOf(1L, 2L)))
+        member("version", 3, Long.MAX_VALUE).assert().contains(SqlParameter.Array("int8", listOf(3L, Long.MAX_VALUE)))
+        // An integer past a long is no int8: the whole array stays numeric, which holds it exactly (admission refuses
+        // a decimal operand of an integer field).
+        val past = Long.MAX_VALUE.toBigInteger() + java.math.BigInteger.ONE
+        member("lastEventTime", 3, past).assert()
+            .contains(SqlParameter.Array("numeric", listOf(BigDecimal.valueOf(3), BigDecimal(past))))
+        // A state field compares as numeric whatever its declared number type: its array stays numeric.
+        list(InFilter(QUANTITY, listOf(1, 2))).parameters.assert()
+            .contains(SqlParameter.Array("numeric", listOf(BigDecimal.ONE, BigDecimal.valueOf(2))))
     }
 
     @Test

@@ -380,6 +380,7 @@ internal class PostgresFilterCompiler(
                 "bool",
                 values.mapNotNull { (it as SqlParameter.Bool).value }
             )
+            PostgresQueryType.INTEGER, PostgresQueryType.BIGINT -> integralArray(values, operands)
             else -> SqlParameter.Array("numeric", operands.mapNotNull { it.decimal() })
         }
         return parameters.bind(parameter)
@@ -438,6 +439,21 @@ internal class PostgresFilterCompiler(
             } else {
                 SqlParameter.Numeric(operand.decimal())
             }
+
+        /**
+         * The [operands] of a membership of an integer column, [values] as equality binds each ([integral]): `int8[]`
+         * when every one is an `int8`, so the column is compared as it is and its index serves the membership (#7593).
+         * Otherwise (an integer past a long; admission refuses a decimal of an integer field) `numeric[]`, which holds
+         * it exactly, the column cast to it.
+         */
+        private fun integralArray(values: List<SqlParameter>, operands: List<JsonNode>): SqlParameter {
+            val longs = values.mapNotNull { (it as? SqlParameter.Int8)?.value }
+            return if (longs.size == values.size) {
+                SqlParameter.Array("int8", longs)
+            } else {
+                SqlParameter.Array("numeric", operands.mapNotNull { it.decimal() })
+            }
+        }
 
         fun JsonNode.decimal(): BigDecimal? = when {
             isIntegralNumber -> BigDecimal(bigIntegerValue())

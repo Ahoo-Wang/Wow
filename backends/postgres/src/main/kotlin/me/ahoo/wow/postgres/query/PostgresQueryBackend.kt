@@ -60,8 +60,10 @@ import javax.sql.DataSource
  * table (on the bindings of [PostgresEventStorageAdapter]; one record per stream, as stored). A
  * projection is applied to each record as it is read.
  *
- * Every statement runs in its own read transaction under `SET LOCAL statement_timeout` of the admitted timeout;
- * PostgreSQL cancelling it there is a [StorageTimeoutException]. JDBC calls run on [dispatcher],
+ * Every read runs in a read-only transaction of its own under `SET LOCAL statement_timeout` of the admitted timeout;
+ * PostgreSQL cancelling it there is a [StorageTimeoutException]. The transaction reads one snapshot (`REPEATABLE
+ * READ`), so a read of two statements, a keyset window in two parts or an offset page with its total, answers as of
+ * one moment. JDBC calls run on [dispatcher],
  * virtual threads by default. A table not created yet (no snapshot of the aggregate type was saved, no
  * stream appended) holds no records: every primitive answers as over an empty table, as the provisional facts of
  * [PostgresQuerySchemaAdapter] describe it.
@@ -115,6 +117,10 @@ class PostgresQueryBackend internal constructor(
             }
         }
 
+    /**
+     * An offset page and, when asked, its total, of the transaction's one snapshot: the total counts the rows the page
+     * was read from, whatever commits between the two statements.
+     */
     private fun offset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Offset): BackendPage {
         val statement = records.page(query, window)
         val count = if (window.withTotal) {
@@ -135,7 +141,8 @@ class PostgresQueryBackend internal constructor(
 
     /**
      * A keyset window, in one statement or two parts ([PostgresSnapshotSqlCompiler.KeysetWindow]): the second, the rows
-     * whose first key is `NULL`, only runs when the first does not fill the window, for the rows left.
+     * whose first key is `NULL`, only runs when the first does not fill the window, for the rows left. Both read the
+     * transaction's one snapshot, so no row is in both, whatever commits between them (#7589).
      */
     private fun keyset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
         val statements = records.keyset(query, window)
@@ -191,8 +198,9 @@ class PostgresQueryBackend internal constructor(
     }
 
     /**
-     * Runs [block] in a read-only transaction of its own under [timeout], set with the transaction's other bounds in
-     * one round trip ([inTransaction]): a failure is the query's ([queryFailure]). It commits when [block] returns and
+     * Runs [block] in a read-only transaction of its own under [timeout], of one snapshot for every statement [block]
+     * runs, set with the transaction's other bounds in one round trip ([inTransaction]): a failure is the query's
+     * ([queryFailure]). It commits when [block] returns and
      * rolls back when it throws. A table that does not exist yet is empty: the answer is [missing]'s, unless [missed]
      * refuses it.
      */

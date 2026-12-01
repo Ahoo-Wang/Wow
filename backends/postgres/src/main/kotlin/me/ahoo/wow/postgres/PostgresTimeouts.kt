@@ -84,7 +84,8 @@ object PostgresTimeouts {
     /**
      * Bounds the transaction [connection] has just opened by its network timeout: its statements and its
      * lock waits by [serverMillis], its idle time, between two statements, by twice the network timeout. A query's
-     * transaction gives its own budget instead ([statementMillis]) and is [readOnly]. One round trip,
+     * transaction gives its own budget instead ([statementMillis]) and is [readOnly], of one snapshot
+     * ([TransactionBound]). One round trip,
      * before the transaction's first statement; nothing on a connection without a network timeout that is given
      * neither. A store's own transaction sends them with its first statement instead ([inTransaction]).
      */
@@ -130,6 +131,12 @@ object PostgresTimeouts {
      * The statements that bound a transaction on a connection whose client waits [network] milliseconds: its
      * statements by [statementMillis] (or [NO_BUDGET]: the server's bound), [readOnly], and [asynchronous] (its commit
      * does not wait for its WAL flush); [count] of them, as a statement's [prefix] or [alone].
+     *
+     * A [readOnly] transaction is a query's, and reads one snapshot: `REPEATABLE READ`, so a read of two statements (a
+     * keyset window's two parts, an offset page's rows and total) answers as of one moment, never with a row a commit
+     * between them moved from one to the other. A transaction that only reads pays nothing for it: its snapshot is taken
+     * at its first query, as `READ COMMITTED` takes one at each, and PostgreSQL fails no such transaction to serialize
+     * it: at this level only a write or a row lock can fail so.
      */
     internal class TransactionBound(
         private val network: Int,
@@ -139,7 +146,7 @@ object PostgresTimeouts {
     ) {
         private val statements: List<String> = buildList {
             val server = serverMillis(network)
-            if (readOnly) add("SET TRANSACTION READ ONLY")
+            if (readOnly) add("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             if (asynchronous) add("SET LOCAL synchronous_commit = off")
             val budget = if (statementMillis == NO_BUDGET) server.toLong() else statementMillis
             if (budget > 0) add("SET LOCAL statement_timeout = $budget")
