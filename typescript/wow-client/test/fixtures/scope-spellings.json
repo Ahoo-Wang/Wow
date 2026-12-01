@@ -44,6 +44,30 @@
       "reads": { "tenantId": "t\"2", "scope": { "ownerId": "u\\1", "spaceId": null } }
     },
     {
+      "name": "an id with a space and a quote, still a string",
+      "target": { "tenantId": "acme corp", "ownerId": "o\"neil" },
+      "header": "tenant=\"acme corp\", owner=\"o\\\"neil\"",
+      "reads": { "tenantId": "acme corp", "scope": { "ownerId": "o\"neil", "spaceId": null } }
+    },
+    {
+      "name": "an owner outside printable ASCII, a Display String",
+      "target": { "ownerId": "张三" },
+      "header": "owner=%\"%e5%bc%a0%e4%b8%89\"",
+      "reads": { "tenantId": null, "scope": { "ownerId": "张三", "spaceId": null } }
+    },
+    {
+      "name": "a tenant outside printable ASCII, its quote and percent sign escaped and its backslash itself",
+      "target": { "tenantId": "café 50%\"\\" },
+      "header": "tenant=%\"caf%c3%a9 50%25%22\\\"",
+      "reads": { "tenantId": "café 50%\"\\", "scope": null }
+    },
+    {
+      "name": "a control character, a Display String",
+      "target": { "spaceId": "a\u0009b" },
+      "header": "space=%\"a%09b\"",
+      "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": "a\u0009b" } }
+    },
+    {
       "name": "every tenant on a query route, in the sender's own owner and space",
       "target": { "tenantId": "*" },
       "header": "tenant=\"*\"",
