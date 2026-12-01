@@ -225,7 +225,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 val page = fixture.backend.cursor(QueryAdmission.Trusted.cursor(query, fixture.schema))
                 walked += page.list.map { it.id() }
                 cursor = page.nextCursor
-            } while (cursor != null && walked.size < MAX_LIST)
+            } while (cursor != null)
             walked
         }
     }
@@ -236,10 +236,8 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val budget = QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false, unindexedSortExpensive = true)
         val gateway = gateway(fixture, budget)
         val row = SnapshotMatrixKnown.UNINDEXED_SORT
-        cell(row) {
-            val query = ListQuery(MatchAllFilter, sort = listOf(Sort(NAME, Sort.Direction.ASC)), limit = LIMIT)
-            gateway.list(query, HTTP).toList().map { it.id() }
-        }
+        val query = ListQuery(MatchAllFilter, sort = listOf(Sort(NAME, Sort.Direction.ASC)), limit = LIMIT)
+        cell(row, answer = ids(gateway, query))
     }
 
     @Test
@@ -247,10 +245,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta"))
         val gateway = gateway(fixture, QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false))
         val row = SnapshotMatrixKnown.EQ_NULL
-        cell(row) {
-            val query = ListQuery(EqualFilter(QueryField("state.status"), null), limit = LIMIT)
-            gateway.list(query, HTTP).toList().map { it.id() }
-        }
+        cell(row, answer = ids(gateway, ListQuery(EqualFilter(QueryField("state.status"), null), limit = LIMIT)))
     }
 
     @Test
@@ -258,14 +253,16 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta"))
         val gateway = gateway(fixture, QueryBudget(QueryBudget.HTTP_LABEL))
         val row = SnapshotMatrixKnown.OFFSET_PAST_CLOCK
-        cell(row) {
-            val query = ListQuery(AfterNowFilter(QueryField("state.createdAt"), "P400000000000D"), limit = LIMIT)
-            gateway.list(query, HTTP).toList().map { it.id() }
-        }
+        val query = ListQuery(AfterNowFilter(QueryField("state.createdAt"), "P400000000000D"), limit = LIMIT)
+        cell(row, answer = ids(gateway, query))
     }
 
     private fun names(vararg names: String) =
         names.map { snapshot(it.lowercase(), """{"name":"$it","status":"NEW","createdAt":${QueryBackendSpec.T0}}""") }
+
+    /** The ids the [gateway] lists for [query] at the HTTP entry: a row's answer, run by the cell. */
+    private fun ids(gateway: DefaultQueryGateway, query: ListQuery): suspend () -> List<String> =
+        { gateway.list(query, HTTP).toList().map { it.id() } }
 
     private fun gateway(fixture: Fixture, budget: QueryBudget) = DefaultQueryGateway(
         type,

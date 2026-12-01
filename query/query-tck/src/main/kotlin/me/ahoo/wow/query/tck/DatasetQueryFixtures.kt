@@ -92,7 +92,7 @@ abstract class DatasetQueryFixtures internal constructor() {
      * This backend's column in the backend matrix ([DatasetMatrixCases], #7612): the key its known differences are
      * listed under. A backend outside Wow lists none, so each of its cells must pass.
      */
-    protected open val matrixColumn: String get() = javaClass.simpleName
+    protected open val matrixColumn: String = javaClass.simpleName
 
     /** A dataset's backend with the schema its Catalog compiled. */
     protected class Target @InternalWowApi constructor(

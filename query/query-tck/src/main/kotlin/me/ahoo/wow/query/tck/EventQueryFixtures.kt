@@ -92,7 +92,7 @@ abstract class EventQueryFixtures internal constructor() {
      * This backend's column in the backend matrix ([EventMatrixCases], #7612): the key its known differences are listed
      * under. A backend outside Wow lists none, so each of its cells must pass.
      */
-    protected open val matrixColumn: String get() = javaClass.simpleName
+    protected open val matrixColumn: String = javaClass.simpleName
 
     /**
      * Stamps [ref]'s streams of the versions from [from] until [until] with [access] as of [asOf], as the access walk

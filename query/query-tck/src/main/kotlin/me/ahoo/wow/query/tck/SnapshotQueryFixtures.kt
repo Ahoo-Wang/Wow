@@ -78,7 +78,7 @@ abstract class SnapshotQueryFixtures internal constructor() {
      * This backend's column in the backend matrix ([SnapshotMatrixCases], #7612): the key its known differences are
      * listed under. A backend outside Wow lists none, so each of its cells must pass.
      */
-    protected open val matrixColumn: String get() = javaClass.simpleName
+    protected open val matrixColumn: String = javaClass.simpleName
 
     /** The aggregate type of this test: a fresh context, so each test has its own records. */
     protected val type: AggregateType =
