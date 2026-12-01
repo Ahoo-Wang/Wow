@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
@@ -170,14 +171,13 @@ class WriteOnlyMasksTest {
             .toString().assert().isEqualTo("""{"both":{"b":"x"},"one":{"a":"x"}}""")
     }
 
-    @Test
-    fun `a shape where the name's removal would not be decided is refused by the node, as the build refuses it`() {
+    /** The shapes whose removal by name no node could decide, each with the name its refusal names. */
+    private fun undecided(): Map<String, Pair<Map<String, Any?>, String>> {
         val written = classOf("A", "code" to pin, "a" to string)
         val readable = classOf("B", "code" to string)
-        val node = classOf("Node", "next" to ref("Node"), "secret" to pin)
         fun tuple(id: String, value: Map<String, Any?>) =
             mapOf("type" to "array", "prefixItems" to listOf(mapOf("const" to id), value))
-        mapOf(
+        return mapOf(
             "alternatives" to (mapOf("oneOf" to listOf(written, readable)) to "code"),
             "an open alternative" to
                 (mapOf("oneOf" to listOf(written, mapOf("type" to "object", "additionalProperties" to string))) to "code"),
@@ -227,9 +227,17 @@ class WriteOnlyMasksTest {
             "below a name no query path takes" to (classOf("Odd", "a b" to classOf("P", "p" to pin)) to "a b"),
             "below a key no walk reads" to
                 ((written + ("patternProperties" to mapOf("^x" to classOf("X", "p" to pin)))) to "patternProperties"),
-        ).forEach { (shape, case) ->
+        )
+    }
+
+    @Test
+    fun `a shape where the name's removal would not be decided is refused by the node, as the build refuses it`() {
+        undecided().forEach { (shape, case) ->
             val (value, name) = case
-            val extra = mapOf("B" to readable, "Node" to node)
+            val extra = mapOf(
+                "B" to classOf("B", "code" to string),
+                "Node" to classOf("Node", "next" to ref("Node"), "secret" to pin),
+            )
             val shapes = ManifestFixtures.stateManifest(mapOf("value" to value), extra = extra)
             assertThrows<QuerySchemaConflictException> { PayloadMasks(shapes).state(type, json("{}")) }.message
                 .assert().describedAs(shape).contains("write-only", name)
@@ -424,10 +432,19 @@ class WriteOnlyMasksTest {
     fun `a code declaration that makes a removing object a scalar, or names a removed name through a union, is refused`() {
         val scalar = ManifestFixtures.stateManifest(mapOf("card" to classOf("Credentials", "password" to pin)))
         assertThrows<QuerySchemaConflictException> {
-            withBean(scalar) { field("state.card") { types(QueryValueType.STRING) } }
-        }
+            withBean(scalar) {
+                field("state.card") {
+                    kind(QueryValueKind.SCALAR)
+                    types(QueryValueType.STRING)
+                }
+            }
+        }.message.assert().isEqualTo("Query schema field that removes write-only names must be an object.")
         val union = ManifestFixtures.stateManifest(
-            mapOf("x" to mapOf("oneOf" to listOf(classOf("A", "secret" to pin, "a" to string), classOf("B", "other" to string)))),
+            mapOf(
+                "x" to mapOf(
+                    "oneOf" to listOf(classOf("A", "secret" to pin, "a" to string), classOf("B", "other" to string)),
+                ),
+            ),
         )
         assertThrows<QuerySchemaConflictException> {
             withBean(union) { field("state.x.secret") { types(QueryValueType.STRING) } }
