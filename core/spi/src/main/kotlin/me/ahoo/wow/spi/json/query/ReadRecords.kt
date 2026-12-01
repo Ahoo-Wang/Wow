@@ -87,14 +87,14 @@ fun Operator?.toRecordValue(): JsonNode = if (this == null) {
 
 /**
  * This events query record (`EventQueryGateways.kt`) of [type], each event's body decoded as the
- * class [eventType] gives its name, an [ObjectNode] when it gives none. A body masked whole, an event the node's
+ * class [eventType] gives its name and revision, an [ObjectNode] when it gives none. A body masked whole, an event the node's
  * Manifest does not know, stays the JSON `null` it was answered as (a `NullNode`). So does a schedule's event read
  * into its class ([ScheduleSet]) whose `command` was masked whole, a command whose schema the node does not hold: the
  * class holds a command, so the event is answered with no body, as an event masked whole is. Read as a tree (an
  * [ObjectNode], when [eventType] gives no class), it keeps its body, the masked `command` null in it.
  */
 @InternalWowApi
-fun ObjectNode.toEventStream(type: AggregateType, eventType: (String) -> Class<*>?): EventStream =
+fun ObjectNode.toEventStream(type: AggregateType, eventType: (name: String, revision: Int) -> Class<*>?): EventStream =
     EventStream.of(
         ref = type.ref(text(EventStreamFields.TENANT_ID), text(EventStreamFields.AGGREGATE_ID)),
         version = present(EventStreamFields.VERSION).asInt(),
@@ -106,12 +106,13 @@ fun ObjectNode.toEventStream(type: AggregateType, eventType: (String) -> Class<*
         operator = operator(EventStreamFields.OPERATOR),
         events = present(EventStreamFields.EVENTS).elements().map { event ->
             val name = event.present(EventFields.NAME).asString()
-            val bodyType = eventType(name) ?: ObjectNode::class.java
+            val revision = event.present(EventFields.REVISION).asInt()
+            val bodyType = eventType(name, revision) ?: ObjectNode::class.java
             val stored = event.get(EventFields.BODY)
             val maskedWhole = stored != null && (stored.isNull || commandMaskedWhole(bodyType, stored))
             CommittedEvent.of(
                 name = name,
-                revision = event.present(EventFields.REVISION).asInt(),
+                revision = revision,
                 body = if (maskedWhole) {
                     WowJson.mapper.nullNode()
                 } else {

@@ -459,11 +459,12 @@ class HttpQueryApiTest {
 
     @Test
     fun `a peer's event class should be found without a context class loader, and only where the contract names one`() {
-        val labelled = mapOf("mail.box.labelled" to BoxLabelled::class.java.name)
+        val labelled = mapOf("mail.box.labelled" to PeerModels.Declared(BoxLabelled::class.java.name, 1))
         val models = PeerModels(emptyMap(), mapOf(BOX to labelled)) { null }
-        models.eventClassOf(BOX, "mail.box.labelled").assert().isEqualTo(BoxLabelled::class.java)
-        models.eventClassOf(BOX, "mail.box.unknown").assert().isNull()
-        models.eventClassOf(AggregateType("mail", "other"), "mail.box.labelled").assert().isNull()
+        models.eventClassOf(BOX, "mail.box.labelled", 1).assert().isEqualTo(BoxLabelled::class.java)
+        models.eventClassOf(BOX, "mail.box.labelled", 2).assert().isNull()
+        models.eventClassOf(BOX, "mail.box.unknown", 1).assert().isNull()
+        models.eventClassOf(AggregateType("mail", "other"), "mail.box.labelled", 1).assert().isNull()
     }
 
     /** A peer's state as its api generates the view of it (decision D362). */

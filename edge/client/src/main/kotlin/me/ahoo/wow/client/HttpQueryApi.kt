@@ -402,7 +402,7 @@ internal class HttpQueryApi(
             caller,
             revealing,
             ::wholeRecords,
-            { record -> record.toEventStream(type) { models.eventClassOf(type, it) } },
+            { record -> record.toEventStream(type) { name, revision -> models.eventClassOf(type, name, revision) } },
         ),
         EventQueries {
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> =
@@ -491,7 +491,7 @@ internal class HttpQueryApi(
  */
 internal class PeerModels(
     private val types: Map<String, List<AggregateType>>,
-    private val events: Map<AggregateType, Map<String, String>> = emptyMap(),
+    private val events: Map<AggregateType, Map<String, Declared>> = emptyMap(),
     private val classLoader: () -> ClassLoader? = { Thread.currentThread().contextClassLoader },
 ) {
     private val eventClasses = ConcurrentHashMap<String, Optional<Class<*>>>()
@@ -509,12 +509,16 @@ internal class PeerModels(
         return found.single()
     }
 
+    /** An event as a contract declares it: the [className] its body is read into, at its [revision]. */
+    class Declared(val className: String, val revision: Int)
+
     /**
-     * The class of [type]'s event [name], as a node answers it (`context.aggregate.<name>`, or a former name), that the
-     * contract names, or null when it names none or the class path lacks it.
+     * The class of [type]'s event [name] at [revision], as a node answers it (`context.aggregate.<name>`, or a former
+     * name), that the contract names at that revision, or null when it names none, declares another revision (a body
+     * of another shape, which stays a tree, as a published stream's consumer keeps it), or the class path lacks it.
      */
-    fun eventClassOf(type: AggregateType, name: String): Class<*>? {
-        val className = events[type]?.get(name) ?: return null
+    fun eventClassOf(type: AggregateType, name: String, revision: Int): Class<*>? {
+        val className = events[type]?.get(name)?.takeIf { it.revision == revision }?.className ?: return null
         return eventClasses.computeIfAbsent(className) {
             Optional.ofNullable(
                 try {
@@ -542,7 +546,8 @@ internal class PeerModels(
                             .flatMap { event ->
                                 val key = Manifest.schemaKey(event.schema)
                                 val className = (manifest.defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String ?: key
-                                event.namesIn(context.name, aggregate.name).map { it to className }
+                                val declared = Declared(className, event.revision)
+                                event.namesIn(context.name, aggregate.name).map { it to declared }
                             }.toMap()
                     }
                 }
