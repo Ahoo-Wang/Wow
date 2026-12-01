@@ -132,13 +132,45 @@ class HeaderGrammarTest {
         ScopeHeader.parse("""tenant="t1", owner="u1", space="s1"""")
             .assert().isEqualTo(TargetScope("t1", Scope("u1", "s1")))
         ScopeHeader.parse("owner=u1").assert().isEqualTo(TargetScope(null, Scope("u1")))
-        // The header always names a scope: a tenant alone acts there with no owner or space, never the sender's own.
-        ScopeHeader.parse("""tenant="t1"""").assert().isEqualTo(TargetScope("t1", Scope.NONE))
-        ScopeHeader.format(TargetScope("t1"), Scope("u1", "s1")).assert()
-            .isEqualTo("""tenant="t1", owner="u1", space="s1"""")
         ScopeHeader.parse("""space="a \"b\" \\ c"""").scope?.spaceId.assert().isEqualTo("""a "b" \ c""")
         val target = TargetScope("t1", Scope("u\"1", "s1"))
-        ScopeHeader.parse(ScopeHeader.format(target, Scope.NONE)).assert().isEqualTo(target)
+        ScopeHeader.parse(ScopeHeader.format(target)).assert().isEqualTo(target)
+    }
+
+    @Test
+    fun `a Wow-Scope that names neither an owner nor a space keeps the sender's own scope`() {
+        // A tenant alone acts there in the sender's own owner and space: no scope of the target's (#7498).
+        ScopeHeader.parse("""tenant="t1"""").assert().isEqualTo(TargetScope("t1"))
+        ScopeHeader.format(TargetScope("t1")).assert().isEqualTo("""tenant="t1"""")
+        // Naming an owner or a space names the scope as a whole: a member it leaves out is none.
+        ScopeHeader.parse("""tenant="t1", owner="u1"""").assert().isEqualTo(TargetScope("t1", Scope("u1")))
+        ScopeHeader.parse("""space="s1"""").assert().isEqualTo(TargetScope(null, Scope(spaceId = "s1")))
+    }
+
+    @Test
+    fun `?0 names no owner or no space, and both are written for none`() {
+        ScopeHeader.parse("""tenant="t1", owner=?0, space=?0""").assert().isEqualTo(TargetScope("t1", Scope.NONE))
+        ScopeHeader.format(TargetScope("t1", Scope.NONE)).assert().isEqualTo("""tenant="t1", owner=?0, space=?0""")
+        ScopeHeader.format(TargetScope(scope = Scope.NONE)).assert().isEqualTo("owner=?0, space=?0")
+        // One member of none names the scope, the member it leaves out being none as well.
+        ScopeHeader.parse("owner=?0").assert().isEqualTo(TargetScope(scope = Scope.NONE))
+        ScopeHeader.parse("""owner=?0, space="s1"""").assert().isEqualTo(TargetScope(scope = Scope(spaceId = "s1")))
+        ScopeHeader.parse("""space=?0,owner="u1"""").assert().isEqualTo(TargetScope(scope = Scope("u1")))
+        ScopeHeader.parseQuery("tenant=*, owner=?0, space=?0").assert()
+            .isEqualTo(ScopeHeader.QueryTarget(TargetScope(scope = Scope.NONE), CrossTenant.ALL))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            // True is no scope a member can name, nor is a bare key (RFC 8941's true).
+            "owner=?1", "space=?1", "owner", "owner=?", "owner=?0;x=1", "owner=?00", "owner=?0 space=?0",
+            // A target names a tenant or leaves it out: no tenant is no target's.
+            "tenant=?0", "tenant=?1", "tenant=(?0)", "tenant=(t1 ?0)", "owner=(?0)",
+        ],
+    )
+    fun `a Boolean other than ?0 on owner or space does not parse`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
     }
 
     @ParameterizedTest
@@ -147,7 +179,7 @@ class HeaderGrammarTest {
             "", "owner", "owner=", "region=eu", "owner=u1;x=1", "owner=\"u1", "owner=u1,", "Owner=u1",
             "owner=\"\"", "owner=1", "owner=u1 space=s1",
             // A member given twice: no proxy that appends one chooses the scope.
-            "owner=\"u1\",owner=\"u2\"", "tenant=a, tenant=b",
+            "owner=\"u1\",owner=\"u2\"", "tenant=a, tenant=b", "owner=?0, owner=u1",
         ],
     )
     fun `what is not such a dictionary does not parse`(value: String) {
@@ -162,7 +194,9 @@ class HeaderGrammarTest {
         ScopeHeader.parseQuery("""tenant=( "t1"  t2 "t1" )""").crossTenant
             .assert().isEqualTo(CrossTenant(setOf("t1", "t2")))
         ScopeHeader.parseQuery("""tenant="t1"""").assert()
-            .isEqualTo(ScopeHeader.QueryTarget(TargetScope("t1", Scope.NONE), null))
+            .isEqualTo(ScopeHeader.QueryTarget(TargetScope("t1"), null))
+        // Every tenant, in the sender's own owner and space.
+        ScopeHeader.parseQuery("tenant=*").assert().isEqualTo(ScopeHeader.QueryTarget(TargetScope(), CrossTenant.ALL))
         ScopeHeader.parseQuery("tenant=*t1").targetScope.tenantId.assert().isEqualTo("*t1")
         CrossTenant(setOf("t1")).covers("t2").assert().isFalse()
         CrossTenant.ALL.covers("t2").assert().isTrue()
@@ -198,12 +232,10 @@ class HeaderGrammarTest {
         ScopeHeader.parse("owner=u1 ,space=s1").scope.assert().isEqualTo(Scope("u1", "s1"))
         // A key RFC 8941 allows but Wow-Scope does not take.
         assertThrownBy<IllegalArgumentException> { ScopeHeader.parse("*x.y-z_1=a") }
-        ScopeHeader.format(TargetScope("t1"), Scope.NONE).assert().isEqualTo("tenant=\"t1\"")
-        ScopeHeader.format(TargetScope(scope = Scope(spaceId = "s1")), Scope("own")).assert().isEqualTo("space=\"s1\"")
-        ScopeHeader.format(
-            TargetScope(scope = Scope(ownerId = "a\\b")),
-            Scope.NONE
-        ).assert().isEqualTo("owner=\"a\\\\b\"")
+        ScopeHeader.format(TargetScope(scope = Scope(spaceId = "s1"))).assert().isEqualTo("space=\"s1\"")
+        ScopeHeader.format(TargetScope(scope = Scope(ownerId = "a\\b"))).assert().isEqualTo("owner=\"a\\\\b\"")
+        // A target of neither a tenant nor a scope is no target: nothing to write.
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope()) }
     }
 
     @ParameterizedTest

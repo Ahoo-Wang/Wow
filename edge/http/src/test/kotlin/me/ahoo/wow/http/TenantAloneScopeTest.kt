@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.client.NamedCommand
@@ -114,6 +115,27 @@ class TenantAloneScopeTest {
             .single()
         derived.ref.tenantId.assert().isEqualTo(OTHER)
         derived.scope.assert().isEqualTo(event.scope)
+    }
+
+    @Test
+    fun `a Wow-Scope naming only a tenant should keep the sender's own scope, whatever client spells it (#7498)`() {
+        // As a client that does not know its caller's scope spells it: the tenant alone, as the TypeScript client does.
+        node.post(
+            "/shop/cart/c-4/add-item",
+            """{"sku":"apple"}""",
+            headers = mapOf(WowHeaders.SCOPE to "tenant=\"$OTHER\"", WowHeaders.WAIT to "committed"),
+        ).body!!["status"].asString().assert().isEqualTo("succeeded")
+        node.commands.last().run {
+            ref.tenantId.assert().isEqualTo(OTHER)
+            scope.assert().isEqualTo(admin.scope)
+        }
+        // No owner and no space, named as such.
+        node.post(
+            "/shop/cart/c-5/add-item",
+            """{"sku":"apple"}""",
+            headers = mapOf(WowHeaders.SCOPE to "tenant=\"$OTHER\", owner=?0, space=?0", WowHeaders.WAIT to "committed"),
+        ).body!!["status"].asString().assert().isEqualTo("succeeded")
+        node.commands.last().scope.assert().isEqualTo(Scope.NONE)
     }
 
     private companion object {

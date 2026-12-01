@@ -1,0 +1,149 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.api.wire
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.query.CrossTenant
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/**
+ * The `Wow-Scope` spellings of the targets a TypeScript client names, and what the node reads each as, which
+ * `typescript/wow-client`'s `test/scopeSpellings.test.ts` holds its `formatScope` to: the target is the TypeScript
+ * `TargetScope` (a member absent where the Kotlin target leaves it out, `null` where it names none), the header is
+ * what [ScopeHeader.format] writes for it, and the reading is what [ScopeHeader.parse] (on a query route,
+ * [ScopeHeader.parseQuery]) gives, stated here by hand and checked against the reader. So a target that names only a
+ * tenant is held to keep the sender's own scope (a reading of no scope, #7498) in both languages, and so are the view
+ * store's reserved scopes, which name an owner.
+ *
+ * Regenerate the fixture, never edit it by hand:
+ * `./gradlew :api:test --tests "*TypeScriptScopeSpellingsTest" --rerun -Dwow-test.snapshot.update=true`.
+ */
+class TypeScriptScopeSpellingsTest {
+    /** A target as a client names it, and what the node reads its header as: [reads], across [crossTenant]. */
+    private class Spelling(
+        val name: String,
+        val target: TargetScope,
+        val reads: TargetScope = target,
+        val crossTenant: CrossTenant? = null,
+    )
+
+    companion object {
+        private val FIXTURE: Path =
+            Path.of("..", "..", "typescript", "wow-client", "test", "fixtures", "scope-spellings.json")
+
+        private val SPELLINGS = listOf(
+            Spelling("a tenant alone keeps the sender's own owner and space", TargetScope("t2")),
+            Spelling("a tenant with no owner and no space", TargetScope("t2", Scope.NONE)),
+            Spelling("no owner and no space in the sender's own tenant", TargetScope(scope = Scope.NONE)),
+            Spelling("an owner alone, with no space", TargetScope(scope = Scope("u1"))),
+            Spelling("a space alone, with no owner", TargetScope(scope = Scope(spaceId = "s1"))),
+            Spelling("a tenant, an owner and a space", TargetScope("t2", Scope("u1", "s1"))),
+            Spelling("quotes and backslashes escaped", TargetScope("t\"2", Scope("u\\1"))),
+            Spelling(
+                "every tenant on a query route, in the sender's own owner and space",
+                TargetScope(ScopeHeader.ALL_TENANTS),
+                reads = TargetScope(),
+                crossTenant = CrossTenant.ALL,
+            ),
+            Spelling(
+                "every tenant on a query route, with no owner and no space",
+                TargetScope(ScopeHeader.ALL_TENANTS, Scope.NONE),
+                reads = TargetScope(scope = Scope.NONE),
+                crossTenant = CrossTenant.ALL,
+            ),
+            // @ahoo-wang/wow-view-store's SHARED_SCOPE and SYSTEM_SCOPE: each names an owner, so neither changed.
+            Spelling("view store: the shared views", TargetScope(scope = Scope("(shared)"))),
+            Spelling("view store: the stored system views", TargetScope("(platform)", Scope("(system)"))),
+        )
+
+        private fun json(value: String?): String =
+            value?.let { "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" } ?: "null"
+
+        /** [target] as the TypeScript `TargetScope` names it: a member left out absent, one of none `null`. */
+        private fun clientTarget(target: TargetScope): String {
+            val members = buildList {
+                target.tenantId?.let { add("\"tenantId\": ${json(it)}") }
+                target.scope?.let { scope ->
+                    if (scope == Scope.NONE) {
+                        add("\"ownerId\": null")
+                        add("\"spaceId\": null")
+                    } else {
+                        scope.ownerId?.let { add("\"ownerId\": ${json(it)}") }
+                        scope.spaceId?.let { add("\"spaceId\": ${json(it)}") }
+                    }
+                }
+            }
+            return members.joinToString(", ", "{ ", " }")
+        }
+
+        private fun reading(spelling: Spelling): String {
+            val scope = spelling.reads.scope?.let { "{ \"ownerId\": ${json(it.ownerId)}, \"spaceId\": ${json(it.spaceId)} }" }
+            val crossTenant = spelling.crossTenant?.let { across ->
+                across.tenantIds?.sorted()?.joinToString(", ", "[", "]") { json(it) } ?: json(ScopeHeader.ALL_TENANTS)
+            }
+            return "{ \"tenantId\": ${json(spelling.reads.tenantId)}, \"scope\": ${scope ?: "null"}" +
+                crossTenant?.let { ", \"crossTenant\": $it" }.orEmpty() + " }"
+        }
+
+        private fun render(): String = buildString {
+            append("{\n")
+            append("  \"source\": \"api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, and what ")
+            append("ScopeHeader reads it as; a scope of null is the sender's own\",\n")
+            append("  \"spellings\": [\n")
+            append(
+                SPELLINGS.joinToString(",\n") { spelling ->
+                    "    {\n" +
+                        "      \"name\": ${json(spelling.name)},\n" +
+                        "      \"target\": ${clientTarget(spelling.target)},\n" +
+                        "      \"header\": ${json(ScopeHeader.format(spelling.target))},\n" +
+                        "      \"reads\": ${reading(spelling)}\n" +
+                        "    }"
+                },
+            )
+            append("\n  ]\n}\n")
+        }
+    }
+
+    @Test
+    fun `each spelling should read as the target it states`() {
+        SPELLINGS.forEach { spelling ->
+            val header = ScopeHeader.format(spelling.target)
+            ScopeHeader.parseQuery(header).assert().describedAs(spelling.name)
+                .isEqualTo(ScopeHeader.QueryTarget(spelling.reads, spelling.crossTenant))
+            if (spelling.crossTenant == null) {
+                ScopeHeader.parse(header).assert().describedAs(spelling.name).isEqualTo(spelling.reads)
+            }
+        }
+    }
+
+    @Test
+    fun `the fixture should hold the spellings the TypeScript client writes`() {
+        val actual = render()
+        if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
+            FIXTURE.writeText(actual)
+        }
+        FIXTURE.readText().assert()
+            .describedAs(
+                "Regenerate $FIXTURE with ./gradlew :api:test --tests \"*TypeScriptScopeSpellingsTest\" --rerun " +
+                    "-Dwow-test.snapshot.update=true, then make typescript/wow-client follow until its " +
+                    "scopeSpellings.test.ts passes.",
+            )
+            .isEqualTo(actual)
+    }
+}

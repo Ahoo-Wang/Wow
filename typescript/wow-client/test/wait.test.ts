@@ -154,4 +154,15 @@ describe('scopes and segments', () => {
     ).toBe('tenant="t1", owner="u\\"1", space="s\\\\1"');
     expect(() => formatScope({})).toThrow(TypeError);
   });
+
+  it('spells a member of none as ?0, and leaves out a member left out (#7498)', () => {
+    expect(formatScope({ tenantId: 't1' })).toBe('tenant="t1"');
+    expect(formatScope({ tenantId: 't1', ownerId: null, spaceId: null })).toBe(
+      'tenant="t1", owner=?0, space=?0',
+    );
+    expect(formatScope({ ownerId: null, spaceId: 's1' })).toBe(
+      'owner=?0, space="s1"',
+    );
+    expect(formatScope({ spaceId: null })).toBe('space=?0');
+  });
 });
