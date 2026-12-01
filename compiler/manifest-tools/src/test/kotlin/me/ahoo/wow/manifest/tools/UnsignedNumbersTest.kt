@@ -14,7 +14,9 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.SerializationFeature
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
@@ -40,6 +42,21 @@ class UnsignedNumbers(
 /** Unsigned numbers held as their boxed classes: nullable, a list's items and a map's values. */
 @Suppress("unused")
 class HeldUnsigned(val maybe: UInt?, val many: List<UInt>, val byKey: Map<String, ULong>)
+
+/** A value class over an unsigned number, which Jackson writes as its value. */
+@JvmInline
+value class Quantity(val value: UInt)
+
+/** A value class over an unsigned number as a property. */
+class Basket(val quantity: Quantity)
+
+/** A value class over an unsigned number, nullable. */
+@Suppress("unused")
+class HeldQuantity(val quantity: Quantity?)
+
+/** A value class over an unsigned number, a list's items. */
+@Suppress("unused")
+class ListedQuantities(val quantities: List<Quantity>)
 
 /**
  * A number's schema says the range Wow's JSON reads and writes of its declared type (#7679): an unsigned Kotlin
@@ -144,6 +161,27 @@ class UnsignedNumbersTest {
         ).forEach { (pair, expected) ->
             DIRECTIONS.map { entries(pair.first, pair.second, it) }.assert()
                 .describedAs("${pair.first} to ${pair.second}").isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `a value class over an unsigned number is described as the signed int Wow's JSON writes, held refused`() {
+        // Jackson writes the value class as the JVM's int that holds its UInt, signed, and its schema says so: an
+        // int32, not a UInt's range. Found beside #7679, not fixed by it.
+        text(propertiesOf(Basket::class.java)["quantity"]).assert()
+            .isEqualTo(text(mapOf("type" to "integer", "format" to "int32")))
+        WowJson.mapper.writeValueAsString(Basket(Quantity(UInt.MAX_VALUE))).assert().isEqualTo("""{"quantity":-1}""")
+        WowJson.mapper.readValue("""{"quantity":-1}""", Basket::class.java).quantity.assert()
+            .isEqualTo(Quantity(UInt.MAX_VALUE))
+        // Held, nullable or in a list, it is the value class itself, which Jackson does not write as an object.
+        listOf(HeldQuantity::class.java, ListedQuantities::class.java).forEach { type ->
+            assertThrows<IllegalStateException> {
+                SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type))
+            }.message.assert().isEqualTo(
+                "Jackson does not write ${Quantity::class.java.name} as an object (a custom serializer or " +
+                    "@JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put(" +
+                    "\"${Quantity::class.java.name}\", \"<JSON Schema>\") }."
+            )
         }
     }
 
