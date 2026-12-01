@@ -33,10 +33,10 @@ The written form is what Wow promises, and what a client that is not Wow writes.
 | `Year` | `integer`, `int32` | `2026`, `0`, `-1`, `12026` | Refuses a string, `"2026"`, and a number beyond an `int`, `3000000000`. |
 | `long`, `Long` | `integer`, `int64` | `1`, `9223372036854775807` | Refuses a float or a string, as an `int` does, and a number out of range, `9223372036854775808`. |
 | `BigInteger` | `integer`, `bigint` | `123456789012345678901234567890`, of any length | Refuses a float, `1.5` or `1e3`, and a string, `"12"`. |
-| `UByte` | `integer`, `int32` | `255` | Refuses a negative number, `-1`, and one past its range, `256`. |
-| `UShort` | `integer`, `int32` | `65535` | Refuses a number past its range, `65536`. |
-| `UInt` | `integer`, `int64` | `4294967295` | Refuses a negative number, `-1`, and one past its range, `4294967296`. |
-| `ULong` | `integer`, `bigint` | `18446744073709551615` | Refuses a negative number, `-1`, and one past its range, `18446744073709551616`. |
+| `UByte` | `integer`, `int32` | `255` | Refuses a float or a string, as an `int` does, a negative number, `-1`, and one past its range, `256`, naming its range. |
+| `UShort` | `integer`, `int32` | `65535` | Refuses a float or a string, as an `int` does, and a number past its range, `65536`, naming its range. |
+| `UInt` | `integer`, `int64` | `4294967295` | Refuses a float, `1.5`, or a string, `"7"`, as an `int` does, a negative number, `-1`, and one past its range, `4294967296`, naming its range. |
+| `ULong` | `integer`, `bigint` | `18446744073709551615` | Refuses a float or a string, as an `int` does, a negative number, `-1`, and one past its range, `18446744073709551616`, naming its range. |
 | `float`, `Float` | `number`, `float` | `1.5`, `0.1`, `3.4028235E38`, `-0.0`; not-a-number and the infinities as strings, `"NaN"`, `"Infinity"`, `"-Infinity"` | Reads the three strings, `"NaN"`, `"Infinity"` and `"-Infinity"`, and a number beyond its range, `1e39` as `"Infinity"`, as IEEE 754 rounds it. Refuses any other string, `"1.5"`. |
 | `double`, `Double` | `number` | `0.1`, `1.0`, `1.0E300`, `-0.0`; not-a-number and the infinities as strings, `"NaN"`, `"Infinity"`, `"-Infinity"` | Reads the three strings, `"NaN"`, `"Infinity"` and `"-Infinity"`, and a number beyond its range, `1e400` as `"Infinity"`, as IEEE 754 rounds it. Refuses any other string, `"1.5"`. |
 | `BigDecimal` | `number`, `decimal` | Its digits and scale, a trailing zero kept, `2.50`, `0.000001`; a negative scale or a very small value in exponent form, `1E+3`, `1E-7` | Reads any exponent, `1e400` as `1E+400`, with no overflow. Refuses a string, `"2.50"`. |

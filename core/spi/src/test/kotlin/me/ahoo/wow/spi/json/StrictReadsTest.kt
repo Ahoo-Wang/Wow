@@ -188,15 +188,17 @@ internal object StrictReadsTable {
         wrongKind(BigInteger::class.java, "1.5", "an integer", "a number")
         wrongKind(BigInteger::class.java, "1e3", "an integer", "a number")
         wrongKind(BigInteger::class.java, "\"12\"", "an integer", "a string")
-        // Kotlin's unsigned numbers (#7679): a negative number or one past the range is refused, never wrapped.
-        val unsigned = "Out of the range of its type."
-        refuses(UByte::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
-        refuses(UByte::class.java, "256", Reason.OUT_OF_RANGE, unsigned)
-        refuses(UShort::class.java, "65536", Reason.OUT_OF_RANGE, unsigned)
-        refuses(UInt::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
-        refuses(UInt::class.java, "4294967296", Reason.OUT_OF_RANGE, unsigned)
-        refuses(ULong::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
-        refuses(ULong::class.java, "18446744073709551616", Reason.OUT_OF_RANGE, unsigned)
+        // Kotlin's unsigned numbers (#7679): a negative number or one past the range is refused, never wrapped, naming
+        // the range (#7723); a decimal and a string are refused as every integer refuses them.
+        outOfRange(UByte::class.java, "-1", "0 to 255")
+        outOfRange(UByte::class.java, "256", "0 to 255")
+        outOfRange(UShort::class.java, "65536", "0 to 65535")
+        outOfRange(UInt::class.java, "-1", "0 to 4294967295")
+        outOfRange(UInt::class.java, "4294967296", "0 to 4294967295")
+        wrongKind(UInt::class.java, "1.5", "an integer", "a number")
+        wrongKind(UInt::class.java, "\"7\"", "an integer", "a string")
+        outOfRange(ULong::class.java, "-1", "0 to 18446744073709551615")
+        outOfRange(ULong::class.java, "18446744073709551616", "0 to 18446744073709551615")
         // A Number reads any number exactly: an integer as the narrowest of an Integer, a Long and a BigInteger, a
         // decimal as a BigDecimal (#7679). It refuses the string Wow's JSON writes of a Double's NaN it holds.
         reads(Number::class.java, "7")
@@ -204,8 +206,8 @@ internal object StrictReadsTable {
         reads(Number::class.java, "12345678901234567890123")
         reads(Number::class.java, "1.5")
         reads(Number::class.java, "1e400", "1E+400")
-        refuses(Number::class.java, "\"1.5\"", Reason.INVALID_FORMAT, "Not a valid value of its type, given a string.")
-        refuses(Number::class.java, "\"NaN\"", Reason.INVALID_FORMAT, "Not a valid value of its type, given a string.")
+        wrongKind(Number::class.java, "\"1.5\"", "a number", "a string")
+        wrongKind(Number::class.java, "\"NaN\"", "a number", "a string")
         // Floats: no string but the three Wow writes; a number beyond the range reads as IEEE 754 rounds it.
         listOf(float, double).forEach { type ->
             listOf("\"NaN\"", "\"Infinity\"", "\"-Infinity\"").forEach { reads(type, it) }
