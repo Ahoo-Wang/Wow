@@ -63,6 +63,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | an enum value added, or the enum lifted | additive |
  * | an alternative of `anyOf` / `oneOf` no current alternative accepts | breaking |
  * | an alternative added | additive |
+ * | an input's or a stored record's alternative changed, still taking the old one's values: each change at its index | as the change is |
  * | an alternative of `oneOf` added or widened that may accept a value another accepts | breaking |
  * | an alternative of `oneOf` added whose required discriminator no other alternative's values hold | additive |
  * | an output's alternative of `oneOf` removed or narrowed that another overlaps, so a value both took is produced | breaking |
@@ -391,7 +392,7 @@ internal class SchemaCompatibility(
             val newAlternatives = new[keyword] as List<*>? ?: listOf(true)
             // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
             // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
-            // matching: it is reported from the one matched.
+            // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
             val trial = { at: String, old: Any?, new: Any? ->
                 Comparison(direction, commandBody, comparing.toMutableSet()).takeIf { trial ->
                     trial.compare(at, old, new, null)
@@ -419,6 +420,7 @@ internal class SchemaCompatibility(
                 } else {
                     // Unchanged only when every old alternative it matched is.
                     matched.merge(match.first, match.second.unchanged, Boolean::and)
+                    changes += match.second.changes.filterNot { it in changes }
                     rollouts += match.second.rollouts
                 }
             }
