@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** The partitions of the cart's command topic, its log's too, as an intake reads them. */
@@ -74,6 +75,8 @@ private val deskManifest = Manifest(
  * [case]'s command relayed through the command topic: the case's caller and target arrive at the gateway of a service
  * that knows the cart from its contract alone ([contractOf]), which admits the command and writes it to
  * `wow.shop.commands`; the cart's service, a node of the case's tenant policy, takes it from its intake and decides it.
+ * The sending service has a policy of its own, which knows nothing of the cart's: the cart's service decides where the
+ * command lands and whether its caller may send it there (#7676).
  * Both nodes run over one [InMemoryTopics] and a loopback channel, each signalling the other's waits, and the answer is
  * what the cart's node recorded, or the refusal the sender's gateway answered.
  */
@@ -84,7 +87,13 @@ fun relayOf(case: EntryCase): EntryAnswer {
     val signals = SignalSender { origin, signal, _ ->
         nodes.firstOrNull { it.node == origin.node }?.waits?.signal(signal)
     }
-    fun node(name: String, models: List<AggregateModel<*>>, manifest: Manifest, contracts: ContractDirectory) =
+    fun node(
+        name: String,
+        models: List<AggregateModel<*>>,
+        manifest: Manifest,
+        contracts: ContractDirectory,
+        tenants: TenantPolicy,
+    ) =
         ServiceNode(
             manifest.service!!.name,
             name,
@@ -95,7 +104,7 @@ fun relayOf(case: EntryCase): EntryAnswer {
             channel,
             remoteSignals = signals,
             options = fastNodeOptions(),
-            admission = AdmissionPlugins(tenants = case.tenants),
+            admission = AdmissionPlugins(tenants = tenants),
             contracts = contracts,
             topics = SourceTopics(topics, producer = topics, intake = models.any { it.type.context == CONTEXT }),
         ).also {
@@ -103,9 +112,17 @@ fun relayOf(case: EntryCase): EntryAnswer {
             channel.bind(it.address, it.forwardHandler)
         }
     val recorded = CopyOnWriteArrayList<Command<*>>()
-    node("shop-1", listOf(cartModel(recorded)), cartManifest(), ContractDirectory(cartManifest()))
+    node("shop-1", listOf(cartModel(recorded)), cartManifest(), ContractDirectory(cartManifest()), case.tenants)
     val cart = contractOf(cartManifest())
-    val sender = node("desk-1", listOf(deskModel), deskManifest, ContractDirectory(deskManifest, listOf(cart)))
+    // The sending service's own policy, of its own types: it neither fixes the cart's tenant nor reserves the case's
+    // targets, which are the cart's service's to decide (#7676).
+    val sender = node(
+        "desk-1",
+        listOf(deskModel),
+        deskManifest,
+        ContractDirectory(deskManifest, listOf(cart)),
+        TenantPolicy.CALLERS,
+    )
     // As the command route takes it: the tenant decided at admission, from the caller and the target.
     val request = ServerCommandRequest.of(
         CONTEXT,
