@@ -72,6 +72,11 @@ internal data class CommandTarget(
     val creates: Boolean = false,
     /** Whether the command is internal (`@InternalCommand`), which the internal port alone serves. */
     val internal: Boolean = false,
+    /**
+     * Whether a route of the Manifest names it; false on the internal port's catch-all routes, which take a service's
+     * own call of a command its contract names and this service does not decide, by the path's command name.
+     */
+    val routed: Boolean = true,
 ) {
     /**
      * Whether the command is an operational one ([SystemCommandGroups.OPERATIONAL]), a job's or the snapshot rebuild
@@ -97,7 +102,8 @@ internal data class CommandTarget(
  *   as an event stream. A call made for a caller's request, any but the service's own
  *   ([me.ahoo.wow.runtime.admission.CallContext.isOwn]), meets the public port's refusals with the same answers
  *   (#7692): an operational command as above, and an internal command ([CommandTarget.internal]), which the public
- *   port does not serve, the 404 problem of a path it has no route for;
+ *   port does not serve, the 404 problem of a path it has no route for, as is a path no route of the Manifest names
+ *   ([CommandTarget.routed]);
  * - without `Accept: text/event-stream`, the result the wait ends with: 200, or 202 for a plan that ends at ACCEPTED,
  *   with the [CommandResult]; a problem with the result when it did not succeed;
  * - with it, the head waits for the command to be accepted ([StreamedWait]): a refusal before that (an admission
@@ -180,10 +186,13 @@ internal class CommandHandler(
     /**
      * The public port's refusals of [target], for every request but the service's own call: a caller's request made
      * through a call meets them as at the public port, with the same answer (#7692). An internal command is the 404 of
-     * a path the public port has no route for; an operational command none of the node's authorizers decides is 403.
+     * a path the public port has no route for, and so is a path no route of the Manifest names, a catch-all route's
+     * ([CommandTarget.routed]): the public port has none, and a command named there by its name or a former name, an
+     * internal one among them, is none of its routes. Deciding on the path needs no list of the internal commands. An
+     * operational command none of the node's authorizers decides is 403.
      */
     private fun refuseAsThePublicPort(request: ServerRequest, target: CommandTarget) {
-        if (target.internal) {
+        if (target.internal || !target.routed) {
             throw ProblemException(
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}."),
             )
