@@ -73,6 +73,7 @@ class SensitiveWalksTest {
             mapOf("type" to "object", "items" to string) to "items",
             mapOf("type" to "array", "items" to listOf(string)) to "items",
             mapOf("type" to "object", "prefixItems" to listOf(string)) to "prefixItems",
+            mapOf("type" to "array", "prefixItems" to string) to "prefixItems",
             mapOf("allOf" to string) to "allOf",
             mapOf("not" to string) to "not",
             mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to string)) to "patternProperties",
@@ -104,6 +105,7 @@ class SensitiveWalksTest {
             mapOf("type" to "object", "default" to pan, "x-wow-note" to pan) to emptyList(),
             mapOf("type" to "object", "if" to mapOf("default" to pan, "examples" to listOf(pan))) to emptyList(),
             mapOf("type" to "object", "properties" to mapOf("pan" to pan)) to emptyList(),
+            mapOf("type" to "object", "properties" to listOf(pan)) to listOf("properties"),
         ).forEach { (schema, keys) ->
             SensitiveSchemas.unread(schema, defs).assert().describedAs("$schema").isEqualTo(keys)
         }
