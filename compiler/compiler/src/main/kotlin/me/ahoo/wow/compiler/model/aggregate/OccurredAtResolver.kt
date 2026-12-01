@@ -40,9 +40,10 @@ internal data class OccurredAtBinding(val property: String, val json: String, va
  * - more than one property is annotated;
  * - it is no `Long` or `Long?`: a time is epoch milliseconds;
  * - the command does not create its aggregate (`@CreateAggregate`): only a creation declares when it occurred;
- * - it is private or protected, so the generated model cannot read it;
- * - Wow's JSON does not write it (`@JsonIgnore`, or the class's `@JsonIgnoreProperties` names it), so a sender's
- *   body would not hold it.
+ * - it is private or protected, so the generated model cannot read it.
+ *
+ * Whether a body holds it is Jackson's to say: generating the Manifest asks the two writers, the body a node writes and
+ * Wow's JSON, with the class loaded, and refuses one neither writes (#7672).
  */
 internal object OccurredAtResolver {
     private const val OCCURRED_AT = "me.ahoo.wow.api.annotation.OccurredAt"

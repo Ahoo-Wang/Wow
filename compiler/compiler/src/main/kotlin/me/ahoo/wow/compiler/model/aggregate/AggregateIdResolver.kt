@@ -49,9 +49,10 @@ internal data class AggregateIdBinding(val property: String, val json: String, v
  * - more than one property is annotated;
  * - it is no `String`, or a `String?` of a command that does not create its aggregate, which must name one;
  * - it is private or protected, so the generated model cannot read it: a Java field is read by its public getter;
- * - Wow's JSON does not write it (`@JsonIgnore`, or the class's `@JsonIgnoreProperties` names it), so a sender's
- *   body would not hold it;
  * - the command is `@Unaddressed`: its transformer finds its aggregate.
+ *
+ * Whether a body holds it is Jackson's to say, which the compiler cannot weigh by the marks it sees: generating the
+ * Manifest asks the two writers Wow reads it through, with the class loaded, and refuses one neither writes (#7672).
  */
 internal object AggregateIdResolver {
     private const val AGGREGATE_ID = "me.ahoo.wow.api.annotation.AggregateId"

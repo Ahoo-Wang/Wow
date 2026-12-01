@@ -25,8 +25,10 @@ package me.ahoo.wow.api.annotation
  * the import's own fact: the import program gives it in the command's body, and the import event keeps it.
  *
  * A time later than the node's clock, or before the epoch, is refused (`wow.command.invalid`). One property of a
- * command declares it: the compiler refuses one on a command that does not create its aggregate, on a type other than
- * `Long`, and on a property Wow's JSON does not write. Whoever may send the command chooses the time, so an import
+ * command declares it: the compiler refuses one on a command that does not create its aggregate or on a type other than
+ * `Long`, and generating the Manifest refuses one that neither the body a node writes nor Wow's JSON writes, as
+ * Jackson decides it: a forward carries a stored or write-only time, and the command computes a computed one on each
+ * node. Whoever may send the command chooses the time, so an import
  * command is usually internal ([InternalCommand]).
  */
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.FIELD)

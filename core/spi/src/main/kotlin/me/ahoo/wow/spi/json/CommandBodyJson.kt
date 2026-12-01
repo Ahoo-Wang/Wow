@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.OptBoolean
 import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.PropertyNamingStrategy
@@ -40,6 +41,8 @@ import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
+import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.node.JsonNodeFactory
@@ -109,6 +112,31 @@ object CommandBodyJson {
 
     /** [body] as the JSON tree this writer writes. */
     fun tree(body: Any): JsonNode = mapper.valueToTree(body)
+
+    /**
+     * The names of the properties this writer writes of a body of [type], a write-only one included, as its own
+     * serializer has them: what a node's body of the class holds, asked of the class with no instance of it. The
+     * Manifest's generation checks a command's `@AggregateId` and `@OccurredAt` against it and Wow's JSON (#7672).
+     */
+    fun properties(type: Class<*>): Set<String> {
+        val names = HashSet<String>()
+        mapper.acceptJsonFormatVisitor(
+            mapper.constructType(type),
+            object : JsonFormatVisitorWrapper.Base() {
+                override fun expectObjectFormat(type: JavaType): JsonObjectFormatVisitor =
+                    object : JsonObjectFormatVisitor.Base(context) {
+                        override fun property(prop: BeanProperty) {
+                            names += prop.name
+                        }
+
+                        override fun optionalProperty(prop: BeanProperty) {
+                            names += prop.name
+                        }
+                    }
+            },
+        )
+        return names
+    }
 
     /** [body] as the JSON text this writer writes. */
     fun text(body: Any): String = mapper.writeValueAsString(body)

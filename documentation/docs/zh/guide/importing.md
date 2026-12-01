@@ -35,7 +35,7 @@ data class OrderImported(val importedAt: Long)
 | `importedAt` | 订单进入 Wow 的时间：[留下导入的时间](#keep-when-it-was-imported) |
 | 单独的事件 `OrderImported` | 对新订单起作用的 Saga 或反应器（比如对 `OrderSubmitted`）不会把导入的订单当作新订单：它不会为三年前的订单发送确认邮件 |
 
-编译器检查这项声明：每条命令一个 `@OccurredAt` 属性，`Long` 或 `Long?`（不是 `Instant`），公开或 internal，并且在创建聚合的命令上。Wow 的 JSON 不写出它时（由 Jackson 在类已加载时决定：它任一访问器上的 `@JsonIgnore`，或 `@JsonIgnoreProperties` 中列出的名字），生成 Manifest 会失败并指明该命令：发送方的命令体要带上命令发生的时间。Manifest 把它列为命令的 `occurredAtProperty`。给命令加上它是加法；去掉它，或把它移到另一个属性，是破坏性变更（[Manifest 与兼容](./manifest#the-compatibility-check)）。
+编译器检查这项声明：每条命令一个 `@OccurredAt` 属性，`Long` 或 `Long?`（不是 `Instant`），公开或 internal，并且在创建聚合的命令上。节点写出的命令体和 Wow 的 JSON 都不写出它时（由 Jackson 在类已加载时决定：它任一访问器上的 `@JsonIgnore`，或 `@JsonIgnoreProperties` 中列出的名字），生成 Manifest 会失败并指明该命令：转发携带存储的或只写的时间，计算出的时间由命令在每个节点上算出。Manifest 把它列为命令的 `occurredAtProperty`。给命令加上它是加法；去掉它，或把它移到另一个属性，是破坏性变更（[Manifest 与兼容](./manifest#the-compatibility-check)）。
 
 ## 声明的时间改变什么 {#what-the-declared-time-changes}
 

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
@@ -23,20 +24,22 @@ import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 /**
  * The properties of a command's body Wow reads its aggregate's id and the time it records from (#7672). The Manifest
  * names them (`idProperty`, `occurredAtProperty`, which the compiler takes from `@AggregateId` and `@OccurredAt`), and
- * Wow's JSON must write each: the command's schema declares what it writes, a sender without the class sends what the
- * schema declares, and a node's body holds what it writes of the class. A property it writes and reads none of, a
- * computed id, is one: the command computes it, and the ref carries it.
+ * the witness is the two writers Wow reads them through, asked themselves with the class loaded:
  *
- * Whether Wow's JSON writes a property is Jackson's to say: a mark on any of its accessors (the getter, the field, the
- * setter, a creator parameter of the class being written, an interface's method, one inside an annotation that bundles
- * Jackson's), the nearer mark over the one it overrides, and the class's `@JsonIgnoreProperties`. The generation, which
- * has the classes loaded, asks Wow's JSON itself (its serializer's properties) and refuses a command whose class it
- * writes without one, naming it.
+ * - the body a node writes ([CommandBodyJson], which writes what the class reads, a write-only property included):
+ *   every node reads a stored or write-only id from it, and a forward or a command topic carries it, so the command a
+ *   peer reads back holds a stored or write-only time;
+ * - Wow's JSON ([WowJson], which writes a computed property too): a node that sends a command reads a computed id from
+ *   it, and the command's ref carries it; a computed time the command computes on each node.
+ *
+ * A property neither writes has no value a node or a peer can read: an ignored one (a `@JsonIgnore` on any of its
+ * accessors, its setter's included, one inside an annotation that bundles Jackson's, or its name in the class's
+ * `@JsonIgnoreProperties`), as Jackson decides it. The generation refuses such a command, naming it.
  */
 internal object CommandBodyProperties {
     /**
      * Where the commands of [fragment]'s aggregates, of the classes [types] holds by schema key, name an `@AggregateId`
-     * or `@OccurredAt` property Wow's JSON does not write: each by its command, its class, the mark and the property.
+     * or `@OccurredAt` property neither writer writes: each by its command, its class, the mark and the property.
      */
     fun problems(fragment: Manifest, types: Map<String, Class<*>>): List<String> = buildList {
         fragment.contexts.forEach { context ->
@@ -48,9 +51,10 @@ internal object CommandBodyProperties {
                         command.idProperty?.let { "@AggregateId" to it },
                         command.occurredAtProperty?.let { "@OccurredAt" to it },
                     )
-                    val written = written(type)
+                    val written = CommandBodyJson.properties(type) + written(type)
                     named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
-                        add("$label: its $mark property $property is not written by Wow's JSON")
+                        val what = "its $mark property $property"
+                        add("$label: $what is written neither by a node's body nor by Wow's JSON")
                     }
                 }
             }
@@ -59,9 +63,9 @@ internal object CommandBodyProperties {
 
     /** The failure of [problems]: each command, and what to do. */
     fun problem(problems: List<String>): String =
-        "Commands whose bodies Wow's JSON writes without the property Wow reads their aggregate's id or their time " +
-            "from: ${problems.joinToString("; ")}. Their schemas declare no such property, so a sender without the " +
-            "class sends none: remove what leaves it out (a @JsonIgnore on any of its accessors, its setter's " +
+        "Commands whose bodies hold no property Wow reads their aggregate's id or their time from: " +
+            "${problems.joinToString("; ")}. Neither the body a node writes nor Wow's JSON writes it, so no node or peer " +
+            "reads a value of it: remove what leaves it out (a @JsonIgnore on any of its accessors, its setter's " +
             "included, or in an annotation that bundles one, or its name in @JsonIgnoreProperties), or mark a " +
             "property Wow's JSON writes."
 

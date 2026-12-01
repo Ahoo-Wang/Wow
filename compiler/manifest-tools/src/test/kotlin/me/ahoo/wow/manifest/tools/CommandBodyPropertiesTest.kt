@@ -113,7 +113,7 @@ class CommandBodyPropertiesTest {
         assertThrows<IllegalStateException> { complete(fragment) }.message.orEmpty()
 
     @Test
-    fun `an id property Wow's JSON does not write should fail the generation, named`() {
+    fun `an id property neither a node's body nor Wow's JSON writes should fail the generation, named`() {
         listOf(
             SetterIgnored::class.java to "productId",
             Bundled::class.java to "productId",
@@ -122,30 +122,32 @@ class CommandBodyPropertiesTest {
             JavaMarkedRecord::class.java to "stockId",
         ).forEach { (type, property) ->
             refusal(fragment(type, idProperty = property)).assert().describedAs(type.name).contains(
-                "shop.stock command Reserve (${type.name}): its @AggregateId property $property is not written by " +
-                    "Wow's JSON",
-                "Commands whose bodies Wow's JSON writes without the property",
+                "shop.stock command Reserve (${type.name}): its @AggregateId property $property is written neither by a " +
+                    "node's body nor by Wow's JSON",
+                "Commands whose bodies hold no property Wow reads their aggregate's id or their time from",
             )
         }
     }
 
     @Test
-    fun `an id property Wow's JSON reads and does not write should fail too`() {
-        val property = "its @AggregateId property productId"
-        refusal(fragment(IdReadOnly::class.java, idProperty = "productId")).assert()
-            .contains("(${IdReadOnly::class.java.name}): $property is not written by Wow's JSON")
+    fun `an id property its class reads and neither writer writes should fail too`() {
+        // Its getter is ignored for writing (`allowSetters`): the body a node writes holds none of it either.
+        refusal(fragment(IdReadOnly::class.java, idProperty = "productId")).assert().contains(
+            "(${IdReadOnly::class.java.name}): its @AggregateId property productId is written neither by a node's body " +
+                "nor by Wow's JSON",
+        )
     }
 
     @Test
     fun `an occurred-at property Wow's JSON does not carry should fail the generation, named`() {
         refusal(fragment(OccurredHidden::class.java, occurredAtProperty = "placedAt")).assert().contains(
             "shop.stock command Reserve (${OccurredHidden::class.java.name}): its @OccurredAt property placedAt is " +
-                "not written by Wow's JSON",
+                "written neither by a node's body nor by Wow's JSON",
         )
     }
 
     @Test
-    fun `a property Wow's JSON writes and reads should be generated, whatever marks the compiler sees`() {
+    fun `a property one of the two writers writes should be generated, whatever marks the compiler sees`() {
         listOf(
             fragment(Redeclared::class.java, idProperty = "productId"),
             fragment(SetBack::class.java, idProperty = "productId"),
