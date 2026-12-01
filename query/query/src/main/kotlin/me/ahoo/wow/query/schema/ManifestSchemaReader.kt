@@ -83,10 +83,11 @@ internal class ManifestSchemaReader(
     /**
      * Refuses [schema] when a write-only property in it could not be removed by its name
      * ([SensitiveSchemas.removals]): the build refuses the same schema, and a Manifest that holds it anyway fails here,
-     * closed (#7711).
+     * closed (#7711). A removal below a union is not asked here: the read side decides it by its own reading, where it
+     * joins the alternatives (`DeclaredOnly`), when the model is built.
      */
     private fun writeOnly(schema: Map<*, *>, field: String) {
-        SensitiveSchemas.removals(schema, defs, field, unions = true) { it.isValidQueryPathSegment() }
+        SensitiveSchemas.removals(schema, defs, field, unions = false) { it.isValidQueryPathSegment() }
             .firstOrNull()?.let { problem ->
                 throw QuerySchemaConflictException(
                     "Masked query schema holds a write-only property no read can leave out: $problem.",

@@ -21,8 +21,8 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModel
@@ -231,8 +231,9 @@ class PayloadMasks(
                         aggregate.commands.firstOrNull { command ->
                             local != name && (command.name == local || local in command.aliases) ||
                                 name in command.aliases
-                        }?.takeIf { holds(candidate, it.schema) && decides(candidate, it.schema) }
+                        }?.takeIf { holds(candidate, it.schema) }
                             ?.let { CommandSchema(context.name, it.schema, source) }
+                            ?.takeIf(::decides)
                     }
                 }
             },
@@ -253,12 +254,13 @@ class PayloadMasks(
     }
 
     /**
-     * Whether [manifest] decides every removal of the command schema [ref]: none lies below a union
-     * ([SensitiveSchemas.removalBelowUnion]). A scheduled command of one that does not is answered null where it is
-     * read and published, as one the node has no schema of (#7711): the schedule keeps it in the log and fires it.
+     * Whether the read side decides every removal of the command schema [schema], as it reads it: none lies below a
+     * union ([DeclaredOnly.decides], which refuses a state's or an event's such schema when it is read). A scheduled
+     * command of one that does not is answered null where it is read and published, as one the node has no schema of
+     * (#7711): the schedule keeps it in the log and fires it, and a schedule holds no write-only value but null (#7596).
      */
-    private fun decides(manifest: Manifest, ref: String): Boolean =
-        SensitiveSchemas.removalBelowUnion(mapOf(REF to ref), manifest.defs, "") == null
+    private fun decides(schema: CommandSchema): Boolean =
+        DeclaredOnly.decides(logical(SchemaKey(schema.context, schema.ref, schema.source)).root)
 
     private fun eventSchema(type: AggregateType, name: String): EventSchema? =
         eventSchemas.computeIfAbsent(EventKey(type, name)) { key ->
@@ -300,18 +302,20 @@ class PayloadMasks(
      * has none.
      */
     private fun declared(key: SchemaKey): QueryModelSchema? {
-        val source = manifests[key.source]
-        if (!holds(source, key.schema)) return null
-        val defs = source.defs
+        if (!holds(manifests[key.source], key.schema)) return null
+        return QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical(key), emptyMap())
+    }
+
+    /** [key]'s schema, which its Manifest holds, declared and merged as [declared] compiles it. */
+    private fun logical(key: SchemaKey): LogicalQuerySchema {
         // A mask names nothing: it reads no alias nor deprecation, which only a query model's paths need.
-        val declaration = ManifestSchemaReader(defs, key.context, strategies, queryFacts = false)
+        val declaration = ManifestSchemaReader(manifests[key.source].defs, key.context, strategies, queryFacts = false)
             .declaration(mapOf(REF to key.schema), PAYLOAD)
-        val logical = QuerySchemaMerger().merge(
+        return QuerySchemaMerger().merge(
             QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),
             emptyList(),
             extensionRoots = null,
         )
-        return QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical, emptyMap())
     }
 
     /**
