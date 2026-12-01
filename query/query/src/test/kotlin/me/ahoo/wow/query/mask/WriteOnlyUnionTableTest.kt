@@ -36,8 +36,9 @@ import org.junit.jupiter.api.Test
  * shape: the generated shapes, the shapes the reviews named of a union or a null alternative, and the probes'. Where
  * they differ, the row says which way and why it is closed. No row reads "the build accepts, the read answers the
  * value", and none the build accepts loses a readable value; the rows that do are ones the build refuses (a tuple of no
- * `items`, or of `items: true`). One shape a review named is not here: a typed map beside a property whose name no
- * query path takes (#7746), which is no union and which `WriteOnlyUnqueriedNamesTest` shows.
+ * `items`, of `items: true` or of `items: null`), which the reader reads as its prefix alone: the read side's half of
+ * those rows is #7747. One shape a review named is not here: a typed map beside a property whose name no query path
+ * takes (#7746), which is no union and which `WriteOnlyUnqueriedNamesTest` shows.
  *
  * A stored value holds write-only values `W…` and readable ones `R…`: a read decides a removal when it answers no `W`
  * and every `R`, through the read's mask and the writer's.
@@ -215,6 +216,13 @@ class WriteOnlyUnionTableTest {
             // No `items` allows any value after the prefix, as `items: true` does: the build counts it as one more position.
             "a tuple of no items" to Row(
                 mapOf("type" to "array", "prefixItems" to listOf(card)),
+                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
+                Build.REFUSES,
+                Read.OVER_REMOVES,
+            ),
+            // An `items` of JSON null, the key present, is read as an absent one: any value after the prefix.
+            "a tuple whose items are null" to Row(
+                mapOf("type" to "array", "prefixItems" to listOf(card), "items" to null),
                 listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
                 Build.REFUSES,
                 Read.OVER_REMOVES,
