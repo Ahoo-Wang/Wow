@@ -101,14 +101,18 @@ class TypeScriptScopeSpellingsTest {
             Spelling("view store: the stored system views", TargetScope("(platform)", Scope("(system)"))),
         )
 
-        /** [value] as a JSON string: a quote, a backslash and a control character escaped. */
         private val REFUSALS = listOf(
-            Refusal("an id holding a control character", TargetScope(scope = Scope(spaceId = "a\tb")), "space=%\"a%09b\""),
+            Refusal(
+                "an id holding a control character",
+                TargetScope(scope = Scope(spaceId = "a\tb")),
+                "space=%\"a%09b\"",
+            ),
             Refusal("a tenant * spelt as a string", null, "tenant=\"*\""),
             Refusal("a tenant * spelt as a Display String", null, "tenant=%\"*\""),
             Refusal("a tenant list holding *", null, "tenant=(\"t1\" \"*\")"),
         )
 
+        /** [value] as a JSON string: a quote, a backslash and a control character escaped. */
         private fun json(value: String?): String = value?.let { text ->
             text.map { char ->
                 when {
