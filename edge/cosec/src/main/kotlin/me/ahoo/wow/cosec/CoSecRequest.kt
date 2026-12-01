@@ -48,8 +48,6 @@ internal sealed interface CoSecRequest {
         fun denied(name: String, resource: String): Authorization.Denied =
             Authorization.Denied("CoSec cannot authorize $name on $resource: $why")
 
-        override fun toString(): String = "Foreign($why)"
-
         companion object {
             /** A caller of a request CoSec permitted that is not its principal. */
             val NOT_THE_PRINCIPAL = Foreign(

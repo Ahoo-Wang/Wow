@@ -331,7 +331,7 @@ internal class HttpCommandClient(
             "$name is an internal command, which its service takes on its internal port alone: a user-mode client " +
                 "does not send it; a service sends it in service mode, as itself."
         }
-        requireUse(!internal || call?.request == null) {
+        requireUse(call?.request == null || !internal) {
             "$name is an internal command, which its service takes from another service's own call alone, never as " +
                 "a caller's request: send it as this service, commands.of(Caller.ofService(<its wow.service>))."
         }
