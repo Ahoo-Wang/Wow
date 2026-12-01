@@ -55,6 +55,8 @@ class RenameCompatibilityTest {
         "contract does not know: it stops receiving the event."
     private val query = " The events query answers it, its history included, under the new name, which a client on " +
         "the earlier contract does not know."
+    private val trace = " The state trace answers each event committed from now on under the new name, which a " +
+        "client on the earlier contract does not know."
     private val remedy = " Each consumer takes the new contract first; to rename the class alone, keep the event's " +
         "name with @Name(\"ItemAdded\")"
 
@@ -63,13 +65,13 @@ class RenameCompatibilityTest {
         // By its simple name or its full one, as AliasCheck and the kernel take it (#6843).
         listOf("ItemAdded", "shop.cart.ItemAdded").forEach { former ->
             changes(BASELINE, BASELINE.renamed(former)).assert().containsExactly(
-                "BREAKING $CART.events[ItemAdded]: $alias$stream$remedy",
+                "BREAKING $CART.events[ItemAdded]: $alias$stream$trace$remedy",
                 "ADDITIVE $CART.events[ItemPut].aliases: alias $former added",
             )
         }
         // A stream the baseline published counts as much as one the current Manifest does: its subscribers are there.
         changes(BASELINE, BASELINE.unpublished().renamed()).filter { it.contains("events[ItemAdded]") }
-            .assert().containsExactly("BREAKING $CART.events[ItemAdded]: $alias$stream$remedy")
+            .assert().containsExactly("BREAKING $CART.events[ItemAdded]: $alias$stream$trace$remedy")
     }
 
     @Test
@@ -77,21 +79,21 @@ class RenameCompatibilityTest {
         // Every aggregate lists the events query, which answers each event under its current name.
         val baseline = BASELINE.unpublished().withEventsQuery()
         changes(baseline, baseline.renamed()).assert().containsExactly(
-            "BREAKING $CART.events[ItemAdded]: $alias$query$remedy",
+            "BREAKING $CART.events[ItemAdded]: $alias$query$trace$remedy",
             "ADDITIVE $CART.events[ItemPut].aliases: alias ItemAdded added",
         )
         val both = BASELINE.withEventsQuery()
         changes(both, both.renamed()).first().assert().isEqualTo(
-            "BREAKING $CART.events[ItemAdded]: $alias$stream$query$remedy",
+            "BREAKING $CART.events[ItemAdded]: $alias$stream$query$trace$remedy",
         )
     }
 
     @Test
-    fun `an event no one outside the service reads renamed with an alias should stay additive`() {
-        // Only a Manifest whose aggregate lists no events query and publishes no stream: the alias is all it needs.
+    fun `an event only the state trace reads renamed with an alias should break too`() {
+        // No events query and no published stream: the state trace answers each commit's events by their names.
         val unread = BASELINE.unpublished()
         changes(unread, unread.renamed()).assert().containsExactly(
-            "ADDITIVE $CART.events[ItemAdded]: event renamed to ItemPut, which keeps ItemAdded as an alias",
+            "BREAKING $CART.events[ItemAdded]: $alias$trace$remedy",
             "ADDITIVE $CART.events[ItemPut].aliases: alias ItemAdded added",
         )
     }

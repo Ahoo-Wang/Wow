@@ -45,6 +45,16 @@ internal object WireTypes {
     private const val FLOAT = "float"
     private const val BIGINT = "bigint"
     private const val DECIMAL = "decimal"
+
+    /** The range of a `Double`, a `number` of no format ([rangeOf]); as a format, OpenAPI's name of the same range. */
+    private const val DOUBLE = "double"
+
+    /** The ranges of a `Byte`, a `Short` and a `Year`, which a schema writes as an `int32` ([NARROWER]). */
+    private const val INT8 = "int8"
+    private const val INT16 = "int16"
+    private const val YEAR = "year"
+    private const val TYPE = "type"
+    private const val NULL_TYPE = "null"
     private const val DATE_TIME = "date-time"
     private const val DATE = "date"
     private const val TIME = "time"
@@ -162,24 +172,131 @@ internal object WireTypes {
     }
 
     /**
-     * The numeric formats as ranges, by the formats each holds every value of, itself included: an `int32` is within
-     * an `int64`, both within a `bigint`, and every one of them and a `float` within a `decimal`. A number of no format
-     * is any number of its type, so it holds them all.
+     * The numbers each range holds exactly, by the ranges within it, itself included, as Wow's JSON writes and reads
+     * them ([SCALARS]): each numeric format's, a `Double`'s (a `number` of no format, [DOUBLE]), any integer's (an
+     * `integer` of none, as a `bigint` is), and those of the classes written as an `int32` that read fewer ([NARROWER]):
+     * a `Byte`, a `Short` and a `Year` (±999,999,999).
+     * - The integers nest: a `Byte` within a `Short`, within a `Year`, within an `int32`, an `int64`, a `bigint`, and
+     *   each within a `decimal`.
+     * - A `Float` holds a `Byte` and a `Short`, not a `Year` or an `int32`: an integer past 2^24 reads rounded.
+     * - A `Double` holds an `int32` and a `float`, not an `int64`: a `Long` past 2^53 reads rounded.
+     * - Neither a `float` nor a `Double` is within a `decimal`: Wow's JSON writes their `NaN` and infinities as strings,
+     *   which no `BigDecimal` reads; and a `decimal` is within neither, which rounds its digits and reads one past its
+     *   range as an infinity.
      */
     private val WITHIN: Map<String, Set<String>> = mapOf(
-        INT32 to setOf(INT32),
-        INT64 to setOf(INT32, INT64),
-        BIGINT to setOf(INT32, INT64, BIGINT),
-        FLOAT to setOf(FLOAT),
-        DECIMAL to setOf(INT32, INT64, BIGINT, FLOAT, DECIMAL),
+        INT8 to setOf(INT8),
+        INT16 to setOf(INT8, INT16),
+        YEAR to setOf(INT8, INT16, YEAR),
+        INT32 to setOf(INT8, INT16, YEAR, INT32),
+        INT64 to setOf(INT8, INT16, YEAR, INT32, INT64),
+        BIGINT to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT),
+        FLOAT to setOf(INT8, INT16, FLOAT),
+        DOUBLE to setOf(INT8, INT16, YEAR, INT32, FLOAT, DOUBLE),
+        DECIMAL to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, DECIMAL),
     )
 
-    /** Whether [format] is a numeric format: a range of the numbers of its type ([holds]). */
-    fun isNumeric(format: Any?): Boolean = format in WITHIN
+    /** The classes written as an `int32` ([SCALARS]) that read fewer numbers, by the name `x-wow-class` gives them. */
+    private val NARROWER: Map<String, String> = mapOf(
+        java.lang.Byte::class.java.name to INT8,
+        java.lang.Short::class.java.name to INT16,
+        java.time.Year::class.java.name to YEAR,
+    )
 
-    /** Whether every value of the numeric format [narrower] is one of [wider]; a null format is any number. */
+    /** The numeric formats: each a range of the numbers of its type ([WITHIN]), `double` a `Double`'s. */
+    private val NUMERIC = setOf(INT32, INT64, BIGINT, FLOAT, DOUBLE, DECIMAL)
+
+    /** Whether [format] is a numeric format: a range of the numbers of its type ([holds]). */
+    fun isNumeric(format: Any?): Boolean = format in NUMERIC
+
+    /**
+     * Whether [schema] describes numbers: a type of `integer` or `number`, or a numeric format of no type ([rangeOf]).
+     * A string's numeric format (`int64`) describes a string.
+     */
+    fun isNumber(schema: Map<*, *>): Boolean {
+        val types = typesOf(schema)
+        return types.any { it == JsonType.INTEGER.keyword || it == JsonType.NUMBER.keyword } ||
+            types.isEmpty() && isNumeric(schema[FORMAT])
+    }
+
+    /**
+     * The range of the numbers [schema] describes: the one of the class it reads back as, when that holds fewer than
+     * its format ([NARROWER]); else its numeric format's; else, with none, a `Double`'s for a `number` and any
+     * integer's for an `integer`; null for a value of no type, any value.
+     */
+    fun rangeOf(schema: Map<*, *>): String? {
+        NARROWER[schema[CLASS_KEYWORD]]?.let { return it }
+        (schema[FORMAT] as? String)?.takeIf(::isNumeric)?.let { return it }
+        val types = typesOf(schema)
+        return when {
+            JsonType.NUMBER.keyword in types -> DOUBLE
+            JsonType.INTEGER.keyword in types -> BIGINT
+            else -> null
+        }
+    }
+
+    /**
+     * How a description names the range of [schema] ([rangeOf]): its numeric format, or `no format` or `no type`, and
+     * what it reads back as: `int64 (a Long)`, `no format (a Double)`, `int32 (a Short)`, `no format (a BigInteger)`,
+     * an `integer` of no format, any integer, by the one name a loss gives it too ([lossOf]).
+     */
+    fun describe(schema: Map<*, *>): String {
+        val range = rangeOf(schema)
+        val format = (schema[FORMAT] as? String)?.takeIf(::isNumeric)
+        val written = format ?: if (range == null) "no type" else "no format"
+        return "$written (${named(range)})"
+    }
+
+    /** Whether every value of the numeric range [narrower] is one of [wider], exactly ([WITHIN]); null is any value. */
     fun holds(wider: String?, narrower: String?): Boolean =
         wider == null || narrower != null && narrower in WITHIN.getValue(wider)
+
+    /**
+     * What a reader of the numeric range [reader] refuses or reads as another value of what [writer] writes, when it
+     * does not hold it ([holds]): the reason a description of the change gives.
+     */
+    fun lossOf(reader: String?, writer: String?): String {
+        val read = named(reader)
+        val written = named(writer)
+        return when {
+            writer == null -> "$read cannot hold every value of no type"
+            writer in FLOATS && reader == DECIMAL ->
+                "Wow's JSON writes $written's NaN and infinities as strings, which no BigDecimal reads"
+            // An integer reader refuses every number written with a point or an exponent, `1.0` included.
+            reader in INTEGERS && writer in FLOATS ->
+                "$read reads no ${CLASSES[writer]}, which Wow's JSON always writes with a point or an exponent"
+            reader in INTEGERS && writer !in INTEGERS ->
+                "$read reads no ${CLASSES[writer]} written with a point or an exponent, 1.0 included"
+            reader in FLOATS && writer !in INTEGERS ->
+                "$read rounds $written's digits, and reads one past its range as an infinity"
+            reader == FLOAT -> "$read rounds $written past 2^24"
+            reader == DOUBLE -> "$read rounds $written past 2^53"
+            else -> "$read cannot hold every ${CLASSES[writer]}"
+        }
+    }
+
+    /** The JSON types [schema] names, `null` aside: none for a schema of no type. */
+    private fun typesOf(schema: Map<*, *>): List<Any?> =
+        (schema[TYPE] as? List<*> ?: listOfNotNull(schema[TYPE])).filter { it != NULL_TYPE }
+
+    /** The class a numeric range reads back as, with its article: `an Int`, `a Double`. */
+    private fun named(range: String?): String =
+        CLASSES[range]?.let { if (it.first() in "AEIOU") "an $it" else "a $it" } ?: "any value"
+
+    /** The class each numeric range reads back as ([SCALARS]); an `integer` of no format, any integer, a BigInteger. */
+    private val CLASSES = mapOf(
+        INT8 to "Byte",
+        INT16 to "Short",
+        YEAR to "Year",
+        INT32 to "Int",
+        INT64 to "Long",
+        BIGINT to "BigInteger",
+        FLOAT to "Float",
+        DOUBLE to "Double",
+        DECIMAL to "BigDecimal",
+    )
+    private val INTEGERS = setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT)
+    private val FLOATS = setOf(FLOAT, DOUBLE)
 
     /** The Kotlin type each format reads back as, by its qualified name, as generated code names it. */
     val TYPES: Map<String, String> = mapOf(

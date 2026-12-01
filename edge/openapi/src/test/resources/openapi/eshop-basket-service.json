@@ -3378,6 +3378,20 @@
           "required" : {
             "type" : "boolean"
           }
+        },
+        "if" : {
+          "properties" : {
+            "in" : {
+              "const" : "path"
+            }
+          }
+        },
+        "then" : {
+          "properties" : {
+            "required" : {
+              "const" : true
+            }
+          }
         }
       },
       "wow.Manifest.Aggregate" : {
@@ -3464,7 +3478,10 @@
           "name" : {
             "type" : "string",
             "pattern" : "^[a-z][A-Za-z0-9]*$",
-            "maxLength" : 40
+            "maxLength" : 40,
+            "not" : {
+              "enum" : [ "owner", "space" ]
+            }
           },
           "type" : {
             "type" : "string",
@@ -3500,7 +3517,9 @@
             "type" : "boolean"
           },
           "stateRevision" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : 1,
+            "maximum" : 2147483647
           }
         }
       },
@@ -3606,7 +3625,9 @@
             "description" : "The event's former names."
           },
           "revision" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "schema" : {
             "type" : "string",
@@ -3640,7 +3661,9 @@
             "type" : "string"
           },
           "status" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "description" : {
             "type" : "string"
@@ -3653,7 +3676,28 @@
           "retryAfter" : {
             "type" : "integer",
             "minimum" : 1,
+            "maximum" : 2147483647,
             "description" : "The seconds to wait before a retry, the problem's Retry-After; given with retry."
+          }
+        },
+        "if" : {
+          "required" : [ "retry" ]
+        },
+        "then" : {
+          "if" : {
+            "properties" : {
+              "retry" : {
+                "const" : "none"
+              }
+            }
+          },
+          "then" : {
+            "not" : {
+              "required" : [ "retryAfter" ]
+            }
+          },
+          "else" : {
+            "required" : [ "retryAfter" ]
           }
         }
       },
@@ -3795,7 +3839,9 @@
         "description" : "A subscription's retry budget.",
         "properties" : {
           "maxAttempts" : {
-            "type" : "integer"
+            "type" : "integer",
+            "minimum" : -2147483648,
+            "maximum" : 2147483647
           },
           "initialBackoff" : {
             "type" : "string"

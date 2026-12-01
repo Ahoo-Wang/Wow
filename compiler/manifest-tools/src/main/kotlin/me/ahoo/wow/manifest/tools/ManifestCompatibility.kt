@@ -68,10 +68,9 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * - A command's rename is additive: a sender on the earlier contract sends the former name, which the service reads
  *   as the command, and the receipt it asked for names the command as it was sent. The routes the old name gave are
  *   reported removed, since a route follows the name.
- * - An event's rename breaks its readers outside the service, the published stream's subscribers and the events
- *   query's clients, whom every aggregate has: both carry the event under its new name, which a reader on the earlier
- *   contract does not know. The alias keeps only the service's own log readable. The rename is additive only for an
- *   aggregate with neither.
+ * - An event's rename breaks its readers outside the service, whom every aggregate has: the state trace's clients,
+ *   the events query's and the published stream's subscribers all meet the event under its new name, which a reader on
+ *   the earlier contract does not know. The alias keeps only the service's own log readable.
  *
  * - An event removed and listed in the aggregate's `retired` events (`@AggregateRoot(retiredEvents)`) is
  *   retired, which is additive, when each of its stored names (its name and aliases) is retired; one removed without
@@ -79,20 +78,21 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *
  * - Schemas follow [SchemaCompatibility]: a removed field, a narrowed type, a newly required field or a removed enum
  *   value break; an optional field or an enum value added does not. A state and an event are outputs as well
- *   ([SchemaDirection.OUTPUT]): their readers (the query models' clients, the published stream's subscribers) read
- *   what the service writes now, so a field made optional or nullable, a type widened or an enum value added breaks
- *   an aggregate that has readers, whatever the revision, which only rebuilds or upgrades the service's own records. The state schema is the snapshot query's fields,
+ *   ([SchemaDirection.OUTPUT]): their readers (the state read's and the state trace's clients, the query models',
+ *   the published stream's subscribers) read what the service writes now, so a field made optional or nullable, a
+ *   type widened or an enum value added breaks, whatever the revision, which only rebuilds or upgrades the service's
+ *   own records. The state schema is the snapshot query's fields,
  *   so the same rules hold for it. A field renamed with its old path in `x-wow-alias` (`@QueryAlias`) breaks as one
  *   removed does: the stored and published JSON carries the new name, and the alias keeps only the queries that name
  *   the old path.
- * - A revision covers only the service's own storage, never a contract others read. A state schema
- *   that breaks breaks the snapshot query's clients (its `state.*` fields) and the subscribers of the aggregate's
- *   published stream when it carries the state, whatever the state revision: raising it (`@AggregateRoot
- *   (stateRevision)`) only rebuilds the stored snapshots from the log, so it keeps the contract only for
- *   an aggregate with neither. Likewise an event schema that breaks breaks the events query's clients and the
- *   published stream's subscribers, which read events at their current revision: raising the revision (with an
- *   `@Upgrade` from each earlier one) only reads the service's own old records. A lowered revision
- *   breaks.
+ * - A revision covers only the service's own storage, never a contract others read, and every aggregate's state and
+ *   events have readers besides the service. A state schema that breaks breaks the state read's clients
+ *   (`GET …/{id}/state`), the snapshot query's (its `state.*` fields) and the subscribers of the aggregate's published
+ *   stream when it carries the state, whatever the state revision: raising it (`@AggregateRoot(stateRevision)`) only
+ *   rebuilds the stored snapshots from the log. Likewise an event schema that breaks breaks the state trace's clients
+ *   (`GET …/{id}/state/trace`), the events query's and the published stream's subscribers, which read events at their
+ *   current revision: raising the revision (with an `@Upgrade` from each earlier one) only reads the service's own old
+ *   records. So no revision turns a breaking change additive. A lowered revision breaks.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
  *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
  *   path: one renamed there breaks, since a caller that fills the path by name and the OpenAPI document use its name,

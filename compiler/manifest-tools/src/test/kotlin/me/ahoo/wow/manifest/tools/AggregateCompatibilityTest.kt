@@ -96,7 +96,7 @@ class AggregateCompatibilityTest {
         changes(baseline, current).assert().containsExactlyInAnyOrder(
             "ADDITIVE contexts[shop].aggregates[cart].events[ItemAdded].schema.productId: maxLength 3 imposed",
             "BREAKING contexts[shop].aggregates[cart].events[ItemAdded].schema.productId: field made optional: " +
-                "the subscribers of its published stream read it",
+                "the state trace's clients and the subscribers of its published stream read it",
         )
     }
 
@@ -120,22 +120,9 @@ class AggregateCompatibilityTest {
     }
 
     @Test
-    fun `a revision should exempt a schema break only of an aggregate no one else reads`() {
+    fun `the readers a break names should be those of the baseline or the current Manifest`() {
         fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
 
-        changes(
-            UNEXPOSED.def("shop.CartState", schema())
-                .cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) },
-        )
-            .assert().containsExactlyInAnyOrder(
-                "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-                "ADDITIVE $CART.state.items: field removed (snapshots rebuilt at state revision 2)",
-            )
-        changes(UNEXPOSED.def("shop.ItemAdded", schema()).itemAdded { it.copyWith(revision = 2) })
-            .assert().containsExactlyInAnyOrder(
-                "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
-                "ADDITIVE $CART.events[ItemAdded].schema.productId: field removed (upgraded from revision 1)",
-            )
         // A stream published without the state exposes its events, not its state.
         val withoutState = PublishedManifest("cart", "wow.shop.cart.state", includeState = false)
         changes(
@@ -146,10 +133,12 @@ class AggregateCompatibilityTest {
         ).assert().containsExactlyInAnyOrder(
             "ADDITIVE $CONTEXT.published[cart]: published stream added",
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
-            "ADDITIVE $CART.state.items: field removed (snapshots rebuilt at state revision 2)",
+            "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the state " +
+                "read's clients read the state",
             "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
             "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
-                "from revision 1, but the subscribers of its published stream read the event at its current revision",
+                "from revision 1, but the state trace's clients and the subscribers of its published stream read the " +
+                "event at its current revision",
         )
         // A query model added now has clients built against the new schema only, but one in the baseline had others.
         changes(
@@ -159,7 +148,8 @@ class AggregateCompatibilityTest {
             "ADDITIVE $CART.queries[events]: query model added",
             "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
             "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
-                "from revision 1, but the events query's clients read the event at its current revision",
+                "from revision 1, but the state trace's clients and the events query's clients read the event at its " +
+                "current revision",
         )
         changes(
             UNEXPOSED.def("shop.CartState", schema("items" to STRING))
@@ -169,7 +159,7 @@ class AggregateCompatibilityTest {
             "ADDITIVE $CONTEXT.published[cart]: published stream added",
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
             "BREAKING $CART.state.items: type narrowed from [array] to [string]: snapshots are rebuilt at state " +
-                "revision 2, but the subscribers of its published stream read the state",
+                "revision 2, but the state read's clients and the subscribers of its published stream read the state",
             "ADDITIVE $CART.state.items[]: type widened from [string] to any",
         )
     }
@@ -251,22 +241,34 @@ class AggregateCompatibilityTest {
     }
 
     @Test
-    fun `a structural change of an unread state or event should ask for a new revision`() {
-        fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
-
-        changes(UNEXPOSED.def("shop.ItemAdded", NARROWED_EVENT)).assert().containsExactly(
-            "BREAKING $CART.events[ItemAdded].schema.quantity: required field added without a new revision and its " +
-                "@Upgrade",
-        )
-        changes(UNEXPOSED.def("shop.CartState", schema())).assert()
-            .containsExactly("BREAKING $CART.state.items: field removed without a new state revision")
+    fun `the events query's clients should be named among an event's readers, whom a new revision does not keep`() {
         // The events query, which every aggregate lists, is a reader that a new revision does not keep.
         val queried = UNEXPOSED.cart { it.copyWith(queries = listOf(QueryManifest("events"))) }
         ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", NARROWED_EVENT)).changes
             .map { it.toString() }.assert().containsExactly(
-                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the events query's " +
-                    "clients read the event, which a new revision does not change",
+                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients " +
+                    "and the events query's clients read the event, which a new revision does not change",
             )
+    }
+
+    @Test
+    fun `a number widened in a state or an event should be reported once, as the break its readers meet`() {
+        val int = mapOf("type" to "integer", "format" to "int32")
+        val long = mapOf("type" to "integer", "format" to "int64")
+        fun changes(name: String, from: Map<String, Any?>, to: Map<String, Any?>) = ManifestCompatibility.compare(
+            UNEXPOSED.def(name, schema("count" to from, required = listOf("count"))),
+            UNEXPOSED.def(name, schema("count" to to, required = listOf("count"))),
+        ).changes.map { it.toString() }
+
+        // Additive for the service's own records, which read an Int as a Long; breaking for the readers.
+        changes("shop.CartState", int, long).assert().containsExactly(
+            "BREAKING $CART.state.count: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold " +
+                "every Long: the state read's clients read it",
+        )
+        changes("shop.ItemAdded", int, long).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.count: range changed from int32 (an Int) to int64 (a Long): an " +
+                "Int cannot hold every Long: the state trace's clients read it",
+        )
     }
 
     @Test
@@ -287,15 +289,17 @@ class AggregateCompatibilityTest {
             .containsExactly("ADDITIVE $CART.events[ItemAdded].schema.productId: maxLength lowered from 16 to 8")
         // Loosened: the readers may read a value they were not built for.
         changes(published, 32).assert().containsExactly(
-            "BREAKING $CART.events[ItemAdded].schema.productId: maxLength raised from 16 to 32: the subscribers " +
-                "of its published stream read it",
+            "BREAKING $CART.events[ItemAdded].schema.productId: maxLength raised from 16 to 32: the state trace's " +
+                "clients and the subscribers of its published stream read it",
         )
-        // Without readers, neither way breaks.
+        // With the state trace's clients alone, the same.
         val unexposed = UNEXPOSED.def("shop.ItemAdded", bounded(16))
         changes(unexposed, 8).assert()
             .containsExactly("ADDITIVE $CART.events[ItemAdded].schema.productId: maxLength lowered from 16 to 8")
-        changes(unexposed, 32).assert()
-            .containsExactly("ADDITIVE $CART.events[ItemAdded].schema.productId: maxLength raised from 16 to 32")
+        changes(unexposed, 32).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.productId: maxLength raised from 16 to 32: the state trace's " +
+                "clients read it",
+        )
         // A state's constraint the same way.
         val state = BASELINE.def("shop.CartState", schema("items" to mapOf("type" to "array", "items" to STRING)))
         ManifestCompatibility.compare(
@@ -314,22 +318,67 @@ class AggregateCompatibilityTest {
         val optional = schema("productId" to STRING)
         ManifestCompatibility.compare(BASELINE, BASELINE.def("shop.ItemAdded", optional)).changes.map { it.toString() }
             .assert().containsExactly(
-                "BREAKING $CART.events[ItemAdded].schema.productId: field made optional: the subscribers of its " +
-                    "published stream read it",
+                "BREAKING $CART.events[ItemAdded].schema.productId: field made optional: the state trace's clients " +
+                    "and the subscribers of its published stream read it",
             )
         val revised = BASELINE.def("shop.ItemAdded", optional).cart {
             it.copyWith(events = it.events.map { event -> event.copyWith(revision = 2) })
         }
         ManifestCompatibility.compare(BASELINE, revised).changes.filter { it.kind == ChangeKind.BREAKING }
             .map { it.path }.assert().containsExactly("$CART.events[ItemAdded].schema.productId")
-        // No one reads an unexposed aggregate's events: a field made optional is its own records' concern alone.
+        // An aggregate with no query model and no stream: the state trace's clients still read its events.
         ManifestCompatibility.compare(UNEXPOSED, UNEXPOSED.def("shop.ItemAdded", optional)).changes
-            .map { it.toString() }.assert()
-            .containsExactly("ADDITIVE $CART.events[ItemAdded].schema.productId: field made optional")
+            .map { it.toString() }.assert().containsExactly(
+                "BREAKING $CART.events[ItemAdded].schema.productId: field made optional: the state trace's clients " +
+                    "read it",
+            )
+    }
+
+    @Test
+    fun `the state read's clients should read every aggregate's state, so a new state revision keeps none of its breaks`() {
+        fun changes(baseline: Manifest, current: Manifest) =
+            ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }
+
+        // No query model and no published stream: `GET …/{id}/state` still answers the state, as its schema says.
+        val removed = UNEXPOSED.def("shop.CartState", schema())
+        changes(UNEXPOSED, removed.cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) })
+            .assert().containsExactlyInAnyOrder(
+                "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
+                "BREAKING $CART.state.items: field removed: snapshots are rebuilt at state revision 2, but the " +
+                    "state read's clients read the state",
+            )
+        changes(UNEXPOSED, removed).assert().containsExactly(
+            "BREAKING $CART.state.items: field removed: the state read's clients read the state, which a new " +
+                "state revision does not change",
+        )
+        // What only a reader breaks on: a field it was promised is no longer always written.
+        val required = UNEXPOSED.def("shop.CartState", schema("items" to STRING, required = listOf("items")))
+        changes(required, UNEXPOSED.def("shop.CartState", schema("items" to STRING))).assert()
+            .containsExactly("BREAKING $CART.state.items: field made optional: the state read's clients read it")
+    }
+
+    @Test
+    fun `the state trace's clients should read every aggregate's events, so a new revision keeps none of their breaks`() {
+        fun changes(current: Manifest) = ManifestCompatibility.compare(UNEXPOSED, current).changes.map { it.toString() }
+
+        // No events query and no published stream: `GET …/{id}/state/trace` still answers each commit's events.
+        changes(UNEXPOSED.def("shop.ItemAdded", schema()).itemAdded { it.copyWith(revision = 2) })
+            .assert().containsExactlyInAnyOrder(
+                "ADDITIVE $CART.events[ItemAdded].revision: revision raised from 1 to 2",
+                "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
+                    "from revision 1, but the state trace's clients read the event at its current revision",
+            )
+        changes(UNEXPOSED.def("shop.ItemAdded", NARROWED_EVENT)).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients read " +
+                "the event, which a new revision does not change",
+        )
     }
 
     private companion object {
-        /** The baseline of an aggregate no one but the service reads: no query model, no published stream. */
+        /**
+         * The baseline of an aggregate whose state only the state read's clients read, and whose events only the state
+         * trace's clients read: no query model, no published stream.
+         */
         private val UNEXPOSED: Manifest
             get() = BASELINE.cart { it.copyWith(queries = emptyList()) }
                 .context { it.copyWith(published = emptyList()) }
