@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.decide.ReceivedBody
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -192,6 +193,25 @@ class ClusterCodecTest {
         read.command.body["amount"].decimalValue().assert().isEqualTo(BigDecimal("2.50"))
         // The untyped extra reads its decimal back as a BigDecimal of the same scale, never a Double.
         read.command.read().assert().isEqualTo(pay)
+    }
+
+    @Test
+    fun `a body as received is written while the command's body is the object it was read into, else the object`() {
+        val body = Deposit(1)
+        val bytes = """{"amount":1}""".toByteArray()
+        val received = Command("c-3", "r-3", ref, body, received = ReceivedBody(body, bytes))
+
+        ClusterCodec.wire(model, received).body.toString().assert().isEqualTo("""{"amount":1}""")
+        // Another object's body as received, and one of a kind the runtime does not read, are not written.
+        val another = Command("c-3", "r-3", ref, body, received = ReceivedBody(Deposit(1), bytes))
+        val unread = Command("c-3", "r-3", ref, body, received = ReceivedBody(body, "text"))
+        for (command in listOf(another, unread)) {
+            ClusterCodec.wire(model, command).body.toString().assert().isEqualTo("""{"amount":1,"memo":null}""")
+        }
+        // A command read from the wire carries its tree as received, which a node that writes it again writes.
+        val read = ClusterCodec.wire(model, received).read()
+        read.received!!.json.assert().isInstanceOf(JsonNode::class.java)
+        ClusterCodec.wire(model, read).body.toString().assert().isEqualTo("""{"amount":1}""")
     }
 
     @Test
