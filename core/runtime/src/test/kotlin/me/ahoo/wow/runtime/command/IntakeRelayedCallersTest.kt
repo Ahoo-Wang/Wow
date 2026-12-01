@@ -137,6 +137,71 @@ class IntakeRelayedCallersTest {
         }
 
     /**
+     * #7676, both ends decide: the relaying node of this release refuses these by its own policy before it writes
+     * anything, and this node refuses them again by its own, whoever wrote the record without that check: a producer,
+     * or a relaying node that did not check. The caller's reach, a ref naming another tenant (as this release writes
+     * it, and as an older writer did, with no acting tenant), the platform backstop, a tenant this node fixes otherwise,
+     * and a subject the framework reserves. Nothing of them runs.
+     */
+    @Test
+    fun `what this node's port refuses a caller is refused here, whoever wrote the record without that check`(): Unit =
+        runBlocking {
+            val reach = alice.copyWith(crossScope = true)
+            val elsewhere = TargetScope.of("other", Scope.NONE)
+            val cases = listOf(
+                Triple(
+                    TenantPolicy.CALLERS,
+                    relayed("c-1", alice, "acme", TargetScope.of(scope = Scope("(team)")), "acme"),
+                    FrameworkCodes.AUTH_FORBIDDEN to "The caller may not act in another scope.",
+                ),
+                Triple(
+                    TenantPolicy.CALLERS,
+                    relayed("c-2", alice, "other", null, "acme"),
+                    FrameworkCodes.COMMAND_MALFORMED to refNames("other", "acme"),
+                ),
+                Triple(
+                    TenantPolicy.CALLERS,
+                    relayed("c-3", alice, "other", null, null),
+                    FrameworkCodes.COMMAND_MALFORMED to refNames("other", "acme"),
+                ),
+                Triple(
+                    TenantPolicy.CALLERS,
+                    relayed(
+                        "c-4",
+                        reach,
+                        Caller.PLATFORM_TENANT,
+                        TargetScope.of(Caller.PLATFORM_TENANT, Scope.NONE),
+                        null,
+                    ),
+                    FrameworkCodes.AUTH_FORBIDDEN to "A caller of tenant acme may not send a command into tenant " +
+                        "(platform), which takes commands only from callers of that tenant and from the service's own " +
+                        "code.",
+                ),
+                Triple(
+                    TenantPolicy.fixed(mapOf(CART to "acme")),
+                    relayed("c-5", reach, "other", elsewhere, null),
+                    FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to acme; the request names other.",
+                ),
+                Triple(
+                    TenantPolicy.CALLERS,
+                    relayed("c-6", alice.copyWith(subject = "system:alice"), "acme", null, "acme"),
+                    FrameworkCodes.AUTH_FORBIDDEN to "The caller's subject system:alice starts with system:, which the " +
+                        "framework reserves for its own (a service identity, or a component of its own): a caller of a " +
+                        "request may not take it.",
+                ),
+            )
+            cases.forEach { (tenants, wire, _) -> intake(tenants).execute(wire, null) }
+            refusals().map { it.code to it.message }.assert().containsExactlyElementsOf(cases.map { it.third })
+            listOf("acme", "other", Caller.PLATFORM_TENANT).forEach { tenant ->
+                log.read(CART.ref(tenant, "alice")).toList().assert().isEmpty()
+            }
+        }
+
+    private fun refNames(named: String, sent: String) =
+        "The command's ref names tenant $named, but it is sent in tenant $sent: a ref's tenant is the caller's, a " +
+            "cross-scope target's or the one fixed for its type."
+
+    /**
      * #7498 with #7676: a target of the caller's own tenant and scope is no target unless this node reserves it, and
      * the command's operator acts elsewhere only when this node keeps it, whatever the relaying node wrote.
      */

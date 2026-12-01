@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalCommand
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
@@ -150,11 +152,12 @@ class TopicRouterTest {
                 ),
             )
             val node = stockNode(model = model, manifest = manifest).also { it.start() }
-            fun recount(item: String, wait: WaitPlan) = ServerCommandRequest(
+            fun recount(item: String, wait: WaitPlan, caller: Caller = Caller.ANONYMOUS) = ServerCommandRequest(
                 STOCK,
                 "item",
                 "Recount",
                 CommandBody.of("""{"quantity":1}"""),
+                caller = caller,
                 aggregateId = item,
                 wait = wait,
             )
@@ -164,6 +167,11 @@ class TopicRouterTest {
             val committed = node.gateway.execute(recount("i-2", WaitPlan.COMMITTED.within(10.seconds)))
             committed.status.assert().describedAs(committed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             counted.assert().contains(committed.commandId)
+            // The same with a caller the service's own code authenticated: who wrote the record decides, not its caller.
+            val alice = Caller.of("acme", Scope("alice"), "alice")
+            val asAlice = node.gateway.execute(recount("i-3", WaitPlan.COMMITTED.within(10.seconds), alice))
+            asAlice.status.assert().describedAs(asAlice.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            counted.assert().contains(asAlice.commandId)
         }
 
     @Test

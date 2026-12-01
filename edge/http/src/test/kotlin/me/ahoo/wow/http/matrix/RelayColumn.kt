@@ -75,8 +75,9 @@ private val deskManifest = Manifest(
  * [case]'s command relayed through the command topic: the case's caller and target arrive at the gateway of a service
  * that knows the cart from its contract alone ([contractOf]), which admits the command and writes it to
  * `wow.shop.commands`; the cart's service, a node of the case's tenant policy, takes it from its intake and decides it.
- * The sending service has a policy of its own, which knows nothing of the cart's: the cart's service decides where the
- * command lands and whether its caller may send it there (#7676).
+ * The sending service has a policy of its own, which knows nothing of the cart's: both admit the caller's request, the
+ * sender by its own policy first and the cart's service again by its own, which decides where the command lands
+ * (#7676); a target only the cart's service reserves is refused at the sender (#7740, [KnownDifferences]).
  * Both nodes run over one [InMemoryTopics] and a loopback channel, each signalling the other's waits, and the answer is
  * what the cart's node recorded, or the refusal the sender's gateway answered.
  */

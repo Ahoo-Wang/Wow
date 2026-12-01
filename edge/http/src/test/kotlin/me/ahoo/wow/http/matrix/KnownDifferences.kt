@@ -54,5 +54,10 @@ object KnownDifferences {
         // #7632 too: neither keeps a reserved target that is the caller's own tenant and scope, so neither records it.
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED),
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_SHARED),
+        // #7740: both ends decide a relayed caller's request (#7676), and the relaying service, which does not reserve
+        // the cart's targets, refuses one to a caller without reach before the cart's service is asked.
+        listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
+        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
+        listed(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
     )
 }

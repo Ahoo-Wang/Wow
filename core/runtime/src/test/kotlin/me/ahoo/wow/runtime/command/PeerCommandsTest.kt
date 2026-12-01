@@ -87,7 +87,7 @@ class PeerCommandsTest {
         nodes.forEach { it.stop() }
     }
 
-    private fun stockNode(tenants: TenantPolicy = TenantPolicy.CALLERS): ServiceNode = ServiceNode(
+    private fun stockNode(): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         "stock-1",
         "stock-1.internal:9090",
@@ -97,7 +97,6 @@ class PeerCommandsTest {
         channel,
         remoteSignals = signals,
         options = fastNodeOptions(),
-        admission = AdmissionPlugins(tenants = tenants),
         topics = SourceTopics(topics, PREFIX, topics, intake = true),
     ).also {
         nodes += it
@@ -287,8 +286,8 @@ class PeerCommandsTest {
         sales.gateway.execute(reserve(0)).error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         sales.gateway.execute(reserve(1, caller = Caller(TENANT, Scope("m"), subject = "mallory")))
             .error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        // A target the caller may not name, and a ref of another tenant, are the peer's to decide by its policy
-        // (#7676): relayed, and refused there with the same answer.
+        // A target the caller may not name, and a ref of another tenant, are refused by this node's own policy before
+        // anything is written, and again by the peer's (#7676: both ends decide).
         sales.gateway.execute(
             ServerCommandRequest.of(
                 Reserve(1),
@@ -329,7 +328,7 @@ class PeerCommandsTest {
             it.message.assert()
                 .isEqualTo("The owner id is at most ${AdmissionLimits.MAX_ID_LENGTH} characters; this one has 257.")
         }
-        topics.messages(COMMANDS).map { it.key }.assert().containsExactly("stock.item/t/i", "stock.item/other/i")
+        topics.messages(COMMANDS).assert().isEmpty()
     }
 
     @Test
@@ -583,56 +582,6 @@ class PeerCommandsTest {
             wire.actingTenant.assert().isEqualTo(TENANT)
         }
 
-    /**
-     * #7676: a peer's internal command, as its contract marks it, is none of its commands to a caller's request: the
-     * relaying node refuses it as one the peer does not have, `wow.command.unhandled`, and writes nothing. The service as
-     * itself relays it.
-     */
-    @Test
-    fun `a caller's request for a peer's internal command should be refused before anything is written`(): Unit =
-        runBlocking {
-            val contract = stockManifest().copyWith(
-                contexts = stockManifest().contexts.map { context ->
-                    context.copyWith(
-                        aggregates = context.aggregates.map { aggregate ->
-                            aggregate.copyWith(
-                                commands = aggregate.commands.map {
-                                    if (it.name == "Restock") it.copyWith(internal = true) else it
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-            val sales = salesNode(stockContract = contract).also { it.start() }
-            fun restock(caller: Caller) = ServerCommandRequest.of(
-                Restock("i-1", 1),
-                ITEM.ref(TENANT, "i-1"),
-                caller = caller,
-                wait = WaitPlan.ACCEPTED,
-            )
-            val refused = sales.gateway.execute(restock(clerk))
-            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
-            refused.error!!.message.assert().isEqualTo("$ITEM has no command $ITEM.Restock.")
-            topics.messages(COMMANDS).assert().isEmpty()
-            val own = sales.gateway.execute(restock(Caller.ofService(SALES_SERVICE, TENANT)))
-            own.status.assert().describedAs(own.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-            // The service's own relay is no caller's request: its record carries no mark the peer's intake refuses by.
-            val owned = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
-            owned.relayed.assert().isFalse()
-        }
-
-    /** #7676: what a relaying node relays for a caller's request carries the mark the peer's intake reads. */
-    @Test
-    fun `a caller's request should be relayed marked as one`(): Unit = runBlocking {
-        val sales = started()
-        sales.gateway.execute(reserve(1, wait = WaitPlan.ACCEPTED)).status.assert()
-            .isEqualTo(CommandResult.Status.SUCCEEDED)
-        CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).first().value)).relayed
-            .assert().isTrue()
-    }
-
     @Test
     fun `a peer's command should carry its caller's application, never one its request names (#6536)`(): Unit =
         runBlocking {
@@ -650,42 +599,6 @@ class PeerCommandsTest {
             ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.headers.assert().isEqualTo(mapOf("X-Trace" to "t-1", RequestFacts.APP_ID to "app-a"))
-        }
-
-    @Test
-    fun `a target naming another tenant than the one the peer fixes should be refused there, silently at ACCEPTED`(): Unit =
-        runBlocking {
-            // The peer fixes its type's tenant; the relaying node, which does not know it, relays (#7676).
-            stockNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null }).start()
-            val sales = salesNode().also { it.start() }
-            fun elsewhere(wait: WaitPlan?) = ServerCommandRequest.of(
-                Reserve(1),
-                ITEM.ref(TENANT, "i"),
-                caller = clerk.copyWith(crossScope = true),
-                targetScope = TargetScope("other", Scope.NONE),
-                wait = wait,
-            )
-            // With the default wait, the caller is answered the peer's refusal.
-            val refused = sales.gateway.execute(elsewhere(null))
-            refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            refused.error!!.message.assert().isEqualTo(
-                "The tenant of stock.item is fixed to $TENANT; the request names other."
-            )
-            topics.messages(COMMANDS).assert().hasSize(1)
-            // With a plan that ends at ACCEPTED it is silent: the caller has SUCCEEDED and nothing runs. A command after
-            // it on the same aggregate, one partition, commits, so the peer read the refused one first.
-            val accepted = sales.gateway.execute(elsewhere(WaitPlan.ACCEPTED))
-            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            val after = sales.gateway.execute(
-                ServerCommandRequest.of(
-                    Reserve(1),
-                    ITEM.ref(TENANT, "i"),
-                    caller = clerk,
-                    wait = WaitPlan.COMMITTED.within(10.seconds),
-                ),
-            )
-            after.status.assert().describedAs(after.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-            stock.decided.assert().containsExactly(after.commandId)
         }
 
     @Test
