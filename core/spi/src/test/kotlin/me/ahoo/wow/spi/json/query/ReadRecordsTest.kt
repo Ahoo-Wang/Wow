@@ -176,4 +176,18 @@ class ReadRecordsTest {
         // A body that holds no command at all is no masked one: it does not read as its class.
         assertThrows<RuntimeException> { record(null).toEventStream(type, classOf) }
     }
+
+    @Test
+    fun `a schedule's event read as a tree keeps its body, the masked command null in it`() {
+        // A reader that knows no class of the schedule's event, as the client knows a contract's events alone.
+        val record = WowJson.mapper.readTree(
+            """{"tenantId":"acme","aggregateId":"c-1","version":2,"commitTime":5,"commandId":"c","requestId":"r",""" +
+                """"commandType":"shop.cart.Add","events":[{"name":"${Schedules.SCHEDULE_SET}","revision":1,""" +
+                """"body":{"key":"k","commandType":"notice.letter.SendLetter","command":null}}]}""",
+        ) as ObjectNode
+        val body = record.toEventStream(type) { null }.events.single().body as ObjectNode
+        body["key"].asString().assert().isEqualTo("k")
+        body["commandType"].asString().assert().isEqualTo("notice.letter.SendLetter")
+        body["command"].isNull.assert().isTrue()
+    }
 }
