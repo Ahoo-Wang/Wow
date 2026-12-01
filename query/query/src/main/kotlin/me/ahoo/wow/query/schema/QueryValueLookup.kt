@@ -61,6 +61,8 @@ internal fun QueryValueSchema.lookup(path: QueryPathTemplate): List<QueryValueMa
                 }
                 QueryValueKind.OBJECT -> {
                     if (segment == QueryPathSegment.Item) return
+                    // A name the schema marks write-only is no field and no map's key: never answered (#7711).
+                    if ((segment as? QueryPathSegment.Property)?.name in value.removedNames) return
                     val named = (segment as? QueryPathSegment.Property)?.let { value.properties[it.name] }
                     val child = named ?: value.additionalProperties ?: return
                     logicalPath.add(segment)

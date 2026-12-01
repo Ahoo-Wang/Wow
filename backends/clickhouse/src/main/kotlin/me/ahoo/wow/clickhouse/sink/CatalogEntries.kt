@@ -169,9 +169,10 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         // version or not: a reader that does not know a level reads it as the strongest it enforces
         // (SensitivityLevel), and a later one reads the level itself. Never dropped, which would read as no level.
         // A write-only property is never answered (#7711), and the Sink writes records as committed: marked whole,
-        // confidential, as a scheduled command is, so a dataset masks its flat column and its documents are opaque.
-        val level = ((node[SENSITIVE] as? Map<*, *>)?.get("level") as? String)?.takeIf { it.isNotBlank() }
-            ?: WireNames.of(SensitivityLevel.CONFIDENTIAL).takeIf { node[WRITE_ONLY] == true }
+        // confidential, as a scheduled command is, whatever level or mask a @Sensitive beside it says.
+        val writeOnly = node[WRITE_ONLY] == true
+        val level = WireNames.of(SensitivityLevel.CONFIDENTIAL).takeIf { writeOnly }
+            ?: ((node[SENSITIVE] as? Map<*, *>)?.get("level") as? String)?.takeIf { it.isNotBlank() }
         val reference = node[REFERENCE] as? Map<*, *>
         val aggregate = reference?.get("aggregate") as? String
         if (level == null && aggregate == null) {
@@ -180,7 +181,8 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         return Mark(
             path = path,
             level = level,
-            mask = (node[MASK] as? Map<*, *>)?.let { WowJson.mapper.writeValueAsString(it) }.orEmpty(),
+            mask = (node[MASK] as? Map<*, *>)?.takeIf { !writeOnly }
+                ?.let { WowJson.mapper.writeValueAsString(it) }.orEmpty(),
             event = event,
             revision = revision,
             referenceContext = aggregate?.let { reference["context"] as? String ?: context },
@@ -193,8 +195,9 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
      * know ranks above every one it does, as its readers read it ([SensitivityLevel]).
      */
     private fun merge(marks: List<Mark>): List<Mark> = marks.groupBy { it.path }.map { (_, same) ->
-        val sensitive = same.filter { it.level != null }
-            .maxByOrNull { mark -> LEVELS.indexOf(mark.level).takeIf { it >= 0 } ?: LEVELS.size }
+        // Of one level, the mask that keeps nothing: a write-only mark's, whatever a @Sensitive beside it keeps.
+        val rank = compareBy<Mark> { mark -> LEVELS.indexOf(mark.level).takeIf { it >= 0 } ?: LEVELS.size }
+        val sensitive = same.filter { it.level != null }.maxWithOrNull(rank.thenBy { it.mask.isEmpty() })
         val reference = same.firstOrNull { it.referenceAggregate != null }
         Mark(
             path = same.first().path,
