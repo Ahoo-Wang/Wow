@@ -158,7 +158,7 @@ class NineXCompensationImportTest {
                     ref,
                     Partitioner.partitionOf(ref, PARTITIONS),
                     1,
-                    "Conflict: stock reserved twice [9.x execution 0VYC0mp1nA0002]",
+                    "Conflict: [9.x execution 0VYC0mp1nA0002]",
                     FAILED_AT + 181_000,
                     retries = 1,
                     lastRetryAt = FAILED_AT + 180_000,
@@ -167,7 +167,7 @@ class NineXCompensationImportTest {
                 ),
             )
             ledger.parked(cartSaga, ref)!!.reason.assert().isEqualTo(
-                "IllegalState: the order $ORDER_ID failed in CartSaga [9.x execution 0VYC0mp1nA0001]",
+                "IllegalState: [9.x execution 0VYC0mp1nA0001]",
             )
             ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             // Only this service's ledger holds them.

@@ -81,14 +81,14 @@ class CompensationImporterTest {
             importStreams()
             importer().importAll().assert().isEqualTo(CompensationProgress(3, 0, 1, 0, true))
 
-            // 1: no retry yet, the default spec; the 9.x error code and message are the reason, without the stack trace.
+            // 1: no retry yet, the default spec; the 9.x error code is the reason, never its message or stack trace.
             ledger.parked(cartSaga, ref).assert().isEqualTo(
                 ParkedAggregate.of(
                     cartSaga,
                     ref,
                     Partitioner.partitionOf(ref, log.partitions),
                     1,
-                    "IllegalState: the order $ORDER_ID failed in CartSaga [9.x execution 0VYC0mp1nA0001]",
+                    "IllegalState: [9.x execution 0VYC0mp1nA0001]",
                     FAILED_AT,
                     retrySpec = ParkedRetrySpec.of(10, 180.seconds, 120.seconds),
                 ),
@@ -100,7 +100,7 @@ class CompensationImporterTest {
                     ref,
                     Partitioner.partitionOf(ref, log.partitions),
                     1,
-                    "Conflict: stock reserved twice [9.x execution 0VYC0mp1nA0002]",
+                    "Conflict: [9.x execution 0VYC0mp1nA0002]",
                     FAILED_AT + 181_000,
                     retries = 1,
                     lastRetryAt = FAILED_AT + 180_000,
@@ -412,9 +412,13 @@ class CompensationImporterTest {
     }
 
     @Test
-    fun `the reason is the error code alone without a message, and an unknown mark is unknown`() {
-        val execution = NineXCompensationExample.execution(1).copy(errorMessage = " ")
+    fun `the reason is the error code alone, never the message it failed with, and an unknown mark is unknown`() {
+        // A reason names what failed, never a value it failed on: a 9.x message may hold one (#7529).
+        val execution = NineXCompensationExample.execution(1)
+        execution.errorMessage.assert().isNotBlank()
         CompensationPlan.reasonOf(execution).assert().isEqualTo("IllegalState: [9.x execution 0VYC0mp1nA0001]")
+        CompensationPlan.reasonOf(execution.copy(errorMessage = " ")).assert()
+            .isEqualTo("IllegalState: [9.x execution 0VYC0mp1nA0001]")
         CompensationPlan.recoverableOf("RECOVERABLE").assert().isEqualTo(Recoverable.RECOVERABLE)
         CompensationPlan.recoverableOf("SOMETIMES").assert().isEqualTo(Recoverable.UNKNOWN)
     }
