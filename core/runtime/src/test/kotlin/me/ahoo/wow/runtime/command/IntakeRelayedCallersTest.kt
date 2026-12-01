@@ -109,6 +109,21 @@ class IntakeRelayedCallersTest {
             log.read(CART.ref("acme", "alice")).toList().assert().hasSize(1)
         }
 
+    /**
+     * #7498 with #7676: a target of the caller's own tenant and scope is no target unless this node reserves it, and
+     * the command's operator acts elsewhere only when this node keeps it, whatever the relaying node wrote.
+     */
+    @Test
+    fun `a target of the caller's own scope is kept only when this node reserves it, its operator acting elsewhere then`(): Unit =
+        runBlocking {
+            val own = TargetScope.of("acme", Scope("alice"))
+            intake(TenantPolicy.CALLERS).execute(relayed("c-1", alice, "acme", own, "acme"), null)
+            val reserving = intake(TenantPolicy.CALLERS.withReserved(listOf(own)))
+            reserving.execute(relayed("c-2", alice, "acme", own, "acme"), null)
+            log.read(CART.ref("acme", "alice")).toList().map { it.operator!!.actedElsewhere }
+                .assert().containsExactly(false, true)
+        }
+
     @Test
     fun `a caller of another tenant is refused a type this node fixes to the platform tenant`(): Unit = runBlocking {
         val intake = intake(TenantPolicy.fixed(mapOf(CART to Caller.PLATFORM_TENANT)))
