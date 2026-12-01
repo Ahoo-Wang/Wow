@@ -60,7 +60,9 @@ object CallHeader {
  * caller too. A root with both, or neither, is malformed.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
- * call did not run there. A reader of the release before [request] drops it, as any member it does not know.
+ * call did not run there. A reader that predates [request] requires a [causation], so it refuses a caller's request,
+ * which names none, as malformed. A writer that predates it writes every root, a caller's request too, with a causation
+ * and no request, which a reader of this release takes as the service's own call (#7692).
  */
 @InternalWowApi
 data class CallWire(

@@ -347,13 +347,48 @@ class ServiceCallRoutesTest {
             CallWire(commandId = "call-x", tenantId = TENANT, causation = root, request = RequestWire()),
         )
         val neither = CallHeader.encode("""{"format":1,"commandId":"call-x","tenantId":"$TENANT"}""".toByteArray())
-        for (call in listOf(both, neither)) {
+        // A request written as null is no request: with no causation, the root names neither.
+        val nullRequest = CallHeader.encode(
+            """{"format":1,"commandId":"call-x","tenantId":"$TENANT","request":null}""".toByteArray(),
+        )
+        for (call in listOf(both, neither, nullRequest)) {
             val answer = internalPost(
                 "/shop/cart/cart-1/add-item",
                 mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to call),
             )
             answer.status.assert().isEqualTo(400)
             answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+    }
+
+    /**
+     * #7692, between releases: a sender of the release before (`10.0.0-beta.22`) writes every service-mode root, a
+     * caller's request too, in this one shape: the caller's tenant, scope and operator, a causation of the call's own,
+     * and no request. A node of this release cannot tell it from the service's own call, so it takes it as one, derived
+     * and trusted in its scope, until that sender is upgraded: here mallory's request to bob's cart, which the public
+     * port refuses her. A request written as null is no request either.
+     */
+    @Test
+    fun `an older sender's root, a causation and no request, should be the service's own call whoever it names`() {
+        node.post("/shop/cart/cart-b/add-item", """{"sku":"mug"}""", "bob").status.assert().isEqualTo(200)
+        node.post("/shop/cart/cart-b/add-item", """{"sku":"mug"}""", "mallory").status.assert().isIn(403, 404)
+        fun older(id: String, request: String) = CallHeader.encode(
+            (
+                """{"format":1,"commandId":"$id","tenantId":"$TENANT","ownerId":"mallory",""" +
+                    """"causation":{"correlationId":"$id","causationId":"$id"},""" +
+                    """"operator":{"id":"mallory","tenantId":"$TENANT"}$request}"""
+                ).toByteArray(),
+        )
+        for ((id, request) in listOf("call-old" to "", "call-null" to ""","request":null""")) {
+            val answer = internalPost(
+                "/shop/cart/cart-b/add-item",
+                mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to older(id, request)),
+            )
+            answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(200)
+            val command = node.commands.last()
+            command.caller.assert().isNull()
+            command.causation.assert().isEqualTo(Causation(id, id))
+            command.operator.assert().isEqualTo(Operator("mallory", TENANT))
         }
     }
 

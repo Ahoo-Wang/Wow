@@ -338,6 +338,37 @@ class PeerReadsTest {
         rootOf(fired.recordedCaller.toOperator()).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
     }
 
+    /**
+     * #7692: the service reading as itself in a target names it in its root, its own call, with its causation: it reads
+     * as the service there, the whole of the target's tenant and nothing of its own tenant's.
+     */
+    @Test
+    fun `the calling service's own root should read as that service in the target it names`() {
+        saveCarts()
+        val routes = org.springframework.test.web.reactive.server.WebTestClient.bindToRouterFunction(
+            peerRoutes()
+        ).build()
+        fun count(tenant: String) = routes.post().uri("/shop/cart/snapshot/query").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(
+                WowHeaders.CALL,
+                CallHeaders.format(
+                    CallContext(
+                        "c",
+                        tenant,
+                        Scope.NONE,
+                        me.ahoo.wow.api.decide.Causation("c", "c"),
+                        Operator.of(Caller.SERVICE_SUBJECT_PREFIX + SERVICE, TENANT, actedElsewhere = tenant != TENANT),
+                    ),
+                ),
+            )
+        }.header("Content-Type", "application/json").bodyValue("""{"kind":"count","filter":{"op":"match-all"}}""")
+            .answer()
+        // c-9 alone in the target's tenant, and every cart of its own tenant, bob's among them, as the service.
+        count("other").body!!["count"].asInt().assert().isEqualTo(1)
+        count(TENANT).body!!["count"].asInt().assert().isEqualTo(4)
+    }
+
     @Test
     fun `the Manifest should be read by any service with Wow-Call, whatever models it may read`() {
         val routes = org.springframework.test.web.reactive.server.WebTestClient

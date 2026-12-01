@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
@@ -20,6 +21,8 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.wire.CallWires
@@ -86,6 +89,28 @@ class ServiceRootKindsTest {
         own.operator!!.actedElsewhere.assert().isTrue()
         // A client that names no service has no identity of its own: every caller's call is a request.
         Caller.ofService(SERVICE).rootOf("c-2", null, service = null).request.assert().isNotNull()
+    }
+
+    @Test
+    fun `this client's own service identity should read in a target as the service's own call there`() {
+        val queries = WowClient.builder()
+            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
+            .service(SERVICE)
+            .retry(RetryPolicy.of(backoff = 1.milliseconds))
+            .contracts(contractOf(BOX, DeliverItems::class.java))
+            .build()
+            .queries as HttpQueryApi
+        peer.reply(Reply.json(emptyList<Any>()))
+        runBlocking {
+            queries.of(Caller.ofService(SERVICE, "t1"), TargetScope.of("t2", Scope("bob")))
+                .snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+        }
+        val root = CallWires.decode(peer.taken.last().headers.getValue(WowHeaders.CALL))
+        root.request.assert().isNull()
+        root.causation.assert().isNotNull()
+        root.tenantId.assert().isEqualTo("t2")
+        Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("bob"))
+        root.operator!!.id.assert().isEqualTo("service:$SERVICE")
     }
 
     private companion object {

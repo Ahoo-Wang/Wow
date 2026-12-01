@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -39,6 +40,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -104,8 +106,11 @@ class CallAdmissionTest {
     @Volatile
     private var failLate: Boolean = false
 
-    private fun coordinator(defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT) = WaitCoordinator(
-        Executor(Kernel(log), laneCapacity = 4),
+    private fun coordinator(
+        defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT,
+        policies: WritePolicies = WritePolicies.NONE,
+    ) = WaitCoordinator(
+        Executor(Kernel(log, policies = policies), laneCapacity = 4),
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender(origin.node, registry, remote = SignalSender { _, signal, _ -> remote += signal }),
@@ -286,6 +291,52 @@ class CallAdmissionTest {
             gateway.execute(request(service, call("call-2"), requestId = "request-2"))
             asked.assert().containsExactly(Caller(TENANT, Scope("alice"), subject = "alice"), service)
         }
+
+    /**
+     * #7692: the aggregate's access policy decides a call made for a caller's request for that caller, as at the public
+     * port, where a saga's call, the service's own derived command, is trusted.
+     */
+    @Test
+    fun `an access policy should decide a call made for a caller's request, and trust a saga's call`(): Unit =
+        runBlocking {
+            val alicesOnly = accessPolicy(Cart::class.java) { readWrite { caller -> allowIf(caller.subject == "alice") } }
+            val gateway = gateway(
+                coordinator = coordinator(policies = { if (it == model.type) alicesOnly else null }),
+            )
+            fun mallorys(id: String) =
+                CallContext(id, TENANT, Scope("mallory"), null, Operator("mallory", TENANT), request = CallRequest())
+            gateway.execute(request(service, requested("call-1"))).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            val refused = gateway.execute(request(service, mallorys("call-2"), requestId = "request-2"))
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isIn(FrameworkCodes.AGGREGATE_FORBIDDEN, FrameworkCodes.AGGREGATE_NOT_FOUND)
+            // The same caller's root as a saga's call, with its causation and no request.
+            val saga = CallContext("call-3", TENANT, Scope("mallory"), root, Operator("mallory", TENANT))
+            gateway.execute(request(service, saga, requestId = "request-3")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.map { it.id }.assert().containsExactly("call-1", "call-3")
+        }
+
+    /**
+     * #7692: a call a service makes as another service's identity is that identity's request: its subject is one the
+     * framework reserves and not the calling service's own, so the called node refuses it, as its public port does.
+     */
+    @Test
+    fun `a call made as another service's identity should be refused as a reserved subject`(): Unit = runBlocking {
+        val payment = CallContext(
+            "call-1",
+            TENANT,
+            Scope.NONE,
+            null,
+            Operator("service:payment", TENANT),
+            request = CallRequest(),
+        )
+        val refused = gateway().execute(request(service, payment))
+        refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        refused.error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.error!!.message.assert().startsWith("The caller's subject service:payment starts with service:")
+        commands.assert().isEmpty()
+    }
 
     /**
      * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
