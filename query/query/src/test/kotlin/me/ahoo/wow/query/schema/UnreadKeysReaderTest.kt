@@ -121,6 +121,38 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `a reference no walk follows should be refused at the root, in a list, as no string, and two references away`() {
+        fun refusal(schema: Map<*, *>, defs: Map<String, Any?> = emptyMap()) =
+            assertThrows<QuerySchemaConflictException> { read(defs, schema) }.message
+        refusal(mapOf("\$dynamicRef" to "#")).assert().contains("\$dynamicRef # at the root")
+        refusal(mapOf("allOf" to listOf(mapOf("\$recursiveRef" to "#")))).assert().contains("at allOf[0]")
+        refusal(mapOf("type" to "object", "additionalProperties" to mapOf("\$ref" to 7))).assert()
+            .contains("\$ref 7 at additionalProperties")
+        // A definition reached through another, as far as the references a walk follows go.
+        val defs = mapOf(
+            "a.Outer" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("inner" to mapOf("\$ref" to "#/\$defs/a.Holder")),
+            ),
+            "a.Holder" to mapOf("type" to "object", "additionalProperties" to mapOf("\$dynamicRef" to "#")),
+        )
+        refusal(mapOf("\$ref" to "#/\$defs/a.Outer"), defs).assert().contains("in a.Holder")
+    }
+
+    @Test
+    fun `a map's values are read as a schema or a boolean, and in another shape refused as unread`() {
+        val closed = mapOf(
+            "type" to "object",
+            "properties" to mapOf("a" to mapOf("type" to "string")),
+            "additionalProperties" to false,
+        )
+        read(emptyMap(), closed).assert().isNotNull()
+        assertThrows<QuerySchemaConflictException> {
+            read(emptyMap(), mapOf("type" to "object", "additionalProperties" to listOf(card)))
+        }.message.assert().contains("below additionalProperties at [state]")
+    }
+
+    @Test
     fun `a key that holds values and no schema should be read as before, whatever it holds`() {
         val values = mapOf(
             "type" to "object",
