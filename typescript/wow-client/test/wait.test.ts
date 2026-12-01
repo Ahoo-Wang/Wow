@@ -165,4 +165,19 @@ describe('scopes and segments', () => {
     );
     expect(formatScope({ spaceId: null })).toBe('space=?0');
   });
+
+  it('spells an id a string cannot hold as a Display String (#7700)', () => {
+    expect(formatScope({ ownerId: '张三' })).toBe(
+      'owner=%"%e5%bc%a0%e4%b8%89"',
+    );
+    // A quote and a percent sign are escaped, a backslash is itself.
+    expect(formatScope({ tenantId: 'é"%\\ x' })).toBe(
+      'tenant=%"%c3%a9%22%25\\ x"',
+    );
+    expect(formatScope({ spaceId: 'a\tb' })).toBe('space=%"a%09b"');
+    // Every id a string holds is a string, as before.
+    expect(formatScope({ ownerId: 'o"neil x' })).toBe('owner="o\\"neil x"');
+    // UTF-16 that no UTF-8 encodes is no id a header can name.
+    expect(() => formatScope({ ownerId: 'u\uD800' })).toThrow(TypeError);
+  });
 });

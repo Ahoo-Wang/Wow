@@ -160,6 +160,47 @@ class HeaderGrammarTest {
             .isEqualTo(ScopeHeader.QueryTarget(TargetScope(scope = Scope.NONE), CrossTenant.ALL))
     }
 
+    @Test
+    fun `an id outside printable ASCII is a Display String, read as the id it spells (#7700)`() {
+        ScopeHeader.parse("""owner=%"%e5%bc%a0%e4%b8%89"""").assert().isEqualTo(TargetScope(scope = Scope("张三")))
+        // A Display String and a string that spell one id mean the same; a backslash is itself in a Display String.
+        ScopeHeader.parse("""tenant=%"t1", space=%"a\b"""").assert()
+            .isEqualTo(ScopeHeader.parse("""tenant="t1", space="a\\b""""))
+        ScopeHeader.parse("""space=%"a%09b %25%22"""").scope?.spaceId.assert().isEqualTo("a\tb %\"")
+        // A tenant in a list, on a query route.
+        ScopeHeader.parseQuery("""tenant=("t1" %"%e5%bc%a0"), owner=?0""").assert().isEqualTo(
+            ScopeHeader.QueryTarget(TargetScope(scope = Scope.NONE), CrossTenant(setOf("t1", "张"))),
+        )
+    }
+
+    @Test
+    fun `each id is written as a string when a string holds it, else as a Display String (#7700)`() {
+        // Every id written before is written as before.
+        ScopeHeader.format(TargetScope("acme corp", Scope("o\"neil"))).assert()
+            .isEqualTo("""tenant="acme corp", owner="o\"neil"""")
+        ScopeHeader.format(TargetScope("张", Scope(spaceId = "a\tb"))).assert()
+            .isEqualTo("""tenant=%"%e5%bc%a0", space=%"a%09b"""")
+        // A quote and a percent sign are escaped, and nothing else that is printable.
+        ScopeHeader.format(TargetScope(scope = Scope("é\"%\\ x"))).assert().isEqualTo("""owner=%"%c3%a9%22%25\ x"""")
+        // UTF-16 that no UTF-8 encodes is no id a header can name.
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope("t\uD800")) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            // An escape is % and two lowercase hex digits; the bytes are UTF-8; the id is not blank.
+            "owner=%\"%E5%BC%A0\"", "owner=%\"%e\"", "owner=%\"%zz\"", "owner=%\"%ff\"", "owner=%\"%c3\"",
+            "owner=%\"%20\"", "owner=%\"\"",
+            // A byte outside printable ASCII is escaped, never raw; the Display String opens and closes.
+            "owner=%\"ü\"", "owner=%\"a\tb\"", "owner=%\"u1", "owner=%u1", "owner=%", "owner=%\"u1\";x=1",
+            "tenant=(t1 %\"%E5\")",
+        ],
+    )
+    fun `a Display String that does not decode does not parse (#7700)`(value: String) {
+        assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [

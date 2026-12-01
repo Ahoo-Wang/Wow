@@ -55,6 +55,14 @@ class TypeScriptScopeSpellingsTest {
             Spelling("a space alone, with no owner", TargetScope(scope = Scope(spaceId = "s1"))),
             Spelling("a tenant, an owner and a space", TargetScope("t2", Scope("u1", "s1"))),
             Spelling("quotes and backslashes escaped", TargetScope("t\"2", Scope("u\\1"))),
+            Spelling("an id with a space and a quote, still a string", TargetScope("acme corp", Scope("o\"neil"))),
+            // #7700: an id a string cannot hold, outside printable ASCII, is a Display String of its UTF-8.
+            Spelling("an owner outside printable ASCII, a Display String", TargetScope(scope = Scope("张三"))),
+            Spelling(
+                "a tenant outside printable ASCII, its quote and percent sign escaped and its backslash itself",
+                TargetScope("café 50%\"\\"),
+            ),
+            Spelling("a control character, a Display String", TargetScope(scope = Scope(spaceId = "a\tb"))),
             Spelling(
                 "every tenant on a query route, in the sender's own owner and space",
                 TargetScope(ScopeHeader.ALL_TENANTS),
@@ -72,8 +80,16 @@ class TypeScriptScopeSpellingsTest {
             Spelling("view store: the stored system views", TargetScope("(platform)", Scope("(system)"))),
         )
 
-        private fun json(value: String?): String =
-            value?.let { "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" } ?: "null"
+        /** [value] as a JSON string: a quote, a backslash and a control character escaped. */
+        private fun json(value: String?): String = value?.let { text ->
+            text.map { char ->
+                when {
+                    char == '"' || char == '\\' -> "\\$char"
+                    char.code < 0x20 -> "\\u%04x".format(char.code)
+                    else -> char.toString()
+                }
+            }.joinToString("", "\"", "\"")
+        } ?: "null"
 
         /** [target] as the TypeScript `TargetScope` names it: a member left out absent, one of none `null`. */
         private fun clientTarget(target: TargetScope): String {
