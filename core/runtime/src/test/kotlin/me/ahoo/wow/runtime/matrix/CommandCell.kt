@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.matrix
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
@@ -143,7 +142,13 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         val written = ClusterCodec.wire("$CONTEXT.account.${sent.name}", command, REPLY)
         val partition = Partitioner.partitionOf(command.ref, PARTITIONS)
         val record = CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(written, partition).value))
-        CommandIntake(CONTEXT, listOf(model), node.coordinator, SourceTopics(topics, "", topics, intake = true), admissionOf())
+        CommandIntake(
+            CONTEXT,
+            listOf(model),
+            node.coordinator,
+            SourceTopics(topics, "", topics, intake = true),
+            admissionOf()
+        )
             .execute(record, null)
         val refusal = topics.messages(RECEIPTS).singleOrNull()
             ?.let { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)) }
@@ -219,7 +224,11 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         val topics = InMemoryTopics(1).also { it.create(BANK_COMMANDS, PARTITIONS) }
         val channel = LoopbackClusterChannel()
         val nodes = CopyOnWriteArrayList<ServiceNode>()
-        val signals = SignalSender { origin, signal, _ -> nodes.firstOrNull { it.node == origin.node }?.waits?.signal(signal) }
+        val signals = SignalSender { origin, signal, _ ->
+            nodes.firstOrNull { it.node == origin.node }?.waits?.signal(
+                signal
+            )
+        }
         val bank = ServiceNode(
             SERVICE,
             "bank-1",
@@ -288,7 +297,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
                                     sent.name,
                                     aliases = if (sent.name == "Deposit") emptyList() else listOf("Deposit"),
                                     schema = Manifest.schemaRef(type),
-                                    creation = Creation.ALLOWED,
+                                    creation = CommandVersions.creationOf(row),
                                 )
                             },
                         )
@@ -300,7 +309,13 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
     }
 
     private fun of(result: CommandResult, sent: Sent): CommandAnswer =
-        if (result.status == CommandResult.Status.SUCCEEDED) committed(sent) else CommandAnswer.Refused(result.error!!.code)
+        if (result.status == CommandResult.Status.SUCCEEDED) {
+            committed(
+                sent
+            )
+        } else {
+            CommandAnswer.Refused(result.error!!.code)
+        }
 
     /**
      * The command committed: on the receiver, or, when the receiver refused a type it does not know, on the sender

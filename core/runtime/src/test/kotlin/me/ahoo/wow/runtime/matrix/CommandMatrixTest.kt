@@ -114,25 +114,34 @@ class CommandMatrixTest {
             // A schedule refuses a write-only value that is not null whatever the versions (#7596).
             val writeOnly = row == CommandRow.WRITE_ONLY_ID || row == CommandRow.WRITE_ONLY_OCCURRED_AT
             if (path == CommandPath.SCHEDULE && writeOnly) return SCHEDULE_REFUSES
-            if (column.receiver == Version.N1) return COMMITTED
-            return when (row) {
+            return if (column.receiver == Version.N1) COMMITTED else onN(row, path)
+        }
+
+        /** What a receiver of N, sent [row]'s command of N+1 along [path], is held to. */
+        private fun onN(row: CommandRow, path: CommandPath): Expected =
+            when (row) {
                 CommandRow.ADDED_NULLABLE -> if (path == CommandPath.CLIENT) MALFORMED else COMMITTED
                 // #7722 decides between a refusal and a park: either passes.
                 CommandRow.ADDED_NULLABLE_GIVEN -> if (path == CommandPath.SCHEDULE) Expected.Visible else MALFORMED
                 CommandRow.ADDED_DEFAULTED -> if (path == CommandPath.SCHEDULE) COMMITTED else MALFORMED
                 CommandRow.ADDED_COMPUTED -> COMMITTED
                 CommandRow.ADDED_WRITE_ONLY -> if (path == CommandPath.SCHEDULE) SCHEDULE_REFUSES else MALFORMED
-                CommandRow.RENAMED -> when (path) {
-                    CommandPath.SCHEDULE -> Expected.Exactly(CommandAnswer.Parked)
-                    // The sender's node holds the type: the forward degrades and runs it there.
-                    CommandPath.FORWARD, CommandPath.REROUTE -> BY_SENDER
-                    else -> UNHANDLED
-                }
+                CommandRow.RENAMED -> renamedOnN(path)
 
                 CommandRow.WRITE_ONLY_ID, CommandRow.WRITE_ONLY_OCCURRED_AT -> COMMITTED
 
                 CommandRow.UNWRITTEN_READ, CommandRow.STORED_OCCURRED_AT -> error("${row.key} is out of contract")
             }
+
+        /**
+         * A command renamed on N+1, sent under its new name, which a receiver of N does not know: refused, or a timer's
+         * parked; a forward the owner refused before it ran degrades, so the sender's node, which holds the type, runs
+         * it itself.
+         */
+        private fun renamedOnN(path: CommandPath): Expected = when (path) {
+            CommandPath.SCHEDULE -> Expected.Exactly(CommandAnswer.Parked)
+            CommandPath.FORWARD, CommandPath.REROUTE -> BY_SENDER
+            else -> UNHANDLED
         }
 
         /**
@@ -144,7 +153,9 @@ class CommandMatrixTest {
                 refused(HiddenPinMatrixDeposit::class.java, null, "read a value the body a node writes leaves out")
             }
 
-            CommandRow.STORED_OCCURRED_AT -> Cell.OutOfContract("the generation refuses a time no forward carries: #7705") {
+            CommandRow.STORED_OCCURRED_AT -> Cell.OutOfContract(
+                "the generation refuses a time no forward carries: #7705"
+            ) {
                 refused(WrittenOnlyMatrixDeposit::class.java, "openedAt", "is stored, and only Wow's JSON writes it")
             }
 

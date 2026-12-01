@@ -132,7 +132,10 @@ object CommandVersions {
                 if (n1) versioned<PinnedMatrixDeposit>(received) else versioned<MatrixDeposit>(received)
 
             CommandRow.RENAMED -> if (n1) {
-                versioned<PutMatrixDeposit>(received, "PutDeposit") { alias<PutMatrixDeposit>("$CONTEXT.account.Deposit") }
+                versioned<PutMatrixDeposit>(
+                    received,
+                    "PutDeposit"
+                ) { alias<PutMatrixDeposit>("$CONTEXT.account.Deposit") }
             } else {
                 versioned<MatrixDeposit>(received)
             }
@@ -140,14 +143,17 @@ object CommandVersions {
             CommandRow.WRITE_ONLY_ID ->
                 versioned<RekeyMatrixDeposit>(received) { aggregateId<RekeyMatrixDeposit> { it.accountId } }
 
-            // A declared time is a creation's.
-            CommandRow.WRITE_ONLY_OCCURRED_AT -> versioned<ImportMatrixDeposit>(received, creation = Creation.REQUIRED) {
+            CommandRow.WRITE_ONLY_OCCURRED_AT -> versioned<ImportMatrixDeposit>(received, creation = creationOf(row)) {
                 occurredAt<ImportMatrixDeposit> { it.openedAt }
             }
 
             CommandRow.UNWRITTEN_READ, CommandRow.STORED_OCCURRED_AT -> error("${row.key} is out of contract")
         }
     }
+
+    /** How [row]'s deposit creates its aggregate: a declared time is a creation's. */
+    fun creationOf(row: CommandRow): Creation =
+        if (row == CommandRow.WRITE_ONLY_OCCURRED_AT) Creation.REQUIRED else Creation.ALLOWED
 
     /** A model whose command [C] is named `bank.account.<name>`, each one it decides put in [received]. */
     private inline fun <reified C : Any> versioned(
