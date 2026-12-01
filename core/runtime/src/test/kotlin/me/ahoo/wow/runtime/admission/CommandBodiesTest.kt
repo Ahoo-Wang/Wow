@@ -15,6 +15,8 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.schedule.CancelSchedule
+import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
@@ -59,6 +61,24 @@ class CommandBodiesTest {
             ThrowingSupplier { bodies.decode(CommandBody.Bytes("""{"sku":"a"}""".toByteArray()), Looping::class.java) },
         )
         read.assert().isInstanceOf(Undecodable::class.java)
+    }
+
+    @Test
+    fun `a schedule command its constructor refuses should be answered as a value of its type is`() {
+        // Their constructors check with requireUse (#7507): a Misuse.Argument, which reading wraps as it wraps any.
+        fun read(json: String, type: Class<*>) =
+            (bodies.decode(CommandBody.Bytes(json.toByteArray()), type) as Undecodable).violations
+        fun invalid(path: String) =
+            Violation.of(path, "invalid-format", "Not a valid value of its type, given an object.")
+        val rule = """"rule":{"type":"after","millis":60000}"""
+        read("""{"key":" ",$rule,"commandType":"bank.account.Close","command":{}}""", SetSchedule::class.java)
+            .assert().containsExactly(invalid(""))
+        read("""{"key":"k",$rule,"commandType":" ","command":{}}""", SetSchedule::class.java)
+            .assert().containsExactly(invalid(""))
+        read("""{"key":" "}""", CancelSchedule::class.java).assert().containsExactly(invalid(""))
+        val negative = """"rule":{"type":"after","millis":-1}"""
+        read("""{"key":"k",$negative,"commandType":"bank.account.Close","command":{}}""", SetSchedule::class.java)
+            .assert().containsExactly(invalid("rule"))
     }
 
     private fun violations(json: String): List<Violation> =

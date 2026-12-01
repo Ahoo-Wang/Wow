@@ -71,6 +71,12 @@ class OrderState {
 }
 
 data class Reserve(val quantity: Int)
+
+/** Release N+1's reserve of a stock item: a priority release N's [Reserve] does not have, its default unless set. */
+data class PrioritisedReserve(val quantity: Int, val priority: Int = 0)
+
+/** Release N+1's reserve of a stock item: a note release N's [Reserve] does not have, null unless set. */
+data class NotedReserve(val quantity: Int, val note: String? = null)
 data class Reserved(val quantity: Int)
 
 /** A restock of the item its body names (`@AggregateId`), which its request need not. */
@@ -306,3 +312,39 @@ fun receiptHandler(
         ): List<String>? = onCommitted(committed, command)
     }
 }
+
+/** [manifest] with its item's `Reserve` read into [type], the class a Manifest of another release names. */
+fun withReserveOf(manifest: Manifest, type: Class<*>): Manifest = manifest.copyWith(
+    contexts = manifest.contexts.map { context ->
+        context.copyWith(
+            aggregates = context.aggregates.map { aggregate ->
+                aggregate.copyWith(
+                    commands = aggregate.commands.map { command ->
+                        if (command.name == "Reserve") {
+                            command.copyWith(
+                                schema = Manifest.schemaRef(type.name)
+                            )
+                        } else {
+                            command
+                        }
+                    },
+                )
+            },
+        )
+    },
+)
+
+/** The stock's items of release N+1, whose `Reserve` is [C]: each decided one is in [decided]. */
+inline fun <reified C : Any> newerItems(
+    decided: MutableList<String> = CopyOnWriteArrayList()
+): AggregateModel<ItemState> =
+    aggregate(STOCK, "item") {
+        initial { ItemState() }
+        decide<C>(Creation.ALLOWED, name = "$STOCK.item.Reserve") { _, _ ->
+            decided += command.id
+            Decision.events(Reserved(1))
+        }
+        decide<Restock> { _, body -> Decision.events(Reserved(-body.quantity)) }
+        aggregateId<Restock> { it.item }
+        evolve<Reserved> { reserved += it.quantity }
+    }

@@ -355,7 +355,8 @@ class InProcessQueryApi @InternalWowApi constructor(
             eventGateway(type),
             caller,
             ::wholeRecords,
-            { record -> record.toEventStream(type) { models.eventTypeOf(type, it) } },
+            // The events query answers each event as the model reads it now, at its revision: the name decides.
+            { record -> record.toEventStream(type) { name, _ -> models.eventTypeOf(type, name) } },
         ),
         EventQueries {
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> = Rows(gateway, caller) { decode(it, rowType) }

@@ -147,13 +147,14 @@ class UnmarkedAggregateIdTest {
                     "sample.Identified's default getter) and no @AggregateId property",
             )
             .contains(
-                "command Shelve creates its aggregate and has a String property id (declared by sample.Shelve, not " +
-                    "written by Wow's JSON) and no @AggregateId property: sent without an aggregate id",
+                "command Shelve creates its aggregate and has a String property id (declared by sample.Shelve, " +
+                    "marked @JsonIgnore or listed in @JsonIgnoreProperties) and no @AggregateId property: sent " +
+                    "without an aggregate id",
             )
             .contains(
                 "If id names Shelve's aggregate, make it a public property Wow's JSON writes, then mark it " +
-                    "@AggregateId: the mark is refused on a property the generated model cannot read or a body does " +
-                    "not carry; if it names something else, suppress this",
+                    "@AggregateId: the mark is refused on a property the generated model cannot read, and generating " +
+                    "the Manifest refuses one Wow's JSON does not write; if it names something else, suppress this",
             )
     }
 

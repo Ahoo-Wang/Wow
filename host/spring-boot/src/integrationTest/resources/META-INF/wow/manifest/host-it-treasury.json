@@ -108,6 +108,67 @@
           "type" : "boolean"
         }
       }
+    },
+    "LedgerOpened" : {
+      "type" : "object",
+      "properties" : {
+        "closeAfterMillis" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "required" : [ "closeAfterMillis" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.LedgerOpened"
+    },
+    "OpenLedger" : {
+      "type" : "object",
+      "properties" : {
+        "closeAfterMillis" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.OpenLedger"
+    },
+    "OpenVault" : {
+      "type" : "object",
+      "properties" : {
+        "sealAfterMillis" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.OpenVault"
+    },
+    "Seal" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.Seal"
+    },
+    "Sealed" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "reason" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.Sealed"
+    },
+    "VaultOpened" : {
+      "type" : "object",
+      "properties" : {
+        "sealAfterMillis" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "required" : [ "sealAfterMillis" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.VaultOpened"
     }
   }
 }

@@ -99,11 +99,30 @@ internal class MongoQuerySchemaAdapter internal constructor(
         val RULES: QueryStorageFamilyRules = QueryStorageFamilyRules(dateOperands = false, strictValueTypes = false)
 
         /**
+         * The logical paths a sort reads in an index's order: the leading key of each index the model declares, whether
+         * or not the collection holds it yet, and the field each of the collection's own indexes leads with
+         * ([MongoQueryDocuments.indexLeads]).
+         */
+        private fun sortLeads(
+            logicalSchema: LogicalQuerySchema,
+            documents: MongoQueryDocuments,
+        ): Set<QueryPathTemplate> {
+            val declared = logicalSchema.indexes.map { index ->
+                QueryPathTemplate.of(index.keys.first().split('.').map(QueryPathSegment::Property))
+            }
+            val own = documents.indexLeads.map { field ->
+                documents.logical(QueryPathTemplate.of(QueryPathSegment.Property(field)))
+            }
+            return (declared + own).toSet()
+        }
+
+        /**
          * What the collection's indexes and validator prove about [logicalSchema]: per path, the capabilities its
          * BSON types can execute (the Catalog applies the storage-independent rules), and model-wide text search
          * where a text index covers the collection. Every logical path binds to its document path
          * ([MongoQueryDocuments.physical] of [documents], a snapshot's by default); a record names it by its logical
-         * path.
+         * path. A sort's binding says whether an index backs it: its field leads, after the tenant, an index the model
+         * declares ([LogicalQuerySchema.indexes]) or one of the collection's own ([MongoQueryDocuments.indexLeads]).
          */
         internal fun facts(
             logicalSchema: LogicalQuerySchema,
@@ -123,6 +142,7 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 facts.types?.any { it.value in ARRAY_TYPES } == true
             }.keys
             val nativePaths = storageSchemas.keys.map(documents::logical)
+            val leads = sortLeads(logicalSchema, documents)
             val paths = (
                 logicalSchema.values.keys + nativePaths +
                     nativePaths.filter { it !in logicalSchema.values }.flatMap { native ->
@@ -142,13 +162,15 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 if (invalidAncestor) return@associateWith QueryValueBindings()
                 // A validator may declare an array the logical model does not know of (the Catalog rules out logical ones).
                 val nativeArrayAncestor = nativeArrays.any { it.isPhysicalAncestorOf(physical) }
-                // Pending 6.1c (#4344): set the binding's `indexed` fact from `indexes` once the core has it on v10.
-                val native = QueryFieldBindingTemplate(physical, storage?.types?.takeIf { it.isNotEmpty() })
+                val types = storage?.types?.takeIf { it.isNotEmpty() }
                 QueryValueBindings(
                     bindings = FIELD_CAPABILITIES.filter { capability ->
                         value.supports(capability, physical, storageSchemas) &&
                             (capability != QueryCapability.CURSOR_SORT || !nativeArrayAncestor)
-                    }.associateWith { native },
+                    }.associateWith { capability ->
+                        val sorts = capability == QueryCapability.SORT || capability == QueryCapability.CURSOR_SORT
+                        QueryFieldBindingTemplate(physical, types, indexed = if (sorts) path in leads else null)
+                    },
                     projectionPath = physical,
                     responsePath = path,
                 )

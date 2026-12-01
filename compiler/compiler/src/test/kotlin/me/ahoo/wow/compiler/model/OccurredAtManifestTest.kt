@@ -150,7 +150,8 @@ class OccurredAtManifestTest {
             )
             .contains("and Upsert may also act on one that exists")
             .contains("command Hidden's @OccurredAt property placedAt is not visible to the generated model")
-            .contains("command Ignored's @OccurredAt property placedAt is not written by Wow's JSON")
+            // Whether Wow's JSON writes and reads it the Manifest generation decides, with the class loaded (#7672).
+            .doesNotContain("command Ignored's")
     }
 
     /** The cart that takes the Java [commands], each creating it, compiled with them. */
@@ -316,12 +317,13 @@ class OccurredAtManifestTest {
         result.messages.assert().contains(
             "command Stamped's @OccurredAt record component at is a kotlin.String: a time is a Long",
             "command Rename's @OccurredAt record component at: only a command that creates its aggregate",
-            "command Hidden's @OccurredAt record component at is not written by Wow's JSON",
             "command Twice has several @OccurredAt properties (at, since)",
-            "command Listed's @OccurredAt record component at is not written by Wow's JSON",
-            "command Aliased's @OccurredAt record component at is not written by Wow's JSON",
             "command Sealed's @OccurredAt property at is not visible to the generated model",
             "command Guarded's @OccurredAt property at is not visible to the generated model",
         )
+        // Whether Wow's JSON writes and reads a component the Manifest generation decides, with the class loaded (#7672).
+        listOf("Hidden", "Listed", "Aliased").forEach { name ->
+            result.messages.assert().doesNotContain("command $name's")
+        }
     }
 }

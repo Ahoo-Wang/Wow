@@ -426,7 +426,7 @@ internal class HttpQueryApi(
             queryPath(type, QueryRoutes.EVENTS),
             scoped,
             ::wholeRecords,
-            { record -> record.toEventStream(type) { models.eventClassOf(type, it) } },
+            { record -> record.toEventStream(type) { name, revision -> models.eventClassOf(type, name, revision) } },
         ),
         EventQueries {
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> =
@@ -487,11 +487,13 @@ internal class HttpQueryApi(
  * The aggregate types of the peers by their state classes, and the classes of their events: a [StateView] names its
  * aggregate, the view a peer's api generates; the contracts on the class path name each aggregate's state schema
  * (`#/$defs/<binary name>`), whose class a caller queries the snapshots of, and each event's schema, whose class (its
- * `x-wow-class`, else its key) an event body is decoded as when [classLoader] has it.
+ * `x-wow-class`, else its key) an event body is decoded as when [classLoader] has it. An aggregate's events are known
+ * by the names a node answers them under ([EventManifest.namesIn][me.ahoo.wow.manifest.EventManifest.namesIn]):
+ * `context.aggregate.<name>`, for its name and each former one, as a published stream's consumer knows them.
  */
 internal class PeerModels(
     private val types: Map<String, List<AggregateType>>,
-    private val events: Map<AggregateType, Map<String, String>> = emptyMap(),
+    private val events: Map<AggregateType, Map<String, Declared>> = emptyMap(),
     private val classLoader: () -> ClassLoader? = { Thread.currentThread().contextClassLoader },
 ) {
     private val eventClasses = ConcurrentHashMap<String, Optional<Class<*>>>()
@@ -509,9 +511,16 @@ internal class PeerModels(
         return found.single()
     }
 
-    /** The class of [type]'s event [name] the contract names, or null when it names none or the class path lacks it. */
-    fun eventClassOf(type: AggregateType, name: String): Class<*>? {
-        val className = events[type]?.get(name) ?: return null
+    /** An event as a contract declares it: the [className] its body is read into, at its [revision]. */
+    class Declared(val className: String, val revision: Int)
+
+    /**
+     * The class of [type]'s event [name] at [revision], as a node answers it (`context.aggregate.<name>`, or a former
+     * name), that the contract names at that revision, or null when it names none, declares another revision (a body
+     * of another shape, which stays a tree, as a published stream's consumer keeps it), or the class path lacks it.
+     */
+    fun eventClassOf(type: AggregateType, name: String, revision: Int): Class<*>? {
+        val className = events[type]?.get(name)?.takeIf { it.revision == revision }?.className ?: return null
         return eventClasses.computeIfAbsent(className) {
             Optional.ofNullable(
                 try {
@@ -536,10 +545,12 @@ internal class PeerModels(
                     context.aggregates.map { aggregate ->
                         AggregateType(context.name, aggregate.name) to aggregate.events
                             .filter { Manifest.isSchemaRef(it.schema) }
-                            .associate { event ->
+                            .flatMap { event ->
                                 val key = Manifest.schemaKey(event.schema)
-                                event.name to ((manifest.defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String ?: key)
-                            }
+                                val className = (manifest.defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String ?: key
+                                val declared = Declared(className, event.revision)
+                                event.namesIn(context.name, aggregate.name).map { it to declared }
+                            }.toMap()
                     }
                 }
             }.toMap(),

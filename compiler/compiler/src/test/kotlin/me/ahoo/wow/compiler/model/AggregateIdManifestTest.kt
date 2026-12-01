@@ -181,9 +181,10 @@ class AggregateIdManifestTest {
                     "aggregate may leave its id out",
             )
             .contains("command Hidden's @AggregateId property productId is not visible to the generated model")
-            .contains("command Ignored's @AggregateId property productId is not written by Wow's JSON")
-            .contains("command Unwritten's @AggregateId property productId is not written by Wow's JSON")
             .contains("command Found is @Unaddressed and has an @AggregateId property")
+            // Whether Wow's JSON writes and reads it the Manifest generation decides, with the class loaded (#7672).
+            .doesNotContain("command Ignored's")
+            .doesNotContain("command Unwritten's")
     }
 
     @Test
@@ -205,8 +206,36 @@ class AggregateIdManifestTest {
     }
 
     @Test
-    fun `a record's AggregateId should be named as Jackson writes it, and refused when it writes none`() {
-        // The component's @JsonProperty, else the record's @JsonNaming; @JsonIgnore is no id a body holds (#6839).
+    fun `a mark Jackson does not apply should not refuse the id, which the Manifest generation decides`() {
+        // A superclass constructor's mark, where the command declares the property anew, and an inherited mark the
+        // command sets back: Wow's JSON writes and reads both ids (#7672).
+        val (compilation, result) = compileModel(
+            "generate",
+            context,
+            stock(
+                commands = """
+                open class Marked(@JsonIgnore open val productId: String)
+                data class Redeclare(@AggregateId override val productId: String, val quantity: Int) : Marked(productId)
+                abstract class GetterMarked { @get:JsonIgnore abstract val productId: String }
+                data class SetBack(@AggregateId @get:JsonIgnore(false) override val productId: String, val quantity: Int) :
+                    GetterMarked()
+                """.trimIndent(),
+                functions = """
+                fun onCommand(command: Redeclare): Stocked = Stocked(command.quantity)
+                fun onCommand(command: SetBack): Stocked = Stocked(command.quantity)
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        read(fragments(compilation).single()).contexts.single().aggregates.single().commands
+            .filter { it.name in setOf("Redeclare", "SetBack") }.map { it.idProperty }.assert()
+            .containsExactly("productId", "productId")
+    }
+
+    @Test
+    fun `a record's AggregateId should be named as Jackson writes it, whether it writes one the generation's to say`() {
+        // The component's @JsonProperty, else the record's @JsonNaming (#6839); whether Wow's JSON writes and reads it,
+        // @JsonIgnore or @JsonIgnoreProperties, the Manifest generation decides, with the class loaded (#7672).
         fun compile(record: String) = compileModel(
             "generate",
             context,
@@ -244,16 +273,12 @@ class AggregateIdManifestTest {
                 "@tools.jackson.databind.annotation.JsonNaming(tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)\n" +
                 "public record Rename(@AggregateId String stockId, String title) {}",
         ).assert().isEqualTo("stock_id")
-        // Wow's JSON writes none of it: @JsonIgnore, or @JsonIgnoreProperties by its name or by its Jackson name.
-        listOf(
-            "public record Rename(@AggregateId @JsonIgnore String stockId, String title) {}",
-            "@JsonIgnoreProperties({\"stockId\"}) public record Rename(@AggregateId String stockId, String title) {}",
+        mapOf(
+            "public record Rename(@AggregateId @JsonIgnore String stockId, String title) {}" to "stockId",
+            "@JsonIgnoreProperties({\"stockId\"}) public record Rename(@AggregateId String stockId, String title) {}" to
+                "stockId",
             "@JsonIgnoreProperties({\"stock\"}) " +
-                "public record Rename(@AggregateId @JsonProperty(\"stock\") String stockId, String title) {}",
-        ).forEach { record ->
-            val (_, result) = compile("package sample;\n$annotations$record")
-            result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-            result.messages.assert().contains("record component stockId is not written by Wow's JSON")
-        }
+                "public record Rename(@AggregateId @JsonProperty(\"stock\") String stockId, String title) {}" to "stock",
+        ).forEach { (record, name) -> idProperty("package sample;\n$annotations$record").assert().isEqualTo(name) }
     }
 }

@@ -14,9 +14,13 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -220,6 +224,23 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
                 "[${directory.resolve("empty")}] hold no context [example], which the map imports into: add the lib of " +
                 "the service that hosts each to \"classpath\", or name its Manifest in \"manifests\".",
         )
+    }
+
+    @Test
+    fun `a class path fragment that names a schema it does not hold should fail, naming the entry, as a node does`() {
+        // A service lib whose module an earlier version of the Wow Gradle plugin completed, say: a schema is missing.
+        val manifest = NineXExample.manifest
+        val dropped = manifest.defs.keys.first { Manifest.schemaRef(it) in manifest.schemaRefs }
+        val lib = Files.createDirectories(directory.resolve("lib/META-INF/wow/manifest")).also {
+            val fragment = ManifestTree.write(manifest.copyWith(defs = manifest.defs - dropped))
+            Files.writeString(it.resolve("ninex-example.json"), WowJson.mapper.writeValueAsString(fragment))
+        }.parent.parent.parent
+        assertThrows<MigrationException> { classpathManifests(listOf(lib.toString()), javaClass.classLoader) }
+            .message.assert().startsWith(
+                "The Manifest fragments of the modules in $lib do not assemble: The Manifest fragments could not be " +
+                    "read:\n- fragment META-INF/wow/manifest/ninex-example.json refers to schemas it does not hold: " +
+                    "${Manifest.schemaRef(dropped)}; ",
+            )
     }
 
     @Test

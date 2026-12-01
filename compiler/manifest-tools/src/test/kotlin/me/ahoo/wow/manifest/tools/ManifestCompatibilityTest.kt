@@ -204,13 +204,27 @@ class ManifestCompatibilityTest {
                     "shop.AddItem",
                     schema("productId" to STRING, "quantity" to STRING, required = listOf("productId", "quantity"))
                 ),
-                "BREAKING $CART.commands[AddItem].schema.quantity: required field added",
+                "BREAKING $CART.commands[AddItem].schema.quantity: ${CommandRolloutCompatibilityTest.REQUIRED}",
             ),
             row(
-                "command field optional",
+                // #7534: a value a newer node writes whenever its client gave none, refused by a node of the release
+                // before; additive until then.
+                "command field optional, admitting no null",
                 BASELINE.def(
                     "shop.AddItem",
                     schema("productId" to STRING, "quantity" to STRING, required = listOf("productId"))
+                ),
+                "BREAKING $CART.commands[AddItem].schema.quantity: ${CommandRolloutCompatibilityTest.DEFAULTED}",
+            ),
+            row(
+                "command field nullable",
+                BASELINE.def(
+                    "shop.AddItem",
+                    schema(
+                        "productId" to STRING,
+                        "quantity" to mapOf("type" to listOf("string", "null")),
+                        required = listOf("productId"),
+                    )
                 ),
                 "ADDITIVE $CART.commands[AddItem].schema.quantity: optional field added",
             ),

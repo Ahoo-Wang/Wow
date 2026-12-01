@@ -42,7 +42,7 @@ sealed interface Decision {
      */
     class Events @InternalWowApi constructor(val events: List<Any>) : Decision {
         init {
-            require(events.isNotEmpty()) { "A decision to produce events needs at least one event." }
+            requireUse(events.isNotEmpty()) { "A decision to produce events needs at least one event." }
         }
 
         override fun equals(other: Any?): Boolean =

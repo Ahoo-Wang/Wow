@@ -18,6 +18,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -39,7 +40,9 @@ class ImageSmokeFixtureTest {
 
     @Test
     fun `the fixture's Manifest should be the 9x example's V10 port`() {
-        readManifests(listOf(fixture.resolve("manifest.json").toString())).assert().isEqualTo(NineXExample.manifest)
+        // The tool reads a Manifest's contexts (readManifests), not its schemas.
+        readManifests(listOf(fixture.resolve("manifest.json").toString())).assert()
+            .isEqualTo(Manifest(contexts = NineXExample.manifest.contexts))
     }
 
     @Test

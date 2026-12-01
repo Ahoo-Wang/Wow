@@ -22,6 +22,8 @@ import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.schedule.ScheduleSet
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.spi.call.DecidingCommand
 import kotlin.coroutines.CoroutineContext
 
@@ -34,6 +36,11 @@ import kotlin.coroutines.CoroutineContext
  * Each of them may refuse the command by throwing, as `DecideScope.reject` does ([ThrownRejections]): an after hook's
  * refusal is the command's rejection as a decide function's is, so the command commits none of the events decided
  * before it, and the attempt's compensations run.
+ *
+ * None of them returns a schedule event (`wow.schedule.ScheduleSet`, `ScheduleCancelled`), in a decision or in a
+ * rejection: only the kernel commits one, from [DecideScope.schedule] and [DecideScope.cancelSchedule], which check the
+ * rule and the command it stores, or from its own decide function of `SetSchedule` and `CancelSchedule`. One built by
+ * hand fails the command as the model's bug ([UndeclaredEventException]), naming the call to use (#7670).
  *
  * A function that ends with a cancellation of its own while its caller still waits, a call it bounded with
  * `withTimeout` that did not answer in time, fails the command ([CancelledDecisionException]); only the caller's own
@@ -60,6 +67,11 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 rejectedWith(model, body, it.events, decider.produces, "decide function")
             }
         }
+        // The kernel's own decide function of a schedule command returns one: a model decides neither `SetSchedule`
+        // nor `CancelSchedule` itself (AggregateModelBuilder). Its after hooks are held to the rule as any are.
+        if (body.javaClass !in KernelLifecycle.SCHEDULE_COMMANDS) {
+            scheduledByHand(model, body, decided, "decide function", rejected = false)
+        }
         declared(model, body, decided, decider.produces, "decide function")
         val afters = model.afterFunctions(body.javaClass)
         if (afters.isEmpty()) {
@@ -73,6 +85,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 return hooked.rejected
             }
             val events = (hooked as AfterResult.Appended).events
+            scheduledByHand(model, body, events, "after hook", rejected = false)
             declared(model, body, events, hook.produces, "after hook")
             domain.addAll(events)
         }
@@ -135,6 +148,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
                     "lifecycle event, which only a decision of events commits.",
             )
         }
+        scheduledByHand(model, command, events, function, rejected = true)
         if (produces == null) return
         val undeclared = events.firstOrNull { it.javaClass !in produces } ?: return
         val event = undeclared.javaClass.simpleName
@@ -146,6 +160,35 @@ internal class Decisions(private val blocking: CoroutineContext) {
                 "not declare: a rejection's events are declared as a decision's are. Add it to the function's " +
                 "@OnCommand(produces = [$event::class]).",
         )
+    }
+
+    /**
+     * Fails, as the model's bug, when [events], which a [function] of [model] returned for [command], in a decision or
+     * as a rejection's when [rejected], hold a schedule event built by hand, naming the decide scope's call to use.
+     */
+    private fun scheduledByHand(
+        model: AggregateModel<*>,
+        command: Any,
+        events: List<Any>,
+        function: String,
+        rejected: Boolean,
+    ) {
+        val commandClass = command.javaClass
+        val scheduled = events.firstOrNull { it.javaClass in SCHEDULE_EVENTS } ?: return
+        val event = scheduled.javaClass.simpleName
+        val returned = "${model.type}'s $function of ${commandClass.simpleName}"
+        val (call, use) = if (scheduled is ScheduleSet) {
+            "schedule" to "set the schedule with DecideScope.schedule(…), which checks its rule and its command."
+        } else {
+            "cancelSchedule" to "cancel the schedule with DecideScope.cancelSchedule(…)."
+        }
+        val message = if (rejected) {
+            "$returned rejected it with $event: a rejection's events are the aggregate's own, never a schedule " +
+                "event, which only the kernel commits for a decision of events (DecideScope.$call(…))."
+        } else {
+            "$returned produced $event, which only the kernel commits: $use"
+        }
+        throw UndeclaredEventException(model.type, commandClass, scheduled.javaClass, message)
     }
 
     /** The decision of [decider], a thrown refusal answered as a returned one ([ThrownRejections]). */
@@ -217,5 +260,8 @@ internal class Decisions(private val blocking: CoroutineContext) {
 
     private companion object {
         val LIFECYCLE_EVENTS: Set<Class<*>> = Lifecycle.EVENTS.values.toSet()
+
+        /** The schedule events, which only the kernel commits ([scheduledByHand]). */
+        val SCHEDULE_EVENTS: Set<Class<*>> = Schedules.EVENTS.values.toSet()
     }
 }

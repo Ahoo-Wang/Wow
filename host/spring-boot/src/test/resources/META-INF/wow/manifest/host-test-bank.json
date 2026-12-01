@@ -111,6 +111,17 @@
       "required" : [ "owner" ],
       "x-wow-class" : "me.ahoo.wow.spring.boot.AccountOpened"
     },
+    "Deposit" : {
+      "type" : "object",
+      "properties" : {
+        "amount" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "required" : [ "amount" ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.Deposit"
+    },
     "Deposited" : {
       "type" : "object",
       "properties" : {
@@ -121,6 +132,26 @@
       },
       "required" : [ "amount" ],
       "x-wow-class" : "me.ahoo.wow.spring.boot.Deposited"
+    },
+    "OpenAccount" : {
+      "type" : "object",
+      "properties" : {
+        "owner" : {
+          "type" : "string"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.spring.boot.OpenAccount"
+    },
+    "wow.lifecycle.TransferOwner" : {
+      "type" : "object",
+      "properties" : {
+        "ownerId" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "ownerId" ],
+      "description" : "Gives the aggregate to the owner ownerId.",
+      "x-wow-class" : "me.ahoo.wow.api.lifecycle.TransferOwner"
     }
   }
 }

@@ -61,8 +61,8 @@ internal object QueryAliasPlaces {
 
     private fun operator(field: String): List<String> = listOf(field) + OPERATOR_FIELDS.map { "$field.$it" }
 
-    /** The snapshot model's system fields beside `state`. */
-    private val SNAPSHOT_SYSTEM: Set<String> = setOf(
+    /** The snapshot model's system fields beside `state`; an index's keys are its leaves ([QueryIndexes]). */
+    val SNAPSHOT_SYSTEM: Set<String> = setOf(
         SnapshotFields.TENANT_ID,
         SnapshotFields.AGGREGATE_ID,
         SnapshotFields.VERSION,

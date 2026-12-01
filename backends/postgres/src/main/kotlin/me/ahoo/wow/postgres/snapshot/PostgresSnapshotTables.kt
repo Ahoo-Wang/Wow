@@ -80,11 +80,11 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             last_event_time bigint NOT NULL,
             operator jsonb,
             state jsonb NOT NULL,
-            PRIMARY KEY (tenant_id, aggregate_id)
+            PRIMARY KEY (${KEY.joinToString()})
         )
         """.trimIndent(),
-        "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot (tenant_id, owner_id) WHERE NOT deleted",
-        "CREATE INDEX IF NOT EXISTS \"$spaceIndex\" ON $snapshot (tenant_id, space_id) WHERE NOT deleted",
+        "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot (${OWNER_KEYS.joinToString()}) WHERE NOT deleted",
+        "CREATE INDEX IF NOT EXISTS \"$spaceIndex\" ON $snapshot (${SPACE_KEYS.joinToString()}) WHERE NOT deleted",
     ) + REGISTRY
 
     private fun upsert(
@@ -331,6 +331,22 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     )
 
     companion object {
+        /** The table's key, led by the tenant: one snapshot an aggregate. */
+        val KEY: List<String> = listOf("tenant_id", "aggregate_id")
+
+        /** The columns of the owner's scope index ([ownerIndex]), led by the tenant. */
+        val OWNER_KEYS: List<String> = listOf("tenant_id", "owner_id")
+
+        /** The columns of the space's scope index ([spaceIndex]), led by the tenant. */
+        val SPACE_KEYS: List<String> = listOf("tenant_id", "space_id")
+
+        /**
+         * The columns the table's own key and indexes lead with: the tenant, and the column after it. A query is
+         * scoped to its tenant, so a sort by one of them reads in an index's order
+         * ([me.ahoo.wow.postgres.query.PostgresSnapshotStorageAdapter]).
+         */
+        val INDEX_LEADS: Set<String> = listOf(KEY, OWNER_KEYS, SPACE_KEYS).flatMap { it.take(2) }.toSet()
+
         /** A row of [TABLES]: a table's record. */
         fun tableOf(row: ResultSet) = SnapshotTable(
             revision = row.getInt("revision"),

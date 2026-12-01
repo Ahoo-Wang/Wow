@@ -22,9 +22,6 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
-import me.ahoo.wow.compiler.model.symbol.jsonIgnored
-import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
-import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
@@ -43,9 +40,10 @@ internal data class OccurredAtBinding(val property: String, val json: String, va
  * - more than one property is annotated;
  * - it is no `Long` or `Long?`: a time is epoch milliseconds;
  * - the command does not create its aggregate (`@CreateAggregate`): only a creation declares when it occurred;
- * - it is private or protected, so the generated model cannot read it;
- * - Wow's JSON does not write it (`@JsonIgnore`, or the class's `@JsonIgnoreProperties` names it), so a sender's
- *   body would not hold it.
+ * - it is private or protected, so the generated model cannot read it.
+ *
+ * Whether a body holds it is Jackson's to say: generating the Manifest asks the two writers, the body a node writes and
+ * Wow's JSON, with the class loaded, and refuses one neither writes (#7672).
  */
 internal object OccurredAtResolver {
     private const val OCCURRED_AT = "me.ahoo.wow.api.annotation.OccurredAt"
@@ -74,12 +72,8 @@ internal object OccurredAtResolver {
         if ((property.isPrivate() || property.isProtected()) && JavaBeans.getterOf(property, command) == null) {
             problems += "$where is not visible to the generated model: make it public or internal"
         }
-        val ignored = command.jsonIgnoredProperties(problems)
+        // Whether Wow's JSON writes and reads it is the Manifest generation's to ask, with the class loaded (#7672).
         val wireName = property.wireName(problems, command.jsonNaming(problems))
-        if (property.jsonIgnored(problems) || propertyName in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): a sender's body " +
-                "holds when the command occurred"
-        }
         return OccurredAtBinding(propertyName, wireName, type.isMarkedNullable)
     }
 
@@ -96,12 +90,7 @@ internal object OccurredAtResolver {
         val name = command.simpleName.asString()
         val where = "command $name's @OccurredAt record component ${component.name}"
         checkTime(where, name, component.type, creation, problems)
-        val ignored = command.jsonIgnoredProperties(problems)
         val wireName = wireNameAt(component.name, component.sites, problems, command.jsonNaming(problems))
-        if (jsonIgnoredAt(component.sites, problems) || component.name in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): a sender's body " +
-                "holds when the command occurred"
-        }
         // A Java Long is a platform type: a sender may leave it out.
         return OccurredAtBinding(component.name, wireName, nullable = true)
     }

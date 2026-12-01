@@ -63,9 +63,10 @@ class SchemaReferencesTest {
         }.message.assert().isEqualTo(
             "The completed fragment ledger.json refers to schemas it does not hold: #/\$defs/com.example.Owner. " +
                 "Every #/\$defs/ reference of a Manifest keeps its schema in the document: rebuild the module with " +
-                "this version of the Wow Gradle plugin (a fragment completed by an earlier one may lack the schema of " +
-                "a peer's event a subscription takes by type), and refer only to definitions the fragment holds in a " +
-                "schema declared in wow { schemaOverrides }.",
+                "this version of the Wow Gradle plugin (a fragment an earlier one completed may lack the schema of a " +
+                "peer's event a subscription takes by type, or of a command its subscriptions or aggregates schedule; " +
+                "apply the me.ahoo.wow plugin to a module whose fragment is not completed), and refer only to " +
+                "definitions the fragment holds in a schema declared in wow { schemaOverrides }.",
         )
         output.exists().assert().isFalse()
     }

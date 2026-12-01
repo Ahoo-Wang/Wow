@@ -235,11 +235,10 @@ class ManifestSchemaShapesTest {
                     schema(mapOf("bad name" to property), extra = mapOf("Secret" to secret))
                 }
             }
-            // A hidden property without a sensitive value is left out, a recursive or foreign reference included.
+            // A hidden property without a sensitive value is left out, a recursive reference included.
             val schema = schema(
                 mapOf(
                     "bad name" to mapOf("\$ref" to "#/\$defs/Node"),
-                    "other name" to mapOf("\$ref" to "#/other", "items" to listOf(1)),
                     "ok" to mapOf("type" to "string"),
                 ),
                 extra = mapOf(
@@ -250,6 +249,10 @@ class ManifestSchemaShapesTest {
                 ),
             )
             schema.field(QueryField("state.ok")).assert().isNotNull()
+            // A reference no walk follows is refused wherever it sits, below a hidden property too (#7691).
+            assertThrows<QuerySchemaConflictException> {
+                schema(mapOf("other name" to mapOf("\$ref" to "#/other", "items" to listOf(1))))
+            }.message.assert().contains("refers where no walk follows", "#/other")
         }
     }
 

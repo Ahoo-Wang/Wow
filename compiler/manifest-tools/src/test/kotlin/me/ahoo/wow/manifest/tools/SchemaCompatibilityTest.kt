@@ -431,6 +431,21 @@ class SchemaCompatibilityTest {
     }
 
     @Test
+    fun `an alternative that still takes the old one's values should report its own changes at its index`() {
+        val old = mapOf("anyOf" to listOf(STRING, obj("a" to STRING)))
+        val new = mapOf("anyOf" to listOf(STRING, obj("a" to STRING, "b" to STRING)))
+        changes(old, new).assert().containsExactly("ADDITIVE s.anyOf[1].b: optional field added")
+        // A stored record is read as an input is.
+        SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.STORED).map { it.toString() }
+            .assert().containsExactly("ADDITIVE s.anyOf[1].b: optional field added")
+        // Matched by two old alternatives, it reports a change of the same line once.
+        val twice = mapOf("anyOf" to listOf(obj("a" to STRING), obj("a" to STRING)))
+        changes(twice, mapOf("anyOf" to listOf(obj("a" to STRING, "b" to STRING)))).assert()
+            .containsExactly("ADDITIVE s.anyOf[0].b: optional field added")
+    }
+
+    @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
         val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
         fun alternatives(keyword: String, vararg types: String) =
@@ -441,11 +456,12 @@ class SchemaCompatibilityTest {
                 "ADDITIVE s.oneOf[1]: alternative added",
                 "BREAKING s.oneOf[1]: alternative overlaps alternative 0: a value both accept is refused",
             )
-        // An alternative widened into another's type.
+        // An alternative widened into another's type: the widening at its index, and the overlap it makes.
         changes(
             alternatives("oneOf", "integer", "string"),
             mapOf("oneOf" to listOf(integer, mapOf("type" to listOf("number", "string")))),
         ).assert().containsExactly(
+            "ADDITIVE s.oneOf[1]: type widened from [string] to [number, string]",
             "BREAKING s.oneOf[1]: alternative overlaps alternative 0: a value both accept is refused",
         )
         // The neighbouring extensions keep every old value matching once: a disjoint oneOf alternative, a widened one
@@ -453,7 +469,10 @@ class SchemaCompatibilityTest {
         changes(alternatives("oneOf", "integer"), alternatives("oneOf", "integer", "string")).assert()
             .containsExactly("ADDITIVE s.oneOf[1]: alternative added")
         changes(alternatives("oneOf", "integer", "string"), alternatives("oneOf", "number", "string")).assert()
-            .isEmpty()
+            .containsExactly(
+                "ADDITIVE s.oneOf[0]: type widened from [integer] to [number]",
+                "ADDITIVE s.oneOf[0]: range changed from int32 (an Int) to no format (a Double)",
+            )
         changes(alternatives("anyOf", "integer"), alternatives("anyOf", "integer", "number")).assert()
             .containsExactly("ADDITIVE s.anyOf[1]: alternative added")
         // Two alternatives added that overlap each other: reported once, on the first. A number placed before the
@@ -466,11 +485,12 @@ class SchemaCompatibilityTest {
             )
         changes(alternatives("oneOf", "integer"), alternatives("oneOf", "number", "integer")).assert()
             .contains("BREAKING s.oneOf[0]: alternative overlaps alternative 1: a value both accept is refused")
-        // Two old alternatives collapsed into one, the second widened: nothing left for it to overlap.
+        // Two old alternatives collapsed into one, the second widened: nothing left for it to overlap, and the second's
+        // bound lifted at the index of the one that takes its values.
         changes(
             mapOf("oneOf" to listOf(integer, integer + ("minimum" to 0))),
             mapOf("oneOf" to listOf(integer)),
-        ).assert().isEmpty()
+        ).assert().containsExactly("ADDITIVE s.oneOf[0]: minimum 0 lifted")
         // An alternative of no JSON type, an `enum` say, is not proven apart from another: either side.
         val one = mapOf("enum" to listOf(1))
         changes(mapOf("oneOf" to listOf(integer)), mapOf("oneOf" to listOf(integer, one))).assert()

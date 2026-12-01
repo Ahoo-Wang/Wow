@@ -85,6 +85,12 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     /** The key of a snapshot, its `_id`: the tenant, then the aggregate ID. */
     override val tieBreakers: List<String> = listOf(ID)
 
+    /**
+     * The `_id`, `{tenant, aggregate}`, and the scope indexes a snapshot collection is made with
+     * ([MongoSnapshotStore.SCOPE_INDEXES], each led by the tenant).
+     */
+    override val indexLeads: Set<String> = setOf(TENANT_ID, AGGREGATE_ID) + MongoSnapshotStore.SCOPE_INDEXES.values
+
     /** [tenantId]'s snapshots, one range of their `_id`, which the default order then reads in index order. */
     override fun keysOf(tenantId: String): Bson = MongoSnapshotStore.tenantKeys(tenantId)
 
@@ -178,6 +184,12 @@ internal interface MongoQueryDocuments {
 
     /** The stored fields no record reads, which a native projection that keeps the rest leaves out. */
     val unread: List<String> get() = emptyList()
+
+    /**
+     * The stored fields the collection's own indexes lead with, after the tenant or as the tenant: a query is scoped to
+     * its tenant, so a sort by one of them reads in an index's order. None by default.
+     */
+    val indexLeads: Set<String> get() = emptySet()
 
     /** [path], a logical path of the model, where the document stores it. */
     fun physical(path: QueryPathTemplate): QueryPathTemplate

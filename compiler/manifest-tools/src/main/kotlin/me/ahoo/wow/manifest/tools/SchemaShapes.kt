@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * How [SchemaCompatibility] reads a JSON Schema of the Manifest: a `$ref` resolved into its side's `$defs` with the
@@ -40,16 +41,17 @@ internal object SchemaShapes {
     const val PREFIX_ITEMS = "prefixItems"
 
     /**
-     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
-     * a place under it is named by (`lines[]`, `meta{}`).
+     * The keywords of the one schema a value holds others of, with the mark a place under it is named by
+     * ([SensitiveSchemas.CONTAINED], the one statement the reader shares).
      */
-    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL_PROPERTIES to "{}")
+    val CONTAINED: Map<String, String> = SensitiveSchemas.CONTAINED
 
     /**
-     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
-     * positions. A walk of what a payload holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED].
+     * The keywords of a list of schemas a value holds or matches ([SensitiveSchemas.BRANCHES]). A walk of what a payload
+     * holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED]; a sensitive value below any other
+     * key is refused ([SensitiveSchemas.unread]).
      */
-    val BRANCHES = listOf(ALL_OF, ANY_OF, ONE_OF, PREFIX_ITEMS)
+    val BRANCHES: List<String> = SensitiveSchemas.BRANCHES
 
     /** [schema] and its `allOf` parts, theirs included: where an unwrapped member's properties are. */
     fun parts(schema: Map<*, *>): List<Map<*, *>> =

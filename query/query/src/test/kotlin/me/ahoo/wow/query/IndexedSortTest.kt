@@ -16,6 +16,8 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -52,11 +54,14 @@ import org.junit.jupiter.api.Test
  * treat an unindexed sort as expensive.
  */
 class IndexedSortTest {
-    /** The in-memory facts, with `state.buyer` sorted without an index and `state.note` with one. */
+    /**
+     * The in-memory facts, with `state.buyer` sorted without an index and `state.note` with one; `aggregateId`, the
+     * default order's field and a tie-breaker admission appends, without one too.
+     */
     private object IndexedAdapter : QueryStorageAdapter {
         override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
             val facts = InMemoryQueryStorageAdapter.facts(logicalSchema)
-            val indexed = mapOf("state.buyer" to false, "state.note" to true)
+            val indexed = mapOf("state.buyer" to false, "state.note" to true, "aggregateId" to false)
             return QueryStorageFacts(
                 bindings = facts.bindings.mapValues { (path, native) ->
                     val name = path.segments.joinToString(".") { (it as? QueryPathSegment.Property)?.name ?: "*" }
@@ -141,6 +146,40 @@ class IndexedSortTest {
                 .list.assert().isEmpty()
             runCatching { strict.cursor(CursorQuery(MatchAllFilter, sort = byBuyer), http) }
                 .exceptionOrNull().assert().isInstanceOf(QueryRequestException::class.java)
+        }
+    }
+
+    @Test
+    fun `a sort is judged by its leading written key, and the order admission adds is never refused`() {
+        runTest {
+            val strict = DefaultQueryGateway(
+                ManifestFixtures.ORDER,
+                InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend,
+                FixedQueryModelSchemaProvider(schema()),
+                entryPolicy = QueryEntryPolicy(
+                    http = QueryBudget("HTTP", allowExpensiveOperators = false, unindexedSortExpensive = true),
+                ),
+            )
+            val http = QueryCaller(entry = QueryEntry.HTTP)
+            fun list(vararg sort: QueryField<*>) = ListQuery(
+                MatchAllFilter,
+                sort = sort.map { Sort(it, Sort.Direction.ASC) },
+                limit = 10,
+            )
+            // An index led by note serves a sort by note, then buyer: it reads in the index's order, then within it.
+            strict.list(list(NOTE, BUYER), http).toList().assert().isEmpty()
+            strict.list(list(NOTE), http).toList().assert().isEmpty()
+            // Led by buyer, which no index leads: refused, whatever follows.
+            runCatching { strict.list(list(BUYER, NOTE), http).toList() }.exceptionOrNull()
+                .assert().isInstanceOf(QueryRequestException::class.java)
+            // The default order (aggregateId) and the tie-breakers admission appends are not the caller's.
+            strict.list(list(), http).toList().assert().isEmpty()
+            strict.cursor(CursorQuery(MatchAllFilter, sort = listOf(Sort(NOTE, Sort.Direction.ASC))), http)
+                .list.assert().isEmpty()
+            // A storage that does not say whether an index backs a sort refuses nothing.
+            strict.list(list(QueryField("state.currency")), http).toList().assert().isEmpty()
+            // A query that sorts nothing is not judged at all.
+            strict.count(CountQuery(AggregateIdFilter("o-1")), http).count.assert().isZero()
         }
     }
 

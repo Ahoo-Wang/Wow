@@ -32,15 +32,25 @@ import tools.jackson.databind.JsonNode
  *   check refuses: holding `/`, `;` or `\`, or more than 512 bytes in UTF-8, past the share of its path a route by
  *   id leaves the id ([me.ahoo.wow.api.aggregate.AggregateIdLimits]);
  * - a body that writes the character `\u0000` in a string or a key: PostgreSQL's `jsonb` does not take it, MongoDB
- *   does, and a fact one backend keeps and another refuses would make the choice of backend change what commits.
+ *   does, and a fact one backend keeps and another refuses would make the choice of backend change what commits;
+ * - a body in another encoding than UTF-8 ([notUtf8]), which a reader would detect and read, and in which the escape
+ *   of `\u0000` is not the bytes [writesNul] scans for (#7701).
  */
 internal object AdmissionLimits {
     /** The longest id admission takes, in characters. */
     const val MAX_ID_LENGTH: Int = AggregateIds.MAX_LENGTH
 
     /**
-     * Whether the JSON text [json] writes `\u0000` in a string or a key. It reads the escapes alone: in JSON a
-     * backslash only ever starts one, inside a string, and the character itself may not appear unescaped.
+     * Whether the JSON text [json] is in another encoding than UTF-8: it holds a zero byte. JSON in UTF-8 never holds
+     * one, since U+0000 may not appear unescaped, and JSON in UTF-16 or UTF-32 always does, in the bytes of its ASCII
+     * structure (`{`, `"`). A UTF-8 byte order mark is UTF-8.
+     */
+    fun notUtf8(json: ByteArray): Boolean = json.contains(0)
+
+    /**
+     * Whether the JSON text [json], in UTF-8 ([notUtf8]), writes `\u0000` in a string or a key. It reads the escapes
+     * alone: in JSON a backslash only ever starts one, inside a string, and the character itself may not appear
+     * unescaped.
      */
     fun writesNul(json: ByteArray): Boolean {
         var index = 0

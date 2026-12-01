@@ -485,7 +485,7 @@ The budget every query route runs under; a limit of `0` is off.
 | `wow.query.budgets.http.max-page-window` | `Long` | `10000` | How deep a paged query may go: the most of its page index times its page size. |
 | `wow.query.budgets.http.max-residual-groups` | `Integer` | `10000` | The most groups an aggregation may read when the storage cannot run its HAVING or metric sort itself and the groups are computed in the node. |
 | `wow.query.budgets.http.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. |
-| `wow.query.budgets.http.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. |
+| `wow.query.budgets.http.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field. |
 
 ## `wow.query.budgets.in-process`
 
@@ -504,7 +504,7 @@ The budget of the in-process queries, the typed me.ahoo.wow.api.read.QueryApi's,
 | `wow.query.budgets.in-process.max-page-window` | `Long` | `10000` | How deep a paged query may go: the most of its page index times its page size. |
 | `wow.query.budgets.in-process.max-residual-groups` | `Integer` | `10000` | The most groups an aggregation may read when the storage cannot run its HAVING or metric sort itself and the groups are computed in the node. |
 | `wow.query.budgets.in-process.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. |
-| `wow.query.budgets.in-process.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. |
+| `wow.query.budgets.in-process.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field. |
 
 ## `wow.query.count-cache`
 

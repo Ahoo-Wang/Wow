@@ -675,6 +675,46 @@ class PeerCommandsTest {
             waits.assert().containsExactly(listOf(Hop.committed(STOCK)), listOf(Hop.committed(STOCK)))
         }
 
+    /** A sales node whose stock contract is release N+1's, its `Reserve` read into [type], and a release N stock. */
+    private suspend fun newerSales(type: Class<*>): ServiceNode {
+        stockNode().start()
+        return salesNode(stockContract = withReserveOf(stockManifest(), type)).also { it.start() }
+    }
+
+    /** A client's `{"quantity":1}` for the stock's item through the sales gateway and its peer relay. */
+    private suspend fun ServiceNode.reserveAsSent(): CommandResult = gateway.execute(
+        ServerCommandRequest.of(
+            STOCK,
+            "item",
+            "Reserve",
+            CommandBody.of("""{"quantity":1}"""),
+            caller = clerk,
+            aggregateId = "i-1",
+            wait = WaitPlan.COMMITTED.within(10.seconds),
+        ),
+    )
+
+    @Test
+    fun `a peer's command whose client left a nullable property unset commits at the peer's intake of release N`():
+        Unit = runBlocking {
+        // The sales service builds on release N+1 of the stock's api: its Reserve has a note the stock's lacks.
+        val result = newerSales(NotedReserve::class.java).reserveAsSent()
+
+        result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    @Test
+    fun `a peer's command whose client left a defaulted property unset is refused at the peer's intake of release N`():
+        Unit = runBlocking {
+        // Its Reserve has a priority the stock's lacks: the relay writes the default nobody set.
+        val result = newerSales(PrioritisedReserve::class.java).reserveAsSent()
+
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        result.error!!.violations.assert()
+            .containsExactly(Violation.of("priority", "unknown-property", "Not a property of its type."))
+    }
+
     /** [manifest] with one more command of the stock item, [name], whose class is on no class path. */
     private fun withItemCommand(manifest: Manifest, name: String, creation: Creation): Manifest =
         manifest.copyWith(

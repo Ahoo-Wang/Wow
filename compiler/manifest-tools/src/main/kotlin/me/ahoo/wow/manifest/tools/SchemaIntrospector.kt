@@ -37,6 +37,7 @@ import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidatio
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
@@ -136,6 +137,15 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val rewritten = NestedUnwrapping.problems(states + events + commands + responses)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
+        // A Jackson annotation on a value class's constructor parameter alone is one Jackson does not read (#7681).
+        val unread = ParameterMarks.problems(states + events + commands + responses)
+        check(unread.isEmpty()) { ParameterMarks.problem(unread) }
+        // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
+        val uncarried = CommandBodyProperties.problems(fragment, types)
+        check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
+        // A command's class reads only what the body a node writes holds, an event's only what Wow's JSON writes.
+        val unwritten = UnwrittenReads.problems(fragment, types)
+        check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
         // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
         val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
@@ -158,6 +168,9 @@ internal class SchemaIntrospector(
         // Nor below a recursive reference, which no path reaches.
         val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
         check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
+        // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
+        val unfollowed = defs.flatMap { (key, schema) -> SensitiveSchemas.unfollowed(schema).map { "$key: $it" } }
+        check(unfollowed.isEmpty()) { unfollowedProblem(unfollowed) }
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
         val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
         check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
@@ -216,7 +229,13 @@ internal class SchemaIntrospector(
             context.aggregates.mapNotNull { aggregate ->
                 val key = Manifest.schemaKey(aggregate.state.schema)
                 val state = load(key)
-                val indexes = QueryIndexes.of(aggregate.name, state, queryKeywords.propertyIndexes(state), defs)
+                val indexes = QueryIndexes.of(
+                    aggregate.name,
+                    state,
+                    queryKeywords.propertyIndexes(state),
+                    defs,
+                    aggregate.access.map { it.name },
+                )
                 if (indexes.isEmpty()) return@mapNotNull null
                 val owner = "${context.name}.${aggregate.name}"
                 indexed.put(key, owner)?.let { other ->
@@ -327,6 +346,12 @@ internal class SchemaIntrospector(
         val config = builder.build()
         return SchemaGenerator(config, TypeIdContext(config))
     }
+
+    /** The failure of the references no walk follows, each by its definition and place ([SensitiveSchemas.unfollowed]). */
+    private fun unfollowedProblem(problems: List<String>): String =
+        "Schemas that refer where no walk follows: ${problems.joinToString("; ")}. Wow's reader, its masks and the " +
+            "build's checks follow a \$ref of #/\$defs/<key> alone, so a node refuses every masked read of a payload " +
+            "whose schema holds another reference: write a \$ref of #/\$defs/<the class's binary name>."
 
     private fun parse(type: String, schema: String): ObjectNode {
         val node = mapper.readTree(schema)

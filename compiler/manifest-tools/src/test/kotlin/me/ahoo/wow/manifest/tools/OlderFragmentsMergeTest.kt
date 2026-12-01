@@ -34,9 +34,8 @@ import java.io.File
 /**
  * A service whose class path holds a module an earlier version of the plugin completed (#7294): its fragment holds the
  * references of an event a subscription takes by type and of the commands it schedules without their schemas, which
- * `Manifest.schemaRefs` left out. The merge resolves the event and names the commands a contract decides before it
- * looks for a schema it lacks; a scheduled command no Manifest at hand decides is refused, naming the module's
- * fragment and what to do.
+ * `Manifest.schemaRefs` left out. A node refuses to start on such a fragment, whatever a contract decides, so the merge
+ * refuses it before it assembles, naming the module's fragment and what to do.
  */
 class OlderFragmentsMergeTest {
     @TempDir
@@ -116,31 +115,22 @@ class OlderFragmentsMergeTest {
     }
 
     @Test
-    fun `an older fragment's event taken by type and a scheduled command a contract decides should merge`() {
-        val output = File(directory, "manifest.json")
-        merge(olderFragment("ordering.CancelOrder"), output).assert().isEqualTo(1)
-        val manifest = ManifestJson.read(output)
-        val context = manifest.contexts.single()
-        val saga = context.subscriptions.single()
-        saga.source.context.assert().isEqualTo("eshop-ordering")
-        saga.source.eventSchemas.assert().isEmpty()
-        saga.schedules.assert().containsExactly("eshop-ordering.order.CancelOrder")
-        context.aggregates.single().schedules.assert().containsExactly("eshop-ordering.order.CancelOrder")
-        SchemaReferences.dangling(manifest).assert().isEmpty()
-    }
-
-    @Test
-    fun `an older fragment's scheduled command no Manifest decides should be refused, naming the module to rebuild`() {
-        val output = File(directory, "manifest.json")
-        val refused = assertThrows<IllegalStateException> { merge(olderFragment("ordering.RemindLater"), output) }
-        refused.message.assert().isEqualTo(
-            "The Manifest refers to schemas no fragment holds: #/\$defs/ordering.RemindLater (in project " +
-                "':eshop-payment-domain' META-INF/wow/manifest/eshop-payment-domain.json). A fragment this version " +
-                "of the Wow Gradle plugin completes holds the " +
-                "schema of every class it refers to: rebuild each module named with this version (one an earlier " +
-                "version completed may lack the schema of a command its subscriptions or aggregates schedule), " +
-                "and apply the me.ahoo.wow plugin to a module whose fragment is not completed.",
-        )
-        output.exists().assert().isFalse()
+    fun `an older fragment should be refused, naming the module to rebuild, whether or not a contract decides its command`() {
+        // CancelOrder the ordering's contract decides, RemindLater no Manifest at hand: a node refuses both fragments.
+        listOf("ordering.CancelOrder", "ordering.RemindLater").forEach { scheduled ->
+            val output = File(directory, "manifest.json")
+            val refused = assertThrows<IllegalStateException> { merge(olderFragment(scheduled), output) }
+            val references = listOf(ref(scheduled), ref("ordering.OrderStockConfirmed")).sorted().joinToString()
+            refused.message.assert().isEqualTo(
+                "The fragment project ':eshop-payment-domain' META-INF/wow/manifest/eshop-payment-domain.json refers " +
+                    "to schemas it does not hold: $references. Every #/\$defs/ reference of a Manifest keeps its " +
+                    "schema in the document: rebuild the module with this version of the Wow Gradle plugin (a " +
+                    "fragment an earlier one completed may lack the schema of a peer's event a subscription takes by " +
+                    "type, or of a command its subscriptions or aggregates schedule; apply the me.ahoo.wow plugin to a " +
+                    "module whose fragment is not completed), and refer only to definitions the fragment holds in a " +
+                    "schema declared in wow { schemaOverrides }.",
+            )
+            output.exists().assert().isFalse()
+        }
     }
 }

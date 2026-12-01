@@ -138,22 +138,24 @@ class QueryAdmission @InternalWowApi constructor(
 
     /**
      * With [QueryBudget.unindexedSortExpensive] on an entry that refuses expensive operators, rejects a sort the caller
-     * wrote ([submitted]) whose field the storage sorts without an index. The tie-breakers admission appends are not
-     * the caller's, so they never count.
+     * wrote ([submitted]) whose leading field the storage sorts without an index: an index leading with it, after the
+     * tenant, reads the sort in its order and sorts only within each of its values. The default order of a query that
+     * writes none, and the tie-breakers admission appends, are not the caller's, so they never count; a field whose
+     * storage does not say ([me.ahoo.wow.query.schema.QueryFieldBinding.indexed] `null`) is never refused.
      */
     private fun requireIndexedSorts(budget: QueryBudget, submitted: Any, admitted: AdmittedQuery<*>) {
         if (!budget.unindexedSortExpensive || budget.allowExpensiveOperators) return
-        val written = (submitted as? SortCapable)?.sort?.size ?: return
-        val sort = (admitted.query as? SortCapable)?.sort ?: return
-        sort.take(written).forEach { order ->
-            val field = admitted.field(order.field)
-            requireValid(field.indexed != false) {
-                QueryViolation.ExpensiveOperatorDisabled(
-                    budget.label,
-                    "unindexed sort on [${field.logicalField.path}]",
-                    location = "sort",
-                )
-            }
+        val written = (submitted as? SortCapable)?.sort ?: return
+        if (written.isEmpty()) return
+        // The admitted query is the one submitted, resolved: it keeps the sort, which admission may only extend.
+        val leading = (admitted.query as SortCapable).sort.first()
+        val field = admitted.field(leading.field)
+        requireValid(field.indexed != false) {
+            QueryViolation.ExpensiveOperatorDisabled(
+                budget.label,
+                "unindexed sort on [${field.logicalField.path}]",
+                location = "sort",
+            )
         }
     }
 
