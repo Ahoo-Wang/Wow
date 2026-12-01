@@ -31,11 +31,31 @@ open class KotlinCounted(val count: Int = 0)
 /** A Kotlin class whose constructor takes the property it inherits with no default: required, as Jackson reads it. */
 class KotlinCountedSub(count: Int, val label: String) : KotlinCounted(count)
 
+/** A Kotlin class whose property has a default, and a subclass whose constructor does not take it. */
+open class KotlinTagged(val tag: String = "")
+
+data class KotlinRename(val name: String) : KotlinTagged()
+
+/** A sealed class whose property has a default, and an `object` of it. */
+sealed class KotlinFlagged(val flag: String = "") {
+    object Raised : KotlinFlagged()
+}
+
+/** A Kotlin class whose property has no default, and subclasses that take it with a default or nullable. */
+open class KotlinNamed(val tag: String)
+
+class KotlinDefaultedName(tag: String = "none") : KotlinNamed(tag)
+
+class KotlinOptionalName(tag: String?) : KotlinNamed(tag ?: "none")
+
 /**
  * A property's schema says whether it takes `null` as Wow's JSON reads and writes it (#7706): a Java reference does,
  * whatever marks it, since Wow's JSON reads one a body leaves out as `null` and writes it back so; a Java primitive
  * never does. A Kotlin property of a platform type does. And a primitive the described class's creator takes is
- * required, as Wow's JSON refuses a body without it, wherever the field is declared.
+ * required, as Wow's JSON refuses a body without it. A Kotlin property is required as the constructor that takes it
+ * says: the described class's, else, for one it does not take, the declaring class's. A Kotlin class over a Java one,
+ * a Java class over a Kotlin one whose creator forwards a reference, a secondary constructor and `required = true`
+ * are #7728's.
  */
 class JavaNullabilityTest {
     private fun defsOf(type: Class<*>): Map<String, Any?> =
@@ -102,7 +122,7 @@ class JavaNullabilityTest {
     }
 
     @Test
-    fun `a primitive the described class's creator takes is required, wherever its field is declared`() {
+    fun `a primitive the described class's creator takes is required, for a field its superclass declares`() {
         val sub = schemaOf(JavaCountedSub::class.java)
         sub.required().assert().containsExactly("count")
         sub.nullables().assert().containsExactly("label")
@@ -116,6 +136,16 @@ class JavaNullabilityTest {
         beanOfKotlin.nullables().assert().containsExactly("label")
         // A Kotlin class's own constructor decides, not the one of the class it extends.
         schemaOf(KotlinCountedSub::class.java).required().assert().containsExactly("count", "label")
+    }
+
+    @Test
+    fun `a Kotlin property the described class's constructor does not take is required as its declaring class says`() {
+        // Not taken by the subclass, defaulted by the class that declares it: Wow's JSON reads a body without it.
+        schemaOf(KotlinRename::class.java).required().assert().containsExactly("name")
+        schemaOf(KotlinFlagged.Raised::class.java).required().assert().isEmpty()
+        // Taken by the subclass, with a default or nullable: its constructor decides.
+        schemaOf(KotlinDefaultedName::class.java).required().assert().isEmpty()
+        schemaOf(KotlinOptionalName::class.java).required().assert().isEmpty()
     }
 
     @Test
