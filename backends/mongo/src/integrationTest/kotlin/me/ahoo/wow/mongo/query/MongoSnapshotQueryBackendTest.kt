@@ -25,6 +25,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
 /** The query backend contract against MongoDB: each test's fresh context is a fresh snapshot collection. */
 class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
+    override val matrixColumn: String = "mongo"
+
     override suspend fun store(snapshots: List<SnapshotRecord>) {
         val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
         snapshots.forEach { store.save(it) }

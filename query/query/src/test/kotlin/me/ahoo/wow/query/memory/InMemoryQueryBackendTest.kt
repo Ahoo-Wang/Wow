@@ -42,6 +42,8 @@ import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
 
 class InMemoryQueryBackendTest : QueryBackendSpec() {
+    override val matrixColumn: String = "memory"
+
     private val storage = InMemoryQueryStorage()
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {

@@ -57,8 +57,8 @@ import java.util.UUID
  * queries, and the snapshots it stores ([snapshot], [orders]).
  *
  * The contract's cases come in families, one class each: [SnapshotFilterCases], [SnapshotRecordCases],
- * [SnapshotKeysetCases], [SnapshotAggregationCases], [SnapshotDateBucketCases] and [SnapshotValueComparisonCases], then
- * [QueryBackendSpec] with the timeouts and the gateway. They form one chain, in that order, each extending the one
+ * [SnapshotKeysetCases], [SnapshotAggregationCases], [SnapshotDateBucketCases], [SnapshotValueComparisonCases] and
+ * [SnapshotMatrixCases], then [QueryBackendSpec] with the timeouts and the gateway. They form one chain, in that order, each extending the one
  * before, because a class has one superclass and JUnit runs the cases a test class inherits. The order means nothing:
  * every family reads only this class's fixtures, hooks and constants, and the suite's public constants on
  * [QueryBackendSpec], never a member of the family it extends, so any order would run the same cases.
@@ -73,6 +73,12 @@ abstract class SnapshotQueryFixtures internal constructor() {
 
     /** The ids of the [FilterSemantics] cases this backend is known to diverge on; they are skipped. */
     protected open val semanticDivergences: Set<String> = emptySet()
+
+    /**
+     * This backend's column in the backend matrix ([SnapshotMatrixCases], #7612): the key its known differences are
+     * listed under. A backend outside Wow lists none, so each of its cells must pass.
+     */
+    protected open val matrixColumn: String get() = javaClass.simpleName
 
     /** The aggregate type of this test: a fresh context, so each test has its own records. */
     protected val type: AggregateType =
