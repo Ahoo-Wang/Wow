@@ -73,8 +73,11 @@ import tools.jackson.databind.util.Converter
  *   by a builder, a deserializer or a converter of its own (`@JsonDeserialize(builder|using|converter)`) or a creator
  *   Jackson resolves as delegating, with a mode or without; a value its property's own deserializer or converter reads,
  *   or, of a container, its values (`@JsonDeserialize(using|converter|contentUsing|contentConverter)` on the
- *   property); and a value whose holder declares its type id as an existing property of it
- *   (`@JsonTypeInfo(include = EXISTING_PROPERTY)` on the property), whose class does not say which getter that is.
+ *   property). A value whose holder declares its type id as an existing property of it
+ *   (`@JsonTypeInfo(include = EXISTING_PROPERTY)` on the property), whose class does not say which getter that is, is
+ *   written whole with its read-only properties too, the type id among them: in this one shape a computed or
+ *   read-only property travels, so a node of the release before whose class lacks it refuses it, as `main` wrote
+ *   every shape.
  * - A `null` is written as `null` and a default as its value, unless the class says otherwise (`@JsonInclude`): a
  *   nullable property whose default is not `null` reads a missing value as that default.
  * - A value written by a serializer of its own (`@JsonSerialize(using = …)`, `@JsonValue`) is written as it writes it,
@@ -95,6 +98,14 @@ object CommandBodyJson {
      * it, its write-only properties in and its read-only ones out.
      */
     private val whole: JsonMapper = WowJson.builder().addModule(AccessAsRead).build()
+
+    /**
+     * The mapper that writes whole a value whose holder declares its type id as an existing property of it: as Wow's
+     * JSON writes it, its write-only properties in and its read-only ones too, since the writer cannot tell which of
+     * its getters holds the type id. In this one shape a computed or read-only property travels, so a node of the
+     * release before whose class lacks it refuses it, as `main` wrote every shape.
+     */
+    private val wholeWithTypeId: JsonMapper = WowJson.builder().addModule(WriteOnlyWritten).build()
 
     /** [body] as the JSON tree this writer writes. */
     fun tree(body: Any): JsonNode = mapper.valueToTree(body)
@@ -184,6 +195,21 @@ object CommandBodyJson {
         }
     }
 
+    /** Writes a write-only property, as its reader reads it, and every other property as Wow's JSON writes it. */
+    private object WriteOnlyWritten : SimpleModule("wow-command-body-type-id") {
+        override fun setupModule(context: SetupContext) {
+            super.setupModule(context)
+            context.insertAnnotationIntrospector(WriteOnlyAsRead)
+        }
+    }
+
+    /** A write-only property's access as its reader has it, which reads and so writes it; any other access as marked. */
+    private object WriteOnlyAsRead : NopAnnotationIntrospector() {
+        override fun findPropertyAccess(config: MapperConfig<*>, ann: Annotated): JsonProperty.Access? =
+            JsonProperty.Access.READ_WRITE
+                .takeIf { ann.getAnnotation(JsonProperty::class.java)?.access == JsonProperty.Access.WRITE_ONLY }
+    }
+
     /** Reads the access marks from the reader's side, leaving out nothing else. */
     private object AccessAsRead : SimpleModule("wow-command-body-whole") {
         override fun setupModule(context: SetupContext) {
@@ -268,8 +294,10 @@ object CommandBodyJson {
             return beanProperties.filterTo(ArrayList()) { writer ->
                 writer.name in otherwise || (writer.name in read && writer.name !in ignored)
             }.onEach { writer ->
-                if ((writer.holdsExistingTypeId() || writer.readByItsOwn()) && !writer.hasSerializer()) {
-                    writer.assignSerializer(WrittenWhole)
+                when {
+                    writer.hasSerializer() -> Unit
+                    writer.holdsExistingTypeId() -> writer.assignSerializer(WrittenWithTypeId)
+                    writer.readByItsOwn() -> writer.assignSerializer(WrittenWhole)
                 }
             }
         }
@@ -333,13 +361,32 @@ object CommandBodyJson {
     }
 
     /**
-     * Writes a value whole ([whole]) where the writer cannot tell what reads it: a value whose holder declares its type
-     * id as an existing property of it, which the value's class does not say which getter holds, and a value, or a
-     * container's values, its property's own deserializer or converter reads.
+     * Writes a value whole ([whole]) where the writer cannot tell what reads it: a value, or a container's values, its
+     * property's own deserializer or converter reads.
      */
     private object WrittenWhole : ValueSerializer<Any>() {
         override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
             whole.writeValue(gen, value)
+        }
+
+        // A type id is written with the value, as Wow's JSON writes it: nothing to add around it.
+        override fun serializeWithType(
+            value: Any,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: TypeSerializer
+        ) {
+            serialize(value, gen, ctxt)
+        }
+    }
+
+    /**
+     * Writes whole ([wholeWithTypeId]) a value whose holder declares its type id as an existing property of it, which
+     * the value's class does not say which getter holds: its read-only properties in, the type id among them.
+     */
+    private object WrittenWithTypeId : ValueSerializer<Any>() {
+        override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            wholeWithTypeId.writeValue(gen, value)
         }
 
         // The type id is an existing property of the value, written with it: nothing to add around it.
