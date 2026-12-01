@@ -71,7 +71,7 @@ The prefix `Wow-` is Wow's. Besides the headers above, the public port takes `Wo
 
 ### What the public port refuses {#refused}
 
-Nothing a client sends outside the body is read as something else, or dropped:
+Nothing a client sends outside the body is read as something else, or dropped. A route that reads no query parameter refuses every one, and a route added later reads none until it says which. These are the public port's rules: the internal port's sender is a Wow node, and its routes keep reading what a node of the next minor version adds.
 
 | Request | Answer |
 | --- | --- |
@@ -88,6 +88,8 @@ Nothing a client sends outside the body is read as something else, or dropped:
 | `version`, `minVersion`, `from`, `to` or `limit` that is not ASCII digits without a sign or a leading zero (`%2B1`, `001`, `١`) | `400 wow.query.invalid`, the violation naming it |
 | A query parameter on a command route (`/shop/cart/c-1/add-item?x=1`), on the internal port too: a command reads its body and its headers alone | `400 wow.request.malformed`, the violation naming it; the command does not run |
 | A query parameter a service route does not declare (`?limt=1`), or a declared one given twice (`?limit=1&limit=2`) | `400 wow.route.malformed`, the violation naming it; the handler does not run |
+| A query parameter on a query route, a query model's descriptor or a dataset's route (`GET /wow/dataset` included): none reads one | `400 wow.query.invalid`, the violation naming it; the query does not run |
+| A query parameter on `/wow/manifest`, `/wow/openapi` or an operator's route (`/wow/ops/…`): none reads one | `400 wow.request.malformed`, the violation naming it |
 | A number parameter of a service route that is not a number as JSON writes one (`NaN`, `Infinity`, a space, `+1`, `01`; for a whole number, a fraction or an exponent) | `400 wow.route.malformed`, the violation naming it |
 
 ### What the server refuses before any route {#server-refusals}

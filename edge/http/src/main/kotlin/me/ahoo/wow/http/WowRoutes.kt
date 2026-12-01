@@ -148,6 +148,8 @@ fun wowRoutes(
     val states =
         StateHandler(reads, authenticator, headers, statuses, targets, ownerships::ownershipOf, queries, masks)
     val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets)
+    // Which query parameters each route reads, as it is built: the public port's filter refuses the rest.
+    val parameters = RouteParameters()
     return coRouter {
         if (options.manifestEndpoint) {
             val document = HttpJson.write(ManifestTree.write(manifest.withoutClassNames()))
@@ -158,37 +160,43 @@ fun wowRoutes(
             document(WowPaths.OPENAPI, HttpJson.write(openApi), problems, authenticator)
         }
         if (queries.datasets !== DatasetQueryGateways.NONE) {
-            datasetRoutes(queryHandler)
+            datasetRoutes(queryHandler, parameters)
         }
         aggregateRoutes(manifest) { context, aggregate ->
-            commandRoutes(context, aggregate, commands, problems, publicPort = true)
+            commandRoutes(context, aggregate, commands, problems, publicPort = true, parameters)
             val type = AggregateType(context, aggregate.name)
             val state = "/$context/${aggregate.name}/${CommandRoutes.ID}/${WowPaths.STATE}"
+            // A state read and a trace check their own parameters (version, at, minVersion; from, to, limit).
+            listOf(state, "$state/${WowPaths.TRACE}").forEach(parameters::own)
             GET(state) { request -> problems.answering { states.handle(request, type) } }
             GET("$state/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
             if (aggregate.idSource == AggregateIdSource.OWNER) {
                 // The caller's own aggregate, whose id is its owner's: the same reads by no id.
                 val own = "/$context/${aggregate.name}/${WowPaths.STATE}"
+                listOf(own, "$own/${WowPaths.TRACE}").forEach(parameters::own)
                 GET(own) { request -> problems.answering { states.handle(request, type) } }
                 GET("$own/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
             }
-            queryRoutes(type, aggregate, queries, queryHandler)
+            queryRoutes(type, aggregate, queries, queryHandler, parameters)
         }
-        manifest.contexts.forEach { context -> contextRoutes(context, commands, problems) }
+        manifest.contexts.forEach { context -> contextRoutes(context, commands, problems, parameters) }
         manifest.contexts.forEach { context ->
             context.routes.forEach { route ->
                 val handler = boundRoutes.getValue(context.name to route.name)
+                // A service route checks the query parameters it declares (#7053).
+                parameters.own(route.route.path)
                 (method(HttpMethod.valueOf(route.route.method)) and path(route.route.path)).invoke { request ->
                     problems.answering(context.name) { serviceRoutes.handle(request, context, route, handler) }
                 }
             }
         }
         manifest.contexts.map { it.name }.distinct().forEach { context ->
+            parameters.noRoute("/$context/**")
             path("/$context/**").invoke { request ->
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
             }
         }
-    }.filter(PublicRequests(statuses, options.requestFacts + options.requestIdHeaders))
+    }.filter(PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters))
 }
 
 /**
@@ -392,7 +400,7 @@ private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean
 
 /**
  * The routes of [aggregate]'s commands, its system commands among them; on the [publicPort], its internal commands'
- * left out.
+ * left out, each named in the public port's [parameters] as checking its own query parameters (none, on either port).
  */
 private fun CoRouterFunctionDsl.commandRoutes(
     context: String,
@@ -400,6 +408,7 @@ private fun CoRouterFunctionDsl.commandRoutes(
     handler: CommandHandler,
     problems: FailureProblems,
     publicPort: Boolean,
+    parameters: RouteParameters? = null,
 ) {
     aggregate.commands.filterNot { publicPort && it.internal }.forEach { command ->
         command.routes.forEach { route ->
@@ -415,7 +424,7 @@ private fun CoRouterFunctionDsl.commandRoutes(
                     creates = command.creation == Creation.REQUIRED,
                 )
             }
-            route(route, target, handler, problems)
+            route(route, target, handler, problems, parameters)
         }
     }
 }
@@ -429,20 +438,26 @@ private fun CoRouterFunctionDsl.contextRoutes(
     context: ContextManifest,
     handler: CommandHandler,
     problems: FailureProblems,
+    parameters: RouteParameters? = null,
 ) {
     context.commands.forEach { command ->
         val target = systemTarget(context.name, null, command.name)
-        command.routes.forEach { route(it, target, handler, problems) }
+        command.routes.forEach { route(it, target, handler, problems, parameters) }
     }
 }
 
-/** [route] sends [target] through [handler]. */
+/**
+ * [route] sends [target] through [handler], which refuses every query parameter itself (#7053), as [parameters]
+ * records on the public port.
+ */
 private fun CoRouterFunctionDsl.route(
     route: RouteManifest,
     target: CommandTarget,
     handler: CommandHandler,
     problems: FailureProblems,
+    parameters: RouteParameters?,
 ) {
+    parameters?.own(route.path)
     (method(HttpMethod.valueOf(route.method)) and path(route.path)).invoke { request ->
         problems.answering { handler.handle(request, target) }
     }
@@ -482,18 +497,20 @@ private fun systemTarget(
 
 /**
  * The query routes of [aggregate]'s query models ([AggregateManifest.queries]) that [queries] serves:
- * `POST` runs a query, `GET` answers the descriptor.
+ * `POST` runs a query, `GET` answers the descriptor; neither reads a query parameter ([parameters]).
  */
 private fun CoRouterFunctionDsl.queryRoutes(
     type: AggregateType,
     aggregate: AggregateManifest,
     queries: HttpQueries,
     handler: QueryHandler,
+    parameters: RouteParameters,
 ) {
     aggregate.queries.forEach { query ->
         if (!queries.serves(type, query.model)) return@forEach
         val target = QueryTarget(type, query.model)
         query.routes.forEach { route ->
+            parameters.read(route.path)
             when (route.method) {
                 QueryRoutes.GET -> GET(route.path) { request -> handler.describe(request, target) }
                 else -> POST(route.path) { request -> handler.query(request, target) }
@@ -502,10 +519,14 @@ private fun CoRouterFunctionDsl.queryRoutes(
     }
 }
 
-/** The dataset routes: the list, and each dataset's query and descriptor by its path variables. */
-private fun CoRouterFunctionDsl.datasetRoutes(handler: QueryHandler) {
+/**
+ * The dataset routes: the list, and each dataset's query and descriptor by its path variables; none reads a query
+ * parameter ([parameters]).
+ */
+private fun CoRouterFunctionDsl.datasetRoutes(handler: QueryHandler, parameters: RouteParameters) {
     GET(WowPaths.DATASETS) { request -> handler.listDatasets(request) }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
+    listOf(WowPaths.DATASETS, path).forEach(parameters::read)
     POST(path) { request ->
         datasetOf(request)?.let { handler.queryDataset(request, it) } ?: handler.noDataset(request)
     }
