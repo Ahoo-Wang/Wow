@@ -191,11 +191,13 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
 | `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`, `logPartitions` |
 | `SinkSpec` | `wow-tck` | `createSink()`, `written(ref)`: the versions the destination holds | `aggregateType`, `record(ref, version)`, `visibleWithin`, `provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`, `source`, `newTopic(partitions)` | `readTimeout`, `provided()` |
-| `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`, `binding(type)` | `semanticDivergences` |
-| `EventQueryBackendSpec` | `wow-query-tck` | `store(streams)`, `binding(type)` | |
-| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)` | `semanticDivergences` |
+| `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`, `binding(type)` | `semanticDivergences`, `matrixColumn` |
+| `EventQueryBackendSpec` | `wow-query-tck` | `store(streams)`, `binding(type)` | `matrixColumn` |
+| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)` | `semanticDivergences`, `matrixColumn` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`, `binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)`, `storeAccess(…)` | |
+
+The three query specs end with the rows of the backend matrix: each a query every backend answers alike. A cell gives the row's expected answer, the same for every backend, or read from the backend's own binding where the answer depends on what the store says: a sort no index leads is refused where the field's `SORT` binding says `indexed == false`. Wow lists the cells its own backends answer otherwise, each under its issue and its backend's column (`matrixColumn`); a backend of yours keeps its class name as its column and lists none, so each of its cells must pass. A store that cannot plan a search under OR answers that row otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
 
 Run `StoreTck` for every store type the backend provides, and the per-port specs for what only they reach: a hook of the backend's own. Of the other specs, run those of the ports the backend implements, not all of them. Among Wow's own, the in-memory backend runs `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `TopicTransportSpec` and the five query specs; PostgreSQL and MongoDB run the seven store specs, `FailureLedgerContextsSpec`, `QueryBackendSpec`, `EventQueryBackendSpec` and `AccessFilterSpec`; Elasticsearch runs `SnapshotStoreSpec`, `SinkSpec`, the two query specs and `AccessFilterSpec`; Kafka runs `TopicTransportSpec`; ClickHouse runs `SinkSpec`, `DatasetQueryBackendSpec` and `DatasetAccessSpec`.
 

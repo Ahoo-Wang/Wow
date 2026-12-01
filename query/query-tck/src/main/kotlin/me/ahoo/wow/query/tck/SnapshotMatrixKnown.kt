@@ -76,32 +76,37 @@ internal object SnapshotMatrixKnown {
     /** A sort or a filter refused as an expensive operator the entry does not allow. */
     val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
 
-    private val STORAGE_UNSUPPORTED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
+    /** The literal operands of [LITERAL_CONTROLS], each with its label. */
+    val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
 
-    /** The answer the cell of [row] expects in [column]. */
-    fun expected(row: String, column: String): QueryAnswer = EXPECTED.getValue(row)(column)
+    /** The answer the cell of [row] expects, the same in every column. */
+    fun expected(row: String): QueryAnswer = EXPECTED.getValue(row)
 
-    private val EXPECTED: Map<String, (String) -> QueryAnswer> = mapOf(
-        ELEMENT_EXPANSION.key to { _ -> rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "count {n:2}") },
-        DECIMAL_HISTOGRAM.key to { _ ->
-            rows("0.07 {bucket:0.28,n:1}", "0.07 {bucket:10.5,n:1}", "0.1 {bucket:0.3,n:1}", "0.1 {bucket:10.5,n:1}")
-        },
+    private val EXPECTED: Map<String, QueryAnswer> = mapOf(
+        ELEMENT_EXPANSION.key to rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "count {n:2}"),
+        DECIMAL_HISTOGRAM.key to rows(
+            "0.07 {bucket:0.28,n:1}",
+            "0.07 {bucket:10.5,n:1}",
+            "0.1 {bucket:0.3,n:1}",
+            "0.1 {bucket:10.5,n:1}",
+        ),
         // The reference compares a HAVING operand in doubles: a sum of 2^53 + 1 is not past 2^53, an average of 1/3
         // equals its double.
-        HAVING_EXACTNESS.key to { _ -> rows("third THIRD") },
-        SEARCH_TERMS.key to { _ -> rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]") },
-        // MongoDB cannot plan a search under OR: decided, a refusal at admission there.
-        SEARCH_UNDER_OR.key to { column -> if (column == "mongo") STORAGE_UNSUPPORTED else rows("beta", "delta") },
+        HAVING_EXACTNESS.key to rows("third THIRD"),
+        SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
+        // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
+        // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.
+        SEARCH_UNDER_OR.key to rows("beta", "delta"),
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
-        LITERAL_CONTROLS.key to { _ -> literals("[]") },
+        LITERAL_CONTROLS.key to literals("[]"),
         // Nulls last, their ties by id in the sort's direction.
-        KEYSET_NULLS.key to { _ -> rows("k1", "k3", "k5", "k4", "k2") },
+        KEYSET_NULLS.key to rows("k1", "k3", "k5", "k4", "k2"),
         // The rows where the store says nothing of an index or says one leads the sort; refused where it says none
         // does (the field's SORT binding, `indexed == false`: PostgreSQL's and MongoDB's facts, #7588), which the
         // row's test asks the binding for.
-        UNINDEXED_SORT.key to { _ -> rows("alpha", "beta") },
-        EQ_NULL.key to { _ -> EXPENSIVE },
-        OFFSET_PAST_CLOCK.key to { _ -> QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH) },
+        UNINDEXED_SORT.key to rows("alpha", "beta"),
+        EQ_NULL.key to EXPENSIVE,
+        OFFSET_PAST_CLOCK.key to QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH),
     )
 
     /** The answers of [LITERAL_CONTROLS]: [nul] for each NUL operand, a refusal at admission for each surrogate. */
@@ -113,9 +118,6 @@ internal object SnapshotMatrixKnown {
             }
         },
     )
-
-    /** The literal operands of [LITERAL_CONTROLS], each with its label. */
-    val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
 
     private fun rows(vararg rows: String) = QueryAnswer.Rows(rows.toList())
 

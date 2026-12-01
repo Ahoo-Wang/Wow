@@ -60,7 +60,7 @@ import org.junit.jupiter.api.Test
 abstract class SnapshotMatrixCases internal constructor() : SnapshotValueComparisonCases() {
     private fun cell(
         row: QueryMatrixRow,
-        expected: QueryAnswer = SnapshotMatrixKnown.expected(row.key, matrixColumn),
+        expected: QueryAnswer = SnapshotMatrixKnown.expected(row.key),
         outOfContract: String? = null,
         answer: suspend () -> List<String>,
     ) = matrixCell(row, matrixColumn, SnapshotMatrixKnown.ENTRIES, expected, outOfContract) {
@@ -70,7 +70,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     @Test
     fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
         checkColumnTable(SnapshotMatrixKnown.ROWS, matrixColumn, SnapshotMatrixKnown.ENTRIES) { row ->
-            SnapshotMatrixKnown.expected(row.key, matrixColumn)
+            SnapshotMatrixKnown.expected(row.key)
         }
     }
 
@@ -161,7 +161,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta", "Delta", "Gamma"))
         val row = SnapshotMatrixKnown.SEARCH_TERMS
         val expected = if (fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS)) {
-            SnapshotMatrixKnown.expected(row.key, matrixColumn)
+            SnapshotMatrixKnown.expected(row.key)
         } else {
             SnapshotMatrixKnown.SEARCH_REFUSED
         }
@@ -175,7 +175,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta", "Delta", "Gamma"))
         val row = SnapshotMatrixKnown.SEARCH_UNDER_OR
         val expected = if (fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS)) {
-            SnapshotMatrixKnown.expected(row.key, matrixColumn)
+            SnapshotMatrixKnown.expected(row.key)
         } else {
             SnapshotMatrixKnown.SEARCH_REFUSED
         }
@@ -240,7 +240,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         // Refused where the store's binding says no index leads the sort, as admission reads it (#7588).
         val unindexed = fixture.schema.field(NAME)?.binding(QueryCapability.SORT)?.indexed == false
         val expected =
-            if (unindexed) SnapshotMatrixKnown.EXPENSIVE else SnapshotMatrixKnown.expected(row.key, matrixColumn)
+            if (unindexed) SnapshotMatrixKnown.EXPENSIVE else SnapshotMatrixKnown.expected(row.key)
         cell(row, expected, answer = ids(gateway, query))
     }
 

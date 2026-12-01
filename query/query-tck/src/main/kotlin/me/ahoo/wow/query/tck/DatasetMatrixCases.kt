@@ -111,8 +111,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val ROWS = listOf(LITERALS, HISTOGRAM)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
-            LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key, ""),
-            HISTOGRAM.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key, ""),
+            LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
+            HISTOGRAM.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key),
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
@@ -124,7 +124,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 7586,
                 SnapshotMatrixKnown.ENTRIES.single { it.row == SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key }.answer,
             ),
-            // ClickHouse holds Decimal(18, 2) and buckets it as toFloat64 (ClickHouseAggregationCompiler), added to #7586.
+            // ClickHouse holds Decimal(18, 2) and buckets it as toFloat64 (ClickHouseAggregationCompiler), added to
+            // #7586.
             KnownDifference(
                 HISTOGRAM.key,
                 WowColumns.CLICKHOUSE,
