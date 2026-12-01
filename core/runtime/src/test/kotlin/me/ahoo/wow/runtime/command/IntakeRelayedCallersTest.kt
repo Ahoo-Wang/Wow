@@ -323,8 +323,8 @@ class IntakeRelayedCallersTest {
     @Test
     fun `a relayed caller's request for an internal command whose body does not read is unhandled, not malformed`(): Unit =
         runBlocking {
-            intake(TenantPolicy.CALLERS)
-                .execute(seal("c-1", alice, relayed = true).copyWith(body = JsonNodeFactory.instance.objectNode()), null)
+            val unreadable = seal("c-1", alice, relayed = true).copyWith(body = JsonNodeFactory.instance.objectNode())
+            intake(TenantPolicy.CALLERS).execute(unreadable, null)
             refusals().single().let { it.code to it.message }.assert()
                 .isEqualTo(FrameworkCodes.COMMAND_UNHANDLED to "shop.box has no command type shop.box.Seal.")
         }

@@ -205,7 +205,11 @@ class CommandIntake internal constructor(
      * the record decides, not its caller's kind: the service's own records are not marked.
      */
     private fun readOf(wire: CommandWire, model: AggregateModel<*>): WireCommand =
-        if (wire.relayed && admission.internal(model, wire.type)) WireCommand.UnknownType else ClusterCodec.command(model, wire)
+        if (wire.relayed && admission.internal(model, wire.type)) {
+            WireCommand.UnknownType
+        } else {
+            ClusterCodec.command(model, wire)
+        }
 
     /**
      * Refuses [wire], of an aggregate type or a command type this context does not know, as

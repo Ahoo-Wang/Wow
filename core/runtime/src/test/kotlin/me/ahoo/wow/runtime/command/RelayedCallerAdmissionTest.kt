@@ -379,7 +379,11 @@ class RelayedCallerAdmissionTest {
                         aggregates = context.aggregates.map { aggregate ->
                             aggregate.copyWith(
                                 commands = aggregate.commands.map {
-                                    if (it.name != "Restock") it else it.copyWith(internal = true, aliases = listOf("Refill"))
+                                    if (it.name != "Restock") {
+                                        it
+                                    } else {
+                                        it.copyWith(internal = true, aliases = listOf("Refill"))
+                                    }
                                 },
                             )
                         },
