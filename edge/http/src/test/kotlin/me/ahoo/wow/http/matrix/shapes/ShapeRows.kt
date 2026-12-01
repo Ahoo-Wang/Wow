@@ -46,37 +46,7 @@ object ShapeKnownDifferences {
                 START_PASSES,
                 ShapeAnswer.Accepted,
             ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE) +
-            allowGetters() + writeOnly()
-
-    /**
-     * #7711: a property its schema marks write-only is answered and published as stored when a stored payload holds
-     * it: a schedule's stored command (the event read and the published stream), and an older snapshot of a state that
-     * made it write-only (the state read, the query and the published stream).
-     */
-    private fun writeOnly(): List<KnownDifference<ShapeAnswer>> {
-        val scheduled = WrittenValueRows.SCHEDULED_WRITE_ONLY.key
-        val stored = WrittenValueRows.STORED_WRITE_ONLY.key
-        val state = "state#/pin"
-        return listOf(
-            KnownDifference(scheduled, ShapeColumn.EVENT_READ.key, WRITE_ONLY, read("event#/command/pin" to Leaf.RAW)),
-            KnownDifference(
-                scheduled,
-                ShapeColumn.PUBLISHED_STREAM.key,
-                WRITE_ONLY,
-                read("state#/command/pin" to Leaf.ABSENT, "event#/command/pin" to Leaf.RAW),
-            ),
-            KnownDifference(stored, ShapeColumn.STATE_READ.key, WRITE_ONLY, read(state to Leaf.RAW)),
-            KnownDifference(stored, ShapeColumn.QUERY.key, WRITE_ONLY, read(state to Leaf.RAW)),
-            KnownDifference(
-                stored,
-                ShapeColumn.PUBLISHED_STREAM.key,
-                WRITE_ONLY,
-                read(state to Leaf.RAW, "event#/pin" to Leaf.ABSENT),
-            ),
-        )
-    }
-
-    private const val WRITE_ONLY = 7711
+            allowGetters()
 
     private fun read(vararg leaves: Pair<String, Leaf>) = ShapeAnswer.Read(leaves.toMap())
 
