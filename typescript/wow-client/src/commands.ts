@@ -70,8 +70,12 @@ import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
  *   given or not: a given one is the one its body names, or is written into a
  *   body that names none.
  * - `targetScope`: the tenant and scope a caller allowed to act across
- *   scopes acts in (`Wow-Scope`), as Kotlin's `CommandRequest.targetScope`;
- *   the caller's own where it names none.
+ *   scopes acts in (`Wow-Scope`), as Kotlin's `CommandRequest.targetScope`:
+ *   its tenant, else the caller's; and its owner and space, else the
+ *   caller's own when it names neither (a tenant alone keeps them on a node
+ *   of this release; one of the release before reads it as no owner and no
+ *   space), `null` naming none. One that names exactly the caller's own is no
+ *   target.
  * - `wait` (`Wow-Wait`), a {@link WaitPlan}, and `timeout` in milliseconds
  *   (`Wow-Wait-Timeout`), which overrides the plan's: the plan the command
  *   waits with is `wait` within `timeout`, the server's default plan when
@@ -95,7 +99,12 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
   readonly type?: AggregateType;
   /**
    * The tenant, owner and space to act in, for a caller allowed to
-   * (`Wow-Scope`); each one the caller's own where it is absent.
+   * (`Wow-Scope`): the tenant the caller's own where it is absent, and the
+   * owner and space the caller's own where both are absent (a node of the
+   * release before reads a tenant alone as no owner and no space). Naming either
+   * names the scope, the other none; `null` names none (`{ tenantId: 't2',
+   * ownerId: null, spaceId: null }`: no owner and no space). A target equal
+   * to the caller's own is none, which any caller sends.
    */
   readonly targetScope?: TargetScope;
   /**
