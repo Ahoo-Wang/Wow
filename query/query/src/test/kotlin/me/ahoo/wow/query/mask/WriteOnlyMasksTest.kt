@@ -275,6 +275,10 @@ class WriteOnlyMasksTest {
                 mapOf("oneOf" to listOf(classOf("Card", "number" to pin), mapOf("type" to "array", "items" to string))) to
                     "number"
                 ),
+            "a tuple's two positions" to (
+                mapOf("type" to "array", "prefixItems" to listOf(classOf("P", "code" to pin), classOf("Q", "q" to string))) to
+                    "code"
+                ),
             "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
             "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
             "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
