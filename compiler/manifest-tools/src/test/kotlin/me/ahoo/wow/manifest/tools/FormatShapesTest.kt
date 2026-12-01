@@ -18,12 +18,17 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.util.Date
 import java.util.Optional
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 /** An enumeration of a class-wide format: Jackson writes each value as its index. */
@@ -51,31 +56,46 @@ data class InstantOnly(@field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val at
 @JsonFormat(shape = JsonFormat.Shape.ARRAY)
 data class Point(val x: Int, val y: Int)
 
+/** A format on an interface, which Jackson's view of a class that implements it merges in. */
+@JsonFormat(shape = JsonFormat.Shape.ARRAY)
+interface Shaped
+
+data class ShapedPoint(val x: Int, val y: Int) : Shaped
+
 /**
- * The other shapes and patterns: each type a shape writes, a pattern on each kind of formatted value, and a reference
- * whose content Jackson writes in the property's format.
+ * The other shapes and patterns, each as Jackson writes it: a shape it writes as another type than it names (an
+ * `Instant` of `ARRAY` as a number), an enumeration's shape it refuses, a pattern on each kind of formatted value, a
+ * class's shape from an interface, and a reference whose content Jackson writes in the property's format.
  */
 data class OtherShapes(
     @field:JsonFormat(shape = JsonFormat.Shape.ARRAY) val instantArray: Instant,
-    @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val instantObject: Instant,
-    @field:JsonFormat(shape = JsonFormat.Shape.POJO) val instantPojo: Instant,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantArrayItems: Array<Instant>,
-    @field:JsonFormat(shape = JsonFormat.Shape.BOOLEAN) val textBoolean: String,
-    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER_FLOAT) val textFloat: String,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val flag: Boolean,
     @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val levelObject: NamedLevel,
     @field:JsonFormat(pattern = "yyyy") val datePattern: Date,
     @field:JsonFormat(pattern = "yyyy") val calendarPattern: java.util.Calendar,
-    @field:JsonFormat(pattern = "#.00") val doublePattern: Double,
-    @field:JsonFormat(pattern = "x") val uuidPattern: java.util.UUID,
+    @field:JsonFormat(pattern = "yyyy-MM-dd HH:mm") val offsetMinutes: OffsetDateTime,
     val point: Point,
+    val shaped: ShapedPoint,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantOptional: Optional<Instant>,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantReference: AtomicReference<Instant>,
 )
 
-/** A `@JsonFormat` that writes what the schema describes: a string as a string, a pattern on text, a time zone. */
+/**
+ * A `@JsonFormat` that writes what the schema describes: a string as a string, a pattern on text, a time zone, an ISO
+ * pattern that writes the text Wow's JSON writes, and the shapes and patterns Jackson does not apply to a value's class
+ * (a boolean shape on a `String`, an object shape on an `Instant`, a pattern on a `Double` or a `UUID`).
+ */
 data class WrittenAsDescribed(
     @field:JsonFormat(shape = JsonFormat.Shape.STRING) val instant: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val instantObject: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.POJO) val instantPojo: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.BOOLEAN) val textBoolean: String,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER_FLOAT) val textFloat: String,
+    @field:JsonFormat(pattern = "#.00") val doublePattern: Double,
+    @field:JsonFormat(pattern = "x") val uuidPattern: UUID,
+    @field:JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX") val offsetIso: OffsetDateTime,
+    @field:JsonFormat(pattern = "yyyy-MM-dd") val dateIso: LocalDate,
     @field:JsonFormat(pattern = "any") val text: String,
     @field:JsonFormat(timezone = "UTC") val date: Date,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val count: Int,
@@ -118,7 +138,7 @@ class FormatShapesTest {
                 "schema describes as a number",
             "$owner.longText (long): @JsonFormat(shape = STRING) writes it as a string",
             "$owner.datePattern (java.time.LocalDate): @JsonFormat(pattern = \"yyyy/MM/dd\") writes it in its own " +
-                "text, which its schema does not describe",
+                "text (\"2026/01/02\", where Wow's JSON writes \"2026-01-02\"), which its schema does not describe",
             "$owner.localPattern (java.time.LocalDateTime): @JsonFormat(pattern = \"yyyy-MM-dd HH:mm:ss\")",
             "$owner.levelNumber (${NamedLevel::class.java.name}): @JsonFormat(shape = NUMBER) writes it as a number, " +
                 "which its schema describes by its names",
@@ -131,22 +151,20 @@ class FormatShapesTest {
     @Test
     fun `each JSON type a shape writes, and a pattern on each formatted value, should fail the generation`() {
         val owner = OtherShapes::class.java.name
-        assertThrows<IllegalStateException> { complete(OtherShapes::class.java) }.message.assert().contains(
-            "$owner.instantArray (java.time.Instant): @JsonFormat(shape = ARRAY) writes it as an array",
-            "$owner.instantObject (java.time.Instant): @JsonFormat(shape = OBJECT) writes it as an object",
-            "$owner.instantPojo (java.time.Instant): @JsonFormat(shape = POJO) writes it as an object",
+        val refusal = assertThrows<IllegalStateException> { complete(OtherShapes::class.java) }.message
+        refusal.assert().contains(
+            "$owner.instantArray (java.time.Instant): @JsonFormat(shape = ARRAY) writes it as a number",
             "$owner.instantArrayItems[] (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
-            "$owner.textBoolean (java.lang.String): @JsonFormat(shape = BOOLEAN) writes it as a boolean",
-            "$owner.textFloat (java.lang.String): @JsonFormat(shape = NUMBER_FLOAT) writes it as a number",
             "$owner.flag (boolean): @JsonFormat(shape = NUMBER) writes it as a number, which its schema describes as " +
                 "a boolean",
-            "$owner.levelObject (${NamedLevel::class.java.name}): @JsonFormat(shape = OBJECT) writes it as an object",
-            "$owner.datePattern (java.util.Date): @JsonFormat(pattern = \"yyyy\")",
+            "$owner.levelObject (${NamedLevel::class.java.name}): @JsonFormat(shape = OBJECT) is one Jackson refuses " +
+                "to write it in",
+            "$owner.datePattern (java.util.Date): @JsonFormat(pattern = \"yyyy\") writes it in its own text (\"2026\"",
             "$owner.calendarPattern (java.util.Calendar): @JsonFormat(pattern = \"yyyy\")",
-            "$owner.doublePattern (double): @JsonFormat(pattern = \"#.00\")",
-            "$owner.uuidPattern (java.util.UUID): @JsonFormat(pattern = \"x\")",
+            "$owner.offsetMinutes (java.time.OffsetDateTime): @JsonFormat(pattern = \"yyyy-MM-dd HH:mm\")",
             "$owner.point (${Point::class.java.name}): @JsonFormat(shape = ARRAY) writes it as an array, which its " +
                 "schema describes as an object",
+            "$owner.shaped (${ShapedPoint::class.java.name}): @JsonFormat(shape = ARRAY) writes it as an array",
             "$owner.instantOptional (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
             "$owner.instantReference (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
         )
@@ -162,5 +180,55 @@ class FormatShapesTest {
     @Test
     fun `a @JsonFormat that writes what the schema describes should be generated`() {
         complete(WrittenAsDescribed::class.java).defs.assert().containsKey(WrittenAsDescribed::class.java.name)
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("table")
+    fun `a format should be refused exactly where Wow's JSON writes the value otherwise than its schema states`(
+        type: Class<*>,
+        format: JsonFormat.Value,
+        refused: String?,
+    ) {
+        val problem = FormatShapes.problemOf(type, format)
+        if (refused == null) problem.assert().isNull() else problem.assert().contains(refused)
+    }
+
+    companion object {
+        private fun shape(shape: JsonFormat.Shape) = JsonFormat.Value.forShape(shape)
+
+        private fun pattern(pattern: String) = JsonFormat.Value.forPattern(pattern)
+
+        /**
+         * One rule (#7524): a format whose shape writes another JSON type than the value's schema states, or whose
+         * pattern writes a value of whole seconds, or a number, in another text than Wow's JSON does, is refused; one
+         * that changes nothing the schema states passes, and so does one Jackson does not apply to the value's class.
+         */
+        @JvmStatic
+        fun table(): List<Arguments> = listOf(
+            Arguments.of(Instant::class.java, shape(JsonFormat.Shape.NUMBER), "writes it as a number"),
+            Arguments.of(Instant::class.java, shape(JsonFormat.Shape.ARRAY), "writes it as a number"),
+            Arguments.of(Instant::class.java, shape(JsonFormat.Shape.STRING), null),
+            Arguments.of(Instant::class.java, shape(JsonFormat.Shape.OBJECT), null),
+            Arguments.of(Date::class.java, shape(JsonFormat.Shape.NUMBER_INT), "writes it as a number"),
+            Arguments.of(Date::class.java, pattern("yyyy"), "writes it in its own text (\"2026\""),
+            Arguments.of(BigDecimal::class.java, shape(JsonFormat.Shape.STRING), "describes as a number"),
+            Arguments.of(java.lang.Long::class.java, shape(JsonFormat.Shape.STRING), "writes it as a string"),
+            Arguments.of(Int::class.javaPrimitiveType, shape(JsonFormat.Shape.STRING), "writes it as a string"),
+            Arguments.of(Int::class.javaPrimitiveType, shape(JsonFormat.Shape.NUMBER), null),
+            Arguments.of(java.lang.Boolean::class.java, shape(JsonFormat.Shape.NUMBER), "describes as a boolean"),
+            Arguments.of(String::class.java, shape(JsonFormat.Shape.BOOLEAN), null),
+            Arguments.of(LocalDate::class.java, pattern("yyyy/MM/dd"), "(\"2026/01/02\", where Wow's JSON writes"),
+            Arguments.of(LocalDate::class.java, pattern("yyyy-MM-dd"), null),
+            Arguments.of(LocalDateTime::class.java, pattern("yyyy-MM-dd HH:mm:ss"), "writes it in its own text"),
+            Arguments.of(LocalDateTime::class.java, pattern("yyyy-MM-dd'T'HH:mm:ss"), null),
+            Arguments.of(OffsetDateTime::class.java, pattern("yyyy-MM-dd'T'HH:mm:ssXXX"), null),
+            Arguments.of(OffsetDateTime::class.java, pattern("yyyy-MM-dd HH:mm"), "writes it in its own text"),
+            Arguments.of(java.lang.Double::class.java, pattern("#.00"), null),
+            Arguments.of(BigDecimal::class.java, pattern("#.00"), null),
+            Arguments.of(UUID::class.java, pattern("x"), null),
+            Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.NUMBER), "describes by its names"),
+            Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.OBJECT), "Jackson refuses to write it in"),
+            Arguments.of(NamedLevel::class.java, shape(JsonFormat.Shape.STRING), null),
+        )
     }
 }
