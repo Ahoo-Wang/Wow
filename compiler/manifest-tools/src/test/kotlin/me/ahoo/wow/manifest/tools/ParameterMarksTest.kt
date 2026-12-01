@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonProperty
+import jakarta.validation.constraints.NotNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -68,6 +69,12 @@ class ParameterMarksTest {
     /** The mark on the getter. */
     data class GetterMarked(@get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: Pin)
 
+    /** Two value classes, the second's parameter marked alone: named by its own name. */
+    data class TwoPins(val first: Pin, @param:JsonProperty("code") val second: Pin)
+
+    /** A mark that is not Jackson's on the parameter alone: Jackson asks nothing of it. */
+    data class ValidatedPin(@param:NotNull val pin: Pin)
+
     /** A `String`'s parameter, whose constructor Jackson reads with its marks. */
     data class StringParam(@param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
 
@@ -114,6 +121,14 @@ class ParameterMarksTest {
                     "@get:",
             )
         }
+    }
+
+    @Test
+    fun `the parameter named should be the one the annotation is on, and a mark not Jackson's should pass`() {
+        refusal(fragment(command = TwoPins::class.java)).assert()
+            .contains("${TwoPins::class.java.name}: its constructor's parameter second, @JsonProperty")
+            .doesNotContain("parameter first")
+        complete(fragment(command = ValidatedPin::class.java)).defs.assert().containsKey(ValidatedPin::class.java.name)
     }
 
     @Test
