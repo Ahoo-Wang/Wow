@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -28,7 +29,8 @@ import java.security.MessageDigest
  * - Every key is a logical path of the snapshot query model, as the start plans it: one of its leaf system fields
  *   ([SYSTEM_FIELDS], the snapshot model's [QueryAliasPlaces.SNAPSHOT_SYSTEM] but the objects and maps), an access
  *   attribute the aggregate declares (`access.<name>`), or a `state.` path the state schema holds, through nested
- *   objects, array items, `$ref`s and unions. No key repeats in one index. Whether the store can match, range or sort
+ *   objects, array items, `$ref`s and unions. Each of its segments is one a query path reads
+ *   ([QueryField.isSegment]), whatever the property's JSON name. No key repeats in one index. Whether the store can match, range or sort
  *   it is the store's: a date string (`format: date-time`) is refused at the start on PostgreSQL and MongoDB, where it
  *   only exists, and indexed on Elasticsearch.
  * - An empty `name` is derived: `ix_<aggregate>_<keys>`, each in snake case with its dots as `_`; one longer than 63
@@ -79,6 +81,14 @@ internal object QueryIndexes {
                 check(key in access.map { "$ACCESS_PREFIX$it" } || isKnownPath(key, state, defs)) {
                     "$declarer has the unknown key [$key]: a key is one of ${SYSTEM_FIELDS.joinToString()}, an " +
                         "access.<name> its aggregate declares, or a state.* path of the state schema."
+                }
+                // A key the schema holds under a JSON name a path cannot read: the start would refuse it.
+                key.split('.').firstOrNull { !QueryField.isSegment(it) }?.let { segment ->
+                    error(
+                        "$declarer has the key [$key], whose segment [$segment] no query path reads: a property's " +
+                            "name is a segment of letters, digits, `_` and `-` (`@` before it allowed), or a path " +
+                            "reads it as another; rename the property (@JsonProperty) or index another key.",
+                    )
                 }
             }
             mapOf("name" to index.name.ifEmpty { defaultName(aggregate, keys) }, "keys" to keys)
