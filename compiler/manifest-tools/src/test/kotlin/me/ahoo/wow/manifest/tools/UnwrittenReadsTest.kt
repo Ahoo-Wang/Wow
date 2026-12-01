@@ -15,7 +15,9 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
@@ -108,6 +110,25 @@ class UnwrittenReadsTest {
     /** G: a list of A. */
     data class Batch(val knocks: List<Knock>)
 
+    /** A public field the class reads and lets no writer write (`allowSetters`). */
+    @JsonIgnoreProperties(value = ["code"], allowSetters = true)
+    class FieldRead(val note: String) {
+        @JvmField
+        var code: String = ""
+    }
+
+    /** F, held by another value. */
+    data class Bagged(val bag: Bag)
+
+    /** Read through a delegating creator, which no writer can see into. */
+    class Delegated
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(val note: String)
+
+    /** A parameter its class ignores by name, with the default its class gives. */
+    @JsonIgnoreProperties("trace")
+    data class Listed(val note: String, val trace: String = "")
+
     /** A write-only property: the body a node writes holds it, and Wow's JSON leaves it out. */
     data class Pinned(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
 
@@ -165,6 +186,8 @@ class UnwrittenReadsTest {
             // A class is named once, at the first path that reaches it: fixing it fixes every other.
             row(Holder::class.java, "knock.pin, a constructor parameter of ${name(Knock::class.java)}"),
             row(Batch::class.java, "knocks[].pin, a constructor parameter of ${name(Knock::class.java)}"),
+            row(FieldRead::class.java, "code, a field of ${name(FieldRead::class.java)}"),
+            row(Bagged::class.java, "bag, the entries the @JsonAnySetter of ${name(Bag::class.java)} reads"),
         )
     }
 
@@ -235,7 +258,14 @@ class UnwrittenReadsTest {
 
     @Test
     fun `what a writer writes whole, what is ignored and what is computed should pass, on a command and an event`() {
-        listOf(Entries::class.java, Coded::class.java, Ignored::class.java, Computed::class.java).forEach { type ->
+        listOf(
+            Entries::class.java,
+            Coded::class.java,
+            Delegated::class.java,
+            Ignored::class.java,
+            Listed::class.java,
+            Computed::class.java,
+        ).forEach { type ->
             complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name)
                 .containsKey(type.name)
         }
