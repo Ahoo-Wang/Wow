@@ -32,12 +32,12 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
         val schema = node as? Map<*, *> ?: return null
         val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
         val positions = schema.list(PREFIX_ITEMS)
-        val union = branches.takeIf { it.size > 1 } ?: positions.takeIf { it.size > 1 }
+        // A tuple's positions are its `prefixItems` and its `items` together, as the reader reads them.
+        val tuple = (positions + listOfNotNull(schema[ITEMS])).takeIf { positions.isNotEmpty() }.orEmpty()
+            .filterNot { (it as? Map<*, *>)?.get("type") == "null" }
+        val union = branches.takeIf { it.size > 1 } ?: tuple.takeIf { it.size > 1 }
         union?.firstNotNullOfOrNull { removalIn(it, resolving) }?.let { found ->
-            return "${path.ifEmpty { "the value" }}: the write-only $found below a union of alternatives (a " +
-                "polymorphic value or a tuple): a node cannot tell which alternative a stored value is, so it " +
-                "removes the name from none. Hold the write-only value outside the polymorphic value, or raise it " +
-                "to a property of the payload"
+            return SensitiveSchemas.belowUnion(path, found)
         }
         val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
         return refKey(schema)?.takeIf { it !in resolving }?.let { first(defs[it], path, resolving + it) }
@@ -99,7 +99,9 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
         schema.list("allOf").forEach { member ->
             (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, removed) }
         }
-        ALTERNATIVES.flatMap { schema.list(it) }.forEach { collect(it, path, resolving, atProperty) }
+        // An alternative's own mark is the property's only when every alternative agrees, and the property is then removed
+        // by its name and not walked: here, a mark on one alternative marks no property.
+        ALTERNATIVES.flatMap { schema.list(it) }.forEach { collect(it, path, resolving, atProperty = false) }
         (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
             val at = if (path.isEmpty()) "$name" else "$path.$name"
             when {
