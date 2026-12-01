@@ -67,6 +67,7 @@ import org.springframework.http.server.PathContainer
 import org.springframework.web.reactive.function.server.CoRouterFunctionDsl
 import org.springframework.web.reactive.function.server.HandlerFunction
 import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
@@ -370,6 +371,11 @@ private class AggregateRouter(
         val aggregate = (elements.getOrNull(AGGREGATE_SEGMENT) as? PathContainer.PathSegment)?.valueToMatch()
         val routes = byContext[context]?.get(aggregate) ?: return Mono.empty()
         return routes.route(request)
+    }
+
+    /** Each aggregate's routes, as its own router shows them: a visitor sees every route this one serves. */
+    override fun accept(visitor: RouterFunctions.Visitor) {
+        byContext.values.forEach { aggregates -> aggregates.values.forEach { it.accept(visitor) } }
     }
 
     private companion object {
