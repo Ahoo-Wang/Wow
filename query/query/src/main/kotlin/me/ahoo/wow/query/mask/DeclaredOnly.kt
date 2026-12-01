@@ -34,9 +34,11 @@ import tools.jackson.databind.node.ObjectNode
  * ([QueryValueSchema.removedNames]) by its name, in a closed object or an open one, never an entry of a map beside it
  * (#7711): never answered nor published, whatever a stored payload holds. A writer's mask removes those alone.
  *
- * **A removal below a union is undecided** ([decides]): where the reader reads two or more alternatives that are not
- * null, a stored value does not say which it is, so no removal of a name below them is decided, and its schema is
- * refused when it is read ([requireDecided]), never answered first; a scheduled command of one is answered null. The
+ * **A removal below a union is undecided** ([requireDecided]): where the reader reads two or more alternatives that
+ * are not null, a stored value does not say which it is, so no removal of a name below them is decided. The model of
+ * such a schema is refused where it is compiled, before any value of it is answered: at the first query or read of the
+ * payload, or at the node's start where its index management, its transport sink or a CoCache view compiles it; a
+ * scheduled command of one is answered null. The
  * one union this walk takes with a removal below it is the events model's, whose variants are its aggregate's events
  * ([QueryValueSchema.variant]): each event's body is masked by its own event's schema
  * ([me.ahoo.wow.query.mask.PayloadMasks.event]), and this walk removes a name any variant removes, failing closed.
@@ -147,14 +149,6 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
         fun of(schema: QueryValueSchema, prunes: Boolean = true): DeclaredOnly? = shapeOf(schema, "")
             ?.takeIf { if (prunes) it.walks else it.removes }
             ?.let { DeclaredOnly(it, prunes) }
-
-        /** Whether every removal of [schema] is decided: none lies below a union (see the class). */
-        fun decides(schema: QueryValueSchema): Boolean = try {
-            shapeOf(schema, "")
-            true
-        } catch (_: QuerySchemaConflictException) {
-            false
-        }
 
         /** Fails, naming the path and the name, where a removal of [schema] lies below a union (see the class). */
         fun requireDecided(schema: QueryValueSchema) {
