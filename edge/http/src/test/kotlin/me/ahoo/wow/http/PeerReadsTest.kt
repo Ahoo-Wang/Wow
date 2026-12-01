@@ -216,8 +216,16 @@ class PeerReadsTest {
         val routes = org.springframework.test.web.reactive.server.WebTestClient.bindToRouterFunction(
             peerRoutes()
         ).build()
+        val alice = Operator.of("alice", TENANT)
         fun rooted(request: CallRequest?) = CallHeaders.format(
-            CallContext("c", TENANT, Scope("alice"), me.ahoo.wow.api.decide.Causation("c", "c"), request = request),
+            CallContext(
+                commandId = "c",
+                tenantId = TENANT,
+                scope = Scope("alice"),
+                causation = me.ahoo.wow.api.decide.Causation("c", "c"),
+                operator = alice,
+                request = request,
+            ),
         )
         fun post(headers: Map<String, String>) = routes.post().uri("/shop/cart/events/query")
             .headers { http -> headers.forEach { (name, value) -> http.set(name, value) } }
@@ -236,6 +244,15 @@ class PeerReadsTest {
         post(service + (WowHeaders.CALL to rooted(CallRequest(true, bob)))).status.assert().isEqualTo(200)
         post(service + (WowHeaders.CALL to rooted(CallRequest(false, bob)))).problemCode().assert()
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // The state read alike: bob's cart in his scope with the reach, refused without it, and out of alice's own.
+        node.http.post("/shop/cart/b-1/add-item", """{"sku":"pear"}""", user = "bob").status.assert().isEqualTo(200)
+        fun state(request: CallRequest) = routes.get().uri("/shop/cart/b-1/state").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(WowHeaders.CALL, rooted(request))
+        }.answer()
+        state(CallRequest(true, bob)).body!!["ownerId"].asString().assert().isEqualTo("bob")
+        state(CallRequest(false, bob)).problemCode().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        state(CallRequest(true)).status.assert().isEqualTo(404)
     }
 
     @Test

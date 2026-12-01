@@ -52,7 +52,7 @@ fun serviceOf(sender: Caller): String = sender.takeIf { it.service }?.let(Declar
  * the contract it sends by.
  */
 fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
-    val node = matrixNode(case.tenants)
+    val node = matrixNode(case.tenants, case.seededOwner)
     InternalServer(node.routes).use { public ->
         InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
             val client = WowClient.builder()

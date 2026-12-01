@@ -19,6 +19,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.ListQuery
@@ -50,6 +52,7 @@ import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -131,6 +134,28 @@ class DatasetRoutesTest {
                 )
                 .answer()
             described.status.assert().isEqualTo(200)
+            // In the target its root names, decided as on the public port (#7665): bob's rows with the reach, a refusal
+            // without it.
+            fun listed(crossScope: Boolean) = WebTestClient.bindToRouterFunction(routes).build().post().uri(SALES)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(
+                    WowHeaders.CALL,
+                    CallHeaders.format(
+                        CallContext(
+                            "c",
+                            TENANT,
+                            Scope("alice"),
+                            Causation("c", "c"),
+                            Operator("alice", TENANT),
+                            request = CallRequest(crossScope, TargetScope.of(scope = Scope("bob"))),
+                        ),
+                    ),
+                )
+                .header("Content-Type", "application/json")
+                .bodyValue("""{"kind":"list","filter":{"op":"match-all"}}""")
+                .answer()
+            listed(crossScope = true).body!!.values().map { it["id"].asString() }.assert().containsExactly("s-3")
+            listed(crossScope = false).body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         }
     }
 

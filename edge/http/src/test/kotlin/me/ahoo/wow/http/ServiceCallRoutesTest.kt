@@ -29,6 +29,9 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.http.caller.CallPermits
@@ -45,6 +48,7 @@ import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
+import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -299,6 +303,41 @@ class ServiceCallRoutesTest {
         )
         answer.status.assert().isEqualTo(400)
         answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `a call's root that names no subject and claims a reach should be malformed, on a command and a read`() {
+        // A reach across scopes is an authenticated caller's (#7509); no CallContext can say otherwise, so the wire does.
+        val anonymous = CallWires.encode(
+            CallWire(
+                commandId = "call-x",
+                tenantId = TENANT,
+                causation = root,
+                request = RequestWire(crossScope = true, target = TargetWire(tenantId = "other")),
+            ),
+        )
+        val command = internalPost(
+            "/shop/cart/cart-1/add-item",
+            mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to anonymous),
+        )
+        command.status.assert().isEqualTo(400)
+        command.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        command.body["detail"].asString().assert().contains("may not act across scopes")
+        val reads = WebTestClient.bindToRouterFunction(
+            peerReadRoutes(
+                node.manifest,
+                node.gateway,
+                DeclaredServices.resolver(TENANT),
+                node.httpQueries,
+                node.reads
+            ),
+        ).build()
+        val read = reads.get().uri("/shop/cart/cart-1/state").headers {
+            it.set(WowHeaders.SERVICE, SERVICE)
+            it.set(WowHeaders.CALL, anonymous)
+        }.answer()
+        read.status.assert().isEqualTo(400)
+        read.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
     }
 
     @Test

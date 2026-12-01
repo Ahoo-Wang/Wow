@@ -14,6 +14,8 @@
 package me.ahoo.wow.http.matrix
 
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
 import me.ahoo.wow.http.matrix.EntryAnswer.Refused
 import me.ahoo.wow.runtime.matrix.KnownDifference
 
@@ -45,6 +47,15 @@ object KnownDifferences {
             EntryColumn.KOTLIN_CLIENT_USER,
             7564,
             Refused(FrameworkCodes.REQUEST_MALFORMED, "Wow-Scope names a tenant, an owner or a space."),
+        ),
+        // #7692: a call made for a caller's request runs as the service's own derived command, so the kernel asks the
+        // caller nothing of the aggregate its command changes: not its owner and space, its access policy or the
+        // authorizer. Where the command lands is admitted as the caller's (#7509).
+        listed(
+            IdentityRows.OTHER_OWNER,
+            EntryColumn.KOTLIN_CLIENT_SERVICE,
+            7692,
+            Admitted(TENANT, owner = "alice", space = null, "alice", TENANT, actedElsewhere = false),
         ),
         // #7632: the test DSL's routeCall and aggregate specification always name a tenant in their target, and the
         // aggregate specification takes no reserved targets, so neither names a target the service reserves.

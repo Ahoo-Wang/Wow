@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -335,6 +336,57 @@ class CommandTransformerTest {
             )
             result.transformedFrom.assert().isEqualTo(TransformedFrom("$TYPE.Register"))
             decided.assert().isEmpty()
+        }
+
+    /** Registration as a ledger's opening, a type a test fixes to `ledgers`, recording what the transformer took. */
+    private fun toLedger(inputs: MutableList<CommandInput>) = transformer(register) { input ->
+        inputs += input
+        CommandTarget(ledger.commandType(OpenLedger::class.java), OpenLedger((input.body as Register).username), "l-1")
+    }
+
+    /** A service's call of Register, for the root [operator] in [TENANT] and alice's scope. */
+    private fun called(operator: String, actingTenant: String?, request: CallRequest?) =
+        request("Register", """{"username":"ivy"}""").copyWith(
+            caller = Caller(subject = "service:basket", service = true),
+            call = CallContext(
+                "call-1",
+                TENANT,
+                Scope("alice"),
+                Causation("root-1", "root-1"),
+                Operator(operator, TENANT),
+                actingTenant = actingTenant,
+                request = request,
+            ),
+        )
+
+    @Test
+    fun `a saga's call transformed into a type of a fixed tenant should land in it, acting for its tenant`(): Unit =
+        runBlocking {
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(mutableListOf())),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+            )
+            // The root's tenant is the one the saga acts for: it names none, as the admission reads it (#7509).
+            val result = gateway.execute(called("alice", actingTenant = TENANT, request = null))
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            decided.single().ref.tenantId.assert().isEqualTo("ledgers")
+        }
+
+    @Test
+    fun `a call made for a caller's request should be transformed as that caller's, in its tenant`(): Unit =
+        runBlocking {
+            val inputs = mutableListOf<CommandInput>()
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(inputs)),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+            )
+            val result = gateway.execute(called("alice", actingTenant = null, request = CallRequest()))
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            // The transformer sees the caller the request was made for, not the calling service (#7509).
+            inputs.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+            decided.single().ref.tenantId.assert().isEqualTo("ledgers")
         }
 
     @Test

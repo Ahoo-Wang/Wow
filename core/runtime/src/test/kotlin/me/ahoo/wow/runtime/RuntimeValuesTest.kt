@@ -219,6 +219,9 @@ class RuntimeValuesTest {
         rootOf("service:ordering").service.assert().isFalse()
         rootOf("system:timer").service.assert().isFalse()
         CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert().isEqualTo(Caller.of("t-1"))
+        // A reach is an authenticated caller's: a root with no operator claims none.
+        val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, causation, request = CallRequest(true)) }
+        anonymous.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
         // Dropping a wait of another origin keeps the rest of the call, the request and the acting tenant among it.
         call.withoutWait().assert().isEqualTo(called(wait = null))
         // On the wire: a target's scope as Wow-Scope writes it, the root's where the request names none.
