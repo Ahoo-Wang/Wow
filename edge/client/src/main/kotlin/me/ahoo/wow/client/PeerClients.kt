@@ -228,11 +228,14 @@ class RoutedQueryApi(
 
     /**
      * [caller]'s queries, acting in [target]: the node's own models through the local API's ([TenantQueryApi.of] a
-     * target), held to the read side's rule of a target; a peer's read as [caller], with no target, which the peer
-     * holds to its own rules: a peer's type whose tenant is fixed is not held to the target here (#7665).
+     * target), held to the read side's rule of a target; a peer's read as [caller] in [target], which the peer's read
+     * side decides by its own rules, as it decides a `Wow-Scope` on its own routes (#7665): whether the caller may name
+     * it, and a type's fixed tenant. [caller] is the one [TenantQueryApi.of] takes, already in the target's tenant and
+     * scope, so the root a service-mode read asserts names them as its own; the target and the caller's reach go beside
+     * them, and the peer's answer is the one its routes give the caller that named the target.
      */
     override fun of(caller: Caller, target: TargetScope): Queries =
-        Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller)
+        Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller, target = target)
 
     override fun trusted(): TrustedQueries = local.trusted()
 
@@ -267,6 +270,7 @@ class RoutedQueryApi(
         private val local: Queries,
         private val caller: Caller,
         private val revealing: Boolean = false,
+        private val target: TargetScope? = null,
     ) : Queries {
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
             if (stateType in localStates || peers.contexts.isEmpty()) return local.snapshots(stateType)
@@ -286,9 +290,11 @@ class RoutedQueryApi(
         private fun peerOf(context: String): Queries? {
             if (!peers.reaches(context)) return null
             val queries = peers.clientOf(context).queries
-            if (!revealing) return queries.of(caller)
-            check(queries is HttpQueryApi) { "The queries of the peer $context, $queries, cannot ask it to reveal." }
-            return queries.revealing(caller)
+            if (!revealing && target == null) return queries.of(caller)
+            check(queries is HttpQueryApi) {
+                "The queries of the peer $context, $queries, cannot ${if (target != null) "read in a target" else "ask it to reveal"}."
+            }
+            return if (target != null) queries.of(caller, target) else queries.revealing(caller)
         }
     }
 }

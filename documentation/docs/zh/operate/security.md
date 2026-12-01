@@ -28,7 +28,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 
 宿主用它的 `CallerResolver` 把每个请求变成一个调用方。没有解析器时，开发 profile（`wow.dev-profiles` 中的某个 profile）中的节点从任何客户端都能设置的 `Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant` 和 `Wow-App` 请求头读取调用方，不带 `Wow-User` 的请求是默认租户的匿名调用方（[调用方是谁](../guide/http#who-the-caller-is)）。它会记录一条警告；其他节点拒绝启动，不论它绑定什么地址：回环的 `wow.internal.host` 并不表示开发模式，因为它会以匿名身份服务的公开端口在回环之外也能访问。公开端口监听在 Spring Boot 绑定它的地址上（`server.address`，不设置时是所有网卡）；这个地址不是回环网卡时，开发 profile 中的节点在启动时会说明：能访问它的任何机器都能指定调用方。有意匿名的服务用一个返回 `CallerResolver.ANONYMOUS` 的 `CallerResolver` Bean 表明这一点。解析器从不返回服务身份（`Caller.ofService`、`service = true`）：服务只在内部端口上声明自己，公开路由、运维路由和订阅路由对这样的调用方返回 403 `wow.auth.forbidden`，所以客户端发送的任何内容都不会被当作服务信任。公开端口的机器客户端是普通调用方，带着它的角色（`Caller.of(subject = "billing-job", roles = listOf("operator"))`）。
 
-有两个主体前缀保留给框架自己：`service:`（服务身份）和 `system:`（自行发出命令的框架组件）。不是服务身份的调用方，其主体以其中之一开头时（不区分大小写，`System:importer` 也算），在每个路由上都答 403 `wow.auth.forbidden` 并说明这条规则，不论调用方来自哪个解析器；节点的准入也拒绝它，所以应用自己的代码用它以这样的前缀构造的调用方经网关发送命令也会被拒绝；读取侧同样如此：以这样的调用方经节点自己的 `QueryApi` 读取，不论读什么，都在读取任何东西之前得到同样的答复。不是终端用户发出的命令（服务自己的命令、定时器的命令）记录下来的调用方不带主体（`Command.recordedCaller`），所以它的决策以命令所在租户和作用域里的匿名调用方读取；以这个调用方读取对端或向对端发送命令时，对端看到的也是匿名调用方：服务模式的客户端所声明的根不带操作员。请给这样的客户端一个服务身份（`Caller.ofService`）或别的主体；签发这类主体的身份系统请把它们改名。
+有两个主体前缀保留给框架自己：`service:`（服务身份）和 `system:`（自行发出命令的框架组件）。不是服务身份的调用方，其主体以其中之一开头时（不区分大小写，`System:importer` 也算），在每个路由上都答 403 `wow.auth.forbidden` 并说明这条规则，不论调用方来自哪个解析器；节点的准入也拒绝它，所以应用自己的代码用它以这样的前缀构造的调用方经网关发送命令也会被拒绝；读取侧同样如此：以这样的调用方经节点自己的 `QueryApi` 读取，不论读什么，都在读取任何东西之前得到同样的答复。不是终端用户发出的命令（服务自己的命令、定时器的命令）记录下来的调用方不带主体（`Command.recordedCaller`），所以它的决策以命令所在租户和作用域里的匿名调用方读取；以这个调用方读取对端或向对端发送命令时，对端看到的也是匿名调用方：服务模式的客户端所声明的根不带操作员。请给这样的客户端本服务自己的身份（以其 `wow.service` 构造的 `Caller.ofService`），对端把它当作调用方服务本身；或者给别的主体：对端拒绝以保留前缀开头、又不是调用方服务自己的根。签发这类主体的身份系统请把它们改名。
 
 ::: warning wow-cosec 在 10.0 中是实验性的
 `wow-cosec` 运行在 CoSec 8 的正式版 CoSec 8.0.0 上，在 10.0 中仍是实验性的：它的接口尚未作为稳定 API 审查过，所以在 10.x 内可能改变。它的类型（`CoSecCallerResolver`、`CoSecCallerOptions`、`CoSecCommandAuthorizer`、`CoSecServiceRouteAuthorizer`、`CoSecActions`）以及宿主的 `CoSecAutoConfiguration`、`CoSecRouteMapAutoConfiguration` 和 `CoSecAuthorizersAutoConfiguration` 都是 `@ExperimentalWowApi`（[API 级别](../reference/api-levels)），`wow.cosec.*` 配置键也可能随之改变。只靠依赖和配置键启用 CoSec 的服务无需再做什么；在 Kotlin 代码里用到这些类型时，以 `@OptIn(ExperimentalWowApi::class)` 选择使用。一个 10.x 的次版本会去掉这个标记。不用 CoSec 的服务不受影响：其余 API 的级别不变。
@@ -302,7 +302,7 @@ routes:
 1. **把它留在平台之内。** 不能有公网负载均衡、Ingress 或端口映射指向它，并用网络策略只让平台自己的 Pod 访问它。Kafka 和存储也一样。
 2. **用 `wow.internal.host` 把它绑定到内网网卡。** 不设置时，开发 profile 中的节点绑定 `127.0.0.1`，其他节点绑定本机名字解析到的地址，这个地址是公网地址时拒绝启动；你指定的地址按原样使用。
 3. **每个请求都声明自己的服务。** 节点或服务在每次转发、信号、调用和读的 `Wow-Service` 请求头里放上自己的服务名，即 `wow.service`，没有时为 `spring.application.name`。服务名由字母、数字、`.`、`_` 和 `-` 组成，以字母或数字开头，最多 253 个字符；服务名不符合的节点不会启动。这个请求头是声明，不是凭据：它能发现配置错误，例如某个服务的列表不允许的调用，或者发到另一个服务节点上的转发。
-4. **每条路由只接受它服务的那些服务。** 转发，以及待机和激活路由（`GET /wow/node/standby`、`POST /wow/node/activate`），只接受同一个服务的节点：没有这个请求头时返回 401 `wow.auth.unauthenticated`，来自另一个服务时返回 403 `wow.auth.forbidden`。等待信号接受任何声明了自己的服务，没有请求头时返回 401。同步调用（`Wow-Call`）或读接受任何声明了自己的服务，并以该服务的身份（主体 `service:<name>`）处理；没有声明服务的请求返回 403。公开端口从不读取 `Wow-Service`，以 403 拒绝 `Wow-Call`，也以 403 拒绝解析器返回为服务身份的调用方：服务身份受访问策略、运维授权器（`CommandAuthorizer.operational`）和揭示原值的读取信任，只在内部端口上被接受。
+4. **每条路由只接受它服务的那些服务。** 转发，以及待机和激活路由（`GET /wow/node/standby`、`POST /wow/node/activate`），只接受同一个服务的节点：没有这个请求头时返回 401 `wow.auth.unauthenticated`，来自另一个服务时返回 403 `wow.auth.forbidden`。等待信号接受任何声明了自己的服务，没有请求头时返回 401。同步调用（`Wow-Call`）或读接受任何声明了自己的服务，并以该服务的身份（主体 `service:<name>`）处理；没有声明服务的请求返回 403。saga 的调用是该服务自己派生的命令；服务模式客户端的请求是它所声明的调用方，由对端按自己的规则准入（[调用其他服务](../guide/calling-services#configure-a-peer-over-http)）。公开端口从不读取 `Wow-Service`，以 403 拒绝 `Wow-Call`，也以 403 拒绝解析器返回为服务身份的调用方：服务身份受访问策略、运维授权器（`CommandAuthorizer.operational`）和揭示原值的读取信任，只在内部端口上被接受。
 5. **在有帮助的地方，列出每个服务可以调用什么。** 在 `wow.callers.<service>` 下，以调用方声明的名字为键，`commands` 列出该服务可以调用的命令，`reads` 列出它可以读的模型。两者都是可选的：没有 `commands` 时，服务可以调用所有领域命令；没有 `reads` 时，可以读所有模型。系统命令（`wow.*`，例如删除、恢复、重建快照）不列出就永远不能调用。这些列表用来发现错误，挡不住谎报名字的 Pod。服务名按服务声明自己的名字书写。Spring 的绑定只按字母（不分大小写）和数字比较条目的名字，而环境变量写不出短横线或点，所以 `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` 写出的是条目 `orderingservice`。当某个服务没有自己的条目，而按这种比较就是它名字的某个条目列出了命令或读取时（`ordering-service` 与 `orderingservice` 并存，反过来也一样，或与 `Ordering_Service` 并存），它调用的每条命令、读取的每个模型都会以 403 被拒绝，并指出这些条目，节点对每个这样的条目警告一次；该服务仍可读取 Manifest。什么都没列出的条目不限制任何服务，也不会把任何服务挡在外面。请在配置中写该服务的条目。确实有两个服务这样命名时，各自在方括号中写自己的条目，Spring 按原样比较方括号里的名字；没有列表的条目也算数，该服务仍可调用所有领域命令、读取所有模型：
 
    ```yaml
@@ -427,7 +427,7 @@ spec:
 
 ### 内部端口上的 `DISPLAY` 值 {#display-values-on-the-internal-port}
 
-服务要读取对端 `@Sensitive(DISPLAY)` 字段的原值，必须明确要求：订阅处理函数的 `context.queries.revealed()` 在每次读取对端模型时都带上 `Wow-Reveal: display`。读取的根是服务自己的，并且对端共享它的 `DISPLAY` 值（`wow.query.sensitivity.display-shared`，默认开启）时，对端返回原值。代表终端调用方的读取，不论由谁转发，对端都以 403 拒绝；公开端口拒绝这个请求头。`CONFIDENTIAL` 值对每个读取方都保持脱敏。
+服务要读取对端 `@Sensitive(DISPLAY)` 字段的原值，必须明确要求：订阅处理函数的 `context.queries.revealed()` 在每次读取对端模型时都带上 `Wow-Reveal: display`。读取的根是调用方服务自己的，并且对端共享它的 `DISPLAY` 值（`wow.query.sensitivity.display-shared`，默认开启）时，对端返回原值。代表终端调用方的读取，不论由谁转发，对端都以 403 拒绝；公开端口拒绝这个请求头。`CONFIDENTIAL` 值对每个读取方都保持脱敏。
 
 Wow 不在内部端口上认证服务。能访问某个服务内部端口的工作负载，可以在 `Wow-Service` 里声明任何服务名，在 `Wow-Call` 里声明服务自己的根，再用 `Wow-Reveal` 读到该服务 `DISPLAY` 值的原值。限制谁能访问内部端口，用上面的网络策略，或者用能认证工作负载的服务网格，是运维方的控制手段。
 
@@ -468,7 +468,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 - **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
 - **在代码中声明。** 服务以 `PlatformRoles` bean（`@ExperimentalWowApi`）声明它的平台角色，宿主把所有这样的 bean 合在一起；没有配置键指明它们。CoSec 的集成加上它配置的跨作用域角色：配置的名称只会增加拒绝。租户自己的角色仍属于租户，`view-store.shared-writer` 也是。
-- **平台租户是保留的。** `(platform)` 是平台自己的调用方的租户。固定在这个租户的聚合类型只接受该租户的调用方和服务自己的代码发出的命令：别的租户的调用方，其命令落在这里时，由内核以 403 `wow.auth.forbidden` 拒绝，不论它有什么角色，作为边缘规则之后的兜底。saga 派生的命令、定时器和作业的命令是服务自己的代码，不受此询问。
+- **平台租户是保留的。** `(platform)` 是平台自己的调用方的租户。固定在这个租户的聚合类型只接受该租户的调用方和服务自己的代码发出的命令：别的租户的调用方，其命令落在这里时，由内核以 403 `wow.auth.forbidden` 拒绝，不论它有什么角色，作为边缘规则之后的兜底。saga 派生的命令、定时器和作业的命令是服务自己的代码，不受此询问；服务模式客户端的命令属于它的调用方，要受此询问。
 - **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
 - **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 

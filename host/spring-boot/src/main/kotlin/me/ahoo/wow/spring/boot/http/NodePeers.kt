@@ -175,8 +175,9 @@ internal class NodePeers {
             client { service(identity.service) },
             client { user(UserCredential.FORWARDED) },
             peer.mode,
-            // The node's service as its Manifest names it, which a subscription reads a peer as.
-            checkNotNull(contracts.local.service) { "The node's Manifest names no service." }.name,
+            // The service a subscription reads a peer as: the one its service-mode client states on the internal port,
+            // which a peer trusts as the calling service itself, and no other (#7509).
+            identity.service,
             described,
         )
     }

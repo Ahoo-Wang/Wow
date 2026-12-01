@@ -207,6 +207,45 @@ class CallAdmissionTest {
     }
 
     /**
+     * #7509: a saga's call (no request) acts for a root command its own service admitted, so it names any scope and is
+     * the service's own derived command; the same root made for a caller's request is that caller's, admitted by this
+     * node's rules: it names another scope only with the caller's reach, and records the caller acting elsewhere.
+     */
+    @Test
+    fun `a saga's call should stay trusted, and a call made for a caller's request be admitted as that caller's`(): Unit =
+        runBlocking {
+            fun rooted(id: String, request: CallRequest?) = CallContext(
+                commandId = id,
+                tenantId = TENANT,
+                scope = Scope("alice"),
+                causation = root,
+                operator = Operator("alice", TENANT),
+                request = request,
+            )
+            val elsewhere = TargetScope("other", Scope("bob"))
+            // A saga's call names another tenant's scope as its root's, trusted.
+            val saga = CallContext("call-1", "other", Scope("bob"), root, Operator("alice", TENANT))
+            gateway().execute(request(service, saga)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().ref.tenantId.assert().isEqualTo("other")
+            // A caller's request naming it without the reach to: refused, as its own request would be.
+            val refused = gateway().execute(
+                request(service, rooted("call-2", CallRequest(false, elsewhere)), requestId = "request-2"),
+            )
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            refused.error!!.message.assert().isEqualTo("The caller may not act in another scope.")
+            // With the reach: admitted there, recorded as the caller acting elsewhere.
+            val admitted = gateway().execute(
+                request(service, rooted("call-3", CallRequest(true, elsewhere)), requestId = "request-3"),
+            )
+            admitted.status.assert().describedAs(admitted.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().ref.tenantId.assert().isEqualTo("other")
+            commands.last().scope.assert().isEqualTo(Scope("bob"))
+            commands.last().operator.assert().isEqualTo(Operator("alice", TENANT, actedElsewhere = true))
+            commands.assert().hasSize(2)
+        }
+
+    /**
      * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
      * refuses it from a caller's request, and takes it on a service's call (a decide function's call to a peer carries
      * its derived id) and on the in-process client's derived id, which alone carries the mark.

@@ -27,8 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.decide.Causation
-import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -53,6 +52,7 @@ import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
@@ -76,8 +76,10 @@ import kotlin.time.Duration
  * `GET /{context}/{aggregate}/{id}/state`, on the port [transport]'s mode calls, as the caller [of] gives:
  *
  * - in service mode, on the peer's internal read routes, the caller asserted as the root context of `Wow-Call`: the
- *   peer scopes the read to its tenant, owner and space and lets its policies see its subject and application;
- * - in user mode, on the public routes with the end user's forwarded credential.
+ *   peer scopes the read to its tenant, owner and space and lets its policies see its subject and application; a read
+ *   in a target ([of] a target) asserts the target and the caller's reach beside it ([rootOf]), which the peer's read
+ *   side decides as it decides a `Wow-Scope`;
+ * - in user mode, on the public routes with the end user's forwarded credential, a target as `Wow-Scope`.
  *
  * A peer's rows are typed by the caller: [Queries.snapshots] of a state class decodes the state as that
  * class, found by its schema in the peer's contract ([models]); [Queries.snapshots] of a type decodes a state as an
@@ -111,6 +113,12 @@ internal class HttpQueryApi(
     override fun of(caller: Caller): Queries = Scoped(caller)
 
     /**
+     * The queries of [caller] in the [target] scope it names, which the peer's read side decides as it decides a
+     * `Wow-Scope` on its own routes (#7665): in the root in service mode, as `Wow-Scope` in user mode.
+     */
+    fun of(caller: Caller, target: TargetScope): Queries = Scoped(caller, target = target)
+
+    /**
      * The queries of [caller], a service's own identity, asking the peer for the raw value of its `DISPLAY` fields
      * (`Wow-Reveal`): a subscription handler's revealing queries of a peer's model. Only in service mode, the peer's
      * internal port; a user-mode client reads for an end user, whose values are masked.
@@ -125,28 +133,43 @@ internal class HttpQueryApi(
         return Scoped(caller, revealing = true)
     }
 
-    private inner class Scoped(val caller: Caller, val revealing: Boolean = false) : Queries {
+    /** The reads of [caller], [revealing] or not, in the [target] scope it names, null for its own. */
+    private inner class Scoped(
+        val caller: Caller,
+        val revealing: Boolean = false,
+        val target: TargetScope? = null,
+    ) : Queries {
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> =
-            Snapshots(models.typeOf(stateType), stateType, caller, revealing)
+            Snapshots(models.typeOf(stateType), stateType, this)
 
         override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
-            Snapshots(type, ObjectNode::class.java, caller, revealing)
+            Snapshots(type, ObjectNode::class.java, this)
 
-        override fun events(type: AggregateType): EventQueries = Events(type, caller, revealing)
+        override fun events(type: AggregateType): EventQueries = Events(type, this)
 
         @ExperimentalWowApi
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> =
-            Rows(name.context, "/wow/dataset/${name.context}/${name.name}/${QueryRoutes.SEGMENT}", caller, revealing) {
+            Rows(name.context, "/wow/dataset/${name.context}/${name.name}/${QueryRoutes.SEGMENT}", this) {
                 decode(it, rowType)
             }
+
+        /** The root a service-mode read asserts ([rootOf]): [caller]'s request in [target]; none in user mode. */
+        fun root(): CallWire? = if (transport.mode is ClientMode.Service) caller.rootOf(ids.next(), target) else null
+
+        /** The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`. */
+        fun headers(): Map<String, String> = buildMap {
+            if (revealing) putAll(REVEAL_HEADER)
+            if (target != null && transport.mode is ClientMode.User) {
+                put(WowHeaders.SCOPE, ScopeHeader.format(target, caller.scope))
+            }
+        }
     }
 
-    /** The queries of the route [path] of [context] as [caller], each row read by [row]; refused by [check] first. */
+    /** The queries of the route [path] of [context] as [scoped] reads, each row read by [row]; refused by [check] first. */
     private open inner class Rows<R : Any>(
         val context: String,
         val path: String,
-        val caller: Caller,
-        val revealing: Boolean,
+        val scoped: Scoped,
         private val check: (Any) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
@@ -328,9 +351,9 @@ internal class HttpQueryApi(
             return PeerRequest(
                 context,
                 path,
-                caller,
-                rootOf(caller),
-                headers + revealed(revealing),
+                scoped.caller,
+                scoped.root(),
+                headers + scoped.headers(),
                 QueryProtocolJson.mapper.writeValueAsBytes(body)
             )
         }
@@ -346,16 +369,15 @@ internal class HttpQueryApi(
     private inner class Snapshots<S : Any>(
         override val type: AggregateType,
         private val stateType: Class<S>,
-        caller: Caller,
-        revealing: Boolean,
-    ) : Rows<Snapshot<S>>(type.context, queryPath(type, QueryRoutes.SNAPSHOT), caller, revealing, ::wholeRecords, {
+        scoped: Scoped,
+    ) : Rows<Snapshot<S>>(type.context, queryPath(type, QueryRoutes.SNAPSHOT), scoped, ::wholeRecords, {
         it.toSnapshot(type, stateType)
     }),
         TenantSnapshotQueries<S> {
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> =
-            Rows(context, path, caller, revealing) { decode(it, rowType) }
+            Rows(context, path, scoped) { decode(it, rowType) }
 
-        override suspend fun state(id: String): Snapshot<S>? = read(type.ref(caller.tenantId, id), null)
+        override suspend fun state(id: String): Snapshot<S>? = read(type.ref(scoped.caller.tenantId, id), null)
 
         override suspend fun state(ref: AggregateRef): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }
@@ -363,7 +385,7 @@ internal class HttpQueryApi(
         }
 
         override suspend fun state(id: String, minVersion: Int): Snapshot<S>? =
-            read(type.ref(caller.tenantId, id), null, minVersion)
+            read(type.ref(scoped.caller.tenantId, id), null, minVersion)
 
         override suspend fun state(ref: AggregateRef, minVersion: Int): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }
@@ -379,7 +401,7 @@ internal class HttpQueryApi(
             minVersion?.let { requireUse(it >= 1) { "A committed state has a version from 1." } }
             val query = minVersion?.let { "?$MIN_VERSION=$it" }.orEmpty()
             val path = "/${type.context}/${type.name}/${HttpTransport.encode(ref.id)}/state$query"
-            val request = PeerRequest(type.context, path, caller, rootOf(caller), revealed(revealing))
+            val request = PeerRequest(type.context, path, scoped.caller, scoped.root(), scoped.headers())
             val view = when (val answer = transport.exchange(request, Exchange.QUERY)) {
                 is Answer.Ok -> tree(answer.value)
                 is Answer.Problem -> when {
@@ -395,40 +417,17 @@ internal class HttpQueryApi(
         }
     }
 
-    private inner class Events(override val type: AggregateType, caller: Caller, revealing: Boolean) :
+    private inner class Events(override val type: AggregateType, scoped: Scoped) :
         Rows<EventStream>(
             type.context,
             queryPath(type, QueryRoutes.EVENTS),
-            caller,
-            revealing,
+            scoped,
             ::wholeRecords,
             { record -> record.toEventStream(type) { models.eventClassOf(type, it) } },
         ),
         EventQueries {
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> =
-            Rows(context, path, caller, revealing) { decode(it, rowType) }
-    }
-
-    /** The header a revealing read sends ([WowHeaders.REVEAL]), none for any other. */
-    private fun revealed(revealing: Boolean): Map<String, String> =
-        if (revealing) REVEAL_HEADER else emptyMap()
-
-    /**
-     * The root context a service-mode read asserts: [caller]'s tenant, scope, operator and
-     * application, a new id its own root; none in user mode.
-     */
-    private fun rootOf(caller: Caller): CallWire? {
-        if (transport.mode !is ClientMode.Service) return null
-        val id = ids.next()
-        return CallWire(
-            commandId = id,
-            tenantId = caller.tenantId,
-            ownerId = caller.scope.ownerId,
-            spaceId = caller.scope.spaceId,
-            causation = Causation(id, id),
-            operator = caller.toOperator(),
-            facts = caller.app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty(),
-        )
+            Rows(context, path, scoped) { decode(it, rowType) }
     }
 
     /** Why a request of a stream stopped short of complete: its [cause], and the wait the peer asked for. */
