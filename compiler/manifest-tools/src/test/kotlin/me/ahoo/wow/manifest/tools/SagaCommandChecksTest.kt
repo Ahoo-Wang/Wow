@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
@@ -94,6 +95,35 @@ class SagaCommandChecksTest {
             .contains(CALLED).doesNotContain(DERIVED)
         val both = assertThrows<IllegalStateException> { merge(derives = listOf(reserve), calls = listOf(reserve)) }
         both.message.assert().contains(DERIVED).contains(CALLED)
+    }
+
+    @Test
+    fun `a class several decided commands share should be no undecided command, derived or called`() {
+        // The merge keeps such a reference as the class: it names none of the commands alone.
+        val shared = schemaRef(Reserve::class.java.name)
+        fun aggregate(name: String) = AggregateManifest(
+            name = name,
+            state = StateManifest(schemaRef(CartState::class.java.name)),
+            commands = listOf(CommandManifest("Reserve", schema = shared)),
+        )
+        val saga = SubscriptionManifest(
+            name = "CartSaga.onEvent",
+            kind = SubscriptionKind.SAGA,
+            source = SubscriptionSource(),
+            function = FunctionManifest(FunctionKind.SAGA, "shop", "CartSaga", "onEvent"),
+            derives = listOf(shared),
+            calls = listOf(shared),
+        )
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "shop",
+                    aggregates = listOf(aggregate("cart"), aggregate("wishlist")),
+                    subscriptions = listOf(saga),
+                ),
+            ),
+        )
+        ManifestTools.undecidedCommands(manifest, emptyList()).assert().isEmpty()
     }
 
     private companion object {

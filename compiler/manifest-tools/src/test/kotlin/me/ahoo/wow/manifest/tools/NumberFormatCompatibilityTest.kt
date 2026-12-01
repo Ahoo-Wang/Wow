@@ -118,6 +118,19 @@ class NumberFormatCompatibilityTest {
     }
 
     @Test
+    fun `a numeric format should make a number of no type, and another format leave a number its type's range`() {
+        // A hand-written schema: a format of no type is a number all the same.
+        changes(mapOf("format" to "int64"), mapOf("format" to "int32")).map { it.kind.name }.assert()
+            .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
+        // A format that names no range: the number is its type's, a Double, which the format change is reported beside.
+        val percent = NUMBER + ("format" to "percent")
+        compare(percent, NUMBER, SchemaDirection.INPUT).map { it.toString() }.assert()
+            .containsExactly("ADDITIVE s: format percent lifted")
+        changes(percent, SCHEMAS.getValue("BigDecimal")).first().description.assert()
+            .startsWith("range changed from no format (a Double) to decimal (a BigDecimal)")
+    }
+
+    @Test
     fun `an integer of no format should be any integer, and double a Double's format`() {
         changes(INTEGER, SCHEMAS.getValue("Long")).map { it.kind.name }.assert()
             .containsExactly("BREAKING", "BREAKING", "ADDITIVE")
