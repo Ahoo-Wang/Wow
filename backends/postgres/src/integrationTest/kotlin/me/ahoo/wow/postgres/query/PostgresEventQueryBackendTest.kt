@@ -25,6 +25,8 @@ import me.ahoo.wow.spi.log.AppendOutcome
 
 /** The events backend contract against PostgreSQL (decision D235): each test's fresh context is a fresh log. */
 class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
+    override val matrixColumn: String = "postgres"
+
     override suspend fun store(streams: List<Append>) {
         val log = PostgresFixture.log(PARTITIONS, type.context, listOf(type.name))
         streams.forEach { entry ->

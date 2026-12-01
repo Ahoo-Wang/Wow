@@ -321,6 +321,10 @@ component_management:
       name: tck-containers
       paths:
         - test/tck-containers/src/main/**
+    - component_id: test-matrix
+      name: test-matrix
+      paths:
+        - test/matrix/src/main/**
     - component_id: wow-client
       name: wow-client
       paths:

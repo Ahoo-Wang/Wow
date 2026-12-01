@@ -191,11 +191,13 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`、`logPartitions` |
 | `SinkSpec` | `wow-tck` | `createSink()`、`written(ref)`：目标处保存的版本 | `aggregateType`、`record(ref, version)`、`visibleWithin`、`provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`、`source`、`newTopic(partitions)` | `readTimeout`、`provided()` |
-| `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`、`binding(type)` | `semanticDivergences` |
-| `EventQueryBackendSpec` | `wow-query-tck` | `store(streams)`、`binding(type)` | |
-| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | `semanticDivergences` |
+| `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`、`binding(type)` | `semanticDivergences`、`matrixColumn` |
+| `EventQueryBackendSpec` | `wow-query-tck` | `store(streams)`、`binding(type)` | `matrixColumn` |
+| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | `semanticDivergences`、`matrixColumn` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`、`binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)`、`storeAccess(…)` | |
+
+三个查询 spec 的最后是后端矩阵的各行：每行是一个每个后端都应同样回答的查询。每个单元格给出该行期望的回答：对每个后端都相同，或者在回答取决于存储所说的事实时，从后端自己的 binding 读出：字段的 `SORT` binding 说 `indexed == false` 时，没有索引领头的排序会被拒绝。Wow 列出它自己的后端回答不同的单元格，每个记在它的 issue 和该后端的列（`matrixColumn`）下；你的后端以它的类名作为列，不列出任何差异，所以它的每个单元格都必须通过。不能规划 OR 之下的搜索的存储，在 #7592 给这样的存储一个在准入时据以拒绝的事实之前，会对那一行给出不同的回答；之后该行读取那个事实。
 
 为后端提供的每种存储类型运行 `StoreTck`，再用单端口的 spec 覆盖只有它们能到达的部分：后端自己的钩子。其余的 spec，运行后端所实现端口的，而不是全部。在 Wow 自己的后端中，内存后端运行 `StoreTck`、七个存储 spec 与 `FailureLedgerContextsSpec`、`TopicTransportSpec` 和五个查询 spec；PostgreSQL 和 MongoDB 运行七个存储 spec、`FailureLedgerContextsSpec`、`QueryBackendSpec`、`EventQueryBackendSpec` 和 `AccessFilterSpec`；Elasticsearch 运行 `SnapshotStoreSpec`、`SinkSpec`、两个查询 spec 和 `AccessFilterSpec`；Kafka 运行 `TopicTransportSpec`；ClickHouse 运行 `SinkSpec`、`DatasetQueryBackendSpec` 和 `DatasetAccessSpec`。
 

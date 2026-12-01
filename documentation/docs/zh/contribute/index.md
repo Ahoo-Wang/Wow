@@ -20,7 +20,7 @@ Wow 仓库包含框架的 JVM 模块、TypeScript 包、平台服务、eShop 示
 | `host/` | `:spring-boot`，组合节点的自动配置 |
 | `extensions/` | `:cosid`、`:cocache-api`、`:cocache`、`:spring-cloud`、`:models` |
 | `migration/` | `:migrate-data`，导入 9.x 事件流 |
-| `test/` | `:test-dsl`（制品 `wow-test`）、`:test-query`、`:test-spring-boot`、`:tck` 和 `:tck-containers`、`:architecture`、基准测试、覆盖率报告 |
+| `test/` | `:test-dsl`（制品 `wow-test`）、`:test-query`、`:test-spring-boot`、`:tck` 和 `:tck-containers`、`:test-matrix`（每个矩阵套件共用的框架）、`:architecture`、基准测试、覆盖率报告 |
 | `bom/` | `:bom`（`wow-bom`）和 `:wow-dependencies` |
 | `platform/` | ops 服务与控制台、视图存储、分析目录 |
 | `examples/` | eShop 的五个上下文及其 e2e 测试、快速开始、Java 冒烟测试 |

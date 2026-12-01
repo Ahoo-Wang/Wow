@@ -91,7 +91,7 @@ import java.time.Duration
  * holds every family but the per-event analytics ([EventAnalyticsCases]).
  */
 @WowSpi
-abstract class EventQueryBackendSpec : EventAnalyticsCases() {
+abstract class EventQueryBackendSpec : EventMatrixCases() {
     // Records and system fields
 
     @Test

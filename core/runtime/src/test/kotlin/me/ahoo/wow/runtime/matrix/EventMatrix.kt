@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.matrix
 
+import me.ahoo.wow.test.matrix.MatrixKey
+
 /**
  * A row of the event half (#7611): the change between version N and N+1 of the producer's contract, to the event
  * N commits as `shop.cart.ItemAdded` at revision 1. [alias] is the former name N+1's `@Alias` writes, for a rename.

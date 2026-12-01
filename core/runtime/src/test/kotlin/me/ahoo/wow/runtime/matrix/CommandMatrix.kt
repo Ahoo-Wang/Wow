@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.matrix
 
+import me.ahoo.wow.test.matrix.MatrixKey
+
 /** A change between version N and N+1 of `bank.account.Deposit`, the command half's rows (#7611). */
 enum class CommandRow(override val key: String) : MatrixKey {
     /** N+1 adds `note: String? = null`, and the sender leaves it unset (#7534's first form, #7596). */

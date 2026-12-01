@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.http.matrix.shapes
 
-import me.ahoo.wow.runtime.matrix.Cell
-import me.ahoo.wow.runtime.matrix.Matrix
+import me.ahoo.wow.test.matrix.Cell
+import me.ahoo.wow.test.matrix.Matrix
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory

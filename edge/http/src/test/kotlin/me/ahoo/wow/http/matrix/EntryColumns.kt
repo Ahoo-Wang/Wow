@@ -26,8 +26,8 @@ import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.post
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
-import me.ahoo.wow.runtime.matrix.MatrixKey
 import me.ahoo.wow.test.answeringCommandClient
+import me.ahoo.wow.test.matrix.MatrixKey
 import me.ahoo.wow.test.routeCall
 
 /**

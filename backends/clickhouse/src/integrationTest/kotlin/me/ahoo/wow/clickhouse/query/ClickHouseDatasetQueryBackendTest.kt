@@ -45,6 +45,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /** The dataset TCK on ClickHouse. */
 class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
+    override val matrixColumn: String = "clickhouse"
+
     override fun createDatasetBindings(): QueryBindings<QueryDataset> =
         ClickHouseDatasetBindings(ClickHouseContainers.client)
 

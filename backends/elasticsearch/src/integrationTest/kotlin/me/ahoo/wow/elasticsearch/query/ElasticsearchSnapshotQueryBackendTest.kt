@@ -35,6 +35,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
  * snapshots are written.
  */
 class ElasticsearchSnapshotQueryBackendTest : QueryBackendSpec() {
+    override val matrixColumn: String = "elasticsearch"
+
     private val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {

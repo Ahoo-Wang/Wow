@@ -17,7 +17,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
 import me.ahoo.wow.http.matrix.EntryAnswer.Refused
-import me.ahoo.wow.runtime.matrix.KnownDifference
+import me.ahoo.wow.test.matrix.KnownDifference
 
 /** The cells of the entry matrix that answer otherwise on `main`, by the issue that holds each (#7610). */
 object KnownDifferences {

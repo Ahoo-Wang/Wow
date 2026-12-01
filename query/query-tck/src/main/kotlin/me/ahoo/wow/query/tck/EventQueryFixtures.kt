@@ -68,7 +68,8 @@ import java.util.UUID
  * backend's hooks ([store], [binding]), the test's own aggregate [type] and [manifest], the [Fixture] a test queries,
  * and the streams it stores ([stream], [event], [streams], [stampedStreams]).
  *
- * The contract's cases come in families, one class each: [EventAnalyticsCases], then [EventQueryBackendSpec] with the
+ * The contract's cases come in families, one class each: [EventAnalyticsCases] and [EventMatrixCases], then
+ * [EventQueryBackendSpec] with the
  * records, the access attributes, the event conditions, sorts, pages, cursors and counts, the timeouts, the gateway
  * and the transport. They form one chain, in that order, each extending the one before, because a class has one
  * superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
@@ -86,6 +87,16 @@ abstract class EventQueryFixtures internal constructor() {
 
     /** The events query backend of [type], with its storage adapter. */
     protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
+
+    /**
+     * This backend's column in the backend matrix ([EventMatrixCases], #7612): the key Wow's tables of known differences
+     * list a cell under, one of Wow's own columns. A backend outside Wow keeps its class name and lists none, so each
+     * of its cells must give the row's expected answer: the same for every backend, or read from the backend's own
+     * binding where the row's answer depends on what the store says (a sort no index leads is refused where the
+     * field's `SORT` binding says `indexed == false`). A store that cannot plan a search under OR answers that row
+     * otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
+     */
+    protected open val matrixColumn: String = javaClass.simpleName
 
     /**
      * Stamps [ref]'s streams of the versions from [from] until [until] with [access] as of [asOf], as the access walk

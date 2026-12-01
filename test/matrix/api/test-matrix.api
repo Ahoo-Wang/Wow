@@ -1,0 +1,41 @@
+public abstract interface class me/ahoo/wow/test/matrix/Cell {
+}
+
+public final class me/ahoo/wow/test/matrix/Cell$Answered : me/ahoo/wow/test/matrix/Cell {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun getAnswer ()Ljava/lang/Object;
+}
+
+public final class me/ahoo/wow/test/matrix/Cell$OutOfContract : me/ahoo/wow/test/matrix/Cell {
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getHolder ()Lkotlin/jvm/functions/Function0;
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/test/matrix/KnownDifference {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun getAnswer ()Ljava/lang/Object;
+	public final fun getColumn ()Ljava/lang/String;
+	public final fun getIssue ()I
+	public final fun getRow ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/test/matrix/Matrix {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function2;)V
+	public final fun cells ()Ljava/util/List;
+	public final fun checkKnown ()V
+	public final fun getColumns ()Ljava/util/List;
+	public final fun getRows ()Ljava/util/List;
+}
+
+public final class me/ahoo/wow/test/matrix/MatrixCell {
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRun ()Lkotlin/jvm/functions/Function0;
+}
+
+public abstract interface class me/ahoo/wow/test/matrix/MatrixKey {
+	public abstract fun getKey ()Ljava/lang/String;
+}
+

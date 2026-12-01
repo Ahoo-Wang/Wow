@@ -20,7 +20,7 @@ The Wow repository holds the framework's JVM modules, its TypeScript packages, t
 | `host/` | `:spring-boot`, the auto-configuration that composes a node |
 | `extensions/` | `:cosid`, `:cocache-api`, `:cocache`, `:spring-cloud`, `:models` |
 | `migration/` | `:migrate-data`, which imports 9.x event streams |
-| `test/` | `:test-dsl` (artifact `wow-test`), `:test-query`, `:test-spring-boot`, `:tck` and `:tck-containers`, `:architecture`, the benchmarks, the coverage report |
+| `test/` | `:test-dsl` (artifact `wow-test`), `:test-query`, `:test-spring-boot`, `:tck` and `:tck-containers`, `:test-matrix` (the frame every matrix suite shares), `:architecture`, the benchmarks, the coverage report |
 | `bom/` | `:bom` (`wow-bom`) and `:wow-dependencies` |
 | `platform/` | The ops service and console, the view store, the analytics catalog |
 | `examples/` | The eShop's five contexts and their e2e tests, the quickstart, the Java smoke test |

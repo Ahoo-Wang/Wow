@@ -72,7 +72,7 @@ import kotlin.time.toKotlinDuration
  * the timeouts and the gateway cases.
  */
 @WowSpi
-abstract class QueryBackendSpec : SnapshotValueComparisonCases() {
+abstract class QueryBackendSpec : SnapshotMatrixCases() {
     // Timeouts
 
     @Test
