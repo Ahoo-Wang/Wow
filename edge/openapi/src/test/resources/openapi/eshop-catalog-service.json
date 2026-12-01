@@ -58,6 +58,8 @@
           }
         },
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -98,6 +100,8 @@
           }
         },
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -1399,6 +1403,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.brand.snapshot.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -1606,6 +1612,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.brand.events.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2699,6 +2707,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.category.snapshot.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2906,6 +2916,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.category.events.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -4415,6 +4427,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.product.snapshot.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -4622,6 +4636,8 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.product.events.describe",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/Wow-Scope"
+        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -6733,7 +6749,7 @@
         }
       },
       "wow.datasets.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -6741,7 +6757,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.datasets.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -6955,7 +6971,7 @@
         "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.dataset-descriptor.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -6963,7 +6979,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.dataset-descriptor.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -7795,7 +7811,7 @@
         "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.descriptor.400" : {
-        "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -7803,7 +7819,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.descriptor.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",

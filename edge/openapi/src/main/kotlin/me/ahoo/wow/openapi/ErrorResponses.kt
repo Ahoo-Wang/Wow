@@ -289,11 +289,12 @@ internal class ErrorResponses(
 
         /**
          * The codes a query model's capability descriptor answers: `wow.auth.forbidden` among them, a caller the read
-         * authorizers refuse.
+         * authorizers refuse, and `wow.query.invalid`, a query parameter, which it reads none of (#7528).
          */
         val DESCRIPTOR: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
+            FrameworkCodes.QUERY_INVALID,
             FrameworkCodes.QUERY_FAILED,
             FrameworkCodes.STORAGE_UNAVAILABLE,
         )
@@ -305,16 +306,20 @@ internal class ErrorResponses(
          */
         val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR + DATASET_ONLY
 
-        /** The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]). */
+        /**
+         * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]), and
+         * `wow.query.invalid`, a query parameter, which it reads none of (#7528).
+         */
         val DATASET_LIST: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
+            FrameworkCodes.QUERY_INVALID,
         )
 
         /**
          * What the public port answers any request with before its route reads it: an unknown `Wow-` header, one given
-         * twice, or matrix parameters in the path (400 `wow.request.malformed`, as is a `Wow-Scope` that does not parse,
-         * on every route that reads it); `Wow-Call` or `Wow-Reveal`, a space
+         * twice, matrix parameters in the path, or a `Wow-Scope` that does not parse (400 `wow.request.malformed`, on
+         * every route, and a query parameter on a document's); `Wow-Call` or `Wow-Reveal`, a space
          * the caller does not act in (`Wow-Space`), or a service identity (403 `wow.auth.forbidden`); and no
          * credentials (401 `wow.auth.unauthenticated`). Every route lists them.
          */
