@@ -214,10 +214,58 @@ class ScheduledCommandMasksTest {
     }
 
     @Test
-    fun `a command whose schema masks nothing is answered as it is`() {
-        read(scheduleSet("shop.order.Quiet"))["phone"].asString().assert().isEqualTo("13812345678")
+    fun `a command whose schema masks nothing is answered with what its schema declares`() {
+        val extra = ""","extra":"x""""
         val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
-        published(scheduleSet("shop.order.Quiet"))["command"]["phone"].asString().assert().isEqualTo("13812345678")
+        val answered = listOf(
+            read(scheduleSet("shop.order.Quiet", added = extra)),
+            published(scheduleSet("shop.order.Quiet", added = extra))["command"],
+        )
+        answered.forEach { command ->
+            command["phone"].asString().assert().isEqualTo("13812345678")
+            command.properties().map { it.key }.assert().containsExactly("phone", "note")
+        }
+    }
+
+    @Test
+    fun `a command a Manifest lists without its definition is masked by the next one that names it and holds it`() {
+        // A contract of the same aggregate names `Ghost` as a former name of its `Phantom`, and holds its schema.
+        val former = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = ManifestFixtures.ORDER.context,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = ManifestFixtures.ORDER.name,
+                            state = StateManifest(Manifest.schemaRef("FormerState")),
+                            commands = listOf(
+                                CommandManifest(
+                                    "Phantom",
+                                    aliases = listOf("Ghost"),
+                                    schema = Manifest.schemaRef("Phantom"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf("FormerState" to mapOf("type" to "object"), "Phantom" to sensitive("confidential")),
+        )
+        val masks = PayloadMasks(manifest, ManifestFixtures.STRATEGIES, listOf(former, peer))
+        val command = masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, scheduleSet("shop.order.Ghost"))
+        command["command"]["phone"].asString().assert().isNotEqualTo("13812345678")
+        command["command"]["note"].asString().assert().isEqualTo("call")
+    }
+
+    @Test
+    fun `a command of Wow's own types is masked whole, and the command it holds with it`() {
+        // A schedule of a schedule: the outer command's `command` is a free object that would answer the inner raw.
+        val inner = ""","command":{"phone":"13812345678"}"""
+        val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
+        listOf("wow.schedule.SetSchedule", "wow.lifecycle.TransferOwner").forEach { type ->
+            read(scheduleSet(type, added = inner)).isNull.assert().isTrue()
+            published(scheduleSet(type, added = inner))["command"].isNull.assert().isTrue()
+        }
     }
 
     @Test

@@ -71,11 +71,14 @@ import java.util.concurrent.ConcurrentHashMap
  * command of another context, in one of [peers], the contracts of the contexts the node sends commands to: the first
  * that names the type and holds its schema in its `$defs`. A command whose type none of them names with its schema (a
  * contract may list a command without its definition), or that names no type, or that is not an object, is masked
- * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. A command
- * whose schema masks nothing is answered as it is. A writer's mask answers only what that schema declares of the
- * command, as a read does: the command is the serialisation of whichever node scheduled it, of a type with no
- * revision, so a node of an older version publishes one a newer node scheduled without the properties its own schema
- * does not declare, a `@Sensitive` one among them.
+ * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. So is a
+ * command of Wow's own types (`wow.schedule.SetSchedule`, `wow.lifecycle.*`), which no Manifest names as a
+ * `context.aggregate.Command`, and a command it holds with it: matched, such a type's free `command` would answer the
+ * command inside it as stored. A command is answered with what its schema declares, whether or not the schema masks
+ * anything: a property of a closed object that the schema does not declare is left out. A writer's mask does the same,
+ * as a read does: the command is the serialisation of whichever node scheduled it, of a type with no revision, so a
+ * node of an older version publishes one a newer node scheduled without the properties its own schema does not
+ * declare, a `@Sensitive` one among them.
  *
  * [NONE] masks nothing, not even what it knows no schema for ([masksUnknown] false): it is for a read that is not
  * masked at all.
