@@ -67,8 +67,9 @@ class PeerClients(
     /** The mode of [client], the one the application uses directly. */
     private val defaultMode: PeerMode,
     /**
-     * The service's own name, its Manifest's: the identity a subscription handler reads a peer as
-     * ([RoutedQueryApi.tenant]).
+     * The service's own name, the one its service-mode client states on a peer's internal port (`Wow-Service`): the
+     * identity a subscription handler reads a peer as ([RoutedQueryApi.tenant]), which the peer takes as the calling
+     * service itself, and no other (#7509).
      */
     val serviceName: String,
     /** The contexts of [modes] described by their Manifest alone. */
@@ -226,16 +227,18 @@ class RoutedQueryApi(
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
+    /** [caller]'s queries in [target], [caller] already in it: [of] a call's, its caller and acting caller alike. */
+    override fun of(caller: Caller, target: TargetScope): Queries = of(caller, caller, target)
+
     /**
-     * [caller]'s queries, acting in [target]: the node's own models through the local API's ([TenantQueryApi.of] a
-     * target), held to the read side's rule of a target; a peer's read as [caller] in [target], which the peer's read
-     * side decides by its own rules, as it decides a `Wow-Scope` on its own routes (#7665): whether the caller may name
-     * it, and a type's fixed tenant. [caller] is the one [TenantQueryApi.of] takes, already in the target's tenant and
-     * scope, so the root a service-mode read asserts names them as its own; the target and the caller's reach go beside
-     * them, and the peer's answer is the one its routes give the caller that named the target.
+     * The queries of a call whose entry authenticated [caller] and admitted it into [target] as [acting]: the node's
+     * own models through the local API's ([TenantQueryApi.of] a target), as [acting], held to the read side's rule of a
+     * target; a peer's as [caller] in [target], the caller its entry authenticated, whose request the peer's read side
+     * admits by its own rules, as it decides a `Wow-Scope` on its own routes (#7509, #7665): whether the caller may name
+     * the target (its reach, or a target the peer reserves), and a type's fixed tenant.
      */
-    override fun of(caller: Caller, target: TargetScope): Queries =
-        Routed((local as? TenantQueryApi)?.of(caller, target) ?: local.of(caller), caller, target = target)
+    override fun of(caller: Caller, acting: Caller, target: TargetScope): Queries =
+        Routed((local as? TenantQueryApi)?.of(acting, target) ?: local.of(acting), caller, target = target)
 
     override fun trusted(): TrustedQueries = local.trusted()
 

@@ -79,6 +79,8 @@ peers:
 
 服务模式下，客户端在 `Wow-Call` 里声明它代为发送的调用方：其租户、所有者与空间、主体、应用，以及它能否跨作用域行事；另外单独带上请求指名的目标（命令的 `targetScope`，服务路由的 `call.queries` 所读的 `Wow-Scope`）。对端把它当作这个调用方的请求，按自己的规则准入，与它的公开端口一样：调用方只有凭自己的跨作用域能力，或指名对端保留的目标，才能指名别的作用域；对端固定了租户的类型，不指名租户的命令落在固定租户，指名别的租户则被拒绝；别的租户的调用方不能把命令发进 `(platform)`；框架保留的主体（`service:`、`system:`）被拒绝，除非它是本服务自己的身份（以其 `wow.service` 构造的 `Caller.ofService`）。saga 的同步调用是服务自己派生的命令，对端按此接受。用户模式下，目标以 `Wow-Scope` 发送，读与命令都一样。
 
+对端只把它在内部端口上认证的身份当作调用方服务本身的根：`service:` 加上本服务在 `Wow-Service` 中声明的名字，即它的 `wow.service`，未设置时为 `spring.application.name`，不论它的 Manifest 写的是什么。订阅处理函数以这个身份、在它所处理的提交所在的租户中读取对端，`context.queries.revealed()` 也一样。
+
 对端的条目按其上下文的名字原样书写。Spring 的绑定只按字母（不分大小写）和数字比较条目的名字，而环境变量写不出短横线或点，所以 `WOW_PEERS_ESHOPORDERING_URL` 列出的是 `eshopordering`。若某个条目没有类路径上的契约声明，而按这种比较它是本服务知道的上下文（本服务自己的、某个契约的，或由 Manifest 描述的），启动会被拒绝，并指出该上下文；一次拒绝列出所有这样的条目。请在应用的配置文件中定义这一条目：之后变量可以用旧形式覆盖它的设置，把键的每个连字符都写成下划线，条目名里的和设置名里的都是（`WOW_PEERS_ESHOP_ORDERING_URL`）。写在 chart 的 `settings` 下时，它以 `SPRING_APPLICATION_JSON` 给出，会覆盖所有变量。条目对应本服务自己的上下文时，请删除它：本服务从不通过 HTTP 调用自己的上下文。条目本身就是本服务知道的上下文，或由 `contract: manifest` 描述时，按写下的名字接受。
 
 没有 `url` 时，客户端按 DNS 找到对端的节点（`wow.peer.discovery: dns`，默认）：按 `wow.peer.dns.name-template` 以对端的服务名查 SRV 记录，即 `_internal._tcp.{service}-cluster.{namespace}.svc`，在 Kubernetes 上是其内部端口的 headless Service，`{service}` 是类路径上对端契约写明的服务，由它的域模块声明（`wow { service }`）；契约没有写明服务时，只能通过 `url` 访问对端。`{namespace}` 是节点自己的命名空间，即 `wow.peer.dns.namespace`（Wow 的 chart 用 Pod 的 `metadata.namespace` 设置它），未设置时取其服务账号的命名空间；运行在其他命名空间的对端按服务名指定所在的命名空间：
