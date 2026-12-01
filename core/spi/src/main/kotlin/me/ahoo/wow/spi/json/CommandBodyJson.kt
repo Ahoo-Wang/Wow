@@ -40,9 +40,9 @@ import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.ValueSerializerModifier
 import tools.jackson.databind.util.ClassUtil

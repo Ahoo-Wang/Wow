@@ -45,7 +45,9 @@ class CommandBodyStoredTest {
             stored.isObject -> stored.properties().forEach { (name, value) ->
                 assertFromShown(at.appendProperty(name), value, shown)
             }
-            stored.isArray -> stored.forEachIndexed { index, item -> assertFromShown(at.appendIndex(index), item, shown) }
+            stored.isArray -> stored.forEachIndexed { index, item ->
+                assertFromShown(at.appendIndex(index), item, shown)
+            }
             !stored.isNull -> shown.at(at).assert().describedAs("$at").isEqualTo(stored)
         }
     }
