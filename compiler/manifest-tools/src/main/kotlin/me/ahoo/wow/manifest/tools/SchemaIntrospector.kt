@@ -139,9 +139,15 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val rewritten = NestedUnwrapping.problems(states + events + commands + responses)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
+        // A Jackson annotation on a value class's constructor parameter alone is one Jackson does not read (#7681).
+        val unread = ParameterMarks.problems(states + events + commands + responses)
+        check(unread.isEmpty()) { ParameterMarks.problem(unread) }
         // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
+        // A command's class reads only what the body a node writes holds, an event's only what Wow's JSON writes.
+        val unwritten = UnwrittenReads.problems(fragment, types)
+        check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
         // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
         val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }

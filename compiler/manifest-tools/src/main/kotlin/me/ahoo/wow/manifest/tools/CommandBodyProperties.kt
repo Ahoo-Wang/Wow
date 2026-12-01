@@ -26,7 +26,10 @@ import me.ahoo.wow.spi.json.WowJson
  *   every node reads a stored or write-only id from it, and a forward or a command topic carries it, so the command a
  *   peer reads back holds a stored or write-only time;
  * - Wow's JSON ([WowJson], which writes a computed property too): a node that sends a command reads a computed id from
- *   it, and the command's ref carries it; a computed time the command computes on each node.
+ *   it, and the command's ref carries it; a computed time the command computes on each node. A stored time it alone
+ *   writes, one the class does not read (`@JsonIgnoreProperties(allowGetters = true)`), is not carried: the body a
+ *   node writes leaves it out, so a command forwarded to its owner records the owner's clock (#7705). Jackson's
+ *   description tells the two apart by the field behind the property, which a computed one has none of.
  *
  * Each writer is asked by its own serializer ([CommandBodyJson.properties], with `WowJson`'s mapper for Wow's JSON),
  * which a test holds to what it writes of an instance. Where a writer cannot say a class's properties from the class
@@ -50,22 +53,40 @@ internal object CommandBodyProperties {
                     val label = "${context.name}.${aggregate.name} command ${command.name} (${type.name})"
                     val named = listOfNotNull(
                         command.idProperty?.let { "@AggregateId" to it },
-                        command.occurredAtProperty?.let { "@OccurredAt" to it },
+                        command.occurredAtProperty?.let { OCCURRED_AT to it },
                     )
                     // A writer that cannot say the class's properties from the class (a class-level serializer of its
                     // own, @JsonValue, @JsonAnyGetter, a value class) leaves it unknown, and unknown passes.
-                    val body = CommandBodyJson.properties(type)
-                    val writers = listOf(body, CommandBodyJson.properties(type, WowJson.mapper))
-                    if (writers.any { it == null }) return@forEach
-                    val written = writers.filterNotNull().flatten().toSet()
-                    named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
-                        val what = "its $mark property $property"
-                        add("$label: $what is written neither by a node's body nor by Wow's JSON")
+                    val body = CommandBodyJson.properties(type) ?: return@forEach
+                    val wow = CommandBodyJson.properties(type, WowJson.mapper) ?: return@forEach
+                    named.filterNot { (_, property) -> property in body }.forEach { (mark, property) ->
+                        val what = "$label: its $mark property $property"
+                        when {
+                            property !in wow -> add("$what is written neither by a node's body nor by Wow's JSON")
+                            mark == OCCURRED_AT && stored(type, property) -> add(
+                                "$what is stored, and only Wow's JSON writes it: the body a node writes leaves it " +
+                                    "out, so a command forwarded to its owner records the owner's clock",
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    /**
+     * Whether Wow's JSON writes [property] of [type] from a field behind it, a stored value, as Jackson's description
+     * of the class has it; a computed property has none.
+     */
+    private fun stored(type: Class<*>, property: String): Boolean {
+        val config = WowJson.mapper.serializationConfig()
+        val introspector = config.classIntrospectorInstance()
+        val javaType = config.constructType(type)
+        return introspector.introspectForSerialization(javaType, introspector.introspectClassAnnotations(javaType))
+            .findProperties().any { it.name == property && it.hasField() }
+    }
+
+    private const val OCCURRED_AT = "@OccurredAt"
 
     /** The failure of [problems]: each command, and what to do. */
     fun problem(problems: List<String>): String =
@@ -73,5 +94,6 @@ internal object CommandBodyProperties {
             "${problems.joinToString("; ")}. Neither the body a node writes nor Wow's JSON writes it, so no node or peer " +
             "reads a value of it: remove what leaves it out (a @JsonIgnore on any of its accessors, its setter's " +
             "included, or in an annotation that bundles one, or its name in @JsonIgnoreProperties), or mark a " +
-            "property Wow's JSON writes."
+            "property Wow's JSON writes. A stored @OccurredAt must be one the class reads, which the body a node " +
+            "writes carries (not in @JsonIgnoreProperties(allowGetters = true)), or computed."
 }

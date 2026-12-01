@@ -93,6 +93,15 @@ data class IdReadOnly(val productId: String, val quantity: Int)
 
 data class OccurredHidden(val source: String, @set:JsonIgnore var placedAt: Long)
 
+/** A stored time Wow's JSON writes and the class does not read (#7705): a forward's body leaves it out. */
+@JsonIgnoreProperties(value = ["placedAt"], allowGetters = true)
+data class OccurredWrittenOnly(val source: String, val placedAt: Long?)
+
+/** A computed time: Wow's JSON writes it, and the command computes it on every node. */
+data class OccurredComputed(val source: String) {
+    val placedAt: Long get() = 1_764_000_000_000
+}
+
 open class ParamMarked(@JsonIgnore open val productId: String)
 
 /** The superclass's mark is on its own constructor's parameter: Jackson reads this class through its own. */
@@ -188,6 +197,18 @@ class CommandBodyPropertiesTest {
             "shop.stock command Reserve (${OccurredHidden::class.java.name}): its @OccurredAt property placedAt is " +
                 "written neither by a node's body nor by Wow's JSON",
         )
+    }
+
+    @Test
+    fun `a stored occurred-at property only Wow's JSON writes should fail the generation, a forward leaving it out`() {
+        refusal(fragment(OccurredWrittenOnly::class.java, occurredAtProperty = "placedAt")).assert().contains(
+            "shop.stock command Reserve (${OccurredWrittenOnly::class.java.name}): its @OccurredAt property " +
+                "placedAt is stored, and only Wow's JSON writes it: the body a node writes leaves it out, so a " +
+                "command forwarded to its owner records the owner's clock",
+        )
+        // A computed time is computed again on every node; an id Wow's JSON alone writes is carried by the ref.
+        complete(fragment(OccurredComputed::class.java, occurredAtProperty = "placedAt")).defs.assert().isNotEmpty()
+        complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
     }
 
     @Test
