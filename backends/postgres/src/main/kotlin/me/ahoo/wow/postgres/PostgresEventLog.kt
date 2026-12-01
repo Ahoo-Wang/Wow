@@ -132,8 +132,9 @@ class PostgresEventLog(
     private val logAccess = PostgresLogAccess(dataSource, dispatcher, context, catalog, tables)
 
     /**
-     * Creates the partition counters and the registry when missing; refuses a different partition count, and a log
-     * recorded in another format version ([PostgresFormat]). The aggregate tables are created on first use, or by
+     * Creates the partition counters and the registry when missing; refuses a different partition count, a log
+     * recorded in another format version ([PostgresFormat]), and, under a `ddl` that checks, a listed table of a type
+     * its node serves ([serve]) that differs. The other aggregate tables are made sure of on first use, or by
      * [createTable].
      */
     fun createSchema() = catalog.createSchema()

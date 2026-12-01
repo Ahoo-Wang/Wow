@@ -81,7 +81,19 @@ internal class PostgresLogCatalog(
                     }
                 }
             }
+            ensureServed(connection)
         }
+    }
+
+    /**
+     * Under a `ddl` that checks, makes sure of the table of each type the node serves ([served]) that the registry
+     * lists, as its first use would ([tableOf]): what a log checks as it starts, so a key or an index of one that differs
+     * refuses the start (#7686). A type the registry does not list yet has its table made sure of at its first use.
+     */
+    private fun ensureServed(connection: Connection) {
+        if (!ddl.checks || served.isEmpty()) return
+        val listed = register(connection).mapTo(HashSet()) { it.aggregate }
+        served.keys.filter { it in listed }.forEach { tableOf(connection, it) }
     }
 
     /** See [PostgresEventLog.createTable]. */
