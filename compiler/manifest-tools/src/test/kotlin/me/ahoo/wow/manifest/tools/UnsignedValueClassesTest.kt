@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -70,6 +71,27 @@ class UnsignedValueClassesTest {
 
     /** A value that holds one, which the payload reaches. */
     data class Holder(val of: OfUInt)
+
+    /** A generic holder, whose argument the property names. */
+    data class Page<T>(val item: T)
+
+    data class InList(val items: List<Units>)
+
+    data class InMap(val items: Map<String, Units>)
+
+    class InArray(val items: Array<Units>)
+
+    data class InPage(val page: Page<Units>)
+
+    data class InNestedList(val items: List<List<Units>>)
+
+    data class InNestedMap(val items: Map<String, List<Totals>>)
+
+    /** Read and not written: its read is as wrong as its writing. */
+    data class WriteOnly(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val count: Units)
+
+    /** Written and not read. */
+    data class ReadOnly(@JsonProperty(access = JsonProperty.Access.READ_ONLY) val count: Units = Units(0u))
 
     /** The unsigned number itself, which Wow's JSON writes and reads as unsigned. */
     data class PlainUInt(val count: UInt)
@@ -135,6 +157,32 @@ class UnsignedValueClassesTest {
                 line,
                 "Hold the unsigned number itself, or a value class over a Long or a String",
             )
+        }
+    }
+
+    @Test
+    fun `an element or a type argument should fail the generation, through nested ones`() {
+        val units = Units::class.qualifiedName
+        listOf(
+            Triple(InList::class.java, "items", "kotlin.collections.List<$units>"),
+            Triple(InMap::class.java, "items", "kotlin.collections.Map<kotlin.String, $units>"),
+            Triple(InArray::class.java, "items", "kotlin.Array<$units>"),
+            Triple(InPage::class.java, "page", "${Page::class.qualifiedName}<$units>"),
+            Triple(InNestedList::class.java, "items", "kotlin.collections.List<kotlin.collections.List<$units>>"),
+        ).forEach { (type, property, declared) ->
+            refusal(fragment(command = type)).assert().describedAs(type.name)
+                .contains(REFUSED, "${type.name}#$property, a value class over UInt in its type $declared")
+        }
+        refusal(fragment(event = InNestedMap::class.java)).assert().contains(
+            "${InNestedMap::class.java.name}#items, a value class over ULong in its type",
+        )
+    }
+
+    @Test
+    fun `a property only read or only written should fail the generation too`() {
+        listOf(WriteOnly::class.java, ReadOnly::class.java).forEach { type ->
+            refusal(fragment(command = type)).assert().describedAs(type.name)
+                .contains(REFUSED, "${type.name}#count, a value class over UInt")
         }
     }
 
