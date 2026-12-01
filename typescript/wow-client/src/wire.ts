@@ -295,14 +295,17 @@ export interface SpaceTransferred {
 /**
  * The body of `wow.schedule.ScheduleSet`: the aggregate set its
  * schedule `key`, to send `target` the command of type `commandType`
- * (`command` its body, a JSON object) as `rule` says.
+ * (`command` its body, a JSON object) as `rule` says. `command` is `null`
+ * when the node holds no schema of `commandType` (no Manifest or peer
+ * contract it reads defines it): it cannot tell what in it is sensitive, so
+ * it answers none of it.
  */
 export interface ScheduleSet {
   readonly key: string;
   readonly rule: ScheduleRule;
   readonly target: CommandRef;
   readonly commandType: string;
-  readonly command: Readonly<Record<string, unknown>>;
+  readonly command: Readonly<Record<string, unknown>> | null;
 }
 
 /** The body of `wow.schedule.ScheduleCancelled`. */
