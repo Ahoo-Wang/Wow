@@ -153,6 +153,59 @@ class MongoStoreDdlTest {
             )
     }
 
+    @Test
+    fun `a timer key that is not unique refuses the start of a timer store that checks, not the type's first timer`() {
+        // A collection an earlier auto run made, its key made again by hand without `unique` (#7599).
+        val context = MongoLogFixture.newContext("ddl")
+        val made = MongoTimerStore(client, database, context, 4)
+        made.createSchema()
+        runBlocking { made.find(AggregateType(context, "order").ref("t", "o-1"), "k") }
+        val name = made.collectionName("order")
+        client.getDatabase(database).getCollection(name).apply {
+            dropIndex("timer_key")
+            createIndex(Document(TIMER_KEY), IndexOptions().name("timer_key"))
+        }
+
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                MongoTimerStore(client, database, context, 4, ddl = ddl).createSchema()
+            }.message.assert()
+                .contains("The index timer_key of $name is not the one this version of Wow creates")
+                .contains("it is not unique")
+        }
+    }
+
+    @Test
+    fun `an auto start makes sure of each timer collection the registry lists`() {
+        val context = MongoLogFixture.newContext("ddl")
+        val made = MongoTimerStore(client, database, context, 4)
+        made.createSchema()
+        runBlocking { made.find(AggregateType(context, "order").ref("t", "o-1"), "k") }
+        val timers = client.getDatabase(database).getCollection(made.collectionName("order"))
+        timers.dropIndexes()
+
+        MongoTimerStore(client, database, context, 4).createSchema()
+        timers.listIndexes().map { it.getString("name") }.toList().assert()
+            .containsExactlyInAnyOrder("_id_", "timer_key", "timer_due", "timer_parked")
+    }
+
+    @Test
+    fun `a version key that is not unique refuses the start of a log that checks, for a type its node serves`() {
+        // With the query engine off nothing but the log makes sure of a type's collection at start (#7599).
+        val context = MongoLogFixture.newContext("ddl")
+        MongoLogFixture.log(1, context, listOf("order"))
+        replaceIndex(context, "version_key", Document(LOG_VERSION_KEY), IndexOptions().name("version_key"))
+        val name = logCollection(context)
+
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            val starting = MongoEventLog(client, database, context, 1, options = MongoEventLogOptions(ddl = ddl))
+            starting.serve(mapOf(AggregateType(context, "order") to "schema"))
+            assertThrows<IllegalStateException> { starting.createSchema() }.message.assert()
+                .contains("The index version_key of $name is not the one this version of Wow creates")
+                .contains("it is not unique")
+        }
+    }
+
     /** Drops the index [name] of [context]'s `order` log collection and creates [keys] with [options] in its place. */
     private fun replaceIndex(context: String, name: String, keys: Document, options: IndexOptions) {
         client.getDatabase(database).getCollection(logCollection(context)).apply {
@@ -175,5 +228,9 @@ class MongoStoreDdlTest {
         /** The log's version key, as Wow creates it: its fields in order. */
         val LOG_VERSION_KEY: Map<String, Any> =
             linkedMapOf("partition" to 1, "aggregate_id" to 1, "tenant_id" to 1, "version" to 1)
+
+        /** A timer collection's key, as Wow creates it: its fields in order. */
+        val TIMER_KEY: Map<String, Any> =
+            linkedMapOf("partition" to 1, "aggregate.tenant_id" to 1, "aggregate.id" to 1, "key" to 1)
     }
 }
