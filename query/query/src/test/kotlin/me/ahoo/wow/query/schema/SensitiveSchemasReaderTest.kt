@@ -120,6 +120,8 @@ class SensitiveSchemasReaderTest {
             assertThrows<QuerySchemaConflictException> { read(defs, schema) }.message.assert().describedAs(keyword)
                 .contains("Masked query schema holds a @Sensitive value below $keyword at [state], which no read walks")
         }
+        // Such a keyword that holds nothing sensitive is read as before: its values are the schema's.
+        read(defs, mapOf("type" to "array", "contains" to mapOf("type" to "string"))).assert().isNotNull()
     }
 
     private companion object {

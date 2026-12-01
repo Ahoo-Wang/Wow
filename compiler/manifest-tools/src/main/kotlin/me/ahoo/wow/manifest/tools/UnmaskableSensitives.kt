@@ -32,9 +32,10 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * nullable references, `allOf`, `anyOf` and `oneOf` (a sealed type's alternatives) whose values hold a sensitive one,
  * naming the payload, the cycle and the value ([recursions]); the reader fails rather than answer one it meets.
  *
- * Nor can a read mask a sensitive value whose values are not strings, or alternatives of one type that mask one path by
- * two rules ([SensitiveSchemas], which the reader asks too): the build refuses each, naming the payload and the path
- * ([unmasked]).
+ * Nor can a read mask a sensitive value whose values are not strings, alternatives of one type that mask one path by
+ * two rules, or a sensitive value below a keyword no walk reads, which a declared schema may use (`patternProperties`,
+ * `if`/`then`, `contains`, … [SensitiveSchemas.unwalked]) ([SensitiveSchemas], which the reader asks too): the build
+ * refuses each, naming the payload and the path ([unmasked]).
  *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
  * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
@@ -96,8 +97,9 @@ internal object UnmaskableSensitives {
     fun unmaskedProblem(problems: List<String>): String =
         "Sensitive values no read can mask, which every masked read would refuse: ${problems.joinToString("; ")}. " +
             "Wow masks a sensitive value as a string: hold it as a String, or a value type written as one, alone, in a " +
-            "list, as a map's values or in an Optional, not as a number or in a list of maps; and let the alternatives " +
-            "of one type mask each path by one rule."
+            "list, as a map's values or in an Optional, not as a number or in a list of maps; let the alternatives " +
+            "of one type mask each path by one rule; and in a declared schema, hold it under properties, items, " +
+            "additionalProperties, prefixItems, allOf, anyOf or oneOf, the keywords a read walks."
 
     /** The root of a payload's paths in a message: `state` for a state, `body` for an event's or a command's. */
     private val ManifestPayload.root: String
@@ -116,7 +118,7 @@ internal object UnmaskableSensitives {
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
                 if ((property as? Map<*, *>)?.get(WRITE_ONLY) == true) return@forEach
                 if (!QueryField.isSegment(name.toString())) {
-                    if (holdsSensitive(defs, property, emptySet())) found("$path[\"$name\"]")
+                    if (SensitiveSchemas.holdsSensitive(property, defs)) found("$path[\"$name\"]")
                 } else {
                     walk(property, "$path.$name")
                 }
@@ -171,6 +173,9 @@ internal object UnmaskableSensitives {
             if (SensitiveSchemas.SENSITIVE in schema) {
                 SensitiveSchemas.unmaskable(schema, defs)?.let { found("$path $it") }
             }
+            SensitiveSchemas.unwalked(schema, defs)?.let { keyword ->
+                found("$path holds a @Sensitive value below $keyword, which no read walks")
+            }
             ALTERNATIVES.forEach { key ->
                 (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>()?.takeIf { it.size > 1 }?.let { branches ->
                     SensitiveSchemas.conflict(branches, defs)?.let { found("$path: its alternatives $it") }
@@ -183,16 +188,6 @@ internal object UnmaskableSensitives {
             NESTED.forEach { walk(schema[it], path) }
             BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
         }
-    }
-
-    /** Whether [node], or any schema it holds or refers to through [defs], declares `x-wow-sensitive`. */
-    private fun holdsSensitive(defs: Map<String, Any?>, node: Any?, seen: Set<String>): Boolean = when (node) {
-        is Map<*, *> ->
-            QueryKeywords.SENSITIVE_KEYWORD in node ||
-                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs, defs[key], seen + key) } == true ||
-                node.values.any { holdsSensitive(defs, it, seen) }
-        is List<*> -> node.any { holdsSensitive(defs, it, seen) }
-        else -> false
     }
 
     /**

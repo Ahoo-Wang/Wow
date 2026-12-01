@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * How [SchemaCompatibility] reads a JSON Schema of the Manifest: a `$ref` resolved into its side's `$defs` with the
@@ -40,16 +41,17 @@ internal object SchemaShapes {
     const val PREFIX_ITEMS = "prefixItems"
 
     /**
-     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
-     * a place under it is named by (`lines[]`, `meta{}`).
+     * The keywords of the one schema a value holds others of, with the mark a place under it is named by
+     * ([SensitiveSchemas.CONTAINED], the one statement the reader shares).
      */
-    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL_PROPERTIES to "{}")
+    val CONTAINED: Map<String, String> = SensitiveSchemas.CONTAINED
 
     /**
-     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
-     * positions. A walk of what a payload holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED].
+     * The keywords of a list of schemas a value holds or matches ([SensitiveSchemas.BRANCHES]). A walk of what a payload
+     * holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED], and a schema below any other
+     * keyword that holds a sensitive value is refused ([SensitiveSchemas.unwalked]).
      */
-    val BRANCHES = listOf(ALL_OF, ANY_OF, ONE_OF, PREFIX_ITEMS)
+    val BRANCHES: List<String> = SensitiveSchemas.BRANCHES
 
     /** The bounds a larger value of narrows: a raised one accepts fewer values. */
     val LOWER_BOUNDS = setOf("minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum")

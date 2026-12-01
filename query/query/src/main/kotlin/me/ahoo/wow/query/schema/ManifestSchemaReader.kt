@@ -77,6 +77,12 @@ internal class ManifestSchemaReader(
     ).settled(field.path)
 
     private fun read(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration {
+        // The build refuses the same value (SensitiveSchemas); a Manifest that holds it fails here, closed.
+        SensitiveSchemas.unwalked(schema, defs)?.let { keyword ->
+            throw QuerySchemaConflictException(
+                "Masked query schema holds a @Sensitive value below $keyword at [$field], which no read walks.",
+            )
+        }
         val parts = buildList {
             structure(schema, field, resolving)?.let(::add)
             schema.ref()?.let { add(reference(it, field, resolving)) }
