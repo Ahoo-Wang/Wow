@@ -30,12 +30,13 @@ import me.ahoo.wow.manifest.SensitiveSchemas.writeOnlyIn
 internal class UnionWalk(private val defs: Map<String, Any?>) {
     fun first(node: Any?, path: String, resolving: Set<String>): String? {
         val schema = node as? Map<*, *> ?: return null
-        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(::isNull)
+        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(SensitiveSchemas::isNullAlternative)
         val positions = schema.list(PREFIX_ITEMS)
-        // A tuple's positions are its `prefixItems` and its `items` together, as the reader reads them; `items: false`
-        // allows no more positions, and `items: true` any value at them.
-        val tuple = (positions + listOfNotNull(schema[ITEMS]?.takeIf { it != false })).takeIf { positions.isNotEmpty() }
-            .orEmpty().filterNot(::isNull)
+        // A tuple's positions are its `prefixItems` and what follows them: `items` a schema, or any value where it is
+        // `true` or absent (which the reader reads as the prefix's), none where it is `false`.
+        val rest = if (ITEMS in schema) schema[ITEMS]?.takeIf { it != false } else true
+        val tuple = (positions + listOfNotNull(rest)).takeIf { positions.isNotEmpty() }.orEmpty()
+            .filterNot(SensitiveSchemas::isNullAlternative)
         val union = branches.takeIf { it.size > 1 } ?: tuple.takeIf { it.size > 1 }
         union?.firstNotNullOfOrNull { removalIn(it, resolving) }?.let { found ->
             return SensitiveSchemas.belowUnion(path, found)
@@ -51,13 +52,6 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
             }
             ?: (listOf(schema[ITEMS]) + positions).firstNotNullOfOrNull { first(it, "$path[]", resolving) }
             ?: first(schema[ADDITIONAL], "$path{}", resolving)
-    }
-
-    /** Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. */
-    private fun isNull(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
-        "null" -> true
-        is List<*> -> type.isNotEmpty() && type.all { it == "null" }
-        else -> false
     }
 
     /**

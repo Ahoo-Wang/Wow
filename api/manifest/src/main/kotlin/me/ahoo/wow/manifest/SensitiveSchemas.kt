@@ -288,6 +288,16 @@ object SensitiveSchemas {
      */
     fun writeOnly(schema: Any?, defs: Map<String, Any?>): Boolean = markOf(schema, defs, emptySet()) == Mark.MARKED
 
+    /**
+     * Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. The one predicate
+     * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
+     */
+    internal fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
+        "null" -> true
+        is List<*> -> type.isNotEmpty() && type.all { it == "null" }
+        else -> false
+    }
+
     /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
     private enum class Mark { MARKED, UNMARKED, MIXED }
 
@@ -299,7 +309,7 @@ object SensitiveSchemas {
         ) + schema.list("allOf").map { markOf(it, defs, seen) }
         if (Mark.MARKED in parts) return Mark.MARKED
         if (Mark.MIXED in parts) return Mark.MIXED
-        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
+        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(::isNullAlternative)
         return branches.map { markOf(it, defs, seen) }.toSet().singleOrNull()
             ?: if (branches.isEmpty()) Mark.UNMARKED else Mark.MIXED
     }
