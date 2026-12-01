@@ -85,8 +85,9 @@ object PostgresTimeouts {
      * Bounds the transaction [connection] has just opened by its network timeout: its statements and its
      * lock waits by [serverMillis], its idle time, between two statements, by twice the network timeout. A query's
      * transaction gives its own budget instead ([statementMillis]) and is [readOnly], of one snapshot
-     * ([TransactionBound]). One round trip, before the transaction's first statement (`SET TRANSACTION` fails after a
-     * query); nothing on a connection without a network timeout that is given neither. A store's own transaction sends them with its first statement instead ([inTransaction]).
+     * ([TransactionBound]). One round trip, before the transaction's first statement (`SET TRANSACTION ISOLATION
+     * LEVEL` fails after a query); nothing on a connection without a network timeout that is given neither. A store's
+     * own transaction sends them with its first statement instead ([inTransaction]).
      */
     fun boundTransaction(connection: Connection, statementMillis: Long? = null, readOnly: Boolean = false) {
         val bound = transactionBound(connection, statementMillis, readOnly) ?: return

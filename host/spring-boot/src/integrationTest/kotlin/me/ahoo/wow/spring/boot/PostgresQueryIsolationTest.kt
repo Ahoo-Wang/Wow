@@ -41,9 +41,9 @@ import javax.sql.DataSource
 
 /**
  * A HikariCP pool whose query statements wait at a [gate] while it is set, holding their connections as a slow query
- * does: a query transaction is the one whose first statement starts read-only ([QUERY_START]). It says its size and
- * the threads awaiting a connection as HikariCP does, so the store derives its queries' bound and its write pressure
- * from it.
+ * does: a query transaction is the one whose first statement starts with `SET TRANSACTION` ([QUERY_START]). It says
+ * its size and the threads awaiting a connection as HikariCP does, so the store derives its queries' bound and its
+ * write pressure from it.
  */
 class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, AutoCloseable {
     /** While set, every query waits until it is counted down. */
