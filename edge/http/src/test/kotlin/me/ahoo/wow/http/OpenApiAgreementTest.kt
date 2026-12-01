@@ -370,6 +370,9 @@ class OpenApiAgreementTest {
         // What the public port refuses of every request before its route reads it.
         operation.send("an unknown Wow header", headers = mapOf("Wow-Nope" to "1"))
             .assertProblem(400, FrameworkCodes.REQUEST_MALFORMED, operation)
+        // A query parameter the route does not read: refused as its family refuses one, each listed (#7528).
+        operation.send("an unknown query parameter", uri = "${operation.uri}?unknown=1").status.assert()
+            .describedAs(operation.name).isEqualTo(BAD_REQUEST)
         operation.send("Wow-Call", headers = mapOf(WowHeaders.CALL to "x"))
             .assertProblem(403, FrameworkCodes.AUTH_FORBIDDEN, operation)
         operation.send("Wow-Reveal", headers = mapOf(WowHeaders.REVEAL to "x"))
