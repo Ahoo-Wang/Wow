@@ -70,6 +70,7 @@ import kotlin.time.Duration.Companion.seconds
  * the stock's contract, and sends it to the stock's command topic, the path a saga's command takes; the stock intake
  * executes it and signals the waiting sales node.
  */
+@Suppress("LargeClass")
 class PeerCommandsTest {
     private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
