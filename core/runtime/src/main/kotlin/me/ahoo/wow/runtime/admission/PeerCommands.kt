@@ -90,23 +90,23 @@ class PeerCommands(
     /**
      * Where a command of the command type [name] (`ctx.agg.Command`, or a system command's system name) to an aggregate
      * of [context], sent for the [actingTenant] ([me.ahoo.wow.runtime.cluster.CommandWire.actingTenant]) in the
-     * [target] its caller's request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), is written: that
-     * context's command topic; null without a transport.
+     * [target] its caller's request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked as a caller's
+     * request when [requested] ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), is written: that context's command
+     * topic; null without a transport.
      */
-    fun relayOf(context: String, name: String, actingTenant: String?, target: TargetScope?): CommandRelay? {
+    fun relayOf(
+        context: String,
+        name: String,
+        actingTenant: String?,
+        target: TargetScope?,
+        requested: Boolean,
+    ): CommandRelay? {
         val commands = sender ?: return null
         return object : CommandRelay {
             override val topic: String = commands.topicOf(context)
 
-            // A caller's request is marked as one, which the target's intake reads (#7676); the service as itself is not.
             override suspend fun send(command: Command<*>, wait: WaitContext?) = commands.send(
-                ClusterCodec.wire(
-                    name,
-                    command,
-                    actingTenant = actingTenant,
-                    target = target,
-                    relayed = command.caller?.service == false,
-                ),
+                ClusterCodec.wire(name, command, actingTenant = actingTenant, target = target, relayed = requested),
                 wait,
             )
         }

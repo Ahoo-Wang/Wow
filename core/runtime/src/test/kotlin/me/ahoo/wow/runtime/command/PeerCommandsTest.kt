@@ -366,7 +366,8 @@ class PeerCommandsTest {
                 ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
                 CommandSender(ContractDirectory(stockManifest()), SourceTopics(topics, PREFIX, topics)),
             )
-            peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null, null)!!.topic.assert().isEqualTo(COMMANDS)
+            val relay = peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null, null, requested = true)
+            relay!!.topic.assert().isEqualTo(COMMANDS)
         }
 
     @Test

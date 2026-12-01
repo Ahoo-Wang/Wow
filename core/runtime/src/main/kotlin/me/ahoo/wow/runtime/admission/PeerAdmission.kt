@@ -99,11 +99,13 @@ internal class PeerAdmission(
         val target = request.targetScope
         val named = target?.elsewhereFor(request.caller)
         val acting = request.caller.tenantId.takeIf { named?.tenantId == null && request.tenantId == null }
-        val relay = peers.relayOf(type.context, peer.name, acting, target) ?: return facts.refuse(
-            FrameworkCodes.COMMAND_UNHANDLED,
-            "$type is of context ${type.context}, which another service serves: its commands go through its command " +
-                "topic, and this node has no command transport.",
-        )
+        // A caller's request is marked as one, which the peer's intake reads (#7676); the service as itself is not.
+        val relay = peers.relayOf(type.context, peer.name, acting, target, requested = !request.caller.service)
+            ?: return facts.refuse(
+                FrameworkCodes.COMMAND_UNHANDLED,
+                "$type is of context ${type.context}, which another service serves: its commands go through its " +
+                    "command topic, and this node has no command transport.",
+            )
         // 2. The identity.
         val idProperty = peer.idProperty
         val owned = aggregate.idSource == AggregateIdSource.OWNER
