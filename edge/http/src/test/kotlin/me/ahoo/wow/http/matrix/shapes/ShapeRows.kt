@@ -48,8 +48,6 @@ object ShapeKnownDifferences {
             ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE) +
             allowGetters()
 
-    private fun read(vararg leaves: Pair<String, Leaf>) = ShapeAnswer.Read(leaves.toMap())
-
     /**
      * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's
      * JSON writes: the state and event reads drop it as undeclared, and a query naming it is refused. The published
