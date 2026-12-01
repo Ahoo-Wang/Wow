@@ -54,9 +54,10 @@ internal object CommandBodyProperties {
                     )
                     // A writer that cannot say the class's properties from the class (a class-level serializer of its
                     // own, @JsonValue, @JsonAnyGetter, a value class) leaves it unknown, and unknown passes.
-                    val body = CommandBodyJson.properties(type) ?: return@forEach
-                    val wow = CommandBodyJson.properties(type, WowJson.mapper) ?: return@forEach
-                    val written = body + wow
+                    val body = CommandBodyJson.properties(type)
+                    val writers = listOf(body, CommandBodyJson.properties(type, WowJson.mapper))
+                    if (writers.any { it == null }) return@forEach
+                    val written = writers.flatMap { it.orEmpty() }.toSet()
                     named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
                         val what = "its $mark property $property"
                         add("$label: $what is written neither by a node's body nor by Wow's JSON")
