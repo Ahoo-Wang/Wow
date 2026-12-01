@@ -49,7 +49,12 @@ internal object JavaNullability {
      * Whether the Java property [property] of [declaring], of the JVM type [type], takes `null`; [own] is the member
      * the generator offers it by, a field or a getter, read when Jackson knows no property of it.
      */
-    fun takesNull(type: Class<*>, declaring: Class<*>, property: BeanPropertyDefinition?, own: AnnotatedElement): Boolean {
+    fun takesNull(
+        type: Class<*>,
+        declaring: Class<*>,
+        property: BeanPropertyDefinition?,
+        own: AnnotatedElement,
+    ): Boolean {
         if (type.isPrimitive) return false
         val marks = marksOf(property, own)
         return when {

@@ -300,8 +300,7 @@ internal class SchemaIntrospector(
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
-            .withCustomDefinitionProvider(WireTypes.kotlinDurations<FieldScope>())
-            .withCustomDefinitionProvider(WireTypes.kotlinUnsigned<FieldScope>())
+            .withCustomDefinitionProvider(WireTypes.kotlinValues<FieldScope>())
             .withInstanceAttributeOverride { attributes, field, _ ->
                 queryKeywords.overrideMemberAttributes(
                     attributes,
@@ -316,8 +315,7 @@ internal class SchemaIntrospector(
             .withNullableCheck(names::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
-            .withCustomDefinitionProvider(WireTypes.kotlinDurations<MethodScope>())
-            .withCustomDefinitionProvider(WireTypes.kotlinUnsigned<MethodScope>())
+            .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
             .withInstanceAttributeOverride { attributes, method, _ ->
                 queryKeywords.overrideMemberAttributes(
                     attributes,
@@ -466,7 +464,8 @@ internal class SchemaIntrospector(
         fun takesNull(member: MemberScope<*, *>): Boolean {
             KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
             val own = member.rawMember as AnnotatedElement
-            return JavaNullability.takesNull(member.type.erasedType, member.declaringType.erasedType, propertyOf(member), own)
+            val declaring = member.declaringType.erasedType
+            return JavaNullability.takesNull(member.type.erasedType, declaring, propertyOf(member), own)
         }
 
         /**

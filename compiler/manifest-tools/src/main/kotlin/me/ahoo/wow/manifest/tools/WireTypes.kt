@@ -172,10 +172,23 @@ internal object WireTypes {
     val FORMATS: Map<Class<*>, String> = SCALARS.mapNotNull { (type, scalar) -> scalar.format?.let { type to it } }.toMap()
 
     /**
+     * The schema of a property Kotlin declares as a value class the JVM holds as a primitive, as Wow's JSON writes it:
+     * a `kotlin.time.Duration` ([kotlinDurations]) or an unsigned number ([kotlinUnsigned]). None for any other.
+     */
+    fun <M : MemberScope<*, *>> kotlinValues(): CustomPropertyDefinitionProvider<M> {
+        val durations = kotlinDurations<M>()
+        val unsigned = kotlinUnsigned<M>()
+        return CustomPropertyDefinitionProvider { member, context ->
+            durations.provideCustomSchemaDefinition(member, context)
+                ?: unsigned.provideCustomSchemaDefinition(member, context)
+        }
+    }
+
+    /**
      * The schema of a property Kotlin declares as a `kotlin.time.Duration`, which the JVM holds as a `long`: the
      * ISO-8601 text Wow's JSON writes, as [SCALARS] describes a `Duration` it holds as a class. None for any other.
      */
-    fun <M : MemberScope<*, *>> kotlinDurations(): CustomPropertyDefinitionProvider<M> =
+    private fun <M : MemberScope<*, *>> kotlinDurations(): CustomPropertyDefinitionProvider<M> =
         CustomPropertyDefinitionProvider { member, context ->
             val unboxed = member.type.erasedType.isPrimitive
             if (!unboxed || KotlinMembers.typeOf(member)?.classifier != kotlin.time.Duration::class) {
@@ -193,7 +206,7 @@ internal object WireTypes {
      * The schema of a property Kotlin declares as an unsigned number, which the JVM holds as its signed primitive: the
      * unsigned class's ([SCALARS], [BOUNDS]), as Wow's JSON writes it, not the primitive's (#7679). None for any other.
      */
-    fun <M : MemberScope<*, *>> kotlinUnsigned(): CustomPropertyDefinitionProvider<M> =
+    private fun <M : MemberScope<*, *>> kotlinUnsigned(): CustomPropertyDefinitionProvider<M> =
         CustomPropertyDefinitionProvider { member, context ->
             val declared = (KotlinMembers.typeOf(member)?.classifier as? kotlin.reflect.KClass<*>)?.java
             val bounds = declared?.let(BOUNDS::get)

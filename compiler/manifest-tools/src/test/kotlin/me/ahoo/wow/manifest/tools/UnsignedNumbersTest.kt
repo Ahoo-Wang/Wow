@@ -119,13 +119,15 @@ class UnsignedNumbersTest {
 
     @Test
     fun `a state view reads each back as the class its schema names`() {
-        val contract = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(HeldUnsigned::class.java))
-        val view = StateViewSources(contract.defs, mapOf("shop" to "shop.contract")) { false }
-            .of(contract.contexts.single()).single().text
-        view.assert().contains("val maybe: kotlin.UInt?", "kotlin.collections.List<kotlin.UInt>", "kotlin.ULong>")
-        val numbers = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(UnsignedNumbers::class.java))
-        StateViewSources(numbers.defs, mapOf("shop" to "shop.contract")) { false }.of(numbers.contexts.single()).single()
-            .text.assert().contains("val uByte: kotlin.UByte", "val uLong: kotlin.ULong", "val number: kotlin.Number")
+        fun viewOf(state: Class<*>): String {
+            val contract = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(state))
+            val sources = StateViewSources(contract.defs, mapOf("shop" to "shop.contract")) { false }
+            return sources.of(contract.contexts.single()).single().text
+        }
+        viewOf(HeldUnsigned::class.java).assert()
+            .contains("val maybe: kotlin.UInt?", "kotlin.collections.List<kotlin.UInt>", "kotlin.ULong>")
+        viewOf(UnsignedNumbers::class.java).assert()
+            .contains("val uByte: kotlin.UByte", "val uLong: kotlin.ULong", "val number: kotlin.Number")
     }
 
     private companion object {
