@@ -45,6 +45,12 @@ internal object UnsignedValueClasses {
         roots.distinct().forEach(walk::walk)
     }.distinct()
 
+    /** Fails with [problem] when [problems] finds any of [roots]' properties so typed. */
+    fun refuse(roots: Collection<Class<*>>) {
+        val found = problems(roots)
+        check(found.isEmpty()) { problem(found) }
+    }
+
     /** The failure of [problems]: each property, why, and the ways out. */
     fun problem(problems: List<String>): String =
         "Properties whose type is a value class over an unsigned number, which Wow's JSON writes as its signed " +
