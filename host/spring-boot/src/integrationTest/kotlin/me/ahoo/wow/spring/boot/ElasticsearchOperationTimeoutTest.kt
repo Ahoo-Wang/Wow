@@ -50,24 +50,29 @@ class UnboundedElasticsearchClient {
 class ElasticsearchOperationTimeoutTest {
     private val run: String = UUID.randomUUID().toString().take(SUFFIX)
 
+    private fun settings(): Array<Pair<String, Any>> = arrayOf(
+        "wow.log.partitions" to 2,
+        "wow.state-cache.capacity" to 0,
+        "wow.stores.mongo.type" to "mongo",
+        "wow.stores.mongo.database" to "es_timeout_log_$run",
+        "test.mongo.url" to WowContainers.mongoUrl,
+        "wow.log.store" to "mongo",
+        "wow.stores.es.type" to "elasticsearch",
+        "wow.stores.es.index-prefix" to "timeout$run",
+        "wow.aggregates.[$BANK.account].snapshot.store" to "es",
+    )
+
+    /**
+     * The host whose store's requests are bounded by 2 s. A host's first start prepares the store's indexes (it creates
+     * them, waits for their shards, maps the state's fields and starts their rewrite), the slowest requests a start
+     * makes, which a loaded runner's Elasticsearch may take longer than that to answer (#7103): a host bounded by the
+     * store's default prepares them first. The 2 s bound then holds every request of this host but that preparation:
+     * the reads its start makes of indexes already there and active, its commands' loads and snapshot writes, and the
+     * paused server's requests, which the test is about.
+     */
     private val host: Host by lazy {
-        startHost(
-            "wow.log.partitions" to 2,
-            "wow.state-cache.capacity" to 0,
-            "wow.stores.mongo.type" to "mongo",
-            "wow.stores.mongo.database" to "es_timeout_log_$run",
-            "test.mongo.url" to WowContainers.mongoUrl,
-            "wow.log.store" to "mongo",
-            "wow.stores.es.type" to "elasticsearch",
-            "wow.stores.es.index-prefix" to "timeout$run",
-            "wow.stores.es.operation-timeout" to "PT2S",
-            "wow.aggregates.[$BANK.account].snapshot.store" to "es",
-            sources = listOf(
-                HostTestApp::class.java,
-                UnboundedElasticsearchClient::class.java,
-                MongoClientConfiguration::class.java,
-            ),
-        )
+        startHost(*settings(), sources = SOURCES).close()
+        startHost(*settings(), "wow.stores.es.operation-timeout" to "PT2S", sources = SOURCES)
     }
 
     @AfterAll
@@ -125,6 +130,12 @@ class ElasticsearchOperationTimeoutTest {
 
         /** The address of the test's own Elasticsearch, which it pauses. */
         val address: String get() = elasticsearch.httpHostAddress
+
+        private val SOURCES = listOf(
+            HostTestApp::class.java,
+            UnboundedElasticsearchClient::class.java,
+            MongoClientConfiguration::class.java,
+        )
 
         private const val OK = 200
         private const val SUFFIX = 8
