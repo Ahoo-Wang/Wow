@@ -87,6 +87,18 @@ class StrictReadsTest {
         val bytes = WowJson.mapper.writeValueAsString(byteArrayOf(1, 2, 3))
         WowJson.mapper.readValue(bytes, ByteArray::class.java).assert().containsExactly(1, 2, 3)
     }
+
+    @Test
+    fun `a Number should read an integer as the narrowest class that holds it, and write a Double's NaN as a string`() {
+        listOf("7", "9007199254740993", "12345678901234567890123", "1.5").map {
+            WowJson.mapper.readValue(it, Number::class.java).javaClass.simpleName
+        }.assert().containsExactly("Integer", "Long", "BigInteger", "BigDecimal")
+        // As a Double is: the string, which a Number's reader refuses (a row of the table).
+        WowJson.mapper.writeValueAsString(Holder(Double.NaN)).assert().isEqualTo("""{"number":"NaN"}""")
+    }
+
+    /** A Number held as a property. */
+    data class Holder(val number: Number)
 }
 
 /** The rows [StrictReadsTest] reads, and the reference page's test holds the page to. */
@@ -176,6 +188,26 @@ internal object StrictReadsTable {
         wrongKind(BigInteger::class.java, "1.5", "an integer", "a number")
         wrongKind(BigInteger::class.java, "1e3", "an integer", "a number")
         wrongKind(BigInteger::class.java, "\"12\"", "an integer", "a string")
+        // Kotlin's unsigned numbers (#7679): a negative number or one past the range is refused, never wrapped, naming
+        // the range (#7723); a decimal and a string are refused as every integer refuses them.
+        outOfRange(UByte::class.java, "-1", "0 to 255")
+        outOfRange(UByte::class.java, "256", "0 to 255")
+        outOfRange(UShort::class.java, "65536", "0 to 65535")
+        outOfRange(UInt::class.java, "-1", "0 to 4294967295")
+        outOfRange(UInt::class.java, "4294967296", "0 to 4294967295")
+        wrongKind(UInt::class.java, "1.5", "an integer", "a number")
+        wrongKind(UInt::class.java, "\"7\"", "an integer", "a string")
+        outOfRange(ULong::class.java, "-1", "0 to 18446744073709551615")
+        outOfRange(ULong::class.java, "18446744073709551616", "0 to 18446744073709551615")
+        // A Number reads any number exactly: an integer as the narrowest of an Integer, a Long and a BigInteger, a
+        // decimal as a BigDecimal (#7679). It refuses the string Wow's JSON writes of a Double's NaN it holds.
+        reads(Number::class.java, "7")
+        reads(Number::class.java, "9007199254740993")
+        reads(Number::class.java, "12345678901234567890123")
+        reads(Number::class.java, "1.5")
+        reads(Number::class.java, "1e400", "1E+400")
+        wrongKind(Number::class.java, "\"1.5\"", "a number", "a string")
+        wrongKind(Number::class.java, "\"NaN\"", "a number", "a string")
         // Floats: no string but the three Wow writes; a number beyond the range reads as IEEE 754 rounds it.
         listOf(float, double).forEach { type ->
             listOf("\"NaN\"", "\"Infinity\"", "\"-Infinity\"").forEach { reads(type, it) }

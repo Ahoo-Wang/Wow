@@ -37,7 +37,7 @@ import me.ahoo.wow.viewstore.api.view.ShareView
  * - The owner `(system)`'s writes need [ViewStoreRoles.SYSTEM_WRITER].
  * - A user writes its own views; the kernel keeps it to them.
  * - A write in a scope without an owner is refused: the kernel checks only the parts of the scope a
- *   command has, so a tenant-level or anonymous caller, or `Wow-Scope` naming a tenant alone, would
+ *   command has, so a tenant-level or anonymous caller, or a `Wow-Scope` naming no owner (`owner=?0`), would
  *   reach every owner's views and preferences, the reserved owners' among them, without the roles above.
  * - Preferences are written in the caller's own scope alone: [PreferencesTarget] derives their id
  *   from the caller's owner, as a transformer does not see the scope `Wow-Scope` targets, so a caller acting as

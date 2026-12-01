@@ -20,7 +20,7 @@ description: Wow TypeScript 包、编译器和服务给出的消息是什么意�
 | 消息 | 原因 | 修复 |
 | --- | --- | --- |
 | 过滤字段上的 `TS2345`，例如 `'status'` 或 `'state.statsu'` | 查询客户端为它的字段提供类型：系统字段，以及生成的 `<Aggregate>StateField`。状态字段位于 `state.` 之下 | 写成 `state.status`；服务改变了的话就重新生成 |
-| 金额或 ID 上的 `TS2322: Type 'number' is not assignable to type 'string'` | `Long`、`BigInteger` 或 `BigDecimal` 字段是 `string`，精确地读取和写入 | 以文本传入它的数字：`unitPrice: '19.90'`（[精确数字](./generate#exact-numbers)） |
+| 金额或 ID 上的 `TS2322: Type 'number' is not assignable to type 'string'` | `Long`、`UInt`、`BigInteger`、`ULong`、`BigDecimal` 或 `Number` 字段是 `string`，精确地读取和写入 | 以文本传入它的数字：`unitPrice: '19.90'`（[精确数字](./generate#exact-numbers)） |
 | 查询记录上的 `TS2339: Property '…' does not exist` | 查询的 `projection.include` 没有包含那条路径，结果被收窄到它包含的内容 | 包含这条路径，或者去掉投影 |
 | `NodeNext` 下的 `TS2307: Cannot find module './generated'` | Node 解析需要指向文件 | 导入 `./generated/index.js` |
 | `TS2882: Cannot find module or type declarations for side-effect import of '…/styles.css'` | TypeScript 6 会检查副作用导入 | Vite 项目通过 `vite/client` 声明 `*.css`；其他项目加上 `declare module '*.css';` |
