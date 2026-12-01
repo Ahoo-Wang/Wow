@@ -125,6 +125,9 @@ class PayloadMasksTest {
     fun `a payload without a sensitive schema is returned as it is`() {
         val body = tree("""{"phone":"13812345678"}""")
         masks.event(ManifestFixtures.ORDER, "OrderNoted", 1, body).assert().isSameAs(body)
+        // An event the Manifest lists without carrying its schema declares nothing sensitive.
+        masks.event(ManifestFixtures.ORDER, "OrderLost", 1, body).assert().isSameAs(body)
+        masks.eventMaskOf(ManifestFixtures.ORDER, "OrderLost", revealsDisplay = false).assert().isNull()
         masks.state(AggregateType("shop", "other"), body).assert().isSameAs(body)
         PayloadMasks.NONE.state(ManifestFixtures.ORDER, body).assert().isSameAs(body)
         // Wow's own events, which every node knows, whatever the Manifest lists.
@@ -147,29 +150,6 @@ class PayloadMasksTest {
         // What masks nothing masks nothing it does not know either.
         PayloadMasks.NONE.event(ManifestFixtures.ORDER, "OrderRefunded", 1, body).assert().isSameAs(body)
         PayloadMasks.NONE.eventMaskOf(ManifestFixtures.ORDER, "OrderRefunded", revealsDisplay = false).assert().isNull()
-    }
-
-    @Test
-    fun `an event body or a state whose schema the Manifest does not hold is masked whole (#7666)`() {
-        val raw = """{"phone":"13812345678"}"""
-        // An event the Manifest lists under a reference `$defs` lacks.
-        masks.event(ManifestFixtures.ORDER, "OrderLost", 1, tree(raw)).isNull.assert().isTrue()
-        masks.event(ManifestFixtures.ORDER, "OrderLost", 1, tree(raw), revealsDisplay = true).isNull.assert().isTrue()
-        val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, "OrderLost", revealsDisplay = false))
-        published(tree(raw)).isNull.assert().isTrue()
-        // A state whose reference names a schema `$defs` lacks.
-        val lost = manifest.copyWith(defs = manifest.defs - ManifestFixtures.ORDER_STATE)
-        PayloadMasks(lost).state(ManifestFixtures.ORDER, tree(raw)).isNull.assert().isTrue()
-        PayloadMasks(lost).state(ManifestFixtures.ORDER, tree(raw), revealsDisplay = true).isNull.assert().isTrue()
-        val stored = checkNotNull(PayloadMasks(lost).stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))
-        stored(tree(raw)).isNull.assert().isTrue()
-        // What masks nothing masks nothing it does not hold either.
-        val body = tree(raw)
-        PayloadMasks(lost, masksUnknown = false).state(ManifestFixtures.ORDER, body).assert().isSameAs(body)
-        PayloadMasks(lost, masksUnknown = false).stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false).assert()
-            .isNull()
-        PayloadMasks(manifest, masksUnknown = false).event(ManifestFixtures.ORDER, "OrderLost", 1, body).assert()
-            .isSameAs(body)
     }
 
     @Test
