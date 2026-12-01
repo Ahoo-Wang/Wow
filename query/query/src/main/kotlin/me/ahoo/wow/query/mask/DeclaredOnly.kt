@@ -38,7 +38,7 @@ import tools.jackson.databind.node.ObjectNode
  * write-only property, so a value with nothing to remove is answered as the same nodes, nothing copied for it.
  */
 internal class DeclaredOnly private constructor(private val root: Shape) {
-    /** [node] with every property its schema does not declare, or marks `writeOnly`, removed, in place: the same node. */
+    /** [node] with every property its schema does not declare or marks `writeOnly` removed, in place: the same node. */
     fun prune(node: JsonNode): JsonNode {
         root.prune(node)
         return node
@@ -119,18 +119,22 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
                     declared = schema.declaredNames?.takeIf { trims },
                     writeOnly = schema.writeOnlyNames,
                     properties = schema.properties.mapNotNull { (name, value) ->
-                        shapeOf(value, trims)?.takeIf { it.walks }?.let { name to it }
+                        walking(value, trims)?.let { name to it }
                     }.toMap(),
                     named = schema.properties.keys,
-                    values = schema.additionalProperties?.let { shapeOf(it, trims) }?.takeIf { it.walks },
+                    values = schema.additionalProperties?.let { walking(it, trims) },
                 ),
                 items = null,
             )
-            QueryValueKind.ARRAY -> schema.items?.let { shapeOf(it, trims) }?.takeIf { it.walks }?.let { Shape(null, it) }
+            QueryValueKind.ARRAY -> schema.items?.let { walking(it, trims) }?.let { Shape(null, it) }
             QueryValueKind.UNION -> schema.alternatives.mapNotNull { shapeOf(it, trims) }.reduceOrNull(Shape::merge)
             QueryValueKind.UNKNOWN -> OPEN
             QueryValueKind.SCALAR, QueryValueKind.NULL -> null
         }
+
+        /** The shape of [schema] when a walk descends into it ([Shape.walks]); `null` when it holds nothing to remove. */
+        private fun walking(schema: QueryValueSchema, trims: Boolean): Shape? =
+            shapeOf(schema, trims)?.takeIf { it.walks }
 
         private fun <T> merge(left: T?, right: T?, both: (T, T) -> T): T? =
             if (left == null || right == null) left ?: right else both(left, right)
