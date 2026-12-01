@@ -91,6 +91,16 @@ class UnreadKeysTest {
     }
 
     @Test
+    fun `a property named as a keyword that holds values is a name, a sensitive value below it fails the generation`() {
+        val pan = """{"type":"string","x-wow-sensitive":{"level":"confidential"}}"""
+        listOf("default", "const", "enum", "examples", "x-wow-note").forEach { name ->
+            val schema = """{"type":"object","if":{"properties":{"$name":$pan}}}"""
+            refusal(mapOf("${UnreadWallet::class.java.name}#cards" to schema), UnreadWallet::class.java).assert()
+                .describedAs(name).contains("shop.plan state: state.cards holds a @Sensitive value below if")
+        }
+    }
+
+    @Test
     fun `a key that holds values and no schema should pass whatever it holds`() {
         val values = """{"type":"object","default":$card,"examples":[$card],"const":$card,"enum":[$card],""" +
             """"x-wow-note":$card}"""

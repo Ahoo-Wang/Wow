@@ -163,6 +163,36 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `a property named as a keyword that holds values is a name, below which a sensitive value is refused`() {
+        val pan = mapOf("type" to "string", SensitiveSchemas.SENSITIVE to mapOf("level" to "confidential"))
+        listOf("default", "const", "enum", "examples", "x-wow-note").forEach { name ->
+            mapOf(
+                "if" to mapOf("type" to "object", "if" to mapOf("properties" to mapOf(name to pan))),
+                "patternProperties" to mapOf("type" to "object", "patternProperties" to mapOf(name to pan)),
+                "dependentSchemas" to mapOf(
+                    "type" to "object",
+                    "dependentSchemas" to mapOf(name to mapOf("properties" to mapOf("pan" to pan))),
+                ),
+                "\$defs" to mapOf("type" to "object", "\$defs" to mapOf(name to pan)),
+            ).forEach { (key, schema) ->
+                assertThrows<QuerySchemaConflictException> { read(emptyMap(), schema) }.message.assert()
+                    .describedAs("$name below $key").contains("below $key at [state]")
+            }
+        }
+    }
+
+    @Test
+    fun `a definition reached only through a property named as such a keyword is followed`() {
+        val holder = mapOf("type" to "object", "additionalProperties" to mapOf("\$dynamicRef" to "#"))
+        val named = mapOf(
+            "type" to "object",
+            "properties" to mapOf("default" to mapOf("\$ref" to "#/\$defs/a.Holder")),
+        )
+        assertThrows<QuerySchemaConflictException> { read(mapOf("a.Holder" to holder), named) }.message.assert()
+            .contains("refers where no walk follows", "in a.Holder")
+    }
+
+    @Test
     fun `a key that holds values and no schema should be read as before, whatever it holds`() {
         val values = mapOf(
             "type" to "object",
