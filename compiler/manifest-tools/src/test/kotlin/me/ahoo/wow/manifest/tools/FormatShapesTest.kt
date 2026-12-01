@@ -53,6 +53,8 @@ data class Point(val x: Int, val y: Int)
 data class OtherShapes(
     @field:JsonFormat(shape = JsonFormat.Shape.ARRAY) val instantArray: Instant,
     @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val instantObject: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.POJO) val instantPojo: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instantArrayItems: Array<Instant>,
     @field:JsonFormat(shape = JsonFormat.Shape.BOOLEAN) val textBoolean: String,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER_FLOAT) val textFloat: String,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val flag: Boolean,
@@ -73,7 +75,14 @@ data class WrittenAsDescribed(
     @field:JsonFormat(shape = JsonFormat.Shape.STRING) val level: NamedLevel,
     @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val item: Item,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val counts: Map<String, Int>,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val maybe: java.util.Optional<Int>,
+    @field:JsonFormat(pattern = "x") val patterned: Item,
+    val lenient: Lenient,
 )
+
+/** A class whose format only reads leniently: it writes as its schema describes. */
+@JsonFormat(lenient = com.fasterxml.jackson.annotation.OptBoolean.TRUE)
+data class Lenient(val note: String)
 
 data class Item(val sku: String)
 
@@ -113,6 +122,8 @@ class FormatShapesTest {
         assertThrows<IllegalStateException> { complete(OtherShapes::class.java) }.message.assert().contains(
             "$owner.instantArray (java.time.Instant): @JsonFormat(shape = ARRAY) writes it as an array",
             "$owner.instantObject (java.time.Instant): @JsonFormat(shape = OBJECT) writes it as an object",
+            "$owner.instantPojo (java.time.Instant): @JsonFormat(shape = POJO) writes it as an object",
+            "$owner.instantArrayItems[] (java.time.Instant): @JsonFormat(shape = NUMBER) writes it as a number",
             "$owner.textBoolean (java.lang.String): @JsonFormat(shape = BOOLEAN) writes it as a boolean",
             "$owner.textFloat (java.lang.String): @JsonFormat(shape = NUMBER_FLOAT) writes it as a number",
             "$owner.flag (boolean): @JsonFormat(shape = NUMBER) writes it as a number, which its schema describes as " +

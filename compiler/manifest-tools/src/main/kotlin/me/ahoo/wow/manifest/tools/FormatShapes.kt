@@ -88,10 +88,11 @@ internal object FormatShapes {
         type.getAnnotation(JsonFormat::class.java)?.let(JsonFormat.Value::from)
             ?.takeIf { it.shape != JsonFormat.Shape.ANY || it.hasPattern() }
 
-    /** Whether [type] is a date or a time, which a pattern writes in another text than the one its class reads. */
-    private fun isTemporal(type: Class<*>): Boolean =
-        type.name.startsWith("java.time.") || type == java.util.Date::class.java ||
-            type == java.util.Calendar::class.java
+    /**
+     * Whether [type] is a date or a time of no format of its own (a `LocalDateTime`, a `YearMonth`), which a pattern
+     * writes in another text than the one its class reads; a `Date` or a `Calendar` has its format, `date-time`.
+     */
+    private fun isTemporal(type: Class<*>): Boolean = type.name.startsWith("java.time.")
 
     /**
      * Where the [roots], the classes a fragment refers to, hold a value a `@JsonFormat` writes otherwise than its schema
