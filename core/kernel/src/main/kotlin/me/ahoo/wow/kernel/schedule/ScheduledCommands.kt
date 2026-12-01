@@ -27,7 +27,8 @@ import tools.jackson.databind.node.ObjectNode
  * The command a schedule stores: what the command's class reads, each value as Wow's JSON writes it, and never a
  * write-only value. Every schedule Wow sets goes through it: a decide function's (`DecideScope.schedule`), a
  * processor's (`SagaContext.schedule`), a `wow.schedule.SetSchedule` its target sets, and the command of a schedule
- * that is itself a schedule; a `ScheduleSet` a decide function builds by hand passes none of it (#7670).
+ * that is itself a schedule. A `ScheduleSet` a decide function, an after hook or a rejection builds by hand never gets
+ * here: the kernel refuses it (`Decisions`, #7670).
  *
  * It is Wow's JSON writing of the command's object, read back as a tree so its numbers are exactly as written, pruned
  * to the paths [CommandBodyJson] writes of it ([CommandBodyJson.stored]): a computed or read-only property is left out,

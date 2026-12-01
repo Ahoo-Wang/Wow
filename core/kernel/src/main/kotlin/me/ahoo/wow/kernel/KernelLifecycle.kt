@@ -167,10 +167,12 @@ internal object KernelLifecycle {
     }
 
     /**
-     * [events], a decision's, without the lifecycle and schedule events that change nothing, folded in the list's order
-     * over the aggregate's metadata before them ([before]): `AggregateDeleted` on an aggregate already deleted,
-     * `AggregateRestored` on one that is not, `OwnerTransferred` to the owner it has, `SpaceTransferred` to its space,
-     * `ScheduleCancelled` of a key it keeps no schedule of. Each is judged on the metadata the events before it left,
+     * [events], a decision's, without the lifecycle events that change nothing, folded in the list's order over the
+     * aggregate's metadata before them ([before]): `AggregateDeleted` on an aggregate already deleted,
+     * `AggregateRestored` on one that is not, `OwnerTransferred` to the owner it has, `SpaceTransferred` to its space.
+     * A schedule event changes the metadata the events after it are judged on and is always kept: only the kernel
+     * commits one, and its `CancelSchedule` and the decide scope cancel only a key the aggregate keeps ([Decisions]
+     * refuses one built by hand). Each is judged on the metadata the events before it left,
      * so `[AggregateDeleted, AggregateRestored]` on a live aggregate keeps both, and `[AggregateRestored,
      * AggregateDeleted]` keeps the deletion alone. An event that records no change is no event, whichever path produced
      * it: the answer the kernel's own lifecycle commands give (a NoOp), so a decision left with no event appends nothing
@@ -224,7 +226,6 @@ internal object KernelLifecycle {
         is AggregateRestored -> !metadata.deleted
         is OwnerTransferred -> metadata.scope.ownerId == event.ownerId
         is SpaceTransferred -> metadata.scope.spaceId == event.spaceId
-        is ScheduleCancelled -> event.key !in metadata.schedules
         else -> false
     }
 
