@@ -36,12 +36,15 @@ import tools.jackson.databind.json.JsonMapper
  * Startup fails with every problem listed: a [ManifestLoadException] for the fragments that are missing or do not
  * read as a Manifest, a [ContractException] for a peer contract of a context whose classes the class path holds only
  * some of ([ContractClasses]), else the merger's [me.ahoo.wow.manifest.ManifestConflictException] for the conflicts
- * between them. A fragment that refers to a schema it does not hold ([Manifest.danglingSchemaRefs], what the build
- * refuses of a fragment, a schema's own `$ref` included) fails it too, a [ManifestLoadException] naming each such
- * fragment and its references: the build never writes one, but a fragment it did not write (a hand-written or an
- * edited one) can be on the class path. Every reference of the assembled Manifest comes from a fragment, so none of
- * them dangles once no fragment's does. The peer contracts are not held to it: a contract may list a command without
- * its definition, and a scheduled command of such a type is masked whole.
+ * between them. A fragment that refers to a schema it does not hold ([Manifest.danglingSchemaRefs], a schema's own
+ * `$ref` included) fails it too, a [ManifestLoadException] naming each such fragment and its references, listed with
+ * the fragments that do not read. The build holds each fragment on the class path to the same check before it merges
+ * them, so a service this version builds holds none; one it did not write (hand-written, or edited after the build)
+ * or one an earlier version of the plugin completed can still be on the class path. The assembly adds no reference
+ * and keeps the schema of each one its members make, and of each one those schemas make, so once no fragment's
+ * reference dangles, every schema the Manifest's members reach is held, and the assembled Manifest is not checked
+ * again. The peer contracts are not held to it: a contract may list a command without its definition, and a
+ * scheduled command of such a type is masked whole.
  */
 @InternalWowApi
 class ManifestLoader(

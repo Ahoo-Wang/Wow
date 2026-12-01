@@ -47,9 +47,9 @@ import java.util.concurrent.ConcurrentHashMap
  * its name or by a revision newer than the Manifest's ([EventManifest.revision][me.ahoo.wow.manifest.EventManifest]),
  * such as one a newer node wrote during a rolling upgrade, is answered with the body JSON `null`, never as it is: the
  * node cannot tell what in it is sensitive. An event or a state the node's own Manifest lists has its schema: a node
- * does not start on a fragment that names a schema it does not hold (its `ManifestLoader` refuses one, as the build
- * does). Of a Manifest built otherwise, an event listed without its schema declares nothing sensitive here, and is
- * returned as it is. Wow's own events (`wow.lifecycle.*`, `wow.schedule.*`) are known to every node, whatever the
+ * does not start on a fragment that names a schema it does not hold, or names one otherwise than `#/$defs/<key>` (its
+ * `ManifestLoader` refuses one, as the build does). Of a Manifest built otherwise, an event listed without its schema
+ * declares nothing sensitive here, and is returned as it is. Wow's own events (`wow.lifecycle.*`, `wow.schedule.*`) are known to every node, whatever the
  * Manifest lists.
  *
  * Each schema is compiled once, on first use; [strategies] resolves the custom mask strategies, and one it does not
