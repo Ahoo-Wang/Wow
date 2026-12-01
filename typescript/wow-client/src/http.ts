@@ -146,9 +146,7 @@ function scopeMember(
  */
 export function formatScope(scope: TargetScope): string {
   const members = [
-    scope.tenantId === undefined
-      ? undefined
-      : `tenant=${idOf(scope.tenantId)}`,
+    scope.tenantId === undefined ? undefined : `tenant=${idOf(scope.tenantId)}`,
     scopeMember('owner', scope.ownerId),
     scopeMember('space', scope.spaceId),
   ].filter(member => member !== undefined);
