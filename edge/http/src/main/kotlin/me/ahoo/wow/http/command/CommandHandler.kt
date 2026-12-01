@@ -136,19 +136,8 @@ internal class CommandHandler(
         val caller = authenticator.authenticate(request)
         refuseQueryParameters(request)
         val call = headers.call(request, caller, internal)
-        // The public port's refusals, for every request but the service's own call: a caller's request made through a
-        // call meets them as at the public port, with the same answer (#7692).
         if (call?.isOwn != true) {
-            if (target.internal) {
-                throw ProblemException(
-                    Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}."),
-                )
-            }
-            if (target.operational && !gateway.decidesOperational) {
-                throw ProblemException(
-                    statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
-                )
-            }
+            refuseAsThePublicPort(request, target)
         }
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->
@@ -186,6 +175,24 @@ internal class CommandHandler(
         )
         val ifMatch = request.headers().firstHeader(WowHeaders.IF_MATCH) != null
         return if (eventStream) stream(command, ifMatch) else execute(command, ifMatch)
+    }
+
+    /**
+     * The public port's refusals of [target], for every request but the service's own call: a caller's request made
+     * through a call meets them as at the public port, with the same answer (#7692). An internal command is the 404 of
+     * a path the public port has no route for; an operational command none of the node's authorizers decides is 403.
+     */
+    private fun refuseAsThePublicPort(request: ServerRequest, target: CommandTarget) {
+        if (target.internal) {
+            throw ProblemException(
+                Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}."),
+            )
+        }
+        if (target.operational && !gateway.decidesOperational) {
+            throw ProblemException(
+                statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
+            )
+        }
     }
 
     /**

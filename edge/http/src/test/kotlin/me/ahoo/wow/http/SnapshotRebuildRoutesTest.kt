@@ -89,7 +89,9 @@ class SnapshotRebuildRoutesTest {
         permits: CallPermits = LISTED,
         root: CallContext = CallContext("call-1", TENANT, Scope.NONE, Causation("root-1", "ops/acme/r@1")),
     ): Answer = WebTestClient
-        .bindToRouterFunction(callRoutes(cartManifest(), node.gateway, DeclaredServices.resolver(TENANT), permits = permits))
+        .bindToRouterFunction(
+            callRoutes(cartManifest(), node.gateway, DeclaredServices.resolver(TENANT), permits = permits),
+        )
         .build()
         .post().uri("/shop/cart/wow.snapshot.rebuild-snapshot")
         .header(WowHeaders.SERVICE, "ops-service")

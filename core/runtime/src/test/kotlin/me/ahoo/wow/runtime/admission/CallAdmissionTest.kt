@@ -299,7 +299,9 @@ class CallAdmissionTest {
     @Test
     fun `an access policy should decide a call made for a caller's request, and trust a saga's call`(): Unit =
         runBlocking {
-            val alicesOnly = accessPolicy(Cart::class.java) { readWrite { caller -> allowIf(caller.subject == "alice") } }
+            val alicesOnly = accessPolicy(Cart::class.java) {
+                readWrite { caller -> allowIf(caller.subject == "alice") }
+            }
             val gateway = gateway(
                 coordinator = coordinator(policies = { if (it == model.type) alicesOnly else null }),
             )
