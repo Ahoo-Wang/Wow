@@ -13,20 +13,26 @@
 
 package me.ahoo.wow.test.server
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.client.Problems
 import me.ahoo.wow.client.UserCredential
+import me.ahoo.wow.example.quickstart.AccountOpened
 import me.ahoo.wow.example.quickstart.AccountState
 import me.ahoo.wow.example.quickstart.BankServer
 import me.ahoo.wow.example.quickstart.Deposit
+import me.ahoo.wow.example.quickstart.Deposited
 import me.ahoo.wow.example.quickstart.OpenAccount
 import me.ahoo.wow.example.quickstart.Withdraw
 import org.junit.jupiter.api.AfterAll
@@ -68,6 +74,21 @@ class TypedClientsTest {
             .code.assert().isEqualTo("bank.account.insufficient-balance")
     }
     // endregion typed-clients
+
+    @Test
+    fun `the typed clients should read a node's events as the classes its contract names`() {
+        val judy = Caller.owner("judy")
+        val streams = runBlocking {
+            server.commands(judy).wait(OpenAccount("Judy"), "judy")
+            server.commands(judy).wait(Deposit(30), "judy")
+            server.queries(judy).events(AggregateType("bank", "account"))
+                .list(ListQuery(AggregateIdFilter.of("judy"))).toList()
+        }
+        val events = streams.sortedBy { it.version }.flatMap { it.events }
+        // As the node names them in its log: context.aggregate.<name>.
+        events.map { it.name }.assert().containsExactly("bank.account.AccountOpened", "bank.account.Deposited")
+        events.map { it.body }.assert().containsExactly(AccountOpened("Judy"), Deposited(30))
+    }
 
     @Test
     fun `a command refused at admission should be a rejection with its code`() {

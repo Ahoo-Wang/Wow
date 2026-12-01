@@ -146,13 +146,13 @@ class ReadRecordsTest {
         val stream = record(
             """{"name":"shop.cart.Frozen","revision":1,"body":null}""",
             """{"name":"shop.cart.Noted","revision":1,"body":{"n":1}}""",
-        ).toEventStream(type) { null }
+        ).toEventStream(type) { _, _ -> null }
         // A body the node masked whole stays the JSON null; one of no class is the tree.
         (stream.events[0].body as JsonNode).isNull.assert().isTrue()
         (stream.events[1].body as ObjectNode)["n"].asInt().assert().isEqualTo(1)
         // A record a projection left without the body is no masked event: a typed row refuses it.
         assertThrows<IllegalStateException> {
-            record("""{"name":"shop.cart.Noted","revision":1}""").toEventStream(type) { null }
+            record("""{"name":"shop.cart.Noted","revision":1}""").toEventStream(type) { _, _ -> null }
         }.message.assert().isEqualTo("A typed row needs the field body: query it through dynamic().")
     }
 
@@ -165,7 +165,9 @@ class ReadRecordsTest {
                 """"target":{"type":{"context":"notice","name":"letter"},"tenantId":"acme","id":"l-1"},""" +
                 """"commandType":"notice.letter.SendLetter"${command?.let { ""","command":$it""" }.orEmpty()}}}]}""",
         ) as ObjectNode
-        val classOf: (String) -> Class<*>? = { if (it == Schedules.SCHEDULE_SET) ScheduleSet::class.java else null }
+        val classOf: (String, Int) -> Class<*>? = { name, _ ->
+            if (name == Schedules.SCHEDULE_SET) ScheduleSet::class.java else null
+        }
         // The node holds no schema of the command: it answered the command `null`, which a ScheduleSet cannot hold.
         val masked = record("null").toEventStream(type, classOf).events.single()
         masked.name.assert().isEqualTo(Schedules.SCHEDULE_SET)
@@ -185,7 +187,7 @@ class ReadRecordsTest {
                 """"commandType":"shop.cart.Add","events":[{"name":"${Schedules.SCHEDULE_SET}","revision":1,""" +
                 """"body":{"key":"k","commandType":"notice.letter.SendLetter","command":null}}]}""",
         ) as ObjectNode
-        val body = record.toEventStream(type) { null }.events.single().body as ObjectNode
+        val body = record.toEventStream(type) { _, _ -> null }.events.single().body as ObjectNode
         body["key"].asString().assert().isEqualTo("k")
         body["commandType"].asString().assert().isEqualTo("notice.letter.SendLetter")
         body["command"].isNull.assert().isTrue()
