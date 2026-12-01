@@ -39,6 +39,8 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
         union?.firstNotNullOfOrNull { removalIn(it, resolving) }?.let { found ->
             return SensitiveSchemas.belowUnion(path, found)
         }
+        // A value of several kinds, by its `type` or, without one, by its keywords, is read as a union of them.
+        if (kindsOf(schema) > 1) removalIn(schema, resolving)?.let { return SensitiveSchemas.belowUnion(path, it) }
         val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
         return refKey(schema)?.takeIf { it !in resolving }?.let { first(defs[it], path, resolving + it) }
             ?: schema.list("allOf").firstNotNullOfOrNull { first(it, path, resolving) }
@@ -48,6 +50,19 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
             }
             ?: (listOf(schema[ITEMS]) + positions).firstNotNullOfOrNull { first(it, "$path[]", resolving) }
             ?: first(schema[ADDITIONAL], "$path{}", resolving)
+    }
+
+    /**
+     * How many kinds [schema] is read as, as the reader reads them: an object, an array, and the scalars together, by
+     * its `type`, `null` not counted; without `type`, the kinds its keywords say ([SensitiveSchemas.structures]).
+     */
+    private fun kindsOf(schema: Map<*, *>): Int = when (val type = schema["type"]) {
+        is List<*> -> type.map { "$it" }.filter { it != "null" }.distinct().let { types ->
+            val structured = types.count { it == SensitiveSchemas.OBJECT || it == SensitiveSchemas.ARRAY }
+            structured + if (types.size > structured) 1 else 0
+        }
+        null -> SensitiveSchemas.structures(schema).size
+        else -> 1
     }
 
     /** The first write-only property [node] holds, by its path within it (`card.number`); null for none. */
