@@ -129,7 +129,7 @@ Such a command is served at `POST /<context>/<aggregate>/<command>` alone, witho
 
 Admission checks the id: a blank one is `wow.command.malformed` (400), as is one the [id rule](../reference/http#aggregate-ids) refuses, and so is a request that names another aggregate beside the body, such as a Kotlin client's `wait(body, to = ref)`. A request that names the same one is accepted.
 
-The property is declared by the command class or by an interface it implements. It is public or internal, and Wow's JSON writes it (it is not `@JsonIgnore`d), so every sender's body holds it. On a Kotlin property the mark goes on the property itself: `@get:AggregateId` does not compile, since the annotation does not apply to a getter, and a `@JsonIgnore` on the property or its getter fails the build, since Wow's JSON must write the id. So does `@JsonProperty(access = WRITE_ONLY)`, which Wow's JSON reads and never writes: a sender without the command's model, a peer's relay, a saga's or a timer's command to another context, or the Kotlin client, reads the id from the body as Wow's JSON writes it. A computed `val` takes the mark too: a sender that sends only the properties the id is computed from leaves the id out, and the command computes it from them. One property of a command names its aggregate. The compiler refuses it on an `@Unaddressed` or mounted command, whose transformer finds the aggregate, and on an aggregate whose id is its owner's. A `CommandTransformer` that takes such a command stops the service at start.
+The property is declared by the command class or by an interface it implements. It is public or internal, and Wow's JSON writes it (it is not `@JsonIgnore`d), so every sender's body holds it. On a Kotlin property the mark goes on the property itself: `@get:AggregateId` does not compile, since the annotation does not apply to a getter, and a `@JsonIgnore` on the property or its getter fails the build, since Wow's JSON must write the id. A computed `val` takes the mark too: a sender that sends only the properties the id is computed from leaves the id out, and the command computes it from them. One property of a command names its aggregate. The compiler refuses it on an `@Unaddressed` or mounted command, whose transformer finds the aggregate, and on an aggregate whose id is its owner's. A `CommandTransformer` that takes such a command stops the service at start.
 
 Wow 10 takes a command's aggregate from its body only by `@AggregateId`, never by a property's name. So the compiler reports a command that has a `String` property named `id` and no `@AggregateId`, where it could name its aggregate, wherever the command is compiled, the context's api module included. The `id` may be stored or computed, the command's own, a superclass's or an interface's, such as a 9.x `Identifier.id`. Because 9.x read that `id` from the command object, the report also covers one Wow's JSON does not write (`@JsonIgnore`) or that is private, and says where the `id` comes from and what keeps the mark off it.
 
@@ -401,7 +401,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 ### Construct the initial state
 
-The generated model builds an aggregate's state, before its first event, with the state class's constructor: its primary one, a Java class's first. The compiler takes four shapes and refuses any other:
+The generated model builds an aggregate's state, before its first event, with a constructor of the state class of one of four shapes: its primary one (a Java class's first) when that is of one, else, of the constructors the generated model can call that are, the one of the fewest arguments. The compiler refuses a state with no constructor of these shapes:
 
 | The constructor | The state is built |
 | --- | --- |
@@ -412,7 +412,7 @@ The generated model builds an aggregate's state, before its first event, with th
 
 - The id and the tenant are passed by position, whatever the parameters are named.
 - A parameter with a default does not receive the id: `(id: String = "")` is a constructor whose parameters all have defaults, so the state starts with `""`. Give `id` no default for the state to receive it. Take the id only when the domain cannot work without it.
-- A constructor of two `String`s that gives one of them a default, `(id: String, nickname: String = "")`, is refused: by position, `nickname` would receive the tenant id. Give both a default, or neither.
+- A constructor of two `String`s that gives only one of them a default, `(id: String, nickname: String = "")`, is of none of these shapes: by position, `nickname` would receive the tenant id. Give both a default. A constructor of two `String`s with no default receives the id and the tenant id, whatever its second parameter is named.
 - A root that is its own state, with no state class beside it, is built the same way.
 
 ### Read the commit
