@@ -128,4 +128,29 @@ class WriteOnlyCompatibilityTest {
                 .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
         removed(ref).assert().contains("ADDITIVE s.pin: field no longer write-only: its readers get it")
     }
+
+    @Test
+    fun `a write-only property added to a published event at an unchanged revision breaks, as the mark added does`() {
+        val hidden = STRING + ("writeOnly" to true)
+        val baseline = BASELINE.def("shop.ItemAdded", schema("productId" to STRING))
+        val current = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, "pin" to hidden))
+        fun published(current: Manifest) = ManifestCompatibility.compare(baseline, current).changes
+            .map { it.toString() }.filter { "write-only" in it }
+        published(current).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.pin: a write-only property added to the event ItemAdded (pin) " +
+                "at revision 1, which the published stream wow.shop.cart.state carries: during a rolling upgrade a " +
+                "node of the older code publishes it as the newer nodes' events hold it. Raise the event's " +
+                "@Revision, with its @Upgrade from revision 1: an older node does not publish an event of a " +
+                "revision it does not know",
+        )
+        published(current.itemAdded { it.copyWith(revision = 2) }).assert().isEmpty()
+    }
+
+    @Test
+    fun `a command's property made write-only is no reader's break, a schedule's command leaving it out as a read does`() {
+        val hidden = STRING + ("writeOnly" to true)
+        val baseline = BASELINE.def("shop.AddItem", schema("productId" to STRING, "pin" to STRING))
+        val current = BASELINE.def("shop.AddItem", schema("productId" to STRING, "pin" to hidden))
+        ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }.assert().isEmpty()
+    }
 }
