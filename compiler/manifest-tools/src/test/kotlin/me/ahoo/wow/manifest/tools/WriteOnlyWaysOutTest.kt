@@ -83,6 +83,14 @@ class WriteOnlyWaysOutTest {
         val unnamed = """{"type":"array","properties":{"p":{"type":"string","writeOnly":true}}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unnamed)).assert()
             .contains("below properties, which no walk reads", "its type names no object: name object in it")
+        // `items` of a schema whose `type` names no array, and `allOf` written as an object.
+        val itemsOfNoArray = """{"type":"object","items":{"type":"object","properties":""" +
+            """{"p":{"type":"string","writeOnly":true}}}}"""
+        refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to itemsOfNoArray)).assert()
+            .contains("below items, which no walk reads", "its type names no array", "name array in it")
+        val allOfObject = """{"allOf":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}"""
+        refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to allOfObject)).assert()
+            .contains("below allOf, which no walk reads", "write allOf as a list of schemas")
         // A mark on the payload itself: its properties are what to mark.
         val root = """{"type":"object","writeOnly":true,"properties":{"items":{"type":"string"}}}"""
         refusal(Stock::class.java, mapOf(Stock::class.java.name to root)).assert()
