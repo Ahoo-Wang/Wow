@@ -29,6 +29,12 @@ import org.junit.jupiter.api.assertThrows
 
 data class BodyStock(val quantity: Int)
 
+/** An id Wow's JSON leaves out and the body a node writes holds (#7657): every node reads it from the body. */
+data class WriteOnlyId(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val productId: String, val quantity: Int)
+
+/** A time the body a node writes holds, which a forward carries and the command reads back on the other node. */
+data class WriteOnlyTime(val source: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val placedAt: Long)
+
 data class SetterIgnored(@set:JsonIgnore var productId: String, val quantity: Int)
 
 @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD)
@@ -147,6 +153,9 @@ class CommandBodyPropertiesTest {
             fragment(IdRenamed::class.java, idProperty = "stock"),
             // Written and never read back, as a computed id is.
             fragment(IdComputed::class.java, idProperty = "productId"),
+            // Written by the body a node writes alone, which every node reads it from (#7657).
+            fragment(WriteOnlyId::class.java, idProperty = "productId"),
+            fragment(WriteOnlyTime::class.java, occurredAtProperty = "placedAt"),
             fragment(IdWrittenOnly::class.java, idProperty = "productId"),
         ).forEach { fragment ->
             complete(fragment).defs.assert().isNotEmpty()
