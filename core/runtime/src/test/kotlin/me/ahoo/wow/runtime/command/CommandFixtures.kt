@@ -71,6 +71,9 @@ class OrderState {
 }
 
 data class Reserve(val quantity: Int)
+
+/** Release N+1's reserve of a stock item: a priority release N's [Reserve] does not have, unset unless a client sets it. */
+data class PrioritisedReserve(val quantity: Int, val priority: Int = 0)
 data class Reserved(val quantity: Int)
 
 /** A restock of the item its body names (`@AggregateId`), which its request need not. */
@@ -306,3 +309,37 @@ fun receiptHandler(
         ): List<String>? = onCommitted(committed, command)
     }
 }
+
+/** [manifest] with its item's `Reserve` read into [type]: the class a Manifest of another release of the stock names. */
+fun withReserveOf(manifest: Manifest, type: Class<*>): Manifest = manifest.copyWith(
+    contexts = manifest.contexts.map { context ->
+        context.copyWith(
+            aggregates = context.aggregates.map { aggregate ->
+                aggregate.copyWith(
+                    commands = aggregate.commands.map { command ->
+                        if (command.name == "Reserve") {
+                            command.copyWith(
+                                schema = Manifest.schemaRef(type.name)
+                            )
+                        } else {
+                            command
+                        }
+                    },
+                )
+            },
+        )
+    },
+)
+
+/** The stock's items of release N+1, whose `Reserve` is [PrioritisedReserve]: each decided one is in [decided]. */
+fun newerItems(decided: MutableList<String> = CopyOnWriteArrayList()): AggregateModel<ItemState> =
+    aggregate(STOCK, "item") {
+        initial { ItemState() }
+        decide<PrioritisedReserve>(Creation.ALLOWED, name = "$STOCK.item.Reserve") { _, body ->
+            decided += command.id
+            Decision.events(Reserved(body.quantity))
+        }
+        decide<Restock> { _, body -> Decision.events(Reserved(-body.quantity)) }
+        aggregateId<Restock> { it.item }
+        evolve<Reserved> { reserved += it.quantity }
+    }

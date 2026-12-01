@@ -653,6 +653,29 @@ class PeerCommandsTest {
         }
 
     /** [manifest] with one more command of the stock item, [name], whose class is on no class path. */
+    @Test
+    fun `a peer's command whose client left a defaulted property unset commits at the peer's intake of release N`():
+        Unit = runBlocking {
+        stockNode().start()
+        // The sales service builds on release N+1 of the stock's api: its Reserve has a priority the stock's lacks.
+        val sales = salesNode(stockContract = withReserveOf(stockManifest(), PrioritisedReserve::class.java))
+            .also { it.start() }
+
+        val result = sales.gateway.execute(
+            ServerCommandRequest.of(
+                STOCK,
+                "item",
+                "Reserve",
+                CommandBody.of("""{"quantity":1}"""),
+                caller = clerk,
+                aggregateId = "i-1",
+                wait = WaitPlan.COMMITTED.within(10.seconds),
+            ),
+        )
+
+        result.status.assert().describedAs("${result.error}").isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
     private fun withItemCommand(manifest: Manifest, name: String, creation: Creation): Manifest =
         manifest.copyWith(
             contexts = manifest.contexts.map { context ->
