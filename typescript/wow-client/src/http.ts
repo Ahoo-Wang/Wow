@@ -71,20 +71,43 @@ export interface WowClientOptions {
 /**
  * The scope a caller allowed to act across scopes acts in: the `Wow-Scope`
  * header.
+ *
+ * - `tenantId`: the tenant to act in; the caller's own when absent.
+ * - `ownerId` and `spaceId`: the scope to act in, as a whole. When both are
+ *   absent, the caller acts in its own owner and space, so a target naming
+ *   only a tenant keeps them there. When either is given, it names the scope:
+ *   a member it leaves out is none, and `null` names none outright. So
+ *   `{ tenantId: 't2', ownerId: null, spaceId: null }` acts in `t2` with no
+ *   owner and no space.
+ *
+ * A target naming exactly the caller's own tenant and scope is no target: the
+ * service takes it as the caller's own request, which a caller not allowed to
+ * act across scopes may send too.
  */
 export interface TargetScope {
   readonly tenantId?: string;
-  readonly ownerId?: string;
-  readonly spaceId?: string;
+  readonly ownerId?: string | null;
+  readonly spaceId?: string | null;
 }
 
 function quote(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/** A member of the scope: an id as a string, none as RFC 8941's false. */
+function scopeMember(
+  key: 'owner' | 'space',
+  value: string | null | undefined,
+): string | undefined {
+  if (value === undefined) return undefined;
+  return `${key}=${value === null ? '?0' : quote(value)}`;
+}
+
 /**
  * A target scope as the `Wow-Scope` header spells it, an RFC 8941
- * dictionary: `tenant="t1", owner="u1", space="s1"`.
+ * dictionary: `tenant="t1", owner="u1", space="s1"`. A member that is `null`
+ * is none, `?0` (`owner=?0, space=?0` for no owner and no space), and one
+ * that is absent is left out.
  *
  * @param scope - The scope; at least one of its members is set
  */
@@ -93,8 +116,8 @@ export function formatScope(scope: TargetScope): string {
     scope.tenantId === undefined
       ? undefined
       : `tenant=${quote(scope.tenantId)}`,
-    scope.ownerId === undefined ? undefined : `owner=${quote(scope.ownerId)}`,
-    scope.spaceId === undefined ? undefined : `space=${quote(scope.spaceId)}`,
+    scopeMember('owner', scope.ownerId),
+    scopeMember('space', scope.spaceId),
   ].filter(member => member !== undefined);
   if (members.length === 0) {
     throw new TypeError('Wow-Scope names a tenant, an owner or a space.');
@@ -104,7 +127,11 @@ export function formatScope(scope: TargetScope): string {
 
 /** What every request may carry beside its own parameters. */
 export interface RequestOptions {
-  /** The scope to act in (`Wow-Scope`), for a caller allowed to. */
+  /**
+   * The scope to act in (`Wow-Scope`), for a caller allowed to: a tenant
+   * alone keeps the caller's own owner and space, as {@link TargetScope}
+   * says.
+   */
   readonly scope?: TargetScope;
   /** The space to act in (`Wow-Space`), among the caller's own. */
   readonly space?: string;

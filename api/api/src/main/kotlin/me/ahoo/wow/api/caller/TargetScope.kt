@@ -24,9 +24,11 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * call's). A target that names only a tenant therefore acts in that tenant with that scope, on every path: an
  * in-process client, an HTTP client and a saga alike.
  *
- * Only a caller with [me.ahoo.wow.api.caller.Caller.crossScope] may act in another tenant or scope. On the wire it is
- * the `Wow-Scope` header ([me.ahoo.wow.api.wire.ScopeHeader]), which always names a scope: an owner or a space it
- * leaves out is none, so a header read gives a [scope] that is never null, and a client writes the scope it acts in.
+ * Only a caller with [me.ahoo.wow.api.caller.Caller.crossScope] may act in another tenant or scope. A target that
+ * acts in exactly its caller's own tenant and scope is no target ([elsewhereFor]): admission takes it as the caller's
+ * own request, which any caller sends. On the wire it is the `Wow-Scope` header ([me.ahoo.wow.api.wire.ScopeHeader]):
+ * a header that names neither an owner nor a space reads as a null [scope], the sender's own, and one that names
+ * either reads as that scope, a member it leaves out being none ([Scope.NONE] is `owner=?0, space=?0`).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -37,6 +39,16 @@ class TargetScope @InternalWowApi constructor(val tenantId: String? = null, val 
 
     /** The scope this target acts in for a sender whose own is [own]: [scope], else [own]. */
     fun scopeFor(own: Scope): Scope = scope ?: own
+
+    /**
+     * This target as [caller] names it: null when it acts in [caller]'s own tenant and scope, which is no target (its
+     * tenant absent or the caller's, and its scope absent or the caller's); else itself, whatever part of it is the
+     * caller's own. Admission asks it of the caller that sends the request, never of a caller already acting in the
+     * target, which would take every target for none (#7498).
+     */
+    @InternalWowApi
+    fun elsewhereFor(caller: Caller): TargetScope? =
+        takeUnless { (tenantId ?: caller.tenantId) == caller.tenantId && scopeFor(caller.scope) == caller.scope }
 
     override fun equals(other: Any?): Boolean =
         this === other || other is TargetScope && tenantId == other.tenantId && scope == other.scope

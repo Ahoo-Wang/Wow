@@ -32,8 +32,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
  *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
- *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. The tenants it reads across (`reads`) take a
- *   cross-scope caller alone.
+ *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. A target that acts in exactly the caller's own
+ *   tenant and scope is no target ([TargetScope.elsewhereFor], #7498), which any caller names: [of], [acting] and
+ *   [admit] take it as none. The tenants it reads across (`reads`) take a cross-scope caller alone.
  * - A cross-tenant read is refused while [crossTenant] is off (`wow.query.allow-cross-tenant`),
  *   [QueryErrors.FORBIDDEN] too.
  * - The tenant follows [tenants]: a type whose tenant is fixed is read in that tenant alone, so a
@@ -57,8 +58,9 @@ class QueryTargets(
         reads: CrossTenant? = null,
         entry: QueryEntry = QueryEntry.HTTP,
     ): QueryCaller {
-        admit(caller, target, reads)
-        val scope = target?.scope ?: caller.scope
+        val named = target?.elsewhereFor(caller)
+        check(caller, named, reads)
+        val scope = named?.scope ?: caller.scope
         if (reads != null) {
             val fixed = tenants.fixedTenant(type)
             if (fixed != null && !reads.covers(fixed)) {
@@ -66,14 +68,14 @@ class QueryTargets(
             }
             // A fixed tenant narrows the read to itself, whatever else the caller names.
             val narrowed = fixed?.let { CrossTenant(setOf(it)) } ?: reads
-            return QueryCaller(caller.copyWith(scope = scope), entry, targetScope = target, crossTenant = narrowed)
+            return QueryCaller(caller.copyWith(scope = scope), entry, targetScope = named, crossTenant = narrowed)
         }
         val tenant = try {
-            tenants.tenantOf(type, caller, target)
+            tenants.tenantOf(type, caller, named)
         } catch (conflict: TenantConflictException) {
             throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
         }
-        return QueryCaller(caller.copyWith(tenantId = tenant, scope = scope), entry, targetScope = target)
+        return QueryCaller(caller.copyWith(tenantId = tenant, scope = scope), entry, targetScope = named)
     }
 
     /**
@@ -82,16 +84,26 @@ class QueryTargets(
      * [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun acting(caller: Caller, target: TargetScope? = null): Caller {
-        admit(caller, target)
-        return caller.copyWith(tenantId = target?.tenantId ?: caller.tenantId, scope = target?.scope ?: caller.scope)
+        val named = target?.elsewhereFor(caller)
+        check(caller, named, null)
+        return caller.copyWith(tenantId = named?.tenantId ?: caller.tenantId, scope = named?.scope ?: caller.scope)
     }
 
     /**
-     * Whether [caller] may name [target] and the tenants it [reads] at all, whatever it reads: only a caller that may
-     * act across scopes names either, and the tenants only while cross-tenant queries are on. Throws the
-     * [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
+     * Whether [caller], the request's own, may name [target] and the tenants it [reads] at all, whatever it reads: only
+     * a caller that may act across scopes names either, and the tenants only while cross-tenant queries are on; a
+     * target of its own tenant and scope is none. Throws the [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun admit(caller: Caller, target: TargetScope? = null, reads: CrossTenant? = null) {
+        check(caller, target?.elsewhereFor(caller), reads)
+    }
+
+    /**
+     * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
+     * and [recheck]'s, whose identity already acts in the target, which would take every target for that identity's
+     * own.
+     */
+    private fun check(caller: Caller, target: TargetScope?, reads: CrossTenant?) {
         val named = target != null && target !in tenants.reservedTargets
         if ((named || reads != null) && !caller.crossScope) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, "The caller may not read in another scope.")
@@ -107,8 +119,9 @@ class QueryTargets(
     /**
      * Checks again, as the engine admits [caller]'s read of [type], what [of] decided for an
      * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.targetScope] and the
-     * [tenants it reads][QueryCaller.crossTenant] are refused unless its identity may name them ([admit]), and a type
-     * whose tenant is fixed is read in it alone. A caller [of] built passes; one built otherwise reaches no further. An
+     * [tenants it reads][QueryCaller.crossTenant] are refused unless its identity may name them, as [admit] checks
+     * them but on the target as it stands (the identity acts in it already), and a type whose tenant is fixed is read
+     * in it alone. A caller [of] built passes; one built otherwise reaches no further. An
      * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
      * whose reads carry the call's `Wow-Scope`): a type whose tenant is fixed refuses a target naming another, by the
      * one rule of a read's target ([checkTarget]), as [of] refuses it on a query route.
@@ -133,7 +146,7 @@ class QueryTargets(
             }
             return
         }
-        admit(identity, target, reads)
+        check(identity, target, reads)
         val fixed = tenants.fixedTenant(type)
         if (reads != null && fixed != null && !reads.covers(fixed)) {
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")

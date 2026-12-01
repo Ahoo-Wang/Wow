@@ -93,7 +93,10 @@ class TypeScriptScopeSpellingsTest {
         }
 
         private fun reading(spelling: Spelling): String {
-            val scope = spelling.reads.scope?.let { "{ \"ownerId\": ${json(it.ownerId)}, \"spaceId\": ${json(it.spaceId)} }" }
+            val scope = spelling.reads.scope?.let { scope ->
+                val owner = json(scope.ownerId)
+                "{ \"ownerId\": $owner, \"spaceId\": ${json(scope.spaceId)} }"
+            }
             val crossTenant = spelling.crossTenant?.let { across ->
                 across.tenantIds?.sorted()?.joinToString(", ", "[", "]") { json(it) } ?: json(ScopeHeader.ALL_TENANTS)
             }

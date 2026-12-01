@@ -1,0 +1,71 @@
+{
+  "source": "api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, and what ScopeHeader reads it as; a scope of null is the sender's own",
+  "spellings": [
+    {
+      "name": "a tenant alone keeps the sender's own owner and space",
+      "target": { "tenantId": "t2" },
+      "header": "tenant=\"t2\"",
+      "reads": { "tenantId": "t2", "scope": null }
+    },
+    {
+      "name": "a tenant with no owner and no space",
+      "target": { "tenantId": "t2", "ownerId": null, "spaceId": null },
+      "header": "tenant=\"t2\", owner=?0, space=?0",
+      "reads": { "tenantId": "t2", "scope": { "ownerId": null, "spaceId": null } }
+    },
+    {
+      "name": "no owner and no space in the sender's own tenant",
+      "target": { "ownerId": null, "spaceId": null },
+      "header": "owner=?0, space=?0",
+      "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": null } }
+    },
+    {
+      "name": "an owner alone, with no space",
+      "target": { "ownerId": "u1" },
+      "header": "owner=\"u1\"",
+      "reads": { "tenantId": null, "scope": { "ownerId": "u1", "spaceId": null } }
+    },
+    {
+      "name": "a space alone, with no owner",
+      "target": { "spaceId": "s1" },
+      "header": "space=\"s1\"",
+      "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": "s1" } }
+    },
+    {
+      "name": "a tenant, an owner and a space",
+      "target": { "tenantId": "t2", "ownerId": "u1", "spaceId": "s1" },
+      "header": "tenant=\"t2\", owner=\"u1\", space=\"s1\"",
+      "reads": { "tenantId": "t2", "scope": { "ownerId": "u1", "spaceId": "s1" } }
+    },
+    {
+      "name": "quotes and backslashes escaped",
+      "target": { "tenantId": "t\"2", "ownerId": "u\\1" },
+      "header": "tenant=\"t\\\"2\", owner=\"u\\\\1\"",
+      "reads": { "tenantId": "t\"2", "scope": { "ownerId": "u\\1", "spaceId": null } }
+    },
+    {
+      "name": "every tenant on a query route, in the sender's own owner and space",
+      "target": { "tenantId": "*" },
+      "header": "tenant=\"*\"",
+      "reads": { "tenantId": null, "scope": null, "crossTenant": "*" }
+    },
+    {
+      "name": "every tenant on a query route, with no owner and no space",
+      "target": { "tenantId": "*", "ownerId": null, "spaceId": null },
+      "header": "tenant=\"*\", owner=?0, space=?0",
+      "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": null }, "crossTenant": "*" }
+    },
+    {
+      "name": "view store: the shared views",
+      "target": { "ownerId": "(shared)" },
+      "header": "owner=\"(shared)\"",
+      "reads": { "tenantId": null, "scope": { "ownerId": "(shared)", "spaceId": null } }
+    },
+    {
+      "name": "view store: the stored system views",
+      "target": { "tenantId": "(platform)", "ownerId": "(system)" },
+      "header": "tenant=\"(platform)\", owner=\"(system)\"",
+      "reads": { "tenantId": "(platform)", "scope": { "ownerId": "(system)", "spaceId": null } }
+    }
+  ]
+}

@@ -214,7 +214,7 @@ class StateAndManifestRoutesTest {
         fixed.get(
             "/shop/cart/c-1/state?version=1",
             user = "admin",
-            headers = admin + (WowHeaders.SCOPE to "tenant=fixed")
+            headers = admin + (WowHeaders.SCOPE to "tenant=fixed, owner=?0, space=?0")
         )
             .status.assert().isEqualTo(200)
         fixed.get(

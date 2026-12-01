@@ -133,7 +133,10 @@ class TenantAloneScopeTest {
         node.post(
             "/shop/cart/c-5/add-item",
             """{"sku":"apple"}""",
-            headers = mapOf(WowHeaders.SCOPE to "tenant=\"$OTHER\", owner=?0, space=?0", WowHeaders.WAIT to "committed"),
+            headers = mapOf(
+                WowHeaders.SCOPE to "tenant=\"$OTHER\", owner=?0, space=?0",
+                WowHeaders.WAIT to "committed",
+            ),
         ).body!!["status"].asString().assert().isEqualTo("succeeded")
         node.commands.last().scope.assert().isEqualTo(Scope.NONE)
     }

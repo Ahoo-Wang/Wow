@@ -20,19 +20,24 @@ import me.ahoo.wow.api.query.CrossTenant
 
 /**
  * The `Wow-Scope` header: an RFC 8941 dictionary whose members, all optional, are `tenant`, `owner` and
- * `space`, each a string or a token: `Wow-Scope: tenant="t1", owner="u1", space="s1"`. It always names a scope: an
- * `owner` or a `space` it leaves out is none, not the sender's own, so the [TargetScope] it reads has a non-null
- * [TargetScope.scope] (`tenant="t1"` alone acts in `t1` with no owner or space checked), and [format] writes the
- * sender's own scope for a target that keeps it (`scope` null), given as [format]'s `own`.
+ * `space`, each a string or a token, and for `owner` and `space` also the Boolean `?0`:
+ * `Wow-Scope: tenant="t1", owner="u1", space="s1"`.
+ *
+ * - `tenant` names the tenant to act in; without it, the sender's own.
+ * - `owner` and `space` name the scope as a whole. A header that names neither keeps the sender's own owner and space
+ *   (the [TargetScope] it reads has a null [TargetScope.scope]), so `tenant="t1"` alone acts in `t1` in the sender's
+ *   own scope (#7498). A header that names either names the scope: a member it leaves out is none, and `?0` names
+ *   none outright. No owner and no space is written `owner=?0, space=?0`, which [format] writes for [Scope.NONE];
+ *   `owner=?0` alone reads the same. A Boolean is no id: no string or token a host gives an owner or a space is one.
  *
  * On a query route alone ([parseQuery]), `tenant` may name several tenants instead: `tenant=*` for
  * every tenant, or an inner list of strings or tokens, `tenant=("t1" "t2")`.
  *
- * A member that is not one of them, one without a value, a value that is not a string or a token (or, for a query's
- * `tenant`, an inner list of them), a member with parameters, a member given twice, and a dictionary without members
- * are malformed. RFC 8941 lets a member given twice take its last value; here it is refused, so no proxy that appends
- * one chooses the scope. The lines of a header given more than once are one dictionary, joined by commas, as the
- * routes read them.
+ * A member that is not one of them, one without a value (RFC 8941's true), a value that is not a string or a token
+ * (or, for a query's `tenant`, an inner list of them; for `owner` and `space`, `?0`), `?1`, a member with parameters,
+ * a member given twice, and a dictionary without members are malformed. RFC 8941 lets a member given twice take its
+ * last value; here it is refused, so no proxy that appends one chooses the scope. The lines of a header given more
+ * than once are one dictionary, joined by commas, as the routes read them.
  *
  * It is public as the one parser of a public header: a gateway in front of a node, or a host of its own, reads
  * `Wow-Scope` exactly as Wow does.
@@ -46,6 +51,9 @@ object ScopeHeader {
 
     /** Every tenant, as `tenant` names it on a query route. */
     const val ALL_TENANTS: String = "*"
+
+    /** No owner, or no space: RFC 8941's false, which no id is. */
+    private const val NONE = "?0"
 
     /** The target scope [value] spells, which names one tenant at most. */
     fun parse(value: String): TargetScope {
@@ -65,8 +73,13 @@ object ScopeHeader {
         require(members.isNotEmpty()) { "Wow-Scope names a tenant, an owner or a space." }
         val unknown = members.keys - MEMBERS
         require(unknown.isEmpty()) { "Wow-Scope takes only tenant, owner and space: $unknown" }
-        val scope = Scope(members[OWNER]?.single(OWNER), members[SPACE]?.single(SPACE))
-        val tenant = members[TENANT]
+        val owner = members[OWNER]
+        val space = members[SPACE]
+        // Neither an owner nor a space: the sender's own scope. Either: the scope as a whole, the other none.
+        val scope = if (owner == null && space == null) null else Scope(owner?.id(OWNER), space?.id(SPACE))
+        val tenant = members[TENANT]?.also {
+            require(!it.none) { "Wow-Scope's tenant is a string or a token: a target names a tenant or leaves it out." }
+        }
         return when {
             tenant == null -> QueryTarget(TargetScope(scope = scope), null)
             tenant.inner -> QueryTarget(TargetScope(scope = scope), CrossTenant(tenant.values.toSet()))
@@ -88,26 +101,46 @@ object ScopeHeader {
         override fun toString(): String = "QueryTarget(targetScope=$targetScope, crossTenant=$crossTenant)"
     }
 
-    private fun Member.single(key: String): String {
+    /** The id [key] names: a string or a token; null for `?0`, none. */
+    private fun Member.id(key: String): String? {
         require(!inner) { "Wow-Scope member $key is a string or a token, not a list." }
-        return values.single()
+        return if (none) null else values.single()
     }
-
-    /** A member's value: a string or a token, or the strings and tokens of an [inner] list. */
-    private class Member(val values: List<String>, val inner: Boolean)
 
     /**
-     * [target] as [parse] reads it, a target that keeps its sender's scope ([TargetScope.scope] null) written with
-     * [own], the sender's, since the header always names a scope.
+     * A member's value: a string or a token, the strings and tokens of an [inner] list, or the Boolean `?0`, [none],
+     * which holds no value.
      */
-    fun format(target: TargetScope, own: Scope): String {
-        val scope = target.scopeFor(own)
-        return listOfNotNull(
-            target.tenantId?.let { "$TENANT=${quote(it)}" },
-            scope.ownerId?.let { "$OWNER=${quote(it)}" },
-            scope.spaceId?.let { "$SPACE=${quote(it)}" },
-        ).joinToString(", ")
+    private class Member(val values: List<String>, val inner: Boolean, val none: Boolean = false)
+
+    /**
+     * [target] as [parse] reads it: its tenant when it names one; its scope when it names one, the owner and the space
+     * it names, or `owner=?0, space=?0` for [Scope.NONE]; nothing of a scope it keeps ([TargetScope.scope] null), so
+     * the node acts in the sender's own. A target that names neither a tenant nor a scope is no target, and has no
+     * header.
+     */
+    fun format(target: TargetScope): String {
+        val scope = target.scope
+        require(target.tenantId != null || scope != null) { "A target that names nothing is no target." }
+        val members = buildList {
+            target.tenantId?.let { add("$TENANT=${quote(it)}") }
+            if (scope == Scope.NONE) {
+                add("$OWNER=$NONE")
+                add("$SPACE=$NONE")
+            } else if (scope != null) {
+                scope.ownerId?.let { add("$OWNER=${quote(it)}") }
+                scope.spaceId?.let { add("$SPACE=${quote(it)}") }
+            }
+        }
+        return members.joinToString(", ")
     }
+
+    /**
+     * [target] for a sender whose own scope is [own], written as [format] writes it.
+     * Temporary: the HTTP command client's call until it writes [format]'s, #7498.
+     */
+    @InternalWowApi
+    fun format(target: TargetScope, own: Scope): String = format(TargetScope(target.tenantId, target.scopeFor(own)))
 
     private fun quote(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
@@ -123,7 +156,11 @@ object ScopeHeader {
                 require(peek() == '=') { "Wow-Scope member $key has no value." }
                 require(key !in members) { "Wow-Scope names $key twice." }
                 at++
-                members[key] = if (peek() == '(') innerList() else Member(listOf(item()), inner = false)
+                members[key] = when (peek()) {
+                    '(' -> innerList()
+                    '?' -> boolean(key)
+                    else -> Member(listOf(item()), inner = false)
+                }
                 skipSpaces()
                 if (at == input.length) {
                     break
@@ -143,6 +180,17 @@ object ScopeHeader {
                 at++
             }
             return input.substring(start, at)
+        }
+
+        /**
+         * The Boolean `?0` of [key], without parameters: none, which only an owner or a space takes. `?1` names
+         * nothing, and is refused.
+         */
+        private fun boolean(key: String): Member {
+            require(input.startsWith(NONE, at)) { "Wow-Scope member $key is a string, a token or ?0, at ${at + 1}." }
+            at += NONE.length
+            require(peek() != ';') { "Wow-Scope members take no parameters." }
+            return Member(emptyList(), inner = false, none = true)
         }
 
         /** An RFC 8941 inner list of strings and tokens, without parameters: `("t1" "t2")`. */

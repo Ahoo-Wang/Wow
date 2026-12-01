@@ -61,13 +61,33 @@ Any other request under a context's path is a `404` problem.
 | `If-None-Match` | State reads, descriptors | The last `ETag`; `304` when it still holds. One that does not parse is ignored: a cache condition fails open ([Entity tags](./protocols#entity-tags)) |
 | `Accept: text/event-stream` | Commands, `list` queries | Server-sent events (below) |
 | `Last-Event-ID` | Streamed `list` queries | The position to resume after |
-| `Wow-Scope` | Every route | For a caller allowed to act across scopes: the tenant, owner and space to act in, an RFC 8941 dictionary, `tenant="t1", owner="u1", space="s1"`. It always names a scope: an owner or a space it leaves out is none, so `tenant="t1"` alone acts in `t1` with no owner or space checked; Wow's clients write the caller's own scope for a request that names only a tenant, which keeps it. On a query route, `tenant=*` or `tenant=("t1" "t2")` reads across tenants when `wow.query.allow-cross-tenant` is on. Its lines are one dictionary, joined by commas. One that does not parse, a member given twice included, or that names several tenants on a route other than a query's, is `400 wow.request.malformed` on every route |
+| `Wow-Scope` | Every route | For a caller allowed to act across scopes: the tenant, owner and space to act in, an RFC 8941 dictionary, `tenant="t1", owner="u1", space="s1"`. A tenant alone keeps the caller's own owner and space, and `?0` names no owner or no space ([below](#wow-scope)). One that does not parse is `400 wow.request.malformed` on every route |
 | `Wow-Space` | Every route | The space, among the caller's own, to act in |
 | `traceparent`, `tracestate`, `baggage` | Commands | The W3C trace context, kept as the command's trace; without `traceparent`, the other two are not read |
 
 The headers `wow.http.request-facts` lists are copied into the command and written into its event stream.
 
 The prefix `Wow-` is Wow's. Besides the headers above, the public port takes `Wow-Service`, which it does not read, and the development identity headers (`Wow-User`, `Wow-Owner`, `Wow-Roles`, `Wow-Tenant`, `Wow-App`), which it reads in a development profile alone. Nodes are upgraded before the clients: a client that sends a `Wow-` header of a newer Wow is refused by an older node. A service that calls another through its public port, in user mode, is a client of it, so the called service's nodes are upgraded first. The internal port keeps reading what a peer of the next minor version sends.
+
+### Wow-Scope {#wow-scope}
+
+`Wow-Scope` is an RFC 8941 dictionary whose members, each optional, are `tenant`, `owner` and `space`. A member's value is a string (`"u1"`) or a token (`u1`); `owner` and `space` also take the Boolean `?0`, which names none. Its lines are one dictionary, joined by commas.
+
+- `tenant` names the tenant to act in; without it, the caller's own. On a query route it may instead be `*`, every tenant, or an inner list, `("t1" "t2")`, which read across tenants when `wow.query.allow-cross-tenant` is on.
+- `owner` and `space` name the scope to act in, as a whole:
+
+| `owner` | `space` | Acts in |
+| --- | --- | --- |
+| Left out | Left out | The caller's own owner and space: `tenant="t1"` alone acts in `t1` as the caller's own owner and space, and `tenant=*` reads every tenant in them |
+| Named | Left out | That owner, and no space |
+| Left out | Named | No owner, and that space |
+| Named | Named | That owner and that space |
+
+A named member may be `?0`, none. No owner and no space is written `owner=?0, space=?0`, as Wow's clients write it (Kotlin's `Scope.NONE`, TypeScript's `ownerId: null, spaceId: null`); `owner=?0` alone reads the same, its `space` left out. A Boolean is no id, so no owner or space a host gives is ever read as none.
+
+A `Wow-Scope` that acts in exactly the caller's own tenant and scope (`tenant="t1"` alone from a caller of `t1`) is no target: the request is the caller's own, which any caller may send. Any other is a target, which only a caller allowed to act across scopes names, else `403 wow.auth.forbidden`, but for a target the service reserves ([Platform roles](../operate/security#platform-roles)).
+
+`400 wow.request.malformed`, on every route: a member other than these three; one without a value (`owner`, RFC 8941's true), `?1`, or `?0` on `tenant` or in a list; a value that is neither a string nor a token; a member with parameters; a member given twice, which a proxy that appends a line would otherwise choose; no member at all; and several tenants on a route other than a query's. A node older than `?0` refuses it the same way, so nodes are upgraded before their clients.
 
 ### What the public port refuses {#refused}
 
