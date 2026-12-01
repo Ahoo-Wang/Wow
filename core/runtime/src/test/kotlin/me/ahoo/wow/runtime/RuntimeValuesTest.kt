@@ -187,7 +187,9 @@ class RuntimeValuesTest {
         val causation = Causation("root-1", "root-1")
         val request = CallRequest(crossScope = true, target = TargetScope.of("t-2", Scope("bob")))
         valueSemantics(request, CallRequest(true, TargetScope.of("t-2", Scope("bob"))), CallRequest())
-        request.toString().assert().isEqualTo("CallRequest(crossScope=true, target=${request.target})")
+        CallRequest(frameworkRequestId = true).assert().isNotEqualTo(CallRequest())
+        request.toString().assert()
+            .isEqualTo("CallRequest(crossScope=true, target=${request.target}, frameworkRequestId=false)")
         val wait = WaitContext("w-1", Origin("basket", "n-1", "10.0.0.7:9191"), listOf(Hop.committed("shop")), 1L)
         val facts = mapOf("app_id" to "console")
         fun called(wait: WaitContext?) = CallContext(
