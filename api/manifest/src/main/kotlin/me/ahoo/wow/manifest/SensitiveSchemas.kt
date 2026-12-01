@@ -328,49 +328,80 @@ object SensitiveSchemas {
         defs: Map<String, Any?>,
         root: String,
         isSegment: (String) -> Boolean,
-    ): List<String> = Removals(defs, isSegment).also { it.collect(schema, root, emptySet(), atProperty = false) }
-        .problems.distinct()
+    ): List<String> = Removals(defs, isSegment).walk(schema, root)
 
-    /** The removal rules met along a payload's paths, keep or remove, and where they cannot hold. */
+    /**
+     * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
+     * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
+     * `false`). A `data object` of a sealed type, a class of no property, is closed. The one predicate of the walk here
+     * and of the reader.
+     */
+    fun closes(schema: Map<*, *>): Boolean =
+        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL].let { it == null || it == false }
+
+    /**
+     * The removal rules met along a payload's paths, keep or remove, by object: a value reached as the payload, a
+     * property's value, an alternative, an item or a map's value, its `$ref` and `allOf` parts merged into one object
+     * whose name is write-only when a part marks it. Two objects at one path that disagree on a name are refused, as is
+     * an open object at a path where another removes a name it does not declare.
+     */
     private class Removals(private val defs: Map<String, Any?>, private val isSegment: (String) -> Boolean) {
         private val rules = mutableMapOf<String, Boolean>()
-        val problems = mutableListOf<String>()
+        private val objects = linkedMapOf<String, MutableList<Branch>>()
+        private val problems = mutableListOf<String>()
 
-        /** Walks [node], reached at [path] within the definitions [resolving]; [atProperty] when it is a property's. */
-        fun collect(node: Any?, path: String, resolving: Set<String>, atProperty: Boolean) {
+        fun walk(schema: Map<*, *>, root: String): List<String> {
+            collect(schema, root, emptySet(), atProperty = false)
+            objects.forEach { (path, found) -> openBeside(path, found) }
+            return problems.distinct()
+        }
+
+        /** The object [node] is at [path] within the definitions [resolving]; [atProperty] when it is a property's. */
+        private fun collect(node: Any?, path: String, resolving: Set<String>, atProperty: Boolean) {
             val schema = node as? Map<*, *> ?: return
+            val merged = objectOf(schema, resolving)
+            objects.getOrPut(path) { mutableListOf() } += merged
+            merged.declared.forEach { name ->
+                val writeOnly = name in merged.writeOnly
+                val at = if (path.isEmpty()) name else "$path.$name"
+                if (rules.putIfAbsent(at, writeOnly)?.let { it != writeOnly } == true) {
+                    problems += "$at: write-only in one alternative and readable in another, while a value takes one"
+                }
+            }
+            part(schema, path, resolving, atProperty, merged)
+        }
+
+        /** One part of the object [merged]: [schema], its `$ref`'s and its `allOf` members', each at [path]. */
+        private fun part(schema: Map<*, *>, path: String, resolving: Set<String>, atProperty: Boolean, merged: Branch) {
             if (!atProperty && schema[WRITE_ONLY] == true) {
                 problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
             }
             unread(schema) { holdsWriteOnly(it, defs) }.forEach { key ->
                 problems += "${place(path)}: a write-only property below $key, which no walk reads"
             }
-            refKey(schema)?.takeIf { it !in resolving }?.let { collect(defs[it], path, resolving + it, atProperty) }
-            schema.list("allOf").forEach { collect(it, path, resolving, atProperty) }
-            ALTERNATIVES.forEach { keyword ->
-                val branches = schema.list(keyword)
-                openBeside(branches, path, resolving)
-                branches.forEach { collect(it, path, resolving, atProperty) }
+            refKey(schema)?.takeIf { it !in resolving }?.let { key ->
+                (defs[key] as? Map<*, *>)?.let { part(it, path, resolving + key, atProperty, merged) }
             }
-            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) -> property("$name", child, path, resolving) }
+            schema.list("allOf").forEach { member ->
+                (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, merged) }
+            }
+            ALTERNATIVES.forEach { keyword -> schema.list(keyword).forEach { collect(it, path, resolving, atProperty) } }
+            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
+                property("$name", child, path, resolving, merged)
+            }
             (listOf(schema[ITEMS]) + schema.list(PREFIX_ITEMS)).forEach { collect(it, "$path[]", resolving, false) }
             collect(schema[ADDITIONAL], "$path{}", resolving, false)
         }
 
-        /** The property [name] of [child]'s schema at [path]: its rule, and below it unless it is write-only. */
-        private fun property(name: String, child: Any?, path: String, resolving: Set<String>) {
+        /** The property [name] of [child]'s schema at [path]: below it unless the object [merged] removes it. */
+        private fun property(name: String, child: Any?, path: String, resolving: Set<String>, merged: Branch) {
             val at = if (path.isEmpty()) name else "$path.$name"
-            val mark = markOf(child, defs, resolving)
-            if (mark == Mark.MIXED) {
+            if (markOf(child, defs, resolving) == Mark.MIXED) {
                 problems += "$at: its alternatives disagree on whether it is write-only, while a value takes one"
                 return
             }
-            val writeOnly = mark == Mark.MARKED
-            if (rules.putIfAbsent(at, writeOnly)?.let { it != writeOnly } == true) {
-                problems += "$at: write-only in one alternative or part and readable in another, while a value takes one"
-            }
             when {
-                writeOnly -> Unit
+                name in merged.writeOnly -> Unit
                 // A reader reads nothing below a name no query path takes, so it would answer what is there as stored.
                 !isSegment(name) -> writeOnlyIn(child, defs, resolving)?.let { found ->
                     problems += "$at: the write-only $found below a name no query path takes, which no read reaches"
@@ -379,45 +410,45 @@ object SensitiveSchemas {
             }
         }
 
-        /** An alternative of [branches] that holds other names beside one that removes a name it does not declare. */
-        private fun openBeside(branches: List<*>, path: String, resolving: Set<String>) {
-            val objects = branches.map { objectOf(it, resolving) }
-            objects.forEachIndexed { index, removing ->
-                objects.filterIndexed { other, branch -> other != index && branch.open }.forEach { open ->
-                    val taken = removing.writeOnly - open.declared
-                    if (taken.isNotEmpty()) {
-                        problems += "${place(path)}: the write-only ${taken.joinToString(", ")} beside an " +
-                            "alternative that holds other names (a map, a free object or a value of no type), whose " +
-                            "entry of that name a removal would take"
-                    }
+        /** An open object at [path] beside one that removes a name the open one does not declare. */
+        private fun openBeside(path: String, found: List<Branch>) {
+            val removed = found.flatMapTo(LinkedHashSet()) { it.writeOnly }
+            found.filter { it.open }.forEach { open ->
+                val taken = removed - open.declared
+                if (taken.isNotEmpty()) {
+                    problems += "${place(path)}: the write-only ${taken.joinToString(", ")} beside an object that " +
+                        "holds other names (a map, a free object or a value of no type), whose entry of that name a " +
+                        "removal would take"
                 }
             }
         }
 
-        /** What one alternative is as an object: the names it declares, those write-only, and whether it is open. */
-        private fun objectOf(node: Any?, resolving: Set<String>): Branch {
-            val schema = node as? Map<*, *> ?: return Branch(emptySet(), emptySet(), open = false)
-            val parts = listOfNotNull(
-                refKey(schema)?.takeIf { it !in resolving }?.let { objectOf(defs[it], resolving + it) },
-            ) + schema.list("allOf").map { objectOf(it, resolving) }
-            val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
-            val own = Branch(
-                declared = properties.keys.mapTo(HashSet()) { "$it" },
-                writeOnly = properties.filter { (_, property) -> writeOnly(property, defs) }
-                    .keys.mapTo(HashSet()) { "$it" },
-                open = ADDITIONAL in schema && schema[ADDITIONAL] != false ||
-                    OBJECT in structures(schema) && properties.isEmpty() && parts.isEmpty() ||
-                    SHAPES.none { it in schema },
-            )
-            return parts.fold(own) { left, right ->
-                Branch(left.declared + right.declared, left.writeOnly + right.writeOnly, left.open || right.open)
+        /** The object [schema] is, its `$ref` and `allOf` parts merged: its names, those write-only, whether open. */
+        private fun objectOf(schema: Map<*, *>, resolving: Set<String>): Branch {
+            val parts = ArrayList<Map<*, *>>()
+            fun gather(node: Map<*, *>, within: Set<String>) {
+                parts += node
+                refKey(node)?.takeIf { it !in within }?.let { key ->
+                    (defs[key] as? Map<*, *>)?.let { gather(it, within + key) }
+                }
+                node.list("allOf").forEach { member -> (member as? Map<*, *>)?.let { gather(it, within) } }
             }
+            gather(schema, resolving)
+            val properties = parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }
+            val anObject = parts.any { OBJECT in structures(it) } || parts.all { part -> SHAPES.none { it in part } }
+            val closed = parts.any { it[CLASS_KEYWORD] is String || PROPERTIES in it } &&
+                parts.none { it[ADDITIONAL].let { value -> value != null && value != false } }
+            return Branch(
+                declared = properties.mapTo(HashSet()) { "${it.key}" },
+                writeOnly = properties.filter { writeOnly(it.value, defs) }.mapTo(HashSet()) { "${it.key}" },
+                open = anObject && !closed,
+            )
         }
 
         private fun place(path: String) = path.ifEmpty { "the value" }
     }
 
-    /** An alternative as an object: [declared] names, those [writeOnly], and whether it holds others ([open]). */
+    /** An object as one value: [declared] names, those [writeOnly], and whether it holds others ([open]). */
     private data class Branch(val declared: Set<String>, val writeOnly: Set<String>, val open: Boolean)
 
     /**

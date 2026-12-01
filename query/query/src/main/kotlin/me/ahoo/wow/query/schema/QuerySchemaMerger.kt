@@ -172,7 +172,9 @@ private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
             aliases = aliases.valueOr(emptySet()),
             deprecated = deprecated.valueOr(null),
             text = text.valueOr(false),
-            properties = properties.valueOr(emptyMap()).mapValues { (_, child) -> child.materialize() },
+            // A name one part marks write-only is no property, whatever another part says (#7711).
+            properties = properties.valueOr(emptyMap()).filterKeys { it !in removed }
+                .mapValues { (_, child) -> child.materialize() },
             items = items.valueOr(null)?.copy(required = DeclarationValue.Set(false))?.materialize(),
             additionalProperties = additionalProperties.valueOr(
                 null

@@ -298,9 +298,7 @@ internal class ManifestSchemaReader(
      * it declares, unless it allows others (`additionalProperties`, which a typed map and a class Jackson writes more
      * of than its properties carry); a schema of neither, a free object, is open.
      */
-    private fun Map<*, *>.closes(): Boolean =
-        (this[CLASS_KEYWORD] is String || "properties" in this) &&
-            this["additionalProperties"].let { it == null || it == false }
+    private fun Map<*, *>.closes(): Boolean = SensitiveSchemas.closes(this)
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's

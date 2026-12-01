@@ -499,7 +499,11 @@ private fun preserveAlternativeMasks(
     return result
 }
 
-internal fun QueryFieldDeclaration.hasMasks(): Boolean = maskRule is DeclarationValue.Set ||
+/**
+ * Whether this declaration protects a value: it masks one, or removes a name its schema marks write-only (#7711), here
+ * or below. A replacement of its structure keeps that protection, or is refused.
+ */
+internal fun QueryFieldDeclaration.hasMasks(): Boolean = maskRule is DeclarationValue.Set || removed.isNotEmpty() ||
     properties.valueOr(emptyMap()).values.any(QueryFieldDeclaration::hasMasks) ||
     items.valueOr(null)?.hasMasks() == true || additionalProperties.valueOr(null)?.hasMasks() == true ||
     alternatives.valueOr(emptyList()).any(QueryFieldDeclaration::hasMasks)
@@ -550,7 +554,9 @@ private fun QueryFieldDeclaration.preserveMasks(
     properties.valueOr(emptyMap()).forEach { (name, child) ->
         child.preserveMasks(children[name], field)?.let { children[name] = it }
     }
-    return replacement.copy(
+    return replacement.copyRemoving(
+        removed + replacement.removed,
+        closed = closed.mergeClosed(replacement.closed),
         maskRule = maskRule.mergeMaskRule(replacement.maskRule, field),
         properties = if (children.isEmpty()) replacement.properties else DeclarationValue.Set(children),
         items = if (items.valueOr(null)?.hasMasks() == true) {
