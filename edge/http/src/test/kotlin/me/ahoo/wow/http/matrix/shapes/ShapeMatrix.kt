@@ -94,6 +94,7 @@ object ShapePhrases {
     const val NO_QUERY_PATH = "no-query-path"
     const val QUERY_CONSTANT = "query-constant"
     const val UNWRITTEN_READ = "unwritten-read"
+    const val UNKNOWN_FIELD = "unknown-field"
 
     /** Any refusal: what a row expects of the start where the rule refuses and names no wording yet (#7725). */
     const val ANY = "any"
@@ -106,6 +107,7 @@ object ShapePhrases {
         NO_QUERY_PATH to listOf("no query path", "not a valid QueryField"),
         QUERY_CONSTANT to listOf("Query fields of states that name paths"),
         UNWRITTEN_READ to listOf("reads a value its writer"),
+        UNKNOWN_FIELD to listOf("Unknown logical field"),
     )
 
     /** The slug of the phrase [message] holds, else the whole message. */
@@ -123,6 +125,8 @@ object ShapePhrases {
  * - [stored]: the state and the event body the reads take, as the log and the snapshots hold them.
  * - [expected]: the rule's answer in each column, written by hand from the rule (#7613): refused where first declared,
  *   with a message that says what to write, or read in every later column as the first described it.
+ * - [paths]: the query paths the query column filters on, each equal to its stored value: a state's query constants,
+ *   and a path that has none, by its text.
  */
 class ShapeCase(
     override val key: String,
@@ -130,6 +134,7 @@ class ShapeCase(
     val fragment: Manifest?,
     val stored: Stored,
     val expected: Map<ShapeColumn, ShapeAnswer>,
+    val paths: Map<String, Any?> = emptyMap(),
 ) : MatrixKey {
     init {
         require(declaration != null || fragment != null) { "$key holds no shape: give a declaration or a fragment." }

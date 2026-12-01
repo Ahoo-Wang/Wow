@@ -17,7 +17,8 @@ import me.ahoo.wow.runtime.matrix.KnownDifference
 
 /** Every row of the shape matrix, by the fixes that pinned its shape (#7613). */
 object ShapeRows {
-    val ALL: List<ShapeCase> = UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL
+    val ALL: List<ShapeCase> =
+        UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL + QueryConstantRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
@@ -44,5 +45,20 @@ object ShapeKnownDifferences {
                 ShapeColumn.BUILD.key,
                 START_PASSES,
                 ShapeAnswer.Accepted,
-            ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE)
+            ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE) +
+            allowGetters()
+
+    /**
+     * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's
+     * JSON writes: the state and event reads drop it as undeclared, and a query naming it is refused. The published
+     * stream keeps it as written.
+     */
+    private fun allowGetters(): List<KnownDifference<ShapeAnswer>> {
+        val row = QueryConstantRows.ALLOW_GETTERS.key
+        return listOf(
+            KnownDifference(row, ShapeColumn.STATE_READ.key, 7717, ShapeAnswer.Read(mapOf("state#/draft" to Leaf.ABSENT))),
+            KnownDifference(row, ShapeColumn.EVENT_READ.key, 7717, ShapeAnswer.Read(mapOf("event#/draft" to Leaf.ABSENT))),
+            KnownDifference(row, ShapeColumn.QUERY.key, 7717, ShapeAnswer.Refused(ShapePhrases.UNKNOWN_FIELD)),
+        )
+    }
 }

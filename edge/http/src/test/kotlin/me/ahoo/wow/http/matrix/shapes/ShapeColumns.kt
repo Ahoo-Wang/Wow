@@ -20,6 +20,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.dsl.filter
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.http.matrix.shapes.Shapes.TYPE
 import me.ahoo.wow.kernel.AggregateModel
@@ -201,7 +202,11 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
     fun read(column: ShapeColumn): ShapeAnswer = when (column) {
         ShapeColumn.STATE_READ -> readOf(STATE to checkNotNull(runBlocking { queries().state(ref) }).state)
         ShapeColumn.EVENT_READ -> readOf(EVENT to events().single()["events"][0]["body"])
-        ShapeColumn.QUERY -> readOf(STATE to snapshots(MatchAllFilter).single()["state"])
+        ShapeColumn.QUERY -> {
+            val paths = case.paths
+            val found = snapshots(if (paths.isEmpty()) MatchAllFilter else filter { paths.forEach { (path, value) -> path eq value } })
+            if (found.isEmpty()) ShapeAnswer.Refused("no record matches ${paths.keys}") else readOf(STATE to found.single()["state"])
+        }
         ShapeColumn.PUBLISHED_STREAM -> {
             // The state's mask as the node's sinks take it when it assembles them, an event's at its first record.
             val stateMask = masks.stateMaskOf(TYPE, revealsDisplay = false)
