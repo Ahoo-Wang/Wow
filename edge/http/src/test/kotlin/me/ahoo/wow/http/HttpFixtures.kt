@@ -118,6 +118,7 @@ const val TENANT = "acme"
 
 data class OpenCart(val note: String = "")
 data class AddItem(val sku: String, val quantity: Int = 1)
+
 /** Formerly `CloseCart`, a former name a call may still name it by. */
 @Alias("CloseCart")
 data class Checkout(val note: String = "")
