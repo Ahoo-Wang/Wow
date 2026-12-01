@@ -81,8 +81,8 @@ private val PUBLIC_PORT_TAKES_NO_SERVICE = ReadOutside(
 /**
  * The rows of the read side: the write side's, less the application fact (a read records none), each with the answer
  * the read side's rule gives it, by hand (`QueryTargets.of`: a caller names another scope only with `crossScope` or
- * when the service reserves it, the scope it reads in is the target's, else its own; `TenantPolicy.tenantOf`; the
- * authenticator's refusals).
+ * when the service reserves it, a target of its own tenant and scope is none, the scope it reads in is the target's,
+ * else its own; `TenantPolicy.tenantOf`; the authenticator's refusals).
  */
 object ReadRows {
     private val CANNOT_READ_THERE = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope.")
@@ -93,7 +93,11 @@ object ReadRows {
         ReadCase(TargetRows.OTHER_TENANT_AND_OWNER, Allowed("other", "bob", null)),
         ReadCase(TargetRows.OWNER_ONLY, Allowed("acme", "bob", null)),
         ReadCase(TargetRows.SPACE_ONLY, Allowed("acme", null, "s1")),
-        ReadCase(TargetRows.OWN_TENANT_ONLY, Allowed("acme", null, null)),
+        ReadCase(TargetRows.OWN_TENANT_ONLY, Allowed("acme", "admin", null)),
+        ReadCase(TargetRows.OWN_TENANT_WITHOUT_REACH, Allowed("acme", "alice", null)),
+        ReadCase(TargetRows.OTHER_TENANT_ONLY, Allowed("other", "admin", null)),
+        ReadCase(TargetRows.OTHER_TENANT_NO_SCOPE, Allowed("other", null, null)),
+        ReadCase(TargetRows.OWNER_DISPLAY_STRING, Allowed("acme", "张三", null)),
         ReadCase(TargetRows.ELSEWHERE_WITHOUT_REACH, CANNOT_READ_THERE),
     )
 
@@ -112,7 +116,8 @@ object ReadRows {
      * name the target.
      */
     private val PLATFORM = listOf(
-        ReadCase(PlatformRows.FROM_ANOTHER_TENANT, Allowed("(platform)", null, null)),
+        // The tenant alone keeps the caller's own owner and space (#7498).
+        ReadCase(PlatformRows.FROM_ANOTHER_TENANT, Allowed("(platform)", "admin", null)),
         ReadCase(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, Allowed("(platform)", "(system)", null)),
         ReadCase(PlatformRows.FROM_PLATFORM, Allowed("(platform)", null, null)),
     )
@@ -127,6 +132,8 @@ object ReadRows {
                 "The tenant of shop.cart is fixed to warehouse; the request names other.",
             ),
         ),
+        // No target (#7498): the fixed tenant, as a read naming none.
+        ReadCase(IdentityRows.FIXED_OWN_TENANT, Allowed("warehouse", "admin", null)),
         ReadCase(IdentityRows.ANONYMOUS, Allowed("(0)", null, null)),
         ReadCase(
             IdentityRows.RESERVED_SUBJECT,

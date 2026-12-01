@@ -278,7 +278,8 @@ class HttpCommandClientTest {
             request.headers.containsKey(WowHeaders.CALL).assert().isFalse()
             request.headers[WowHeaders.WAIT].assert().isEqualTo("committed > snapshot")
             request.headers[WowHeaders.WAIT_TIMEOUT].assert().isEqualTo("3s")
-            request.headers[WowHeaders.SCOPE].assert().isEqualTo("tenant=\"t2\", owner=\"alice\"")
+            // The tenant alone: the node keeps the caller's own scope, which the client need not write (#7498).
+            request.headers[WowHeaders.SCOPE].assert().isEqualTo("tenant=\"t2\"")
             request.headers[WowHeaders.IF_MATCH].assert().isEqualTo("\"2\"")
         }
 

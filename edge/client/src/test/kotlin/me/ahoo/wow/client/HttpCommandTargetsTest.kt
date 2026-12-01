@@ -77,6 +77,17 @@ class HttpCommandTargetsTest {
     }
 
     @Test
+    fun `a user-mode target should write what it names alone, none as ?0 and an id no string holds as a Display String`() {
+        // The tenant alone: the node keeps the caller's own owner and space (#7498).
+        userMode(TargetScope.of("t2"))[WowHeaders.SCOPE].assert().isEqualTo("tenant=\"t2\"")
+        userMode(TargetScope.of("t2", Scope.NONE))[WowHeaders.SCOPE].assert()
+            .isEqualTo("tenant=\"t2\", owner=?0, space=?0")
+        // #7700.
+        userMode(TargetScope.of(scope = Scope("张三")))[WowHeaders.SCOPE].assert()
+            .isEqualTo("owner=%\"%e5%bc%a0%e4%b8%89\"")
+    }
+
+    @Test
     fun `a user-mode target naming the caller's own tenant alone should target nothing`() {
         userMode(TargetScope.of("t1")).containsKey(WowHeaders.SCOPE).assert().isFalse()
     }

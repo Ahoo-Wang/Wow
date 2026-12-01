@@ -135,6 +135,38 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a target equal to the caller's own tenant and scope is no target, which any caller sends (#7498)`() {
+        listOf(TargetScope.of("acme"), TargetScope.of(scope = alice.scope), TargetScope.of("acme", alice.scope))
+            .forEach { own ->
+                val admitted = CallerAdmission.admit(cart, alice, own, null, TenantPolicy.CALLERS) as CallerAdmission
+                admitted.assert().describedAs(own.toString()).isEqualTo(CallerAdmission.of(alice))
+                admitted.target.assert().isNull()
+                admitted.operator!!.actedElsewhere.assert().isFalse()
+            }
+        // No target, so a type fixed to another tenant is in its fixed tenant, as a request naming none.
+        val fixed = TenantPolicy.fixed(mapOf(cart to "shared"))
+        (CallerAdmission.admit(cart, alice, TargetScope.of("acme"), null, fixed) as CallerAdmission)
+            .tenantId.assert().isEqualTo("shared")
+        // Only a whole equal target: the caller's own tenant beside another scope is a target still.
+        refused(CallerAdmission.admit(cart, alice, TargetScope.of("acme", Scope.NONE), null, TenantPolicy.CALLERS))
+            .first.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val admin = Caller.of(tenantId = "acme", scope = Scope("admin"), subject = "admin", crossScope = true)
+        val named = TargetScope.of("acme", Scope.NONE)
+        (CallerAdmission.admit(cart, admin, named, null, TenantPolicy.CALLERS) as CallerAdmission).run {
+            target.assert().isSameAs(named)
+            operator!!.actedElsewhere.assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `a call's root is its target as it stands, even the caller's own tenant and scope`() {
+        // A service's call names the root's scope, checked apart: the rule is a request's, not a call's.
+        val root = TargetScope.of("acme", alice.scope)
+        (CallerAdmission.admit(cart, alice, root, null, TenantPolicy.CALLERS, called = true) as CallerAdmission)
+            .target.assert().isSameAs(root)
+    }
+
+    @Test
     fun `a call's root tenant that is the one its saga acts for names none, so a fixed type is in its tenant`() {
         val fixed = TenantPolicy.fixed(mapOf(cart to "shared"))
         val root = TargetScope.of("acme", Scope("bob"))

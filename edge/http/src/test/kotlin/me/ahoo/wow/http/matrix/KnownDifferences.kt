@@ -41,13 +41,6 @@ object KnownDifferences {
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.NODE_CLIENT, 7564, ACT_REFUSAL),
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.KOTLIN_CLIENT_USER, 7564, ACT_REFUSAL),
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.KOTLIN_CLIENT_SERVICE, 7564, ACT_REFUSAL),
-        // #7564 too: once it drops the caller's own tenant, the user-mode client writes a Wow-Scope naming nothing.
-        listed(
-            TargetRows.OWN_TENANT_ONLY,
-            EntryColumn.KOTLIN_CLIENT_USER,
-            7564,
-            Refused(FrameworkCodes.REQUEST_MALFORMED, "Wow-Scope names a tenant, an owner or a space."),
-        ),
         // #7692: a call made for a caller's request runs as the service's own derived command, so the kernel asks the
         // caller nothing of the aggregate its command changes: not its owner and space, its access policy or the
         // authorizer. Where the command lands is admitted as the caller's (#7509).

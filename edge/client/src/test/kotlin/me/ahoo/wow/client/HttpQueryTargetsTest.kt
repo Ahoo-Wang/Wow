@@ -102,6 +102,21 @@ class HttpQueryTargetsTest {
         headers.containsKey(WowHeaders.CALL).assert().isFalse()
     }
 
+    @Test
+    fun `a user-mode read in a tenant alone should send the tenant alone, and one naming nothing no Wow-Scope`() {
+        val user = queries(ClientMode.User(UserCredential.FORWARDED))
+        fun scopeOf(target: TargetScope): String? = runBlocking {
+            withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
+                peer.reply(Reply.json(emptyList<Any>()))
+                user.of(admin, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+                peer.taken.last().headers[WowHeaders.SCOPE]
+            }
+        }
+        // The node keeps the caller's own owner and space for a tenant alone (#7498): the client writes none of them.
+        scopeOf(TargetScope.of("t2")).assert().isEqualTo("tenant=\"t2\"")
+        scopeOf(TargetScope.of()).assert().isNull()
+    }
+
     private companion object {
         const val SERVICE = "basket-service"
     }
