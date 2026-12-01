@@ -102,8 +102,11 @@ class UnwrittenReadsTest {
         }
     }
 
-    /** G: values that hold A. */
+    /** G: values that hold A, twice. */
     data class Holder(val knock: Knock, val knocks: List<Knock> = emptyList())
+
+    /** G: a list of A. */
+    data class Batch(val knocks: List<Knock>)
 
     /** A write-only property: the body a node writes holds it, and Wow's JSON leaves it out. */
     data class Pinned(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
@@ -159,11 +162,9 @@ class UnwrittenReadsTest {
             row(SetOnly::class.java, "pin, a setter of ${name(SetOnly::class.java)}"),
             row(Built::class.java, "pin, a property of its builder ${name(Built.Builder::class.java)}"),
             row(Bag::class.java, "the entries the @JsonAnySetter of ${name(Bag::class.java)} reads"),
-            row(
-                Holder::class.java,
-                "knock.pin, a constructor parameter of ${name(Knock::class.java)}",
-                "knocks[].pin, a constructor parameter of ${name(Knock::class.java)}",
-            ),
+            // A class is named once, at the first path that reaches it: fixing it fixes every other.
+            row(Holder::class.java, "knock.pin, a constructor parameter of ${name(Knock::class.java)}"),
+            row(Batch::class.java, "knocks[].pin, a constructor parameter of ${name(Knock::class.java)}"),
         )
     }
 
