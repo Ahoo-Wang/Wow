@@ -235,8 +235,9 @@ object ArchitectureRules {
         OPENAPI to setOf("manifest") + ESHOP_CONTEXTS.map { "eshop-$it-domain" },
         // query for the query routes (06 §3, decisions D118, D127); openapi for GET /wow/openapi; client for the tests
         // only, which call the routes as a peer does (the main code shares only `:api`'s wire grammar, decision D286:
-        // [HTTP_IGNORES_CLIENT]).
-        HTTP to setOf("runtime", "query", "openapi", "client"),
+        // [HTTP_IGNORES_CLIENT]); manifest-tools for the tests only, whose shape matrix holds what the build accepts to
+        // what the start and every read take (#7613).
+        HTTP to setOf("runtime", "query", "openapi", "client", "manifest-tools"),
         // Wow's contracts and its ports, no engine (decision D293): the wire grammar and read API of :api, the peer
         // contracts of :manifest, the query protocol and :spi's JSON, ids and saga call port.
         CLIENT to setOf("api", "manifest", "query-api", "spi"),
