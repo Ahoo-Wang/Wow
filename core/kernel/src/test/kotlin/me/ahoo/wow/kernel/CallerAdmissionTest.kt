@@ -135,6 +135,38 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a target equal to the caller's own tenant and scope is no target, which any caller sends (#7498)`() {
+        listOf(TargetScope.of("acme"), TargetScope.of(scope = alice.scope), TargetScope.of("acme", alice.scope))
+            .forEach { own ->
+                val admitted = CallerAdmission.admit(cart, alice, own, null, TenantPolicy.CALLERS) as CallerAdmission
+                admitted.assert().describedAs(own.toString()).isEqualTo(CallerAdmission.of(alice))
+                admitted.target.assert().isNull()
+                admitted.operator!!.actedElsewhere.assert().isFalse()
+            }
+        // No target, so a type fixed to another tenant is in its fixed tenant, as a request naming none.
+        val fixed = TenantPolicy.fixed(mapOf(cart to "shared"))
+        (CallerAdmission.admit(cart, alice, TargetScope.of("acme"), null, fixed) as CallerAdmission)
+            .tenantId.assert().isEqualTo("shared")
+        // Only a whole equal target: the caller's own tenant beside another scope is a target still.
+        refused(CallerAdmission.admit(cart, alice, TargetScope.of("acme", Scope.NONE), null, TenantPolicy.CALLERS))
+            .first.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val admin = Caller.of(tenantId = "acme", scope = Scope("admin"), subject = "admin", crossScope = true)
+        val named = TargetScope.of("acme", Scope.NONE)
+        (CallerAdmission.admit(cart, admin, named, null, TenantPolicy.CALLERS) as CallerAdmission).run {
+            target.assert().isSameAs(named)
+            operator!!.actedElsewhere.assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `a call's root is its target as it stands, even the caller's own tenant and scope`() {
+        // A service's call names the root's scope, checked apart: the rule is a request's, not a call's.
+        val root = TargetScope.of("acme", alice.scope)
+        (CallerAdmission.admit(cart, alice, root, null, TenantPolicy.CALLERS, called = true) as CallerAdmission)
+            .target.assert().isSameAs(root)
+    }
+
+    @Test
     fun `a call's root tenant that is the one its saga acts for names none, so a fixed type is in its tenant`() {
         val fixed = TenantPolicy.fixed(mapOf(cart to "shared"))
         val root = TargetScope.of("acme", Scope("bob"))
@@ -180,6 +212,13 @@ class CallerAdmissionTest {
         }
         (CallerAdmission.admit(cart, Caller.ANONYMOUS, shared, null, reserved) as CallerAdmission).scope.assert()
             .isEqualTo(Scope("(shared)"))
+        // Whatever the caller's own scope: a resolver that makes the reserved owner the caller's own (the view store's)
+        // still sends a target, recorded as acting elsewhere (#7498).
+        val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
+        (CallerAdmission.admit(cart, asShared, shared, null, reserved) as CallerAdmission).run {
+            target.assert().isSameAs(shared)
+            operator!!.actedElsewhere.assert().isTrue()
+        }
         // No other target: a reserved one grants that one alone.
         refused(CallerAdmission.admit(cart, alice, TargetScope.of(scope = Scope("bob")), null, reserved)).assert()
             .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN to "The caller may not act in another scope.")
@@ -189,6 +228,24 @@ class CallerAdmissionTest {
         val operator = Caller.of(tenantId = Caller.PLATFORM_TENANT, subject = "operator")
         (CallerAdmission.admit(cart, operator, system, null, reserved) as CallerAdmission).tenantId.assert()
             .isEqualTo(Caller.PLATFORM_TENANT)
+    }
+
+    @Test
+    fun `a reserved target is a target, its tenant named though it is the caller's own (#7498)`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val fixed = TenantPolicy.fixed(mapOf(cart to "shared")).withReserved(listOf(team, shared))
+        val asTeam = Caller.of(tenantId = "acme", scope = Scope("(team)"), subject = "alice")
+        // Its tenant is named, so a type fixed to another tenant refuses it, as it refuses any target naming another.
+        refused(CallerAdmission.admit(cart, asTeam, team, null, fixed)).assert().isEqualTo(
+            FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to shared; the request names acme.",
+        )
+        // One that names no tenant is in the fixed one, as a request naming none.
+        val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
+        (CallerAdmission.admit(cart, asShared, shared, null, fixed) as CallerAdmission).run {
+            tenantId.assert().isEqualTo("shared")
+            operator!!.actedElsewhere.assert().isTrue()
+        }
     }
 
     @Test

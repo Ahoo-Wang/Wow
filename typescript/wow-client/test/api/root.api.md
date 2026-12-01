@@ -2080,9 +2080,9 @@ type Tail<P extends string, K extends string> = P extends `${K}.${infer R}` ? R 
 // @public
 export interface TargetScope {
     // (undocumented)
-    readonly ownerId?: string;
+    readonly ownerId?: string | null;
     // (undocumented)
-    readonly spaceId?: string;
+    readonly spaceId?: string | null;
     // (undocumented)
     readonly tenantId?: string;
 }

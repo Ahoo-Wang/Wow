@@ -245,6 +245,23 @@ class CallAdmissionTest {
             commands.assert().hasSize(2)
         }
 
+    @Test
+    fun `a call made for a caller's request naming its own tenant and scope should carry no target (#7498)`(): Unit =
+        runBlocking {
+            val own = CallContext(
+                commandId = "call-4",
+                tenantId = TENANT,
+                scope = Scope("alice"),
+                causation = root,
+                operator = Operator("alice", TENANT),
+                request = CallRequest(false, TargetScope(TENANT, Scope("alice"))),
+            )
+            // No target: admitted though the caller may not act elsewhere, and recorded as not acting elsewhere.
+            val admitted = gateway().execute(request(service, own, requestId = "request-4"))
+            admitted.status.assert().describedAs(admitted.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().operator.assert().isEqualTo(Operator("alice", TENANT))
+        }
+
     /**
      * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
      * refuses it from a caller's request, and takes it on a service's call (a decide function's call to a peer carries

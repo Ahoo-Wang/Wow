@@ -182,6 +182,7 @@ me.ahoo.wow.spi.json.JsonReadFailure$Reason.NOT_IN_ENUMERATION=not-in-enumeratio
 me.ahoo.wow.spi.json.JsonReadFailure$Reason.DUPLICATE_PROPERTY=duplicate-property
 me.ahoo.wow.spi.json.JsonReadFailure$Reason.UNKNOWN_PROPERTY=unknown-property
 me.ahoo.wow.spi.json.StrictReads$Check.BYTE=byte
+me.ahoo.wow.spi.json.StrictReads$Check.UNSIGNED=unsigned
 me.ahoo.wow.spi.json.StrictReads$Check.YEAR=year
 me.ahoo.wow.spi.json.StrictReads$Check.DATE=date
 me.ahoo.wow.spi.json.StrictReads$Check.NO_ARRAY=no-array
