@@ -28,6 +28,9 @@ class KotlinOfJava(val own: String) : JavaNamedBase()
 /** A Kotlin class a Java class extends ([JavaOfKotlin]): its own constructor gives the property a default. */
 open class KotlinCounted(val count: Int = 0)
 
+/** A Kotlin class whose constructor takes the property it inherits with no default: required, as Jackson reads it. */
+class KotlinCountedSub(count: Int, val label: String) : KotlinCounted(count)
+
 /**
  * A property's schema says whether it takes `null` as Wow's JSON reads and writes it (#7706): a Java reference does,
  * whatever marks it, since Wow's JSON reads one a body leaves out as `null` and writes it back so; a Java primitive
@@ -107,6 +110,12 @@ class JavaNullabilityTest {
         val ofKotlin = schemaOf(JavaOfKotlin::class.java)
         ofKotlin.required().assert().containsExactly("count")
         ofKotlin.nullables().assert().containsExactly("label")
+        // And no creator of a Java bean takes it, whatever the Kotlin class says.
+        val beanOfKotlin = schemaOf(JavaBeanOfKotlin::class.java)
+        beanOfKotlin.required().assert().isEmpty()
+        beanOfKotlin.nullables().assert().containsExactly("label")
+        // A Kotlin class's own constructor decides, not the one of the class it extends.
+        schemaOf(KotlinCountedSub::class.java).required().assert().containsExactly("count", "label")
     }
 
     @Test
