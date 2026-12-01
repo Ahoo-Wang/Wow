@@ -182,10 +182,10 @@ class MongoStoreDdlTest {
         made.createSchema()
         runBlocking { made.find(AggregateType(context, "order").ref("t", "o-1"), "k") }
         val timers = client.getDatabase(database).getCollection(made.collectionName("order"))
-        // On a sharded cluster the drop keeps the shard key's index, which is not among those the start makes.
-        timers.dropIndexes()
-        timers.listIndexes().map { it.getString("name") }.toList().assert()
-            .doesNotContain("timer_key", "timer_due", "timer_parked")
+        // The two indexes no shard key needs: a sharded collection keeps an index whose keys lead with its shard key's.
+        timers.dropIndex("timer_due")
+        timers.dropIndex("timer_parked")
+        timers.listIndexes().map { it.getString("name") }.toList().assert().doesNotContain("timer_due", "timer_parked")
 
         MongoTimerStore(client, database, context, 4).createSchema()
         timers.listIndexes().map { it.getString("name") }.toList().assert()
