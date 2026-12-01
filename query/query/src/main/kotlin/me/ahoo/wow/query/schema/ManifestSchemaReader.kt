@@ -59,8 +59,22 @@ internal class ManifestSchemaReader(
     private val strategies: MaskStrategyResolver,
     private val queryFacts: Boolean = true,
 ) {
-    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration =
-        read(schema, field.path, emptySet()).settled(field.path)
+    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
+        unfollowed(schema, field.path)
+        return read(schema, field.path, emptySet()).settled(field.path)
+    }
+
+    /**
+     * Refuses [schema] when it, or a definition it reaches, holds a reference no walk follows, wherever it sits
+     * ([SensitiveSchemas.unfollowedFrom]): what the build passes, the reader follows (#7691).
+     */
+    private fun unfollowed(schema: Map<*, *>, field: String) {
+        SensitiveSchemas.unfollowedFrom(schema, defs).firstOrNull()?.let { reference ->
+            throw QuerySchemaConflictException(
+                "Masked query schema refers where no walk follows: $reference, at [$field].",
+            )
+        }
+    }
 
     /**
      * [field] as an array whose items are one of [variants], each read as [declaration] reads a schema and each masked
@@ -68,15 +82,24 @@ internal class ManifestSchemaReader(
      * (`EventsQueryModelProfile.masksResponses` is false), so two variants may mask one path by different rules. A
      * union within a variant is masked through, and keeps the one rule a union's response value takes.
      */
-    fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration = QueryFieldDeclaration(
-        kind = DeclarationValue.Set(QueryValueKind.ARRAY),
-        nullable = DeclarationValue.Set(false),
-        items = DeclarationValue.Set(
-            union(variants.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
-        ),
-    ).settled(field.path)
+    fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration {
+        variants.forEach { unfollowed(it, field.path) }
+        return QueryFieldDeclaration(
+            kind = DeclarationValue.Set(QueryValueKind.ARRAY),
+            nullable = DeclarationValue.Set(false),
+            items = DeclarationValue.Set(
+                union(variants.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
+            ),
+        ).settled(field.path)
+    }
 
     private fun read(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration {
+        // The build refuses the same value (SensitiveSchemas.unread); a Manifest that holds it fails here, closed.
+        SensitiveSchemas.unread(schema, defs).firstOrNull()?.let { key ->
+            throw QuerySchemaConflictException(
+                "Masked query schema holds a @Sensitive value below $key at [$field], which no read walks.",
+            )
+        }
         val parts = buildList {
             structure(schema, field, resolving)?.let(::add)
             schema.ref()?.let { add(reference(it, field, resolving)) }

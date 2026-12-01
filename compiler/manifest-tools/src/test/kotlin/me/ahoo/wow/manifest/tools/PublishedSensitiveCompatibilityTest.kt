@@ -93,7 +93,8 @@ class PublishedSensitiveCompatibilityTest {
         }
         // A property of that name is another place.
         val named = schema("patternProperties" to schema("number" to SENSITIVE))
-        sensitive(itemAddedWith("cards" to named)).assert().containsExactly("BREAKING $itemAdded.cards.patternProperties.number")
+        sensitive(itemAddedWith("cards" to named)).assert()
+            .containsExactly("BREAKING $itemAdded.cards.patternProperties.number")
     }
 
     @Test

@@ -53,7 +53,8 @@ class UnreadKeysReaderTest {
             val property = mapOf("type" to "object", "properties" to mapOf("cards" to schema))
             assertThrows<QuerySchemaConflictException> { read(emptyMap(), property) }.message.assert()
                 .describedAs("$key below a property").contains("$below [state.cards]")
-            val referred = mapOf("type" to "object", "properties" to mapOf("cards" to mapOf("\$ref" to "#/\$defs/a.Cards")))
+            val reference = mapOf("\$ref" to "#/\$defs/a.Cards")
+            val referred = mapOf("type" to "object", "properties" to mapOf("cards" to reference))
             assertThrows<QuerySchemaConflictException> { read(mapOf("a.Cards" to schema), referred) }.message.assert()
                 .describedAs("$key behind a ref").contains("$below [state.cards]")
         }
@@ -74,6 +75,30 @@ class UnreadKeysReaderTest {
                     .assert().describedAs("$keyword in $schema").contains("refers where no walk follows", keyword)
             }
         }
+    }
+
+    @Test
+    fun `the reader should read every key the one statement says a walk reads, and those alone`() {
+        // A sensitive integer, which no read masks: reached below a key, the reader refuses it as unmaskable.
+        val pin = mapOf("type" to "integer", SensitiveSchemas.SENSITIVE to mapOf("level" to "confidential"))
+        val walked = mapOf(
+            "\$ref" to mapOf("\$ref" to "#/\$defs/a.Pin"),
+            "properties" to mapOf("type" to "object", "properties" to mapOf("pin" to pin)),
+            "items" to mapOf("type" to "array", "items" to pin),
+            "additionalProperties" to mapOf("type" to "object", "additionalProperties" to pin),
+            "allOf" to mapOf("allOf" to listOf(pin)),
+            "anyOf" to mapOf("anyOf" to listOf(pin, mapOf("type" to "null"))),
+            "oneOf" to mapOf("oneOf" to listOf(pin, mapOf("type" to "null"))),
+            "prefixItems" to mapOf("type" to "array", "prefixItems" to listOf(pin)),
+        )
+        walked.keys.assert().isEqualTo(SensitiveSchemas.WALKED)
+        walked.forEach { (key, schema) ->
+            assertThrows<QuerySchemaConflictException> { read(mapOf("a.Pin" to pin), schema) }.message.assert()
+                .describedAs(key).contains("is sensitive but holds integer values")
+        }
+        // Any other key holding it is no key the reader walks: it is refused as one.
+        assertThrows<QuerySchemaConflictException> { read(emptyMap(), mapOf("not" to pin)) }.message.assert()
+            .contains("below not at [state], which no read walks")
     }
 
     @Test

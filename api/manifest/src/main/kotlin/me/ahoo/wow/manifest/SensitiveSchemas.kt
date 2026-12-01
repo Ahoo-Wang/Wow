@@ -30,11 +30,18 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * And the alternatives of one value mask each path below them by one rule, since a value takes one: a path runs
  * through properties, an array's items (`[]`) and a map's values (`{}`), a rule landing where the reader puts it
  * (on the strings, on each value of a map, on each alternative).
+ *
+ * It states once which keys of a schema a walk of what a value holds reads ([WALKED], each in the shape [reads] takes),
+ * for the build's walks, the compatibility gate's (`manifest-tools`) and the reader's (#7691). Every other key of a
+ * schema, but those that hold values and no schema ([holdsValues]), is asked for a sensitive mark: one below it no read
+ * masks, so each refuses it ([unread]). And a walk follows a `$ref` of `#/$defs/<key>` alone: any other reference is
+ * refused wherever it sits ([unfollowed]).
  */
 @InternalWowApi
 object SensitiveSchemas {
     const val SENSITIVE: String = "x-wow-sensitive"
     const val MASK: String = "x-wow-mask"
+    private const val WOW_PREFIX = "x-wow-"
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
     private const val ITEMS = "items"
@@ -42,6 +49,120 @@ object SensitiveSchemas {
     private const val ADDITIONAL = "additionalProperties"
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
+
+    /**
+     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
+     * a place under it is named by (`lines[]`, `meta{}`).
+     */
+    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL to "{}")
+
+    /**
+     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
+     * positions.
+     */
+    val BRANCHES: List<String> = listOf("allOf") + ALTERNATIVES + PREFIX_ITEMS
+
+    /** The keys a walk of what a value holds reads: `$ref`, `properties`, [CONTAINED] and [BRANCHES]. */
+    val WALKED: Set<String> = setOf(REF, PROPERTIES) + CONTAINED.keys + BRANCHES
+
+    /** The keys that hold values and no schema, whatever they hold: an example, a default, a constant, Wow's own. */
+    private val VALUES = setOf("const", "enum", "default", "examples")
+
+    /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
+    private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
+
+    /** The keys whose object maps names, not keywords, to schemas. */
+    private val NAMED = setOf(
+        PROPERTIES,
+        "patternProperties",
+        "dependentSchemas",
+        "dependencies",
+        "\$defs",
+        "definitions",
+    )
+
+    /**
+     * Whether a walk reads the key [key] holding [value]: one of [WALKED] in the shape it reads it (`properties`,
+     * `items` and an object `additionalProperties` as schemas, a `true` or `false` map's values, the [BRANCHES] as lists,
+     * a `$ref` of `#/$defs/<key>`). An `allOf` written as an object, or `items` as a list, is read by none.
+     */
+    fun reads(key: String, value: Any?): Boolean = when (key) {
+        REF -> value is String && Manifest.isSchemaRef(value)
+        PROPERTIES, ITEMS -> value is Map<*, *>
+        ADDITIONAL -> value is Map<*, *> || value is Boolean
+        in BRANCHES -> value is List<*>
+        else -> false
+    }
+
+    /** Whether the key [key] holds values and no schema: `const`, `enum`, `default`, `examples` and Wow's `x-wow-*`. */
+    fun holdsValues(key: String): Boolean = key in VALUES || key.startsWith(WOW_PREFIX)
+
+    /**
+     * The keys of [schema] no walk reads in the shape they hold ([reads]) below which a sensitive value sits, through
+     * the references a walk follows into [defs]; a key that holds values ([holdsValues]) is passed. No read masks such a
+     * value: the build refuses it at generation, the reader refuses the schema, failing closed, and the compatibility
+     * gate marks its place by the key.
+     */
+    fun unread(schema: Map<*, *>, defs: Map<String, Any?>): List<String> = schema.entries.mapNotNull { (key, value) ->
+        key.toString().takeIf { !reads(it, value) && !holdsValues(it) && holdsSensitive(value, defs, emptySet()) }
+    }
+
+    /**
+     * The references [schema] holds that no walk follows, wherever they sit (below any key but those that hold values),
+     * each by its keyword and its place below [place]: a `$dynamicRef`, a `$recursiveRef`, a `$ref` that is not
+     * `#/$defs/<key>`. The build refuses each in the schemas it completes, and the reader in what it reads.
+     */
+    fun unfollowed(schema: Any?, place: String = ""): List<String> = when (schema) {
+        is Map<*, *> -> schema.entries.flatMap { (key, value) ->
+            val name = key.toString()
+            val at = if (place.isEmpty()) name else "$place.$name"
+            when {
+                holdsValues(name) -> emptyList()
+                name in UNFOLLOWED || name == REF && !reads(name, value) ->
+                    listOf("$name $value at ${place.ifEmpty { "the root" }}")
+                name in NAMED && value is Map<*, *> ->
+                    value.entries.flatMap { (child, of) -> unfollowed(of, "$at.$child") }
+                else -> unfollowed(value, at)
+            }
+        }
+        is List<*> -> schema.flatMapIndexed { index, item -> unfollowed(item, "$place[$index]") }
+        else -> emptyList()
+    }
+
+    /**
+     * The references no walk follows ([unfollowed]) in [schema] and in each definition of [defs] it reaches through the
+     * references a walk follows, the definition's named.
+     */
+    fun unfollowedFrom(schema: Map<*, *>, defs: Map<String, Any?>): List<String> {
+        val reached = LinkedHashMap<String, Any?>()
+        fun reach(node: Any?) {
+            when (node) {
+                is Map<*, *> -> node.forEach { (key, value) ->
+                    if (holdsValues(key.toString())) return@forEach
+                    val referred = (value as? String)?.takeIf { key == REF && Manifest.isSchemaRef(it) }
+                        ?.let(Manifest::schemaKey)
+                    if (referred != null && referred !in reached) {
+                        reached[referred] = defs[referred]
+                        reach(defs[referred])
+                    }
+                    reach(value)
+                }
+                is List<*> -> node.forEach(::reach)
+            }
+        }
+        reach(schema)
+        return unfollowed(schema) + reached.flatMap { (key, definition) -> unfollowed(definition).map { "$it in $key" } }
+    }
+
+    /** Whether [node], or a schema it holds or refers to through [defs], declares `x-wow-sensitive`; a value is none. */
+    private fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Boolean = when (node) {
+        is Map<*, *> ->
+            SENSITIVE in node ||
+                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], defs, seen + key) } == true ||
+                node.entries.any { (key, value) -> !holdsValues(key.toString()) && holdsSensitive(value, defs, seen) }
+        is List<*> -> node.any { holdsSensitive(it, defs, seen) }
+        else -> false
+    }
 
     /**
      * Why no read can mask the values of the sensitive [schema], whose `$ref`s point into [defs], said after its place
