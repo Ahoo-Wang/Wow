@@ -191,10 +191,14 @@ class StateEventRecord @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    /**
+     * Its fields, the events by their names and the state by its version, and the access attributes by their names:
+     * never a value of a body, the state or an attribute, since the text goes to logs and exceptions (#7529).
+     */
     override fun toString(): String =
         "StateEventRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, state=$state, scope=$scope, " +
-            "deleted=$deleted, access=$access, causation=$causation, headers=$headers, operator=$operator, " +
+            "deleted=$deleted, access=${access?.keys}, causation=$causation, headers=$headers, operator=$operator, " +
             "transport=$transport, imported=$imported, accessVersion=$accessVersion)"
 
     private fun valueFields(): List<Any?> = listOf(

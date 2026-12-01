@@ -105,10 +105,14 @@ class SnapshotRecord @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    /**
+     * Its fields, the access attributes by their names, without the state: never a value of the state or an attribute,
+     * since the text goes to logs and exceptions (#7529).
+     */
     override fun toString(): String =
-        "SnapshotRecord(ref=$ref, version=$version, schemaFingerprint=$schemaFingerprint, state=$state, " +
+        "SnapshotRecord(ref=$ref, version=$version, schemaFingerprint=$schemaFingerprint, " +
             "scope=$scope, deleted=$deleted, firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, " +
-            "access=$access, operator=$operator, firstOperator=$firstOperator, schedules=$schedules, " +
+            "access=${access.keys}, operator=$operator, firstOperator=$firstOperator, schedules=$schedules, " +
             "stateRevision=$stateRevision)"
 
     private fun valueFields(): List<Any?> = listOf(
