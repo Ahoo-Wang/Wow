@@ -194,13 +194,18 @@ class AnalyticsCatalogServerTest {
         val paths = node.get("/wow/openapi", Who.ADMIN).assertOk().json["paths"].propertyNames().toList()
         paths.filter { path -> INTERNAL_ACTIONS.any { path.endsWith(it) } }.assert().isEmpty()
 
-        // The internal port takes them from a service, and the catalog's roles still decide: a service has none.
-        val caller = Caller.of(tenantId = AnalyticsCatalogContext.TENANT_ID, subject = "ada")
+        // The internal port takes them from a service's own call alone, and the catalog's roles still decide: a service
+        // has none. A caller's request is refused one, by the client before it is sent (#7692).
+        val sync = SyncSource(MemoryWarehouse.DATABASE, LEDGERS.name)
+        val itself = Caller.ofService(CatalogNode.PEER_SERVICE, AnalyticsCatalogContext.TENANT_ID)
         val refused = assertThrows<CommandRejectedException> {
-            runBlocking { node.peerCommands(caller).wait(SyncSource(MemoryWarehouse.DATABASE, LEDGERS.name), id) }
+            runBlocking { node.peerCommands(itself).wait(sync, id) }
         }
         refused.code.assert().isEqualTo("wow.auth.forbidden")
         refused.result.error!!.message.assert().contains("may not analytics-catalog.source.SyncSource")
+        val ada = Caller.of(tenantId = AnalyticsCatalogContext.TENANT_ID, subject = "ada")
+        assertThrows<IllegalArgumentException> { runBlocking { node.peerCommands(ada).wait(sync, id) } }
+            .message.assert().contains("Caller.ofService")
 
         // The watcher's refresh sends SyncSource in process: the table dropped, its source is marked missing, and back.
         looked()

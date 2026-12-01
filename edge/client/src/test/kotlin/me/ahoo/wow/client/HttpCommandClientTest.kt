@@ -126,7 +126,8 @@ class HttpCommandClientTest {
             Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("alice"))
             root.operator.assert().isEqualTo(Operator("alice", "t1", false))
             root.facts.assert().isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
-            root.causation.correlationId.assert().isEqualTo(root.commandId)
+            // A caller's request names no causation, as a request at the public port names none (#7692).
+            root.causation.assert().isNull()
         }
 
     @Test
@@ -235,6 +236,26 @@ class HttpCommandClientTest {
                 DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-deciding", 0),
                 DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-deciding", 1),
             )
+            // A caller's request marks a derived id in its root, which the peer then takes in the framework's
+            // namespace (#7692).
+            peer.taken.map { CallWires.decode(it.headers.getValue(WowHeaders.CALL)).request!!.frameworkRequestId }
+                .assert().containsExactly(true, true)
+        }
+
+    @Test
+    fun `a request id the code names, or the service's own call, should mark no derived id (#7692)`(): Unit =
+        runBlocking {
+            peer.reply(Reply.json(committed()))
+            peer.reply(Reply.json(committed()))
+            withContext(DecidingCommand(ref, "r-deciding")) {
+                client().of(alice).send(
+                    CommandRequest.builder(ref, DeliverItems(listOf("mug"))).requestId("wow:named").build(),
+                )
+                client().of(Caller.ofService(SERVICE)).send(CommandRequest.to(ref, DeliverItems(listOf("cup"))))
+            }
+            val (named, own) = peer.taken.map { CallWires.decode(it.headers.getValue(WowHeaders.CALL)) }
+            named.request!!.frameworkRequestId.assert().isFalse()
+            own.request.assert().isNull()
         }
 
     @Test

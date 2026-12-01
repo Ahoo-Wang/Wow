@@ -96,7 +96,8 @@ class MemoryQueriesTest {
                 snapshot(CART, "c-2", Cart(5), tenantId = "acme", owner = Scope("bob"))
             }
             val ops = Caller.of(tenantId = "acme", scope = Scope("bob"), subject = "ops", crossScope = true)
-            queries.of(ops, TargetScope.of(scope = Scope("bob"))).snapshots<Cart>().list(listQuery { }).toList()
+            val bob = TargetScope.of(scope = Scope("bob"))
+            queries.of(ops, ops, bob).snapshots<Cart>().list(listQuery { }).toList()
                 .map { it.ref.id }.assert().containsExactly("c-2")
         }
 

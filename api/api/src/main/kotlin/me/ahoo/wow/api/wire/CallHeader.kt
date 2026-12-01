@@ -50,18 +50,19 @@ object CallHeader {
  * [actingTenant] the calling saga's execution acts for, which the target decides its type's tenant from (none from a
  * writer that does not say, [tenantId] then counting as named), and the [request] of a caller the call is made for.
  *
- * Two kinds of call carry it. A saga's call ([request] null) acts for the root command its saga derived from, which its
- * own service admitted: the target takes it as the service's own derived command. A service's request for a caller
- * (`wow-client` in service mode: its commands and its reads) carries [request]: [tenantId], [ownerId], [spaceId] and
- * [operator] are then the caller's own, as the calling service authenticated it. The target decides by its own rules
- * whether that caller may send the command there and where it lands: its reserved subjects, the caller's reach or a
- * target it reserves, a type's fixed tenant, the platform tenant (#7509). It then runs the command as the service's own
- * derived command, as a saga's call: under the root's causation and with no caller recorded, so neither the
- * aggregate's owner and space, nor its access policy, nor the authorizer asks anything of the caller (#7692). A read
- * runs as that caller, its scope and access policies restricting it.
+ * Two kinds of call carry it, and a root is exactly one of them. The service's own call names its [causation] and no
+ * [request]: a saga's call, which acts for the root command its saga derived from, which its own service admitted, or
+ * a call the service makes as itself; the target takes it as the service's own derived command. A service's request
+ * for a caller (`wow-client` in service mode: its commands and its reads) carries [request] and no causation, as a
+ * request at a public port carries none: [tenantId], [ownerId], [spaceId] and [operator] are the caller's own, as the
+ * calling service vouches for it, and the target decides it as that caller's request, by its own rules: where it may
+ * land (#7509), the aggregate's owner and space, its access policy and the authorizer, and its public port's refusals
+ * (#7692). A read runs as that caller too. A root with both, or neither, is malformed.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
- * call did not run there. A reader of the release before [request] drops it, as any member it does not know.
+ * call did not run there. A reader that predates [request] requires a [causation], so it refuses a caller's request,
+ * which names none, as malformed. A writer that predates it writes every root, a caller's request too, with a causation
+ * and no request, which a reader of this release takes as the service's own call (#7692).
  */
 @InternalWowApi
 data class CallWire(
@@ -70,7 +71,7 @@ data class CallWire(
     val tenantId: String,
     val ownerId: String? = null,
     val spaceId: String? = null,
-    val causation: Causation,
+    val causation: Causation? = null,
     val operator: Operator? = null,
     val wait: WaitWire? = null,
     val facts: Map<String, String> = emptyMap(),
@@ -87,11 +88,20 @@ data class CallWire(
 /**
  * The request of a caller a service makes a call for ([CallWire.request]): whether the caller may act across scopes
  * ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for none: its
- * tenant as named ([TargetWire.tenantId], null for none) and its scope as `Wow-Scope` writes it, the caller's own where
- * the request names none. The target decides whether the caller may name it: it alone knows the targets it reserves.
+ * tenant as named ([TargetWire.tenantId], null for none) and its scope in full ([TargetWire.ownerId],
+ * [TargetWire.spaceId]), the caller's own owner and space where the request names no scope. The target decides
+ * whether the caller may name it: it alone knows the targets it reserves.
+ *
+ * [frameworkRequestId] says that the call's request id (`Wow-Request-Id`) is one the framework derived for a call a
+ * decide function sent without one, which the target takes in the framework's namespace (`wow:`). An id the calling
+ * code named is never marked, and the target refuses it there, as its public port does (#7692).
  */
 @InternalWowApi
-data class RequestWire(val crossScope: Boolean = false, val target: TargetWire? = null)
+data class RequestWire(
+    val crossScope: Boolean = false,
+    val target: TargetWire? = null,
+    val frameworkRequestId: Boolean = false,
+)
 
 /** A target scope on the wire ([RequestWire.target]): its [tenantId] (null for none), [ownerId] and [spaceId]. */
 @InternalWowApi

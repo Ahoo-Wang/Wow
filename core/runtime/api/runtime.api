@@ -109,15 +109,19 @@ public final class me/ahoo/wow/runtime/admission/CommandAction {
 	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;
 	public final fun getScope ()Lme/ahoo/wow/api/aggregate/Scope;
 	public final fun getType ()Lme/ahoo/wow/kernel/CommandType;
+	public final fun getVouched ()Z
 	public fun hashCode ()I
 	public final fun isOperational ()Z
 	public final fun isSystem ()Z
 	public static final fun of (Lme/ahoo/wow/kernel/CommandType;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/aggregate/Creation;)Lme/ahoo/wow/runtime/admission/CommandAction;
+	public static final fun of (Lme/ahoo/wow/kernel/CommandType;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/aggregate/Creation;Z)Lme/ahoo/wow/runtime/admission/CommandAction;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/runtime/admission/CommandAction$Companion {
 	public final fun of (Lme/ahoo/wow/kernel/CommandType;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/aggregate/Creation;)Lme/ahoo/wow/runtime/admission/CommandAction;
+	public final fun of (Lme/ahoo/wow/kernel/CommandType;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/aggregate/Creation;Z)Lme/ahoo/wow/runtime/admission/CommandAction;
+	public static synthetic fun of$default (Lme/ahoo/wow/runtime/admission/CommandAction$Companion;Lme/ahoo/wow/kernel/CommandType;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/aggregate/Creation;ZILjava/lang/Object;)Lme/ahoo/wow/runtime/admission/CommandAction;
 }
 
 public abstract interface class me/ahoo/wow/runtime/admission/CommandAuthorizer {

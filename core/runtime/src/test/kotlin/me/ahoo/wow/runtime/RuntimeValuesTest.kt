@@ -187,14 +187,16 @@ class RuntimeValuesTest {
         val causation = Causation("root-1", "root-1")
         val request = CallRequest(crossScope = true, target = TargetScope.of("t-2", Scope("bob")))
         valueSemantics(request, CallRequest(true, TargetScope.of("t-2", Scope("bob"))), CallRequest())
-        request.toString().assert().isEqualTo("CallRequest(crossScope=true, target=${request.target})")
+        CallRequest(frameworkRequestId = true).assert().isNotEqualTo(CallRequest())
+        request.toString().assert()
+            .isEqualTo("CallRequest(crossScope=true, target=${request.target}, frameworkRequestId=false)")
         val wait = WaitContext("w-1", Origin("basket", "n-1", "10.0.0.7:9191"), listOf(Hop.committed("shop")), 1L)
         val facts = mapOf("app_id" to "console")
         fun called(wait: WaitContext?) = CallContext(
             commandId = "call-1",
             tenantId = "t-1",
             scope = Scope("alice"),
-            causation = causation,
+            causation = null,
             operator = Operator("alice", "t-1"),
             wait = wait,
             facts = facts,
@@ -220,14 +222,21 @@ class RuntimeValuesTest {
         rootOf("system:timer").service.assert().isFalse()
         CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert().isEqualTo(Caller.of("t-1"))
         // A reach is an authenticated caller's: a root with no operator claims none.
-        val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, causation, request = CallRequest(true)) }
+        val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, null, request = CallRequest(true)) }
         anonymous.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
         // Dropping a wait of another origin keeps the rest of the call, the request and the acting tenant among it.
         call.withoutWait().assert().isEqualTo(called(wait = null))
         // On the wire: a target's scope as Wow-Scope writes it, the root's where the request names none.
         CallHeaders.parse(CallHeaders.format(call)).assert().isEqualTo(call)
         val ownScope =
-            CallContext("c", "t-1", Scope("alice"), causation, request = CallRequest(target = TargetScope.of("t-2")))
+            CallContext(
+                "c",
+                "t-1",
+                Scope("alice"),
+                null,
+                Operator("alice", "t-1"),
+                request = CallRequest(target = TargetScope.of("t-2"))
+            )
         CallHeaders.parse(CallHeaders.format(ownScope)).request!!.target.assert()
             .isEqualTo(TargetScope.of("t-2", Scope("alice")))
     }

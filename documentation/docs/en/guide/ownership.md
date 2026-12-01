@@ -258,7 +258,7 @@ A command authorizer, such as CoSec's, still decides whether the caller may send
 
 The inside of the platform is trusted: the internal port, the cluster channel, the command topics and the stores are reachable by the platform's own services alone, and callers come in through the public port ([The internal port](../concepts/identity#the-internal-port)). So no access policy is asked for what the service does itself:
 
-- **Derived commands.** A command a saga, a timer, a compensation or a synchronous call derives carries the causation of the commit it follows and the scope of the root command, which admission authorized when it arrived. It reaches every aggregate.
+- **Derived commands.** A command a saga, a timer or a compensation derives, a saga's synchronous call among them, carries the causation of the commit it follows and the scope of the root command, which admission authorized when it arrived. It reaches every aggregate.
 - **A service acting as itself.** A service's identity (`Caller.ofService(...)`) reads and sends commands without a policy. Another service that calls or reads this one on its internal port is bounded by what this one's caller list lets it (`wow.callers.<service>.commands` and `reads`; [Close the internal port](../operate/security#close-the-internal-port)). Code of the service sends as the service with `commandClient.of(Caller.ofService("<wow.service>"))`; the in-process client's default caller is anonymous, holds no claim, and is refused by a policy.
 - **Trusted code.** Code that reads with no caller (`NodeQueryApi.trusted()`) reads every tenant, and the handlers of subscriptions read the whole of the tenant of their commit.
 

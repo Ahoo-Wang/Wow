@@ -64,9 +64,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * - in service mode, on the internal port with `Wow-Call`: the caller's own tenant, scope, operator and application as
  *   the root context, a new command id its own root, and beside them its reach across scopes and the
- *   [CommandRequest.targetScope] it names ([rootOf]): the peer decides by its own rules whether that caller may send it
- *   there and where it lands (#7509), and runs it as this service's derived command (#7692); the peer answers once the
- *   command is committed, so [send], [wait] and [stream] answer that one result, whatever the request's wait plan;
+ *   [CommandRequest.targetScope] it names ([rootOf]): the peer decides it as that caller's request by its own rules,
+ *   where it lands, the aggregate's owner, space, access policy and authorizer, and its public port's refusals (#7509,
+ *   #7692); a caller that is this client's own service identity sends the service's own call instead, which the peer
+ *   trusts as a saga's; the peer answers once the command is committed, so [send], [wait] and [stream] answer that
+ *   one result, whatever the request's wait plan;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
  *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop.
  *
@@ -206,20 +208,23 @@ internal class HttpCommandClient(
         val targeted = targetTenant != null || request.targetScope?.scope != null
         // The target as the client names it on either port: its tenant unless it is the caller's own.
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
-        val root = if (transport.mode is ClientMode.Service) rootOf(target) else null
+        val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
         val id = request.aggregateId
         val declared = declaredOf(command, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
-        val headers = headersOf(request, plan, target)
+        // The request's id, else one derived from the command being decided when sent from a decide function, which a
+        // caller's request marks as the framework's (#7692), else a new one.
+        val requestId = currentCoroutineContext().requestIdOf(request)
+        val headers = headersOf(request, plan, target, requestId ?: ids.next())
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(
             context = type.context,
             path = CommandRoutes.pathOf(route, id?.takeIf { byId }?.let(HttpTransport::encode)),
             method = route.method,
             caller = caller,
-            call = root,
+            call = root?.markingDerivedId(request.requestId == null && requestId != null),
             headers = headers,
             body = CommandBodies.of(declared.name, body, declared.idProperty, id),
             // A command with a wait is answered within it: the peer answers 504 at its end, so the request waits no
@@ -231,15 +236,16 @@ internal class HttpCommandClient(
     }
 
     /**
-     * The headers of [request] waiting with [plan]: its request id (derived from the command being decided when sent
-     * from a decide function, else a new one) and expected version; in user mode its wait and the scope it targets.
+     * The headers of [request] waiting with [plan]: its [requestId] and expected version; in user mode its wait and the
+     * scope it targets.
      */
-    private suspend fun headersOf(
+    private fun headersOf(
         request: CommandRequest<*>,
         plan: WaitPlan?,
         target: TargetScope?,
+        requestId: String,
     ): Map<String, String> = buildMap {
-        put(WowHeaders.REQUEST_ID, currentCoroutineContext().requestIdOf(request) ?: ids.next())
+        put(WowHeaders.REQUEST_ID, requestId)
         request.expectedVersion?.let { put(WowHeaders.IF_MATCH, "\"$it\"") }
         // The wait the request is bounded by, stated so the peer answers within it, on either port.
         plan?.timeout?.let { put(WowHeaders.WAIT_TIMEOUT, WaitHeader.formatTimeout(it)) }
@@ -270,7 +276,7 @@ internal class HttpCommandClient(
         val peers = described ?: throw Misuse.Argument(
             "$context is not described by its Manifest: list it in wow.peers with contract: manifest.",
         )
-        val call = if (transport.mode is ClientMode.Service) rootOf(target = null) else null
+        val call = (transport.mode as? ClientMode.Service)?.let { rootOf(target = null, it.service) }
         return peers.manifestOf(context, caller, call)
     }
 
@@ -294,7 +300,7 @@ internal class HttpCommandClient(
             }
             val declared = described.commandOf(command, type, caller, call)
             val name = "$type.${declared.name}"
-            requireSendable(name, declared.internal)
+            requireSendable(name, declared.internal, call)
             return Declared(name, declared.idProperty) { CommandRoutes.routeOf(declared.routes, it) }
         }
         checkUse(!manifestPeer) {
@@ -310,18 +316,23 @@ internal class HttpCommandClient(
                     "${type.context}, whose jar carries its contract, or send a NamedCommand of the full type " +
                     "name to a peer described by its Manifest.",
             )
-        requireSendable(name, names.isInternal(name))
+        requireSendable(name, names.isInternal(name), call)
         return Declared(name, names.idPropertyOf(name)) { names.routeOf(name, it) }
     }
 
     /**
-     * Refuses an [internal] command [name] in user mode, before it is sent: the peer takes it on its internal port
-     * alone, from a service, and its public routes do not serve it.
+     * Refuses an [internal] command [name] before it is sent, in user mode and for a caller's request in service mode
+     * (a [call] that names its request): the peer takes it on its internal port alone, as a service's own call, and
+     * answers a caller's request for it as its public routes do, which do not serve it (#7692).
      */
-    private fun requireSendable(name: String, internal: Boolean) {
+    private fun requireSendable(name: String, internal: Boolean, call: CallWire?) {
         requireUse(!internal || transport.mode !is ClientMode.User) {
             "$name is an internal command, which its service takes on its internal port alone: a user-mode client " +
-                "does not send it; a service sends it in service mode."
+                "does not send it; a service sends it in service mode, as itself."
+        }
+        requireUse(call?.request == null || !internal) {
+            "$name is an internal command, which its service takes from another service's own call alone, never as " +
+                "a caller's request: send it as this service, commands.of(Caller.ofService(<its wow.service>))."
         }
     }
 
@@ -336,10 +347,11 @@ internal class HttpCommandClient(
         )
 
     /**
-     * The root context a service-mode command asserts ([rootOf][me.ahoo.wow.client.rootOf]): the caller's request, in
+     * The root context a command of this client, in service mode as [service], asserts
+     * ([rootOf][me.ahoo.wow.client.rootOf]): the caller's request, or the service's own call for its own identity, in
      * [target] when it names one, a command id its own root.
      */
-    private fun rootOf(target: TargetScope?): CallWire = caller.rootOf(ids.next(), target)
+    private fun rootOf(target: TargetScope?, service: String?): CallWire = caller.rootOf(ids.next(), target, service)
 
     private companion object {
         /** The event a command's stream ends with once whole, after its last result; never a result. */

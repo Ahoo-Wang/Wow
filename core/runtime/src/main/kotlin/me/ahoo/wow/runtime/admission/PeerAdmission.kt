@@ -137,7 +137,7 @@ internal class PeerAdmission(
         AggregateIds.oversized(facts.requestId, facts.ref.id, tenantId, scope)
             ?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
         // 3. Action-level authorization.
-        authorizer.authorize(request, CommandAction(commandType, facts.ref, scope, peer.creation))
+        authorizer.refusalOf(request.caller, CommandAction(commandType, facts.ref, scope, peer.creation))
             ?.let { return facts.refuse(it) }
         // 4. The body, unless it was read for its aggregate.
         val decoded = early ?: run {

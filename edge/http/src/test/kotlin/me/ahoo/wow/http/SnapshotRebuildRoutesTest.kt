@@ -15,6 +15,7 @@ package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -25,6 +26,7 @@ import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
@@ -81,28 +83,65 @@ class SnapshotRebuildRoutesTest {
         bare.post("/shop/cart/c-1/add-item", """{"sku":"s-1","quantity":1}""").status.assert().isEqualTo(200)
     }
 
+    /** A rebuild of the cart's snapshots, called by `ops-service` on [node]'s internal port with [permits] as [root]. */
+    private fun rebuildCall(
+        node: HttpNode,
+        permits: CallPermits = LISTED,
+        root: CallContext = CallContext("call-1", TENANT, Scope.NONE, Causation("root-1", "ops/acme/r@1")),
+    ): Answer = WebTestClient
+        .bindToRouterFunction(
+            callRoutes(cartManifest(), node.gateway, DeclaredServices.resolver(TENANT), permits = permits),
+        )
+        .build()
+        .post().uri("/shop/cart/wow.snapshot.rebuild-snapshot")
+        .header(WowHeaders.SERVICE, "ops-service")
+        .header(WowHeaders.CALL, CallHeaders.format(root))
+        .header("Content-Type", "application/json")
+        .bodyValue("""{"ids":["c-1"]}""")
+        .answer()
+
+    /** A call `ops-service` makes for [subject]'s request (#7692). */
+    private fun requestOf(subject: String) = CallContext(
+        "call-2",
+        TENANT,
+        Scope.NONE,
+        causation = null,
+        operator = Operator(subject, TENANT),
+        request = CallRequest(),
+    )
+
     @Test
     fun `a service calls the rebuild route on the internal port when its permits list it (R2_3-5)`() {
         val node = HttpNode(rebuilds = true)
-        val tokens = DeclaredServices.resolver(TENANT)
-        val call = CallHeaders.format(CallContext("call-1", TENANT, Scope.NONE, Causation("root-1", "ops/acme/r@1")))
-        fun rebuild(permits: CallPermits): Answer = WebTestClient
-            .bindToRouterFunction(
-                callRoutes(cartManifest(), node.gateway, tokens, permits = permits)
-            )
-            .build()
-            .post().uri("/shop/cart/wow.snapshot.rebuild-snapshot")
-            .header(WowHeaders.SERVICE, "ops-service")
-            .header(WowHeaders.CALL, call)
-            .header("Content-Type", "application/json")
-            .bodyValue("""{"ids":["c-1"]}""")
-            .answer()
-        val unlisted = rebuild(CallPermits(emptyMap()))
+        val unlisted = rebuildCall(node, CallPermits(emptyMap()))
         unlisted.status.assert().isEqualTo(403)
         unlisted.body!!["code"].asString().assert().isEqualTo(CallPermits.COMMAND_FORBIDDEN)
-        val listed = rebuild(CallPermits(mapOf("ops-service" to listOf(SnapshotRebuilds.REBUILD_SNAPSHOT))))
+        val listed = rebuildCall(node)
         listed.status.assert().withFailMessage { listed.body.toString() }.isEqualTo(200)
         listed.body!!["ref"]["id"].asString().assert().isEqualTo("cart")
+    }
+
+    /**
+     * #7692: a call made for a caller's request meets the public port's refusal of an operational command, with its
+     * answer, on a node none of whose authorizers decides them; on a node with one, the authorizer decides it for that
+     * caller. Only the service's own call is exempt.
+     */
+    @Test
+    fun `a caller's request through a call is refused a rebuild unless an authorizer allows that caller`() {
+        val bare = rebuildCall(HttpNode(rebuilds = true), root = requestOf(OPERATOR))
+        bare.status.assert().withFailMessage { bare.body.toString() }.isEqualTo(403)
+        bare.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        bare.body["detail"].asString().assert().isEqualTo(
+            "wow.snapshot.RebuildSnapshot is refused to a caller's request: no CommandAuthorizer of the service " +
+                "decides Wow's operational commands (CommandAuthorizer.operational, or CoSec's with " +
+                "wow.cosec.authorizer.enabled).",
+        )
+        val guarded = HttpNode(rebuilds = true, authorizer = operatorsOnly)
+        val buyer = rebuildCall(guarded, root = requestOf("alice"))
+        buyer.status.assert().isEqualTo(403)
+        buyer.body!!["detail"].asString().assert().contains("Only an operator sends wow.snapshot.RebuildSnapshot")
+        val operator = rebuildCall(guarded, root = requestOf(OPERATOR))
+        operator.status.assert().withFailMessage { operator.body.toString() }.isEqualTo(200)
     }
 
     @Test
@@ -139,5 +178,9 @@ class SnapshotRebuildRoutesTest {
         rebuilding = false
         node.http.post(path, list).headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
         node.http.get(path).headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+    }
+
+    private companion object {
+        val LISTED = CallPermits(mapOf("ops-service" to listOf(SnapshotRebuilds.REBUILD_SNAPSHOT)))
     }
 }

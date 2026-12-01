@@ -70,6 +70,13 @@ internal data class CommandTarget(
     val id: String? = null,
     /** Whether the command always creates its aggregate ([me.ahoo.wow.api.aggregate.Creation.REQUIRED]). */
     val creates: Boolean = false,
+    /** Whether the command is internal (`@InternalCommand`), which the internal port alone serves. */
+    val internal: Boolean = false,
+    /**
+     * Whether a route of the Manifest carries it; false on the internal port's catch-all routes, which take a service's
+     * own call by a name no route of the Manifest carries, the path's command name.
+     */
+    val routed: Boolean = true,
 ) {
     /**
      * Whether the command is an operational one ([SystemCommandGroups.OPERATIONAL]), a job's or the snapshot rebuild
@@ -92,7 +99,11 @@ internal data class CommandTarget(
  * - `Wow-Call`, the root command of a service's synchronous call: refused (403) on the public port;
  *   on the internal port (`internal`) required, from a service identity only, for a command [permits] lets it call
  *   (403 [CallPermits.COMMAND_FORBIDDEN] otherwise), and answered once its command is committed, never
- *   as an event stream;
+ *   as an event stream. A call made for a caller's request, any but the service's own
+ *   ([me.ahoo.wow.runtime.admission.CallContext.isOwn]), meets the public port's refusals with the same answers
+ *   (#7692): an operational command as above, and an internal command ([CommandTarget.internal]), which the public
+ *   port does not serve, the 404 problem of a path it has no route for, as is a path no route of the Manifest names
+ *   ([CommandTarget.routed]);
  * - without `Accept: text/event-stream`, the result the wait ends with: 200, or 202 for a plan that ends at ACCEPTED,
  *   with the [CommandResult]; a problem with the result when it did not succeed;
  * - with it, the head waits for the command to be accepted ([StreamedWait]): a refusal before that (an admission
@@ -129,11 +140,17 @@ internal class CommandHandler(
 ) {
     suspend fun handle(request: ServerRequest, target: CommandTarget): ServerResponse {
         val caller = authenticator.authenticate(request)
-        refuseQueryParameters(request)
-        if (target.operational && !internal && !gateway.decidesOperational) {
-            throw ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target)))
-        }
         val call = headers.call(request, caller, internal)
+        // Every request but the service's own call meets the public port's refusals, with the same answers (#7692): a
+        // path that port has no route for first, before anything of the request is read, as there.
+        val asThePublicPort = call?.isOwn != true
+        if (asThePublicPort) {
+            refuseUnrouted(request, target)
+        }
+        refuseQueryParameters(request)
+        if (asThePublicPort) {
+            refuseOperational(target)
+        }
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->
                 throw ProblemException(
@@ -165,9 +182,38 @@ internal class CommandHandler(
             wait = headers.wait(request, gateway.defaultWaitTimeout(target.context)),
             trace = traceOf(request),
             call = call,
+            // A request id the calling service's client derived, which its root marks (#7692).
+            frameworkRequestId = call?.request?.frameworkRequestId == true,
         )
         val ifMatch = request.headers().firstHeader(WowHeaders.IF_MATCH) != null
         return if (eventStream) stream(command, ifMatch) else execute(command, ifMatch)
+    }
+
+    /**
+     * The 404 of a path the public port has no route for, which a caller's request made through a call meets as there
+     * (#7692): an internal command's route, which that port does not serve, and a path no route of the Manifest
+     * carries, a catch-all route's ([CommandTarget.routed]), where a command named by its name or a former name, an
+     * internal one among them, is none of that port's routes. Deciding on the path needs no list of the internal
+     * commands.
+     */
+    private fun refuseUnrouted(request: ServerRequest, target: CommandTarget) {
+        if (target.internal || !target.routed) {
+            throw ProblemException(
+                Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}."),
+            )
+        }
+    }
+
+    /**
+     * The public port's 403 of an operational command none of the node's authorizers decides, which a caller's request
+     * made through a call meets as there (#7692).
+     */
+    private fun refuseOperational(target: CommandTarget) {
+        if (target.operational && !gateway.decidesOperational) {
+            throw ProblemException(
+                statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
+            )
+        }
     }
 
     /**
@@ -228,10 +274,14 @@ internal class CommandHandler(
     }
 
     companion object {
-        /** Why the public port refuses [target], a built-in aggregate's system command, on a node without an authorizer. */
-        internal fun refusedWithoutAuthorizer(target: CommandTarget): String =
-            "${target.command} is refused on the public port: no CommandAuthorizer of the service decides Wow's " +
-                "operational commands (CommandAuthorizer.operational, or CoSec's with wow.cosec.authorizer.enabled)."
+        /**
+         * Why a request of [target], a built-in aggregate's system command, is refused on a node without an
+         * authorizer: on the public port, or as a caller's request through a call on the [internal] port.
+         */
+        internal fun refusedWithoutAuthorizer(target: CommandTarget, internal: Boolean): String =
+            "${target.command} is refused ${if (internal) "to a caller's request" else "on the public port"}: no " +
+                "CommandAuthorizer of the service decides Wow's operational commands (CommandAuthorizer.operational, " +
+                "or CoSec's with wow.cosec.authorizer.enabled)."
 
         private val CommandResult.isAdmissionRefusal: Boolean
             get() = hop.stage == Stage.ACCEPTED && status != CommandResult.Status.SUCCEEDED

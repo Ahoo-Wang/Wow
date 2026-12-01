@@ -337,7 +337,8 @@ class PeerAnswer private constructor(
         val ref = type.ref(call.ref.tenantId, id ?: named ?: GlobalIdGenerator.UUID_V7.next())
         val function = FunctionInfo.of(FunctionKind.COMMAND, type.context, type.name, command.manifest.name)
         val requestId = call.requestId ?: call.call.commandId
-        val correlationId = call.call.causation.correlationId
+        // A caller's request is a root of its own, with no causation (#7692).
+        val correlationId = call.call.causation?.correlationId ?: call.call.commandId
         val signalTime = System.currentTimeMillis()
         val hop = Hop.committed(type.context)
         if (code == null) {

@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -39,6 +40,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -104,8 +106,11 @@ class CallAdmissionTest {
     @Volatile
     private var failLate: Boolean = false
 
-    private fun coordinator(defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT) = WaitCoordinator(
-        Executor(Kernel(log), laneCapacity = 4),
+    private fun coordinator(
+        defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT,
+        policies: WritePolicies = WritePolicies.NONE,
+    ) = WaitCoordinator(
+        Executor(Kernel(log, policies = policies), laneCapacity = 4),
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender(origin.node, registry, remote = SignalSender { _, signal, _ -> remote += signal }),
@@ -218,7 +223,8 @@ class CallAdmissionTest {
                 commandId = id,
                 tenantId = TENANT,
                 scope = Scope("alice"),
-                causation = root,
+                // A caller's request names no causation (#7692).
+                causation = root.takeIf { request == null },
                 operator = Operator("alice", TENANT),
                 request = request,
             )
@@ -252,7 +258,8 @@ class CallAdmissionTest {
                 commandId = "call-4",
                 tenantId = TENANT,
                 scope = Scope("alice"),
-                causation = root,
+                // A caller's request names no causation (#7692).
+                causation = null,
                 operator = Operator("alice", TENANT),
                 request = CallRequest(false, TargetScope(TENANT, Scope("alice"))),
             )
@@ -262,13 +269,103 @@ class CallAdmissionTest {
             commands.last().operator.assert().isEqualTo(Operator("alice", TENANT))
         }
 
+    /** A call made for alice's request, naming no causation. */
+    private fun requested(id: String) =
+        CallContext(id, TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+
     /**
-     * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
-     * refuses it from a caller's request, and takes it on a service's call (a decide function's call to a peer carries
-     * its derived id) and on the in-process client's derived id, which alone carries the mark.
+     * #7692: the caller a service-mode request is made for is its principal. Its command records that caller, as a
+     * request at the public port does, and no causation, so it is no derived command: the kernel's owner and space
+     * guard and the access policies decide it for that caller. A saga's call stays the service's own, derived.
      */
     @Test
-    fun `a request id the framework's prefix starts should be refused, but on a call or the framework's own`(): Unit =
+    fun `a call made for a caller's request should record that caller and no causation, a saga's call neither`(): Unit =
+        runBlocking {
+            val request = requested("call-1")
+            gateway().execute(request(service, request)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+            commands.single().causation.assert().isNull()
+            gateway().execute(request(service, call("call-2"), requestId = "request-2")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().caller.assert().isNull()
+            commands.last().causation.assert().isEqualTo(root)
+        }
+
+    @Test
+    fun `the authorizer should be asked about the caller a request is made for, and about the service for its own call`(): Unit =
+        runBlocking {
+            val asked = CopyOnWriteArrayList<Caller>()
+            val gateway = CommandGateway(
+                ModelRegistry(listOf(model)),
+                mapOf(CONTEXT to coordinator),
+                committed = CommittedRequests.of(log),
+                authorizer = CommandAuthorizer { caller, _ ->
+                    asked += caller
+                    Authorization.Allowed
+                },
+            )
+            val request = requested("call-1")
+            gateway.execute(request(service, request))
+            gateway.execute(request(service, call("call-2"), requestId = "request-2"))
+            asked.assert().containsExactly(Caller(TENANT, Scope("alice"), subject = "alice"), service)
+        }
+
+    /**
+     * #7692: the aggregate's access policy decides a call made for a caller's request for that caller, as at the public
+     * port, where a saga's call, the service's own derived command, is trusted.
+     */
+    @Test
+    fun `an access policy should decide a call made for a caller's request, and trust a saga's call`(): Unit =
+        runBlocking {
+            val alicesOnly = accessPolicy(Cart::class.java) {
+                readWrite { caller -> allowIf(caller.subject == "alice") }
+            }
+            val gateway = gateway(
+                coordinator = coordinator(policies = { if (it == model.type) alicesOnly else null }),
+            )
+            fun mallorys(id: String) =
+                CallContext(id, TENANT, Scope("mallory"), null, Operator("mallory", TENANT), request = CallRequest())
+            gateway.execute(request(service, requested("call-1"))).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            val refused = gateway.execute(request(service, mallorys("call-2"), requestId = "request-2"))
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isIn(FrameworkCodes.AGGREGATE_FORBIDDEN, FrameworkCodes.AGGREGATE_NOT_FOUND)
+            // The same caller's root as a saga's call, with its causation and no request.
+            val saga = CallContext("call-3", TENANT, Scope("mallory"), root, Operator("mallory", TENANT))
+            gateway.execute(request(service, saga, requestId = "request-3")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.map { it.id }.assert().containsExactly("call-1", "call-3")
+        }
+
+    /**
+     * #7692: a call a service makes as another service's identity is that identity's request: its subject is one the
+     * framework reserves and not the calling service's own, so the called node refuses it, as its public port does.
+     */
+    @Test
+    fun `a call made as another service's identity should be refused as a reserved subject`(): Unit = runBlocking {
+        val payment = CallContext(
+            "call-1",
+            TENANT,
+            Scope.NONE,
+            null,
+            Operator("service:payment", TENANT),
+            request = CallRequest(),
+        )
+        val refused = gateway().execute(request(service, payment))
+        refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        refused.error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.error!!.message.assert().startsWith("The caller's subject service:payment starts with service:")
+        commands.assert().isEmpty()
+    }
+
+    /**
+     * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
+     * refuses it from a caller's request, one through a call too (#7692), and takes it on the service's own call and on
+     * an id the framework derived, which a decide function's call carries marked: the in-process client's, and a
+     * caller's request through a call whose root marks it.
+     */
+    @Test
+    fun `a request id the framework's prefix starts should be refused, but on the service's own call or the framework's own`(): Unit =
         runBlocking {
             val framework = "wow:call-of-request-1"
             val refused = gateway().execute(request(buyer, null, requestId = framework))
@@ -287,7 +384,14 @@ class CallAdmissionTest {
                 ),
             )
             derived.status.assert().describedAs(derived.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-            commands.map { it.requestId }.assert().containsExactly(framework, "wow:derived-1")
+            val requested = gateway().execute(request(service, requested("call-2"), "cart-3", "wow:named-1"))
+            requested.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            requested.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            val marked = gateway().execute(
+                request(service, requested("call-3"), "cart-3", "wow:derived-2").copyWith(frameworkRequestId = true),
+            )
+            marked.status.assert().describedAs(marked.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.map { it.requestId }.assert().containsExactly(framework, "wow:derived-1", "wow:derived-2")
         }
 
     @Test

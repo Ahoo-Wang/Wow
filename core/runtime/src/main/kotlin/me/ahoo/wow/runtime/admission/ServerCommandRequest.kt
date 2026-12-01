@@ -50,8 +50,9 @@ import tools.jackson.databind.JsonNode
  * admission takes it only from a caller that is a [service][Caller.service] identity.
  *
  * [frameworkRequestId] says that [requestId] is one the framework derived while deciding a command, for a call the
- * decide function sends: admission takes its prefix (`wow:`), which it refuses from any other request but a service's
- * call (#7064). Only the in-process client sets it.
+ * decide function sends: admission takes its prefix (`wow:`), which it refuses from any other request but the
+ * service's own call ([CallContext.isOwn], #7064, #7692). The in-process client sets it, and the internal port for a
+ * caller's request whose root marks its id so ([CallRequest.frameworkRequestId]).
  *
  * Fields may be added: construct a request with [of], naming the facts it has; the constructor is internal to Wow.
  */
@@ -262,12 +263,12 @@ sealed interface CommandBody {
  * existing one is not checked against them, its propagating facts are [facts] (not the calling service's own), and its
  * result is the one at COMMITTED.
  *
- * A call made for a caller's [request] (a service's `wow-client` in service mode) has [tenantId], [scope] and
- * [operator] of the caller's own. Admission decides it for that caller, as [callerOf] reads it, in the target the
- * request names: its reserved subject, its reach or a target this node reserves, a type's fixed tenant, the platform
- * tenant (#7509). The command then runs as a derived one, as a saga's call does: under the root's causation, no caller
- * recorded, so the kernel asks nothing of the caller of the aggregate it changes, nor do its access policy and the
- * authorizer (#7692).
+ * A call made for a caller's [request] (a service's `wow-client` in service mode) names no [causation], as a request
+ * at a public port names none, and has [tenantId], [scope] and [operator] of the caller's own. Admission decides it as
+ * that caller's request, the caller as [callerOf] reads it, in the target the request names: where it may land
+ * (#7509), and, since it records that caller and no causation, the kernel's owner and space guard, the access policies
+ * and the authorizer, told that a calling service vouches for the caller (#7692), and the public port's refusals
+ * ([isOwn]). A call has a causation or a request, never both and never neither.
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
@@ -275,7 +276,7 @@ class CallContext @InternalWowApi constructor(
     val commandId: String,
     val tenantId: String,
     val scope: Scope,
-    val causation: Causation,
+    val causation: Causation?,
     val operator: Operator? = null,
     val wait: WaitContext? = null,
     facts: Map<String, String> = emptyMap(),
@@ -293,6 +294,14 @@ class CallContext @InternalWowApi constructor(
 ) {
     /** The root request's facts that propagate ([RequestFacts.PROPAGATED]), such as `app_id`. */
     val facts: Map<String, String> = RequestFacts.propagatedOf(facts)
+
+    /**
+     * Whether this call is the service's own (#7692): a saga's, or the calling service's as itself, naming its
+     * [causation] and no [request]. Only such a call is exempt from the public port's refusals: a caller's [request]
+     * made through a call meets them as at the public port, as a request with no call does.
+     */
+    @InternalWowApi
+    val isOwn: Boolean get() = request == null
 
     /**
      * The caller this call's root is, as [service], the identity of the calling service, asserts it: of [tenantId] and
@@ -322,6 +331,11 @@ class CallContext @InternalWowApi constructor(
     init {
         require(commandId.isNotBlank()) { "A call names its command id." }
         require(tenantId.isNotBlank()) { "A call names its tenant." }
+        // The service's own call names its causation; a caller's request names none, as one at a public port (#7692).
+        require((request == null) == (causation != null)) {
+            "A call's root is the service's own, naming its causation, or a caller's request, naming none: this one " +
+                "names ${if (request == null) "neither" else "both"}."
+        }
         // A reach across scopes is an authenticated caller's: one with no subject has none to claim (#7509).
         require(request?.crossScope != true || operator != null) {
             "A call's root that names no operator, an anonymous caller, may not act across scopes."
@@ -364,13 +378,22 @@ class CallContext @InternalWowApi constructor(
  * The request of a caller a service's call is made for ([CallContext.request]): whether the caller may act across
  * scopes ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for
  * none. Whether the caller may name it is the target's to decide: it alone knows the targets it reserves.
+ * [frameworkRequestId] says that the call's request id is one the framework derived for a call a decide function sent
+ * without one ([ServerCommandRequest.frameworkRequestId]).
  */
 @InternalWowApi
-class CallRequest(val crossScope: Boolean = false, val target: TargetScope? = null) {
+class CallRequest(
+    val crossScope: Boolean = false,
+    val target: TargetScope? = null,
+    val frameworkRequestId: Boolean = false,
+) {
     override fun equals(other: Any?): Boolean =
-        this === other || other is CallRequest && crossScope == other.crossScope && target == other.target
+        this === other || other is CallRequest && valueFields() == other.valueFields()
 
-    override fun hashCode(): Int = listOf(crossScope, target).hashCode()
+    override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CallRequest(crossScope=$crossScope, target=$target)"
+    override fun toString(): String =
+        "CallRequest(crossScope=$crossScope, target=$target, frameworkRequestId=$frameworkRequestId)"
+
+    private fun valueFields(): List<Any?> = listOf(crossScope, target, frameworkRequestId)
 }

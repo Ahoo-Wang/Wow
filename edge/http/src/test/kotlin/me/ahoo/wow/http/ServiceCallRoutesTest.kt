@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.TargetWire
@@ -45,6 +47,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
@@ -312,7 +315,6 @@ class ServiceCallRoutesTest {
             CallWire(
                 commandId = "call-x",
                 tenantId = TENANT,
-                causation = root,
                 request = RequestWire(crossScope = true, target = TargetWire(tenantId = "other")),
             ),
         )
@@ -338,6 +340,128 @@ class ServiceCallRoutesTest {
         }.answer()
         read.status.assert().isEqualTo(400)
         read.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `a root should be a request or name a causation, one of the two, or be malformed (#7692)`() {
+        // A caller's request names no causation, as one at the public port names none; the service's own names one.
+        val both = CallWires.encode(
+            CallWire(commandId = "call-x", tenantId = TENANT, causation = root, request = RequestWire()),
+        )
+        val neither = CallHeader.encode("""{"format":1,"commandId":"call-x","tenantId":"$TENANT"}""".toByteArray())
+        // A request written as null is no request: with no causation, the root names neither.
+        val nullRequest = CallHeader.encode(
+            """{"format":1,"commandId":"call-x","tenantId":"$TENANT","request":null}""".toByteArray(),
+        )
+        for (call in listOf(both, neither, nullRequest)) {
+            val answer = internalPost(
+                "/shop/cart/cart-1/add-item",
+                mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to call),
+            )
+            answer.status.assert().isEqualTo(400)
+            answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+    }
+
+    /**
+     * #7692: a root that is a request naming the calling service's own subject is the service's identity as a caller's
+     * request, not its own call: admitted as the service, recorded as its caller with no causation, so it is no derived
+     * command and meets the public port's refusals ([CallContext.isOwn]).
+     */
+    @Test
+    fun `a request root naming the calling service's own subject should be the service's request, not its own call`() {
+        val itself = CallHeaders.format(
+            CallContext(
+                "call-s",
+                TENANT,
+                Scope.NONE,
+                null,
+                Operator(Caller.SERVICE_SUBJECT_PREFIX + SERVICE, TENANT),
+                request = CallRequest(),
+            ),
+        )
+        val answer = internalPost(
+            "/shop/cart/cart-s/add-item",
+            mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to itself),
+        )
+        answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(200)
+        val command = node.commands.last()
+        command.causation.assert().isNull()
+        command.caller!!.service.assert().isTrue()
+        command.caller!!.subject.assert().isEqualTo(Caller.SERVICE_SUBJECT_PREFIX + SERVICE)
+    }
+
+    /**
+     * #7692, between releases: a sender of the release before (`10.0.0-beta.22`) writes every service-mode root, a
+     * caller's request too, in this one shape: the caller's tenant, scope and operator, a causation of the call's own,
+     * and no request. A node of this release cannot tell it from the service's own call, so it takes it as one, derived
+     * and trusted in its scope, until that sender is upgraded: here mallory's request to bob's cart, which the public
+     * port refuses her, with a request id in the framework's namespace, which the service's own call may carry. A
+     * request written as null is no request either.
+     */
+    @Test
+    fun `an older sender's root, a causation and no request, should be the service's own call whoever it names`() {
+        node.post("/shop/cart/cart-b/add-item", """{"sku":"mug"}""", "bob").status.assert().isEqualTo(200)
+        node.post("/shop/cart/cart-b/add-item", """{"sku":"mug"}""", "mallory").status.assert().isIn(403, 404)
+        fun older(id: String, request: String) = CallHeader.encode(
+            (
+                """{"format":1,"commandId":"$id","tenantId":"$TENANT","ownerId":"mallory",""" +
+                    """"causation":{"correlationId":"$id","causationId":"$id"},""" +
+                    """"operator":{"id":"mallory","tenantId":"$TENANT"}$request}"""
+                ).toByteArray(),
+        )
+        for ((id, request) in listOf("call-old" to "", "call-null" to ""","request":null""")) {
+            val answer = internalPost(
+                "/shop/cart/cart-b/add-item",
+                mapOf(
+                    WowHeaders.SERVICE to SERVICE,
+                    WowHeaders.CALL to older(id, request),
+                    WowHeaders.REQUEST_ID to "wow:$id",
+                ),
+            )
+            answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(200)
+            val command = node.commands.last()
+            command.requestId.assert().isEqualTo("wow:$id")
+            command.caller.assert().isNull()
+            command.causation.assert().isEqualTo(Causation(id, id))
+            command.operator.assert().isEqualTo(Operator("mallory", TENANT))
+        }
+    }
+
+    /**
+     * #7692: a caller's request through a call takes a request id in the framework's namespace only when its root marks
+     * it as one the calling service's client derived, for a decide function's call; one the calling code named is
+     * malformed, as at the public port.
+     */
+    @Test
+    fun `a caller's request should take a framework request id only when its root marks it as derived`() {
+        fun requested(id: String, marked: Boolean) = CallHeaders.format(
+            CallContext(
+                id,
+                TENANT,
+                Scope("alice"),
+                null,
+                Operator("alice", TENANT),
+                request = CallRequest(frameworkRequestId = marked),
+            ),
+        )
+        fun post(id: String, marked: Boolean) = internalPost(
+            "/shop/cart/cart-1/add-item",
+            mapOf(
+                WowHeaders.SERVICE to SERVICE,
+                WowHeaders.CALL to requested(id, marked),
+                WowHeaders.REQUEST_ID to "wow:$id",
+            ),
+        )
+        val named = post("call-n", marked = false)
+        named.status.assert().isEqualTo(400)
+        named.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        post("call-d", marked = true).status.assert().isEqualTo(200)
+        // Sent again, as a decide function's next attempt sends it: a repeat, answered with the first commit.
+        val repeated = post("call-d", marked = true)
+        repeated.status.assert().isEqualTo(200)
+        repeated.body!!["duplicate"].asBoolean().assert().isTrue()
+        node.commands.map { it.requestId }.assert().containsExactly("wow:call-d")
     }
 
     @Test
@@ -436,6 +560,15 @@ class ServiceCallRoutesTest {
         val wait = WaitContext("w-1", Origin("basket", "n-1", "127.0.0.1:9191"), listOf(Hop.committed(CONTEXT)), 9L)
         val call = CallContext("c-1", TENANT, Scope("alice", "s-1"), root, Operator("alice", TENANT, true), wait)
         CallHeaders.parse(CallHeaders.format(call)).assert().isEqualTo(call)
+        val requested = CallContext(
+            "c-4",
+            TENANT,
+            Scope("alice"),
+            null,
+            Operator("alice", TENANT),
+            request = CallRequest(true, TargetScope.of("t2", Scope("bob")), frameworkRequestId = true),
+        )
+        CallHeaders.parse(CallHeaders.format(requested)).assert().isEqualTo(requested)
         val bare = CallContext("c-2", Caller.DEFAULT_TENANT, Scope.NONE, root)
         CallHeaders.parse(" ${CallHeaders.format(bare)} ").assert().isEqualTo(bare)
         val withFacts =

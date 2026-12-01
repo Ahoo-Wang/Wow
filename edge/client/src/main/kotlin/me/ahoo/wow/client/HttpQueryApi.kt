@@ -153,7 +153,8 @@ internal class HttpQueryApi(
             }
 
         /** The root a service-mode read asserts ([rootOf]): [caller]'s request in [target]; none in user mode. */
-        fun root(): CallWire? = if (transport.mode is ClientMode.Service) caller.rootOf(ids.next(), target) else null
+        fun root(): CallWire? =
+            (transport.mode as? ClientMode.Service)?.let { caller.rootOf(ids.next(), target, it.service) }
 
         /**
          * The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`, the

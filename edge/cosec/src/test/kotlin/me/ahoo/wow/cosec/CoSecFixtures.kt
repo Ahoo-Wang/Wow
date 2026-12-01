@@ -49,6 +49,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.callRoutes
+import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.http.wowRoutes
@@ -354,9 +355,12 @@ class CoSecNode(
         committed = CommittedRequests.NONE,
     )
 
-    /** The internal port's call routes (decision D193) of this node, their callers from [internalCallers]. */
-    fun calls(internalCallers: CallerResolver): WebTestClient =
-        WebTestClient.bindToRouterFunction(callRoutes(manifest, gateway, internalCallers)).build()
+    /**
+     * The internal port's call routes (decision D193) of this node, their callers from [internalCallers], each service
+     * calling what [permits] lets it.
+     */
+    fun calls(internalCallers: CallerResolver, permits: CallPermits = CallPermits(emptyMap())): WebTestClient =
+        WebTestClient.bindToRouterFunction(callRoutes(manifest, gateway, internalCallers, permits = permits)).build()
     val client: WebTestClient = WebTestClient
         .bindToRouterFunction(
             wowRoutes(

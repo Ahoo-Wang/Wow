@@ -145,7 +145,7 @@ class DatasetRoutesTest {
                             "c",
                             TENANT,
                             Scope("alice"),
-                            Causation("c", "c"),
+                            null,
                             Operator("alice", TENANT),
                             request = CallRequest(crossScope, TargetScope.of(scope = Scope("bob"))),
                         ),

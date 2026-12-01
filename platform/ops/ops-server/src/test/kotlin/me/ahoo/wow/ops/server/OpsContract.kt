@@ -344,10 +344,15 @@ abstract class OpsContract {
             answer.status.assert().describedAs(answer.text).isEqualTo(NOT_FOUND)
             answer.json["detail"].asString().assert().isEqualTo("No route POST $path.")
         }
-        // The internal port takes them from a service, whose caller the ops authorizer refuses a record as any other.
+        // The internal port takes them from a service's own call alone, which the ops authorizer refuses a record as
+        // any other caller. A caller's request is refused one, by the client before it is sent (#7692).
+        val itself = ops.peerCommands(Caller.ofService(OpsNode.PEER_SERVICE))
         val refused = assertThrows<CommandRejectedException> {
-            runBlocking { ops.peerCommands(Caller.of(subject = "alice")).wait(RecordResolved(resolution), id) }
+            runBlocking { itself.wait(RecordResolved(resolution), id) }
         }
+        assertThrows<IllegalArgumentException> {
+            runBlocking { ops.peerCommands(Caller.of(subject = "alice")).wait(RecordResolved(resolution), id) }
+        }.message.assert().contains("Caller.ofService")
         refused.code.assert().isEqualTo("wow.auth.forbidden")
         refused.result.error!!.message.assert().contains("ops.parked.RecordResolved is published by the owning service")
         state(id)!!["status"].asString().assert().isEqualTo(ParkedStatus.EXHAUSTED)
