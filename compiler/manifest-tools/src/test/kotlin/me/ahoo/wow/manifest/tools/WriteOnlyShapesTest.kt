@@ -59,6 +59,53 @@ data class Account(val owner: String, @JsonProperty(access = JsonProperty.Access
 /** A class whose cards' schema the module declares, which may use any shape. */
 data class Purse(val cards: Map<String, String>)
 
+/** A card's number, write-only, and a voucher's, read: one level below the subtypes that hold them. */
+data class TenderCard(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val number: String)
+
+data class TenderVoucher(val number: String)
+
+/** A tender whose subtypes agree on `card` and disagree on the `number` inside it. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+@JsonSubTypes(
+    JsonSubTypes.Type(Tender.ByCard::class, name = "card"),
+    JsonSubTypes.Type(Tender.ByVoucher::class, name = "voucher"),
+)
+sealed interface Tender {
+    data class ByCard(val card: TenderCard) : Tender
+
+    data class ByVoucher(val card: TenderVoucher) : Tender
+}
+
+data class Till(val tender: Tender)
+
+/** [Credential]'s two kinds, written as `[type id, value]` (`WRAPPER_ARRAY`): alternatives of tuples. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+@JsonSubTypes(
+    JsonSubTypes.Type(WrappedCredential.Pin::class, name = "pin"),
+    JsonSubTypes.Type(WrappedCredential.Badge::class, name = "badge"),
+)
+sealed interface WrappedCredential {
+    data class Pin(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String) : WrappedCredential
+
+    data class Badge(val code: String) : WrappedCredential
+}
+
+data class Turnstile(val credential: WrappedCredential)
+
+/** A subtype that holds its sibling: no recursion, the sibling being no definition the walk is inside. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+@JsonSubTypes(
+    JsonSubTypes.Type(Auth.Password::class, name = "password"),
+    JsonSubTypes.Type(Auth.Mfa::class, name = "mfa"),
+)
+sealed interface Auth {
+    data class Password(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String) : Auth
+
+    data class Mfa(val primary: Password, val code: String) : Auth
+}
+
+data class Login(val auth: Auth)
+
 /**
  * A property a schema marks `writeOnly` is never answered nor published (#7711): a node removes it by its name, as
  * the closed object it is in and the writer's walk of the schema say. So the build refuses, naming the payload, the
@@ -86,8 +133,53 @@ class WriteOnlyShapesTest {
     }
 
     @Test
-    fun `a write-only property in an object that stays open should fail the generation`() {
-        refusal(Labelled::class.java).assert().contains("shop.plan state: state.tags", "write-only", "secret")
+    fun `a write-only property in an object that stays open is taken, its declared name removed by its path`() {
+        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Labelled::class.java)).defs
+        val tagged = defs.getValue(Tagged::class.java.name) as Map<*, *>
+        ((tagged["properties"] as Map<*, *>)["secret"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
+        tagged["additionalProperties"].assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `subtypes that agree on a name and disagree on a name inside it should fail the generation`() {
+        refusal(Till::class.java).assert().contains("shop.plan state", "write-only", "card.number")
+    }
+
+    @Test
+    fun `the same disagreement written as a type id's tuple should fail the generation`() {
+        refusal(Turnstile::class.java).assert().contains("shop.plan state", "write-only", "code")
+    }
+
+    @Test
+    fun `a subtype holding its sibling is no recursion, and is taken`() {
+        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Login::class.java)).defs
+        val password = defs.getValue(Auth.Password::class.java.name) as Map<*, *>
+        ((password["properties"] as Map<*, *>)["secret"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `a write-only mark on no property should fail the generation, naming the place`() {
+        val string = """{"type":"string","writeOnly":true}"""
+        mapOf(
+            "an array's items" to """{"type":"array","items":$string}""",
+            "a map's values" to """{"type":"object","additionalProperties":$string}""",
+            "a tuple's position" to """{"type":"array","prefixItems":[{"type":"string"},$string]}""",
+            "an alternative" to """{"oneOf":[$string,{"type":"integer"}]}""",
+        ).forEach { (shape, schema) ->
+            refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert().describedAs(shape)
+                .contains("shop.plan state", "write-only", "cards")
+        }
+        val root = """{"type":"object","writeOnly":true,"properties":{"cards":{"type":"string"}}}"""
+        refusal(Purse::class.java, mapOf(Purse::class.java.name to root)).assert()
+            .contains("shop.plan state", "write-only")
+    }
+
+    @Test
+    fun `a write-only property below a key no walk reads should fail the generation`() {
+        val schema = """{"type":"object","properties":{"a":{"type":"string"}},""" +
+            """"patternProperties":{"^x":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
+        refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert()
+            .contains("shop.plan state", "patternProperties", "write-only")
     }
 
     @Test
