@@ -1,0 +1,285 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.mask
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.query.schema.ManifestFixtures
+import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
+import me.ahoo.wow.query.schema.QuerySchemaConflictException
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+
+/**
+ * The build and the read side decide a write-only removal by two derivations (#7711, D503 ⑫): the build's walk
+ * (`SensitiveSchemas.removals`, which `manifest-tools` asks) refuses early, and the read side decides where it joins a
+ * union's alternatives, refusing when the schema is read. This table holds the two together, one row a shape: the
+ * generated shapes, every shape a review named, and the probes'. Where they differ, the row says which way and why it
+ * is closed. No row reads "the build accepts, the read answers the value", nor loses a readable value.
+ *
+ * A stored value holds write-only values `W…` and readable ones `R…`: a read decides a removal when it answers no `W`
+ * and every `R`, through the read's mask and the writer's.
+ */
+class WriteOnlyUnionTableTest {
+    private enum class Build { ACCEPTS, REFUSES }
+
+    private enum class Read { DECIDES, REFUSES, ANSWERS, OVER_REMOVES }
+
+    /** One shape: the state property `v`'s [schema] among [defs], the [stored] values of `v`, and the two verdicts. */
+    private class Row(
+        val schema: Map<String, Any?>,
+        val stored: List<String>,
+        val build: Build,
+        val read: Read,
+        val defs: Map<String, Any?> = emptyMap(),
+    )
+
+    private val pin = mapOf("type" to "string", "writeOnly" to true)
+    private val string = mapOf("type" to "string")
+
+    private fun cls(name: String, vararg properties: Pair<String, Any?>): Map<String, Any?> =
+        mapOf("type" to "object", "x-wow-class" to "shop.$name", "properties" to mapOf(*properties))
+
+    private fun ref(name: String) = mapOf("\$ref" to Manifest.schemaRef(name))
+
+    private fun list(items: Any?) = mapOf("type" to "array", "items" to items)
+
+    private fun map(values: Any?) = mapOf("type" to "object", "additionalProperties" to values)
+
+    private fun oneOf(vararg alternatives: Any?) = mapOf("oneOf" to listOf(*alternatives))
+
+    private fun anyOf(vararg alternatives: Any?) = mapOf("anyOf" to listOf(*alternatives))
+
+    private fun tuple(vararg positions: Any?) = mapOf("type" to "array", "prefixItems" to listOf(*positions))
+
+    private val card = cls("Card", "number" to pin, "last4" to string)
+    private val note = cls("Note", "number" to string, "text" to string)
+    private val memo = cls("Memo", "memo" to string)
+
+    /** The shapes the generator writes for Kotlin classes, the write-only mark declared on one of their properties. */
+    private fun generated(): Map<String, Row> = mapOf(
+        "a class's property" to Row(ref("Card"), listOf("""{"number":"W1","last4":"R1"}"""), Build.ACCEPTS, Read.DECIDES),
+        "a list of classes" to Row(list(ref("Card")), listOf("""[{"number":"W1","last4":"R1"}]"""), Build.ACCEPTS, Read.DECIDES),
+        "a map of classes" to Row(map(ref("Card")), listOf("""{"k":{"number":"W1","last4":"R1"}}"""), Build.ACCEPTS, Read.DECIDES),
+        "a nullable reference" to
+            Row(anyOf(mapOf("type" to "null"), ref("Card")), listOf("""{"number":"W1","last4":"R1"}""", "null"), Build.ACCEPTS, Read.DECIDES),
+        "a declared name beside a typed map" to Row(
+            cls("Tags", "secret" to pin, "label" to string) + ("additionalProperties" to string),
+            listOf("""{"secret":"W1","label":"R1","other":"R2"}"""),
+            Build.ACCEPTS,
+            Read.DECIDES,
+        ),
+        "an any-getter's class" to Row(
+            cls("Bag", "secret" to pin) + ("additionalProperties" to true),
+            listOf("""{"secret":"W1","other":"R1"}"""),
+            Build.ACCEPTS,
+            Read.DECIDES,
+        ),
+        "a sealed type, its id a property" to Row(
+            anyOf(
+                mapOf("allOf" to listOf(card, mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "Card"))))),
+                mapOf("allOf" to listOf(note, mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "Note"))))),
+            ),
+            listOf("""{"kind":"Note","number":"R1","text":"R2"}"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        "a sealed type, its id a tuple's first position" to Row(
+            anyOf(tuple(mapOf("const" to "Card"), card), tuple(mapOf("const" to "Note"), note)),
+            listOf("""["Note",{"number":"R1","text":"R2"}]"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        "a sealed type, its id a wrapper's name" to Row(
+            anyOf(cls("ByCard", "Card" to card), cls("ByNote", "Note" to note)),
+            listOf("""{"Note":{"number":"R1","text":"R2"}}"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        "a sealed type's data object beside a subtype that removes" to Row(
+            oneOf(card, mapOf("type" to "object", "x-wow-class" to "shop.None")),
+            listOf("{}"),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+    )
+
+    /** The shapes the four review rounds named. */
+    private fun reviewed(): Map<String, Row> {
+        fun refused(schema: Map<String, Any?>, stored: String) = Row(schema, listOf(stored), Build.REFUSES, Read.REFUSES)
+        return mapOf(
+            "alternatives that agree" to refused(oneOf(card, cls("Pan", "number" to pin)), """{"number":"W1"}"""),
+            "alternatives that disagree" to refused(oneOf(card, note), """{"number":"R1"}"""),
+            "a disagreement one level down" to
+                refused(oneOf(cls("ByCard", "card" to card), cls("ByNote", "card" to note)), """{"card":{"number":"R1"}}"""),
+            "an open alternative" to refused(oneOf(card, map(string)), """{"number":"R1"}"""),
+            "an open map one level down" to
+                refused(oneOf(cls("ByCard", "card" to card), cls("ByMap", "card" to map(string))), """{"card":{"number":"R1"}}"""),
+            "a map of the removing class beside an object's map" to
+                refused(oneOf(cls("A", "card" to map(string)), map(card)), """{"card":{"number":"R1"}}"""),
+            "a class of no type beside a removal" to refused(oneOf(card, mapOf("x-wow-class" to "shop.X")), """{"number":"R1"}"""),
+            "a sibling held" to refused(
+                oneOf(cls("Password", "secret" to pin), cls("Mfa", "primary" to cls("Primary", "secret" to pin))),
+                """{"secret":"W1"}""",
+            ),
+            "an array of scalars beside a removal one level down" to refused(
+                oneOf(cls("Keys", "secret" to list(string)), cls("Pwd", "secret" to cls("Secret", "value" to pin))),
+                """{"secret":["R1"]}""",
+            ),
+            "a tuple of a map and a removing class" to refused(tuple(map(string), card), """[{"number":"R1"},{"number":"W1"}]"""),
+            "a free map in another subtype" to
+                refused(oneOf(card, cls("Attrs", "attributes" to map(string))), """{"attributes":{"number":"R1"}}"""),
+            "a removing object beside a list" to refused(oneOf(card, list(string)), """["R1"]"""),
+            "a removing object beside a scalar" to refused(oneOf(card, string), """"R1""""),
+        )
+    }
+
+    /** The shapes this lane's probes found: a tuple of one position and `items`, and a union beside an object's names. */
+    private fun probed(): Map<String, Row> = mapOf(
+        "a tuple's position that removes, its items readable" to Row(
+            mapOf("type" to "array", "prefixItems" to listOf(card), "items" to note),
+            listOf("""[{"number":"W1","last4":"R1"},{"number":"R2","text":"R3"}]"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        "a tuple's position readable, its items removing" to Row(
+            mapOf("type" to "array", "prefixItems" to listOf(note), "items" to card),
+            listOf("""[{"number":"R1","text":"R2"},{"number":"W1","last4":"R3"}]"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        "a tuple whose items hold a map where its position removes" to Row(
+            mapOf("type" to "array", "prefixItems" to listOf(cls("ByCard", "card" to card)), "items" to cls("ByMap", "card" to map(string))),
+            listOf("""[{"card":{"number":"W1"}},{"card":{"number":"R1"}}]"""),
+            Build.REFUSES,
+            Read.REFUSES,
+        ),
+        // The build counts anyOf and oneOf together, two alternatives; the reader reads each list of one as one value and
+        // merges the two as parts of one object, so a removal is decided there: the build refuses earlier, closed.
+        "one alternative in anyOf and one in oneOf" to Row(
+            mapOf("anyOf" to listOf(card), "oneOf" to listOf(cls("K", "k" to string))),
+            listOf("""{"number":"W1","last4":"R1","k":"R2"}"""),
+            Build.REFUSES,
+            Read.DECIDES,
+        ),
+        // No union lies above the name, so the build takes it; the reader refuses an object merged with a union, a
+        // write-only name or not: the read fails closed.
+        "a write-only name beside a union in one object" to Row(
+            mapOf("type" to "object", "properties" to mapOf("pin" to pin, "tag" to string), "oneOf" to listOf(note, memo)),
+            listOf("""{"pin":"W1","tag":"R1","text":"R2"}"""),
+            Build.ACCEPTS,
+            Read.REFUSES,
+        ),
+        "a write-only name in a part beside a union" to Row(
+            mapOf("allOf" to listOf(mapOf("properties" to mapOf("pin" to pin)), oneOf(note, memo))),
+            listOf("""{"pin":"W1","text":"R1"}"""),
+            Build.ACCEPTS,
+            Read.REFUSES,
+        ),
+        "a write-only name beside a reference to a union" to Row(
+            mapOf("\$ref" to Manifest.schemaRef("U"), "properties" to mapOf("pin" to pin)),
+            listOf("""{"pin":"W1","text":"R1"}"""),
+            Build.ACCEPTS,
+            Read.REFUSES,
+            defs = mapOf("U" to oneOf(note, memo)),
+        ),
+    )
+
+    private fun manifestOf(row: Row) =
+        ManifestFixtures.stateManifest(mapOf("v" to row.schema), extra = mapOf("Card" to card) + row.defs)
+
+    private fun buildOf(row: Row): Build {
+        val manifest = manifestOf(row)
+        val problems = SensitiveSchemas.removals(ref("State"), manifest.defs, "state", unions = true) { true }
+        return if (problems.isEmpty()) Build.ACCEPTS else Build.REFUSES
+    }
+
+    /** The read side's verdict: refused when the schema is read, else what a read and a writer's mask answer. */
+    private fun readOf(row: Row): Read {
+        val manifest = manifestOf(row)
+        try {
+            runBlocking { ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest)) }
+        } catch (_: QuerySchemaConflictException) {
+            return Read.REFUSES
+        }
+        val masks = PayloadMasks(manifest)
+        val answers = row.stored.flatMap { value ->
+            val state = WowJson.mapper.readTree("""{"v":$value}""")
+            listOf(
+                masks.state(ManifestFixtures.ORDER, state.deepCopy()).toString(),
+                // No writer's mask publishes the state as it is.
+                (masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)?.invoke(state.deepCopy()) ?: state)
+                    .toString(),
+            ).map { value to it }
+        }
+        val readable = Regex("\"(R\\d+)\"")
+        return when {
+            answers.any { (_, answer) -> "\"W" in answer } -> Read.ANSWERS
+            answers.any { (stored, answer) -> readable.findAll(stored).any { it.value !in answer } } -> Read.OVER_REMOVES
+            else -> Read.DECIDES
+        }
+    }
+
+    @Test
+    fun `the build and the read side decide each shape as the table says`() {
+        val rows = generated() + reviewed() + probed()
+        val verdicts = rows.mapValues { (_, row) -> buildOf(row) to readOf(row) }
+        verdicts.assert().isEqualTo(rows.mapValues { (_, row) -> row.build to row.read })
+        verdicts.values.assert().noneMatch { (build, read) -> build == Build.ACCEPTS && read == Read.ANSWERS }
+    }
+
+    /** The body a schedule of a command of schema [schema] answers for [command], read and published. */
+    private fun scheduled(schema: Map<String, Any?>, command: String): List<String> {
+        val type = ManifestFixtures.ORDER
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    type.context,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            type.name,
+                            state = StateManifest(Manifest.schemaRef("Card")),
+                            commands = listOf(CommandManifest("Charge", schema = Manifest.schemaRef("Charge"))),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf("Card" to card, "Charge" to mapOf("type" to "object", "properties" to mapOf("v" to schema))),
+        )
+        val masks = PayloadMasks(manifest)
+        val event = """{"commandType":"${type.context}.${type.name}.Charge","command":{"v":$command}}"""
+        return listOf(
+            masks.event(type, Schedules.SCHEDULE_SET, 1, WowJson.mapper.readTree(event))["command"].toString(),
+            checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(
+                WowJson.mapper.readTree(event),
+            )["command"].toString(),
+        )
+    }
+
+    @Test
+    fun `a scheduled command is answered null where the read side does not decide its removal, as it reads it`() {
+        val tuple = mapOf("type" to "array", "prefixItems" to listOf(card), "items" to note)
+        scheduled(tuple, """[{"number":"W1","last4":"R1"}]""").assert().containsOnly("null")
+        val parts = mapOf("anyOf" to listOf(card), "oneOf" to listOf(cls("K", "k" to string)))
+        scheduled(parts, """{"number":"W1","last4":"R1","k":"R2"}""").assert()
+            .containsOnly("""{"v":{"last4":"R1","k":"R2"}}""")
+    }
+}
