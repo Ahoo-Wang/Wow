@@ -15,7 +15,7 @@ package me.ahoo.wow.http.matrix.shapes
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.runtime.matrix.MatrixKey
+import me.ahoo.wow.test.matrix.MatrixKey
 
 /**
  * Who reads a declared shape (#7613), in the order a service meets them: the build, which completes the fragment from

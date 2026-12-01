@@ -23,6 +23,9 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.ManifestJson
 import me.ahoo.wow.manifest.tools.ManifestTools
 import me.ahoo.wow.runtime.cluster.Account
+import me.ahoo.wow.test.matrix.Cell
+import me.ahoo.wow.test.matrix.KnownDifference
+import me.ahoo.wow.test.matrix.Matrix
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory

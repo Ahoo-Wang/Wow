@@ -105,10 +105,10 @@ internal fun matrixCell(
 }
 
 /**
- * Checks [known], the entries of [column], against [rows] and the rule: each names a row and the column, and lists an
- * answer the rule refuses for its row ([expected]).
+ * Checks [known], the entries of [column], against [rows] and the rule, through the frame's own [Matrix.checkKnown]
+ * over this one column: each names a row and the column, and lists an answer the rule refuses for its row ([expected]).
  */
-internal fun checkKnown(
+internal fun checkColumnTable(
     rows: List<QueryMatrixRow>,
     column: String,
     known: List<KnownDifference<QueryAnswer>>,

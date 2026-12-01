@@ -13,7 +13,7 @@
 
 package me.ahoo.wow.http.matrix.shapes
 
-import me.ahoo.wow.runtime.matrix.KnownDifference
+import me.ahoo.wow.test.matrix.KnownDifference
 
 /** Every row of the shape matrix, by the fixes that pinned its shape (#7613). */
 object ShapeRows {

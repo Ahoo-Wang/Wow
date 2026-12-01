@@ -37,7 +37,7 @@ import java.math.BigDecimal
 abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCases() {
     @Test
     fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
-        checkKnown(ROWS, matrixColumn, KNOWN) { EXPECTED.getValue(it.key) }
+        checkColumnTable(ROWS, matrixColumn, KNOWN) { EXPECTED.getValue(it.key) }
     }
 
     @Test

@@ -69,7 +69,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
 
     @Test
     fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
-        checkKnown(SnapshotMatrixKnown.ROWS, matrixColumn, SnapshotMatrixKnown.ENTRIES) { row ->
+        checkColumnTable(SnapshotMatrixKnown.ROWS, matrixColumn, SnapshotMatrixKnown.ENTRIES) { row ->
             SnapshotMatrixKnown.expected(row.key, matrixColumn)
         }
     }
