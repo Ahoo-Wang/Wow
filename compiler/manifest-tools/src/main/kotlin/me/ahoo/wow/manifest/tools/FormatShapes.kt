@@ -55,7 +55,7 @@ internal object FormatShapes {
                 "@JsonFormat(shape = $shape) writes it as $it, which its schema describes by its names"
             }
         }
-        val scalar = WireTypes.SCALARS[type] ?: return null
+        val scalar = WireTypes.SCALARS[type] ?: return objectProblemOf(type, shape, written)
         val described = describedAs(scalar.type)
         if (written != null && written != described) {
             return "@JsonFormat(shape = $shape) writes it as $written, which its schema describes as $described"
@@ -63,6 +63,21 @@ internal object FormatShapes {
         val formatted = scalar.format != null || scalar.type != JsonType.STRING || isTemporal(type)
         return if (format.hasPattern() && formatted) {
             "@JsonFormat(pattern = \"${format.pattern}\") writes it in its own text, which its schema does not describe"
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Why a value of the class [type], which its schema describes as an object, is written as [written] in [shape]:
+     * a bean of `shape = ARRAY`, its properties' values in an array, say. A container is its elements' (a list's
+     * `@JsonFormat` is its elements'), and a platform class's own schema is its own.
+     */
+    private fun objectProblemOf(type: Class<*>, shape: JsonFormat.Shape, written: String?): String? {
+        val described = !type.isArray && !Collection::class.java.isAssignableFrom(type) &&
+            !Map::class.java.isAssignableFrom(type) && !WireTypes.isPlatform(type)
+        return if (described && written != null && written != "an object") {
+            "@JsonFormat(shape = $shape) writes it as $written, which its schema describes as an object"
         } else {
             null
         }

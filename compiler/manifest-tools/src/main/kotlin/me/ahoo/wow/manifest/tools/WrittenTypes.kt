@@ -36,7 +36,7 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
      * element, key or value, it is, as `<declaring class>#<name>` (`wow { schemaOverrides }`'s key of a property); null
      * for the root and a polymorphic type's subtype. On the property's own step, the type id the property declares
      * itself ([typeId], `@JsonTypeInfo` on the property) and whether it lists subtypes ([listsSubtypes]). On the
-     * property's step and its elements', keys' and values', the [format] Jackson writes the value in, the property's
+     * property's step and its elements' and values', the [format] Jackson writes the value in, the property's
      * `@JsonFormat` over its class's, when it sets a shape or a pattern; null otherwise.
      */
     data class Step(
@@ -74,7 +74,8 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
                 walk(type.contentType, "$path[]", property, listed = listed, format = format)
 
             type.isMapLikeType -> {
-                walk(type.keyType, "$path{key}", property, format = format)
+                // A key is written as text whatever the property's format: Jackson applies none to it.
+                walk(type.keyType, "$path{key}", property, format = null)
                 walk(type.contentType, "$path{}", property, listed = listed, format = format)
             }
 

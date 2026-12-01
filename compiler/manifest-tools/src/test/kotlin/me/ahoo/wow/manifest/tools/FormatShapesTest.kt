@@ -43,13 +43,39 @@ data class OtherwiseWritten(
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val instants: List<Instant>,
 )
 
+data class InstantOnly(@field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val at: Instant)
+
+/** A bean Jackson writes as the array of its properties' values. */
+@JsonFormat(shape = JsonFormat.Shape.ARRAY)
+data class Point(val x: Int, val y: Int)
+
+/** The other shapes and patterns: each type a shape writes, a pattern on each kind of formatted value. */
+data class OtherShapes(
+    @field:JsonFormat(shape = JsonFormat.Shape.ARRAY) val instantArray: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val instantObject: Instant,
+    @field:JsonFormat(shape = JsonFormat.Shape.BOOLEAN) val textBoolean: String,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER_FLOAT) val textFloat: String,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val flag: Boolean,
+    @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val levelObject: NamedLevel,
+    @field:JsonFormat(pattern = "yyyy") val datePattern: Date,
+    @field:JsonFormat(pattern = "yyyy") val calendarPattern: java.util.Calendar,
+    @field:JsonFormat(pattern = "#.00") val doublePattern: Double,
+    @field:JsonFormat(pattern = "x") val uuidPattern: java.util.UUID,
+    val point: Point,
+)
+
 /** A `@JsonFormat` that writes what the schema describes: a string as a string, a pattern on text, a time zone. */
 data class WrittenAsDescribed(
     @field:JsonFormat(shape = JsonFormat.Shape.STRING) val instant: Instant,
     @field:JsonFormat(pattern = "any") val text: String,
     @field:JsonFormat(timezone = "UTC") val date: Date,
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val count: Int,
+    @field:JsonFormat(shape = JsonFormat.Shape.STRING) val level: NamedLevel,
+    @field:JsonFormat(shape = JsonFormat.Shape.OBJECT) val item: Item,
+    @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val counts: Map<String, Int>,
 )
+
+data class Item(val sku: String)
 
 /**
  * A `@JsonFormat` whose shape or pattern writes a value otherwise than its schema describes it (#7524): a `Date` as
@@ -79,6 +105,33 @@ class FormatShapesTest {
             "$owner.instants[] (java.time.Instant): @JsonFormat(shape = NUMBER)",
             "declare the property's schema",
         )
+    }
+
+    @Test
+    fun `each JSON type a shape writes, and a pattern on each formatted value, should fail the generation`() {
+        val owner = OtherShapes::class.java.name
+        assertThrows<IllegalStateException> { complete(OtherShapes::class.java) }.message.assert().contains(
+            "$owner.instantArray (java.time.Instant): @JsonFormat(shape = ARRAY) writes it as an array",
+            "$owner.instantObject (java.time.Instant): @JsonFormat(shape = OBJECT) writes it as an object",
+            "$owner.textBoolean (java.lang.String): @JsonFormat(shape = BOOLEAN) writes it as a boolean",
+            "$owner.textFloat (java.lang.String): @JsonFormat(shape = NUMBER_FLOAT) writes it as a number",
+            "$owner.flag (boolean): @JsonFormat(shape = NUMBER) writes it as a number, which its schema describes as " +
+                "a boolean",
+            "$owner.levelObject (${NamedLevel::class.java.name}): @JsonFormat(shape = OBJECT) writes it as an object",
+            "$owner.datePattern (java.util.Date): @JsonFormat(pattern = \"yyyy\")",
+            "$owner.calendarPattern (java.util.Calendar): @JsonFormat(pattern = \"yyyy\")",
+            "$owner.doublePattern (double): @JsonFormat(pattern = \"#.00\")",
+            "$owner.uuidPattern (java.util.UUID): @JsonFormat(pattern = \"x\")",
+            "$owner.point (${Point::class.java.name}): @JsonFormat(shape = ARRAY) writes it as an array, which its " +
+                "schema describes as an object",
+        )
+    }
+
+    @Test
+    fun `a property whose schema the module declares should not be looked into`() {
+        val declared = mapOf("${InstantOnly::class.java.name}#at" to """{"type":"number"}""")
+        SchemaIntrospector(javaClass.classLoader, declared).complete(stateFragment(InstantOnly::class.java)).defs
+            .assert().containsKey(InstantOnly::class.java.name)
     }
 
     @Test
