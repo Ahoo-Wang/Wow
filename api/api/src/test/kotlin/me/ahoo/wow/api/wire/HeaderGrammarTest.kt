@@ -212,7 +212,7 @@ class HeaderGrammarTest {
     @ValueSource(
         strings = [
             "tenant=()", "tenant=(t1", "tenant=(\"t1\"\"t2\")", "tenant=(t1;x=1)", "tenant=(t1);x=1",
-            "owner=(u1)", "tenant=(\"\")",
+            "owner=(u1)", "tenant=(\"\")", "tenant=(t1 ü)",
         ],
     )
     fun `a malformed tenant list does not parse`(value: String) {
@@ -243,6 +243,8 @@ class HeaderGrammarTest {
         strings = [
             "owner u1", "owner=u1 space=s1", "owner=\"a\\nb\"", "owner=\"a\u0001\"", "owner=\"ü\"", "owner=@x",
             "1owner=u1", "owner=\"a\\", " ",
+            // A token is ASCII (RFC 8941): a letter or * first, then token characters, as a string is printable ASCII.
+            "owner=ü", "owner=uü", "owner=u\u0661", "tenant=Ω1",
         ],
     )
     fun `what breaks the dictionary grammar does not parse`(value: String) {
