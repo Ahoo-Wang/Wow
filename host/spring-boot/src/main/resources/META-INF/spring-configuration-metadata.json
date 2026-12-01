@@ -1085,7 +1085,7 @@
   }, {
     "name" : "wow.query.budgets.http.unindexed-sort-expensive",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too.",
+    "description" : "Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Http",
     "defaultValue" : false
   }, {
@@ -1157,7 +1157,7 @@
   }, {
     "name" : "wow.query.budgets.in-process.unindexed-sort-expensive",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too.",
+    "description" : "Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$InProcess",
     "defaultValue" : false
   }, {

@@ -59,8 +59,22 @@ internal class ManifestSchemaReader(
     private val strategies: MaskStrategyResolver,
     private val queryFacts: Boolean = true,
 ) {
-    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration =
-        read(schema, field.path, emptySet()).settled(field.path)
+    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
+        unfollowed(schema, field.path)
+        return read(schema, field.path, emptySet()).settled(field.path)
+    }
+
+    /**
+     * Refuses [schema] when it, or a definition it reaches, holds a reference no walk follows, wherever it sits
+     * ([SensitiveSchemas.unfollowedFrom]): what the build passes, the reader follows (#7691).
+     */
+    private fun unfollowed(schema: Map<*, *>, field: String) {
+        SensitiveSchemas.unfollowedFrom(schema, defs).firstOrNull()?.let { reference ->
+            throw QuerySchemaConflictException(
+                "Masked query schema refers where no walk follows: $reference, at [$field].",
+            )
+        }
+    }
 
     /**
      * [field] as an array whose items are one of [variants], each read as [declaration] reads a schema and each masked
@@ -68,15 +82,24 @@ internal class ManifestSchemaReader(
      * (`EventsQueryModelProfile.masksResponses` is false), so two variants may mask one path by different rules. A
      * union within a variant is masked through, and keeps the one rule a union's response value takes.
      */
-    fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration = QueryFieldDeclaration(
-        kind = DeclarationValue.Set(QueryValueKind.ARRAY),
-        nullable = DeclarationValue.Set(false),
-        items = DeclarationValue.Set(
-            union(variants.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
-        ),
-    ).settled(field.path)
+    fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration {
+        variants.forEach { unfollowed(it, field.path) }
+        return QueryFieldDeclaration(
+            kind = DeclarationValue.Set(QueryValueKind.ARRAY),
+            nullable = DeclarationValue.Set(false),
+            items = DeclarationValue.Set(
+                union(variants.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
+            ),
+        ).settled(field.path)
+    }
 
     private fun read(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration {
+        // The build refuses the same value (SensitiveSchemas.unread); a Manifest that holds it fails here, closed.
+        SensitiveSchemas.unread(schema, defs).firstOrNull()?.let { key ->
+            throw QuerySchemaConflictException(
+                "Masked query schema holds a @Sensitive value below $key at [$field], which no read walks.",
+            )
+        }
         val parts = buildList {
             structure(schema, field, resolving)?.let(::add)
             schema.ref()?.let { add(reference(it, field, resolving)) }
@@ -116,7 +139,7 @@ internal class ManifestSchemaReader(
      * refuses such a type.
      */
     private fun recursion(key: String, target: Map<*, *>, field: String): QueryFieldDeclaration {
-        if (target.hasSensitiveValues(setOf(key))) {
+        if (SensitiveSchemas.holdsSensitive(target, defs, setOf(key))) {
             throw QuerySchemaConflictException(
                 "Masked query schema holds a sensitive value below the recursive reference [$key] at [$field], " +
                     "which no mask path reaches.",
@@ -149,15 +172,25 @@ internal class ManifestSchemaReader(
     }
 
     /**
-     * The structure a schema without `type` implies by its `items` or `properties`, or a scalar its `const` or scalar
-     * `enum` values narrow, its type left to [settled]; `null` for none.
+     * The structure a schema without `type` implies by its keywords, of each kind [SensitiveSchemas.structures] says:
+     * an object, an array, or, holding the keywords of both, either, as a `type` that names both reads. Else a scalar
+     * its `const` or scalar `enum` values narrow, its type left to [settled]; `null` for none.
      */
-    private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? = when {
-        "items" in schema || PREFIX_ITEMS in schema -> array(schema, field, resolving, nullable = null)
-        "properties" in schema || "additionalProperties" in schema -> obj(schema, field, resolving, null)
-        schema.listedValues()?.all { it.isValueNode } == true ->
-            QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
-        else -> null
+    private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? {
+        val kinds = SensitiveSchemas.structures(schema).map { kind ->
+            if (kind == SensitiveSchemas.OBJECT) {
+                obj(schema, field, resolving, nullable = null)
+            } else {
+                array(schema, field, resolving, nullable = null)
+            }
+        }
+        return when {
+            kinds.size > 1 -> union(kinds, field)
+            kinds.isNotEmpty() -> kinds.single()
+            schema.listedValues()?.all { it.isValueNode } == true ->
+                QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.SCALAR))
+            else -> null
+        }
     }
 
     /** The JSON types `type` names, or `null` when the schema has no `type`. */
@@ -198,7 +231,7 @@ internal class ManifestSchemaReader(
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
-                if (property.hasSensitiveValues(emptySet())) {
+                if (SensitiveSchemas.holdsSensitive(property, defs)) {
                     throw QuerySchemaConflictException(
                         "Masked query schema property is not a valid QueryField: [$field[\"$name\"]].",
                     )
@@ -330,24 +363,6 @@ internal class ManifestSchemaReader(
         }
         if (keywords.text()) result = result.withText(field)
         return result
-    }
-
-    /** Whether this schema, or any it reaches, declares `x-wow-sensitive`. */
-    private fun Map<*, *>.hasSensitiveValues(resolving: Set<String>): Boolean {
-        if (ManifestQueryKeywords.SENSITIVE in this) return true
-        val referenced = ref()?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
-        if (referenced != null && referenced !in resolving &&
-            (defs[referenced] as? Map<*, *>)?.hasSensitiveValues(resolving + referenced) == true
-        ) {
-            return true
-        }
-        return values.any { value ->
-            when (value) {
-                is Map<*, *> -> value.hasSensitiveValues(resolving)
-                is List<*> -> value.any { (it as? Map<*, *>)?.hasSensitiveValues(resolving) == true }
-                else -> false
-            }
-        }
     }
 
     private fun Map<*, *>.ref(): String? = this[REF] as? String

@@ -58,10 +58,15 @@ internal class CommandBodies(private val mapper: JsonMapper, private val unknown
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
 
     /**
-     * Why [body] cannot be taken, or null when it can: it writes `\u0000` in a string or a key ([AdmissionLimits]); a
+     * Why [body] cannot be taken, or null when it can: text ([CommandBody.Bytes]) is UTF-8 alone, and one in another
+     * encoding is refused ([AdmissionLimits.notUtf8], #7701), so that the reader, which detects an encoding from the
+     * text's first bytes, only ever reads UTF-8; then, it writes `\u0000` in a string or a key ([AdmissionLimits]); a
      * command object ([CommandBody.Value]) is checked as the JSON it is written as ([CommandBodyJson]), which it must be.
      */
     fun bodyProblem(body: CommandBody): String? {
+        if (body is CommandBody.Bytes && AdmissionLimits.notUtf8(body.bytes)) {
+            return "The body is not UTF-8: it holds a zero byte, which a command's JSON in UTF-8 never writes."
+        }
         val nul = when (body) {
             is CommandBody.Bytes -> AdmissionLimits.writesNul(body.bytes)
             is CommandBody.Tree -> AdmissionLimits.holdsNul(body.node)

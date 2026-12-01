@@ -95,6 +95,15 @@ class ServiceRouteBodyNullsTest {
     }
 
     @Test
+    fun `a route's body in UTF-16 should be read, as nothing keeps it (#7701)`() {
+        val answer = node.client.post().uri("/shop/bodies/note").header("X-User", "alice")
+            .header("Content-Type", "application/json").bodyValue("""{"text":"a"}""".toByteArray(Charsets.UTF_16LE))
+            .answer()
+        answer.status.assert().withFailMessage { "${answer.status} ${answer.body}" }.isEqualTo(200)
+        received.assert().containsExactly(Note("a"))
+    }
+
+    @Test
     fun `a null body of a non-null type should be malformed`() = malformed("note", "null")
 
     @Test

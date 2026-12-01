@@ -53,8 +53,12 @@ class JobCommandCompatibilityTest {
         val key = Manifest.schemaKey(enable.schema)
         val entry = "$CONTEXT.commands[${enable.name}]"
         changes(scheduled, scheduled.def(key, schema("jobId" to STRING, "at" to STRING, required = listOf("at"))))
-            .assert().containsExactly("BREAKING $entry.schema.at: required field added")
+            .assert().containsExactly("BREAKING $entry.schema.at: ${CommandRolloutCompatibilityTest.REQUIRED}")
+        // #7534: a value a newer node writes whenever its client gave none, refused by a node of the release before.
         changes(scheduled, scheduled.def(key, schema("jobId" to STRING, "note" to STRING)))
+            .assert().containsExactly("BREAKING $entry.schema.note: ${CommandRolloutCompatibilityTest.DEFAULTED}")
+        val nullable = mapOf("type" to listOf("string", "null"))
+        changes(scheduled, scheduled.def(key, schema("jobId" to STRING, "note" to nullable)))
             .assert().containsExactly("ADDITIVE $entry.schema.note: optional field added")
         val unrouted = scheduled.context { context ->
             context.copyWith(

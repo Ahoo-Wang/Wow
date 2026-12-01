@@ -37,6 +37,7 @@ import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidatio
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
@@ -162,6 +163,9 @@ internal class SchemaIntrospector(
         // Nor below a recursive reference, which no path reaches.
         val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
         check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
+        // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
+        val unfollowed = defs.flatMap { (key, schema) -> SensitiveSchemas.unfollowed(schema).map { "$key: $it" } }
+        check(unfollowed.isEmpty()) { unfollowedProblem(unfollowed) }
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
         val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
         check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
@@ -220,7 +224,13 @@ internal class SchemaIntrospector(
             context.aggregates.mapNotNull { aggregate ->
                 val key = Manifest.schemaKey(aggregate.state.schema)
                 val state = load(key)
-                val indexes = QueryIndexes.of(aggregate.name, state, queryKeywords.propertyIndexes(state), defs)
+                val indexes = QueryIndexes.of(
+                    aggregate.name,
+                    state,
+                    queryKeywords.propertyIndexes(state),
+                    defs,
+                    aggregate.access.map { it.name },
+                )
                 if (indexes.isEmpty()) return@mapNotNull null
                 val owner = "${context.name}.${aggregate.name}"
                 indexed.put(key, owner)?.let { other ->
@@ -331,6 +341,12 @@ internal class SchemaIntrospector(
         val config = builder.build()
         return SchemaGenerator(config, TypeIdContext(config))
     }
+
+    /** The failure of the references no walk follows, each by its definition and place ([SensitiveSchemas.unfollowed]). */
+    private fun unfollowedProblem(problems: List<String>): String =
+        "Schemas that refer where no walk follows: ${problems.joinToString("; ")}. Wow's reader, its masks and the " +
+            "build's checks follow a \$ref of #/\$defs/<key> alone, so a node refuses every masked read of a payload " +
+            "whose schema holds another reference: write a \$ref of #/\$defs/<the class's binary name>."
 
     private fun parse(type: String, schema: String): ObjectNode {
         val node = mapper.readTree(schema)

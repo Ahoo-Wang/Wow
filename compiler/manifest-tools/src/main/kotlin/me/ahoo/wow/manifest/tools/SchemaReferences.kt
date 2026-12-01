@@ -14,30 +14,20 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ManifestTree
 
 /**
  * The rule that no reference of a Manifest dangles (#7294): every `#/$defs/<key>` a document holds, anywhere (a
  * command's schema, a subscription's reference by class, an event taken by type, a schema's own `$ref`), has its
  * schema under `<key>` in the same document's `$defs`. The writers of a module's completed fragment and of a context's
- * contract hold their output to it, as the merge holds the service's Manifest ([ManifestTools.merge]).
+ * contract hold their output to it, and the merge each fragment on the class path ([ManifestTools.merge]), as a node's
+ * start holds its own.
  */
 internal object SchemaReferences {
-    /** The `#/$defs/` references [manifest] holds whose schema its `$defs` does not, distinct and sorted. */
-    fun dangling(manifest: Manifest): List<String> {
-        val references = sortedSetOf<String>()
-        fun visit(node: Any?) {
-            when (node) {
-                is Map<*, *> -> node.values.forEach(::visit)
-                is List<*> -> node.forEach(::visit)
-                is String -> if (Manifest.isSchemaRef(node) && Manifest.schemaKey(node) !in manifest.defs) {
-                    references += node
-                }
-            }
-        }
-        visit(ManifestTree.write(manifest))
-        return references.toList()
-    }
+    /**
+     * The `#/$defs/` references [manifest] holds whose schema its `$defs` does not, distinct and sorted
+     * ([Manifest.danglingSchemaRefs], which a node's start holds its own fragments to as well).
+     */
+    fun dangling(manifest: Manifest): List<String> = manifest.danglingSchemaRefs
 
     /** Fails, naming [document] and each reference of [manifest] that dangles, when one does. */
     fun check(manifest: Manifest, document: String) {
@@ -45,9 +35,10 @@ internal object SchemaReferences {
         check(dangling.isEmpty()) {
             "$document refers to schemas it does not hold: ${dangling.joinToString()}. Every #/\$defs/ reference of a " +
                 "Manifest keeps its schema in the document: rebuild the module with this version of the Wow Gradle " +
-                "plugin (a fragment completed by an earlier one may lack the schema of a peer's event a subscription " +
-                "takes by type), and refer only to definitions the fragment holds in a schema declared in " +
-                "wow { schemaOverrides }."
+                "plugin (a fragment an earlier one completed may lack the schema of a peer's event a subscription " +
+                "takes by type, or of a command its subscriptions or aggregates schedule; apply the me.ahoo.wow " +
+                "plugin to a module whose fragment is not completed), and refer only to definitions the fragment " +
+                "holds in a schema declared in wow { schemaOverrides }."
         }
     }
 }

@@ -215,9 +215,11 @@ object ManifestTree {
      * Reads [tree], the JSON object of a Manifest; fails on a missing field, another [Manifest.FORMAT], a marker of
      * `requires` this reader does not understand ([ManifestFeatures]) on the Manifest, a context or an aggregate (the
      * whole read is refused, naming where the marker stands), a context whose name breaks [ContextName], a context name
-     * listed twice, an aggregate name listed twice in one context, or an access attribute whose name breaks
-     * [AccessAttributeName]. A name is an entry's identity (its routes, its topics, its generated code), so a reader
-     * never takes one of two entries of a name for the other.
+     * listed twice, an aggregate name listed twice in one context, an access attribute whose name breaks
+     * [AccessAttributeName], or a state's, a command's or an event's `schema` that is not `#/$defs/<key>`
+     * ([Manifest.isSchemaRef]). A name is an entry's identity (its routes, its topics, its generated code), so a reader
+     * never takes one of two entries of a name for the other; and a schema is found by its key alone, so every check
+     * of a Manifest's references ([Manifest.danglingSchemaRefs]) and every read of a payload's schema holds one.
      *
      * A value it does not know of an enumeration, which a newer writer may have added, leaves out what it belongs to,
      * told to [warn]: a command of an unknown `creation`, an aggregate of an unknown `ownership`, `idSource` or access
@@ -317,7 +319,7 @@ object ManifestTree {
     private fun readCommand(node: Node): CommandManifest? = CommandManifest(
         name = node.string("name"),
         aliases = node.strings("aliases"),
-        schema = node.string("schema"),
+        schema = node.schemaRef("schema"),
         creation = node.enum("creation", Creation.entries) ?: return node.leftOut(),
         produces = if (node.has("produces")) node.strings("produces") else null,
         routes = node.objects("routes").map(::readRoute),
@@ -377,7 +379,7 @@ object ManifestTree {
             requires = requires,
             description = node.stringOrNull("description"),
             state = StateManifest(
-                state.string("schema"),
+                state.schemaRef("schema"),
                 state.stringOrNull("fingerprint"),
             ),
             snapshot = node.objOrNull("snapshot").let { snapshot ->
@@ -392,7 +394,7 @@ object ManifestTree {
                     name = it.string("name"),
                     aliases = it.strings("aliases"),
                     revision = it.int("revision"),
-                    schema = it.string("schema"),
+                    schema = it.schemaRef("schema"),
                     description = it.stringOrNull("description"),
                 )
             },
@@ -521,6 +523,15 @@ object ManifestTree {
 
         fun stringOrNull(field: String): String? = typed<String>(field, "a string")
         fun string(field: String): String = required(field, stringOrNull(field))
+
+        /**
+         * The schema reference [field], `#/$defs/<key>` as the format says of a state's, a command's and an event's
+         * schema: another value (a name, another document's pointer, a URL) is no Manifest, which no check that reads
+         * `$defs` by its key would see.
+         */
+        fun schemaRef(field: String): String = string(field).also {
+            require(Manifest.isSchemaRef(it)) { "$path.$field is not a schema reference (#/\$defs/<key>): $it" }
+        }
 
         /**
          * The number [field] as an Int, null when it is absent; refused when it is not a whole number an Int holds

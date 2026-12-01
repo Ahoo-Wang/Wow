@@ -64,7 +64,8 @@ internal class QuerySchemaMerger {
                 root = root.patchAt(field.path.split('.'), declaration, field, false)
             }
         }
-        return LogicalQuerySchema(root.materialize(), sensitivity)
+        val indexes = (system.indexes + extensions.flatMap { it.declaration.indexes }).distinct()
+        return LogicalQuerySchema(root.materialize(), sensitivity, indexes)
     }
 
     private fun QueryFieldDeclaration.rejectSystemOverwrite(field: QueryField<*>, extension: QueryFieldDeclaration) {

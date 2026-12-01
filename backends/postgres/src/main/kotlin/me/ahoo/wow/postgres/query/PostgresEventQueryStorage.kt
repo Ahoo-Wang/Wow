@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.Projection
+import me.ahoo.wow.postgres.AggregateLogTable
 import me.ahoo.wow.postgres.PostgresEventLogTables
 import me.ahoo.wow.postgres.PostgresLogAccessColumn
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -214,22 +215,32 @@ internal object PostgresEventStorageAdapter : QueryStorageAdapter {
         "actedElsewhere" to PostgresEventQueryLayout.OPERATOR_ACTED_ELSEWHERE,
     )
 
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = QueryStorageFacts(
-        bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
-            val physical = physical(path)
-            val type = (physical.segments.singleOrNull() as? QueryPathSegment.Property)?.name
-                ?.let(PostgresEventQueryExpressions.COLUMN_TYPES::get)
-                ?: PostgresQueryType.of(value)
-            val capabilities = if (path.segments == listOf(OPERATOR)) {
-                setOf(QueryCapability.PRESENCE)
-            } else {
-                PostgresSnapshotStorageAdapter.capabilitiesOf(value, type)
-            }
-            val binding = QueryFieldBindingTemplate(physical, setOf(type.storageType))
-            QueryValueBindings(capabilities.associateWith { binding }, path, path)
-        },
-        storage = PostgresSnapshotStorageAdapter.SUPPORT,
-    )
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+        val leads = PostgresSnapshotStorageAdapter.sortLeads(
+            logicalSchema,
+            AggregateLogTable.INDEX_LEADS,
+            PostgresEventQueryExpressions,
+        )
+        return QueryStorageFacts(
+            bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
+                val physical = physical(path)
+                val type = (physical.segments.singleOrNull() as? QueryPathSegment.Property)?.name
+                    ?.let(PostgresEventQueryExpressions.COLUMN_TYPES::get)
+                    ?: PostgresQueryType.of(value)
+                val capabilities = if (path.segments == listOf(OPERATOR)) {
+                    setOf(QueryCapability.PRESENCE)
+                } else {
+                    PostgresSnapshotStorageAdapter.capabilitiesOf(value, type)
+                }
+                val bindings = capabilities.associateWith { capability ->
+                    val indexed = PostgresSnapshotStorageAdapter.sortIndexed(capability, path, leads)
+                    QueryFieldBindingTemplate(physical, setOf(type.storageType), indexed = indexed)
+                }
+                QueryValueBindings(bindings, path, path)
+            },
+            storage = PostgresSnapshotStorageAdapter.SUPPORT,
+        )
+    }
 
     /** The physical path of [path]: see the class. */
     private fun physical(path: QueryPathTemplate): QueryPathTemplate {
