@@ -1,0 +1,88 @@
+{
+  "format" : 1,
+  "contexts" : [ {
+    "name" : "bank",
+    "aggregates" : [ {
+      "name" : "account",
+      "state" : {
+        "schema" : "#/$defs/me.ahoo.wow.manifest.tools.UnsignedAccount",
+        "fingerprint" : "8f4ee48ae70ffaa0"
+      },
+      "snapshot" : {
+        "enabled" : true
+      },
+      "commands" : [ {
+        "name" : "OpenAccount",
+        "aliases" : [ ],
+        "schema" : "#/$defs/me.ahoo.wow.manifest.tools.JavaOpenAccount",
+        "creation" : "none",
+        "routes" : [ ]
+      } ],
+      "events" : [ {
+        "name" : "AccountOpened",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/me.ahoo.wow.manifest.tools.JavaAccountOpened"
+      } ],
+      "queries" : [ ]
+    } ],
+    "subscriptions" : [ ],
+    "published" : [ ],
+    "errors" : [ ]
+  } ],
+  "errors" : [ ],
+  "$defs" : {
+    "me.ahoo.wow.manifest.tools.JavaAccountOpened" : {
+      "type" : "object",
+      "properties" : {
+        "opening" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "owner" : {
+          "type" : "string"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaAccountOpened"
+    },
+    "me.ahoo.wow.manifest.tools.JavaOpenAccount" : {
+      "type" : "object",
+      "properties" : {
+        "count" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "owner" : {
+          "type" : "string"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.JavaOpenAccount"
+    },
+    "me.ahoo.wow.manifest.tools.UnsignedAccount" : {
+      "type" : "object",
+      "properties" : {
+        "balance" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "level" : {
+          "type" : "integer",
+          "format" : "int32",
+          "x-wow-class" : "java.lang.Short"
+        },
+        "rate" : {
+          "type" : "number"
+        },
+        "total" : {
+          "type" : "integer",
+          "format" : "int64"
+        }
+      },
+      "required" : [ "balance", "id", "level", "rate", "total" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.UnsignedAccount"
+    }
+  }
+}
