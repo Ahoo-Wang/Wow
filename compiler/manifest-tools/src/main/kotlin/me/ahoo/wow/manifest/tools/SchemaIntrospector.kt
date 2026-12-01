@@ -142,6 +142,8 @@ internal class SchemaIntrospector(
         // A Jackson annotation on a value class's constructor parameter alone is one Jackson does not read (#7681).
         val unread = ParameterMarks.problems(states + events + commands + responses)
         check(unread.isEmpty()) { ParameterMarks.problem(unread) }
+        // A value class over an unsigned number is written as its signed carrier (#7724), whatever an override says.
+        UnsignedValueClasses.refuse(states + events + commands + responses)
         // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
