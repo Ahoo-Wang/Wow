@@ -264,7 +264,8 @@ class PayloadMasks(
      * the node has no schema of, rather than its read failing at its schema (#7711): the schedule keeps it in the log
      * and fires it, and a schedule holds no write-only value but null (#7596). A stored command of a schema it compiles
      * whose mask cannot walk it (a container of another kind than the schema's) still fails the read. One WARN line
-     * says so, once for the command type [name] (the answer is kept), naming it, its schema and why, and no value.
+     * says so, once for each name [name] the type is asked by (the answer is kept by it: the stored command type, and a
+     * former name its own entry), naming it, its schema and why, and no value.
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to compile it is the same answer: the command masked whole.
     private fun compiles(name: String, schema: CommandSchema): Boolean = try {

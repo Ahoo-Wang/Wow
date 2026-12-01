@@ -343,11 +343,16 @@ object SensitiveSchemas {
      * The rule a removal is decided by, said where it fails ([belowUnion]): a removal is decided only where no union
      * lies above it, on the way from the payload's root to the write-only property. A union is two or more alternatives
      * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written), a tuple of two or
-     * more positions (its `prefixItems` and what follows them: `items`, or any value where `items` is `true` or absent),
-     * or a value of several kinds (by its `type`, or, without one, by its keywords); a nullable reference is none, its
-     * null told by its `type` ([isNullAlternative]). The reader reads each such union as one, and folds a null reached
-     * by a `$ref` or an `allOf` too, which this walk counts as an alternative: it refuses earlier. Below one, a node cannot tell which alternative a stored value is, so it removes the name from none.
-     * Null when the payload holds none.
+     * more positions (its `prefixItems` and what follows them: `items` a schema, or any value where `items` is anything
+     * but a schema or `false`), or a value of several kinds (by its `type`, or, without one, by its keywords); a
+     * nullable reference is none, its null told by its `type` ([isNullAlternative]). Below one, a node cannot tell which
+     * alternative a stored value is, so it removes the name from none. Null when the payload holds none.
+     *
+     * The reader reads each such union as one, but two: a tuple whose `items` are `true`, absent or JSON null it reads
+     * as its prefix alone, every element by the prefix's schemas, so that it would remove the name from a later element
+     * too; this walk refuses it for that (the read side's half, for a Manifest this build did not write or a command,
+     * is #7747). And the reader folds a null reached by a `$ref` or an `allOf`, which this walk counts as an
+     * alternative: it refuses earlier.
      *
      * This is the build's early refusal. The read side decides it again by its own reading, where it joins a union's
      * alternatives, and refuses what it cannot decide whatever this walk says: `WriteOnlyUnionTableTest` holds the two.
@@ -362,7 +367,8 @@ object SensitiveSchemas {
     fun belowUnion(path: String, found: String): String =
         "${path.ifEmpty { "the value" }}: the write-only $found below a union of alternatives (a polymorphic value " +
             "or a tuple): a node cannot tell which alternative a stored value is, so it removes the name from none. " +
-            "Hold the write-only value outside the polymorphic value, or raise it to a property of the payload"
+            "Hold the write-only value outside the polymorphic value, or raise it to a property of the payload; for a " +
+            "tuple that holds no value after its prefixItems, say so with items: false"
 
     /**
      * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class

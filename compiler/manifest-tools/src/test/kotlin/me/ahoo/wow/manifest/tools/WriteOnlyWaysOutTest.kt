@@ -82,7 +82,7 @@ class WriteOnlyWaysOutTest {
         // `properties` of a schema whose `type` names no object: its type is what to change.
         val unnamed = """{"type":"array","properties":{"p":{"type":"string","writeOnly":true}}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unnamed)).assert()
-            .contains("below properties, which no walk reads", "its type names no object: name object in it")
+            .contains("below properties, which no walk reads", "its type names no object", "name object in it")
         // `items` of a schema whose `type` names no array, and `allOf` written as an object.
         val itemsOfNoArray = """{"type":"object","items":{"type":"object","properties":""" +
             """{"p":{"type":"string","writeOnly":true}}}}"""

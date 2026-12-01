@@ -159,7 +159,7 @@ class ScheduledCommandSchemasTest {
     }
 
     @Test
-    fun `a command schema that does not compile is said once for its type, by its type and the reason, no value`() {
+    fun `a command schema that does not compile is said once for the name it is asked by, with the reason, no value`() {
         val warned = logged {
             answered(walk)
             answered(walk)

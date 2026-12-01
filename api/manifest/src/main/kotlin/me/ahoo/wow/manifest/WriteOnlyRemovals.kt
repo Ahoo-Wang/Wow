@@ -51,13 +51,17 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
     }
 
     /**
-     * A tuple's positions, its [positions] (`prefixItems`) and what follows them: `items` a schema, or any value where
-     * it is `true` or absent (which the reader reads as the prefix's), none where it is `false`; its nulls not counted.
-     * Empty for an array of no `prefixItems`.
+     * A tuple's positions, its [positions] (`prefixItems`) and what follows them: `items` a schema, none where it is
+     * `false`, and any value where it is anything else (`true`, absent, JSON null), which the reader reads as the
+     * prefix's (#7747); its nulls not counted. Empty for an array of no `prefixItems`.
      */
     private fun tupleOf(schema: Map<*, *>, positions: List<*>): List<Any?> {
         if (positions.isEmpty()) return emptyList()
-        val rest = if (ITEMS in schema) schema[ITEMS]?.takeIf { it != false } else true
+        val rest = when (val items = schema[ITEMS]) {
+            false -> null
+            is Map<*, *> -> items
+            else -> true
+        }
         return (positions + listOfNotNull(rest)).filterNot(SensitiveSchemas::isNullAlternative)
     }
 
@@ -166,7 +170,10 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
 
     /** What to change where the key [key] holds a write-only property no walk reads ([SensitiveSchemas.reads]). */
     private fun unreadWayOut(key: String): String = when (key) {
-        PROPERTIES, ADDITIONAL -> "a schema reads $key as an object's, and its type names no object: name object in it"
+        PROPERTIES, ADDITIONAL ->
+            "a schema reads $key as an object's (properties a map of names to schemas, additionalProperties a schema " +
+                "or a boolean), and its type names no object, or the key holds another shape: name object in it, or " +
+                "write the key so"
         ITEMS, PREFIX_ITEMS ->
             "a schema reads $key as an array's (items a schema, prefixItems a list), and its type names no array, " +
                 "or the key holds another shape: name array in it, or write the key so"
