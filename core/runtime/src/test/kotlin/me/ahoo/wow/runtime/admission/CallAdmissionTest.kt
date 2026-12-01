@@ -246,6 +246,43 @@ class CallAdmissionTest {
         }
 
     /**
+     * #7692: the caller a service-mode request is made for is its principal. Its command records that caller, as a
+     * request at the public port does, and no causation, so it is no derived command: the kernel's owner and space
+     * guard and the access policies decide it for that caller. A saga's call stays the service's own, derived.
+     */
+    @Test
+    fun `a call made for a caller's request should record that caller and no causation, a saga's call neither`(): Unit =
+        runBlocking {
+            val request = CallContext("call-1", TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+            gateway().execute(request(service, request)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+            commands.single().causation.assert().isNull()
+            gateway().execute(request(service, call("call-2"), requestId = "request-2")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.last().caller.assert().isNull()
+            commands.last().causation.assert().isEqualTo(root)
+        }
+
+    @Test
+    fun `the authorizer should be asked about the caller a request is made for, and about the service for its own call`(): Unit =
+        runBlocking {
+            val asked = CopyOnWriteArrayList<Caller>()
+            val gateway = CommandGateway(
+                ModelRegistry(listOf(model)),
+                mapOf(CONTEXT to coordinator),
+                committed = CommittedRequests.of(log),
+                authorizer = CommandAuthorizer { caller, _ ->
+                    asked += caller
+                    Authorization.Allowed
+                },
+            )
+            val request = CallContext("call-1", TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+            gateway.execute(request(service, request))
+            gateway.execute(request(service, call("call-2"), requestId = "request-2"))
+            asked.assert().containsExactly(Caller(TENANT, Scope("alice"), subject = "alice"), service)
+        }
+
+    /**
      * #7064: `wow:` starts the request ids the framework gives its own commands, which anyone can compute. Admission
      * refuses it from a caller's request, and takes it on a service's call (a decide function's call to a peer carries
      * its derived id) and on the in-process client's derived id, which alone carries the mark.

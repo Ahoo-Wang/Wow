@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.TargetWire
@@ -338,6 +339,23 @@ class ServiceCallRoutesTest {
         }.answer()
         read.status.assert().isEqualTo(400)
         read.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `a root should be a request or name a causation, one of the two, or be malformed (#7692)`() {
+        // A caller's request names no causation, as one at the public port names none; the service's own names one.
+        val both = CallWires.encode(
+            CallWire(commandId = "call-x", tenantId = TENANT, causation = root, request = RequestWire()),
+        )
+        val neither = CallHeader.encode("""{"format":1,"commandId":"call-x","tenantId":"$TENANT"}""".toByteArray())
+        for (call in listOf(both, neither)) {
+            val answer = internalPost(
+                "/shop/cart/cart-1/add-item",
+                mapOf(WowHeaders.SERVICE to SERVICE, WowHeaders.CALL to call),
+            )
+            answer.status.assert().isEqualTo(400)
+            answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
     }
 
     @Test
