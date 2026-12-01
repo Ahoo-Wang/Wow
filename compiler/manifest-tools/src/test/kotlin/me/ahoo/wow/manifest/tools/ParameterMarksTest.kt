@@ -148,7 +148,7 @@ class ParameterMarksTest {
             StringParam("7777"),
         ).forEach { value ->
             val type = value.javaClass
-            complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name).containsKey(type.name)
+            complete(fragment(command = type)).defs.assert().describedAs(type.name).containsKey(type.name)
             WowJson.mapper.writeValueAsString(value).assert().describedAs(type.name).isEqualTo("{}")
         }
     }
