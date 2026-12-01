@@ -237,14 +237,14 @@ internal object WireTypes {
 
     /**
      * How a description names the range of [schema] ([rangeOf]): its numeric format, or `no format` or `no type`, and
-     * what it reads back as: `int64 (a Long)`, `no format (a Double)`, `int32 (a Short)`, `no format (any integer)`.
+     * what it reads back as: `int64 (a Long)`, `no format (a Double)`, `int32 (a Short)`, `no format (a BigInteger)`,
+     * an `integer` of no format, any integer, by the one name a loss gives it too ([lossOf]).
      */
     fun describe(schema: Map<*, *>): String {
         val range = rangeOf(schema)
         val format = (schema[FORMAT] as? String)?.takeIf(::isNumeric)
         val written = format ?: if (range == null) "no type" else "no format"
-        val read = if (format == null && range == BIGINT) "any integer" else named(range)
-        return "$written ($read)"
+        return "$written (${named(range)})"
     }
 
     /** Whether every value of the numeric range [narrower] is one of [wider], exactly ([WITHIN]); null is any value. */
@@ -262,7 +262,11 @@ internal object WireTypes {
             writer == null -> "$read cannot hold every value of no type"
             writer in FLOATS && reader == DECIMAL ->
                 "Wow's JSON writes $written's NaN and infinities as strings, which no BigDecimal reads"
-            reader in INTEGERS && writer !in INTEGERS -> "$read reads no ${CLASSES[writer]} with a fraction"
+            // An integer reader refuses every number written with a point or an exponent, `1.0` included.
+            reader in INTEGERS && writer in FLOATS ->
+                "$read reads no ${CLASSES[writer]}, which Wow's JSON always writes with a point or an exponent"
+            reader in INTEGERS && writer !in INTEGERS ->
+                "$read reads no ${CLASSES[writer]} written with a point or an exponent, 1.0 included"
             reader in FLOATS && writer !in INTEGERS ->
                 "$read rounds $written's digits, and reads one past its range as an infinity"
             reader == FLOAT -> "$read rounds $written past 2^24"
@@ -279,7 +283,7 @@ internal object WireTypes {
     private fun named(range: String?): String =
         CLASSES[range]?.let { if (it.first() in "AEIOU") "an $it" else "a $it" } ?: "any value"
 
-    /** The class each numeric range reads back as ([SCALARS]); an `integer` of no format is any integer. */
+    /** The class each numeric range reads back as ([SCALARS]); an `integer` of no format, any integer, a BigInteger. */
     private val CLASSES = mapOf(
         INT8 to "Byte",
         INT16 to "Short",

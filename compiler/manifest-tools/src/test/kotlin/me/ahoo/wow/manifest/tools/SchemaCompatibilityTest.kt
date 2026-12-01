@@ -80,14 +80,14 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "number"),
                 mapOf("type" to "integer"),
                 "BREAKING s: type narrowed from [number] to [integer]",
-                "BREAKING s: range changed from no format (a Double) to no format (any integer): a BigInteger reads no Double with a fraction",
+                "BREAKING s: range changed from no format (a Double) to no format (a BigInteger): a BigInteger reads no Double, which Wow's JSON always writes with a point or an exponent",
             ),
             row(
                 "integer widened to number",
                 mapOf("type" to "integer"),
                 mapOf("type" to "number"),
                 "ADDITIVE s: type widened from [integer] to [number]",
-                "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a BigInteger past 2^53",
+                "BREAKING s: range changed from no format (a BigInteger) to no format (a Double): a Double rounds a BigInteger past 2^53",
             ),
             row(
                 "type changed",
@@ -121,7 +121,7 @@ class SchemaCompatibilityTest {
                 mapOf("type" to "array", "items" to mapOf("type" to "number")),
                 mapOf("type" to "array", "items" to mapOf("type" to "integer")),
                 "BREAKING s[]: type narrowed from [number] to [integer]",
-                "BREAKING s[]: range changed from no format (a Double) to no format (any integer): a BigInteger reads no Double with a fraction",
+                "BREAKING s[]: range changed from no format (a Double) to no format (a BigInteger): a BigInteger reads no Double, which Wow's JSON always writes with a point or an exponent",
             ),
             row(
                 "map value field removed",
@@ -167,7 +167,7 @@ class SchemaCompatibilityTest {
                 "numeric format imposed",
                 mapOf("type" to "integer"),
                 mapOf("type" to "integer", "format" to "int64"),
-                "BREAKING s: range changed from no format (any integer) to int64 (a Long): a Long cannot hold every BigInteger",
+                "BREAKING s: range changed from no format (a BigInteger) to int64 (a Long): a Long cannot hold every BigInteger",
             ),
             row(
                 "Long narrowed to Int",
@@ -185,7 +185,7 @@ class SchemaCompatibilityTest {
                 "numeric format lifted",
                 mapOf("type" to "integer", "format" to "int64"),
                 mapOf("type" to "integer"),
-                "ADDITIVE s: range changed from int64 (a Long) to no format (any integer)",
+                "ADDITIVE s: range changed from int64 (a Long) to no format (a BigInteger)",
             ),
             row(
                 "Double narrowed to Float",

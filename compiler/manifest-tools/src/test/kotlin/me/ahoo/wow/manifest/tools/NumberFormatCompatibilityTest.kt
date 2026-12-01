@@ -63,7 +63,8 @@ class NumberFormatCompatibilityTest {
         described("Int", "Float", SchemaDirection.INPUT).assert()
             .isEqualTo("range changed from int32 (an Int) to float (a Float): a Float rounds an Int past 2^24")
         described("BigDecimal", "Long", SchemaDirection.INPUT).assert().isEqualTo(
-            "range changed from decimal (a BigDecimal) to int64 (a Long): a Long reads no BigDecimal with a fraction",
+            "range changed from decimal (a BigDecimal) to int64 (a Long): a Long reads no BigDecimal written with a " +
+                "point or an exponent, 1.0 included",
         )
         described("Long", "Int", SchemaDirection.INPUT).assert()
             .isEqualTo("range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long")
@@ -105,14 +106,14 @@ class NumberFormatCompatibilityTest {
 
     @Test
     fun `an integer and a number of no format should be compared by their ranges, not their types alone`() {
-        // A Double rounds an integer past 2^53, and an integer reader reads no fraction: breaking every way.
+        // A Double rounds an integer past 2^53, and an integer reader reads no number written with a point: breaking every way.
         changes(INTEGER, NUMBER).map { it.toString() }.assert().containsExactly(
-            "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a " +
+            "BREAKING s: range changed from no format (a BigInteger) to no format (a Double): a Double rounds a " +
                 "BigInteger past 2^53",
-            "BREAKING s: range changed from no format (any integer) to no format (a Double): a Double rounds a " +
+            "BREAKING s: range changed from no format (a BigInteger) to no format (a Double): a Double rounds a " +
                 "BigInteger past 2^53",
-            "BREAKING s: range changed from no format (any integer) to no format (a Double): a BigInteger reads no " +
-                "Double with a fraction",
+            "BREAKING s: range changed from no format (a BigInteger) to no format (a Double): a BigInteger reads no " +
+                "Double, which Wow's JSON always writes with a point or an exponent",
         )
         changes(NUMBER, INTEGER).map { it.kind.name }.assert().containsExactly("BREAKING", "BREAKING", "BREAKING")
     }
@@ -167,6 +168,17 @@ class NumberFormatCompatibilityTest {
         // A format of no number keeps the general rule: a format imposed breaks an input.
         compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
             .containsExactly("BREAKING s: format uuid imposed")
+    }
+
+    @Test
+    fun `a range changed inside an alternative should be told as the alternative, with no range`() {
+        // A Double rounds an integer past 2^53: the old alternative is no longer accepted whole, and the change names
+        // the alternative, not the two ranges.
+        compare(mapOf("anyOf" to listOf(INTEGER, STRING)), mapOf("anyOf" to listOf(NUMBER, STRING)), SchemaDirection.INPUT)
+            .map { it.toString() }.assert().containsExactlyInAnyOrder(
+                "BREAKING s.anyOf[0]: alternative no longer accepted",
+                "ADDITIVE s.anyOf[0]: alternative added",
+            )
     }
 
     @Test
