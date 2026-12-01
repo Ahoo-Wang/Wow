@@ -46,13 +46,7 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
     }
 
     /** What a value's schema says of the closed objects it may hold: as an object ([members]), as an array ([items]). */
-    private class Shape(
-        val members: Members?,
-        val items: Shape?,
-        /** Whether the schema admits an object here, and an array: an alternative that walks nothing counts too. */
-        val admitsObject: Boolean = members != null,
-        val admitsArray: Boolean = items != null,
-    ) {
+    private class Shape(val members: Members?, val items: Shape?) {
         /** Whether a value of this shape may hold a closed object, so a walk descends into it. */
         val walks: Boolean = members?.walks == true || items != null
 
@@ -63,20 +57,20 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
             when (node) {
                 is ObjectNode -> when {
                     members != null -> members.prune(node, prunes)
-                    !admitsObject && !node.isEmpty -> undeclared(items)
+                    !node.isEmpty -> undeclared(items)
                 }
                 is ArrayNode -> when {
                     items != null -> node.forEach { items.prune(it, prunes) }
-                    !admitsArray && !node.isEmpty -> undeclared(members)
+                    !node.isEmpty -> undeclared(members)
                 }
                 else -> Unit
             }
         }
 
         /**
-         * A stored container, not empty, of a kind no alternative of the schema admits, where the schema removes a name
-         * at or below [other]: the read fails, as a masked path's does ([SchemaMasker]), since a write-only value may
-         * be in it (#7711).
+         * A stored container, not empty, of another kind than an object or an array position's, where the schema
+         * removes a name at or below [other]: the read fails, as a masked path's does ([SchemaMasker]), since a
+         * write-only value may be in it (#7711). No removal lies below a union, so a position is one kind.
          */
         private fun undeclared(other: Any?) {
             val removes = (other as? Shape)?.removes ?: (other as? Members)?.removes
@@ -87,8 +81,6 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
         fun merge(other: Shape): Shape = Shape(
             members = merge(members, other.members, Members::merge),
             items = merge(items, other.items, Shape::merge),
-            admitsObject = admitsObject || other.admitsObject,
-            admitsArray = admitsArray || other.admitsArray,
         )
     }
 
@@ -132,7 +124,8 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
             },
             named = named + other.named,
             values = merge(values, other.values, Shape::merge),
-            removed = removed + other.removed,
+            // No removed name crosses a union's alternatives: none lies below one (`SensitiveSchemas.removalBelowUnion`).
+            removed = emptySet(),
         )
     }
 
@@ -146,14 +139,7 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
             ?.let { DeclaredOnly(it, prunes) }
 
         /** A value that may be an object of any property, unknown or free: one that leaves an object open. */
-        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null, emptySet()), null, true, true)
-
-        /** Whether [schema] admits a value of [kind], an alternative of a union or a value of no known kind. */
-        private fun QueryValueSchema.admits(kind: QueryValueKind): Boolean = when (this.kind) {
-            kind, QueryValueKind.UNKNOWN -> true
-            QueryValueKind.UNION -> alternatives.any { it.admits(kind) }
-            else -> false
-        }
+        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null, emptySet()), null)
 
         private fun shapeOf(schema: QueryValueSchema): Shape? = when (schema.kind) {
             QueryValueKind.OBJECT -> Shape(
@@ -169,9 +155,7 @@ internal class DeclaredOnly private constructor(private val root: Shape, private
                 items = null,
             )
             QueryValueKind.ARRAY -> schema.items?.let(::shapeOf)?.takeIf { it.walks }?.let { Shape(null, it) }
-            QueryValueKind.UNION -> schema.alternatives.mapNotNull(::shapeOf).reduceOrNull(Shape::merge)?.let {
-                Shape(it.members, it.items, schema.admits(QueryValueKind.OBJECT), schema.admits(QueryValueKind.ARRAY))
-            }
+            QueryValueKind.UNION -> schema.alternatives.mapNotNull(::shapeOf).reduceOrNull(Shape::merge)
             QueryValueKind.UNKNOWN -> OPEN
             QueryValueKind.SCALAR, QueryValueKind.NULL -> null
         }

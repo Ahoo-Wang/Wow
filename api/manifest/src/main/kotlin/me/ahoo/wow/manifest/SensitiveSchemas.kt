@@ -42,12 +42,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * It carries a second kind of rule: a property a schema marks `writeOnly` is never answered nor published (#7711), its
  * value removed, of any type, where a sensitive one is masked as a string. A removal lands on the property, by its
  * name in its object: a mark resolved over the property's schema ([writeOnly]: its own, its `$ref`'s, its `allOf`
- * members', its alternatives' when they agree). [removals] states, for the build and the reader, where no node could
- * remove one by its name, on the same paths a mask rule lands on. The two kinds differ in what an unmarked place says.
- * For a mask, nothing: alternatives that mark a path and leave it unmarked mask it in both, and a mask over-applied
- * hides more than the schema says. For a removal, an unmarked property declared at a path keeps its value there, and
- * one marked at the same path in another alternative or part is refused: a removal over-applied would lose a readable
- * value, for good where a writer publishes it.
+ * members', its alternatives' when they agree). It is decided only where no union lies above it
+ * ([removalBelowUnion]): a state's or an event's schema with one there is refused by the build and the reader, and a
+ * scheduled command's is answered null where it is read. [removals] states, for the build and the reader, where no
+ * node could remove one by its name.
  */
 @InternalWowApi
 object SensitiveSchemas {
@@ -64,10 +62,6 @@ object SensitiveSchemas {
     private const val ADDITIONAL = "additionalProperties"
     private val ALTERNATIVES = listOf("anyOf", "oneOf")
     private val SCALARS = setOf("string", "integer", "number", "boolean")
-
-    /** The keywords that say what a value is: a schema of none of them is a value of any type. */
-    private val SHAPES = setOf("type", REF, "enum", "const", PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL, "allOf") +
-        ALTERNATIVES
 
     /**
      * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
@@ -312,65 +306,103 @@ object SensitiveSchemas {
      * Where no node could remove a write-only property of the payload whose schema is [schema], by its name, each
      * said with its path below [root] (`state.card.number`), as the build refuses it and the reader does, failing
      * closed:
-     * - one path write-only in an alternative or a part and readable in another, at any depth, an alternative's own
-     *   alternatives that disagree on whether a property is write-only among them;
+     * - with [unions] (a state's, an event's), a removal below a union ([removalBelowUnion]);
      * - a mark on no property: the payload itself, an array's items, a tuple's position, a map's values;
-     * - an alternative that holds other names (a map, a free object, a value of no type) beside one that removes a
-     *   name it does not declare, whose entry of that name a removal would take;
      * - a write-only property below a key no walk reads ([reads]), or below a name no query path takes ([isSegment]
      *   says which a query path takes: the reader reads nothing below another).
      *
      * A declared write-only property in an object that holds other names too (`additionalProperties`) is removed by its
-     * name, which is never an entry's. Below a write-only property nothing is asked: its value is never given.
+     * name, which is never an entry's; parts of one object (`allOf`, a `$ref` and its siblings) are one object, a name
+     * write-only when a part marks it. Below a write-only property nothing is asked: its value is never given.
      */
     fun removals(
         schema: Map<*, *>,
         defs: Map<String, Any?>,
         root: String,
+        unions: Boolean,
         isSegment: (String) -> Boolean,
-    ): List<String> = Removals(defs, isSegment).walk(schema, root)
+    ): List<String> = buildList {
+        if (unions) removalBelowUnion(schema, defs, root)?.let(::add)
+        addAll(Removals(defs, isSegment).walk(schema, root))
+    }.distinct()
+
+    /**
+     * The rule a removal is decided by, said where it fails: a removal is decided only where no union lies above it, on
+     * the way from the payload's root to the write-only property. A union is two or more alternatives that are not
+     * null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written) or a tuple of two or more
+     * positions, which the reader reads as one; a nullable reference is none. Below one, a node cannot tell which
+     * alternative a stored value is, so it removes the name from none. Null when the payload holds none.
+     */
+    fun removalBelowUnion(schema: Map<*, *>, defs: Map<String, Any?>, root: String): String? =
+        UnionWalk(defs).first(schema, root, emptySet())
 
     /**
      * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
      * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
-     * `false`). A `data object` of a sealed type, a class of no property, is closed. The one predicate of the walk here
-     * and of the reader.
+     * `false`). A `data object` of a sealed type, a class of no property, is closed.
      */
     fun closes(schema: Map<*, *>): Boolean =
         (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL].let { it == null || it == false }
 
+    /** The walk of [removalBelowUnion]: the first union above a removal, by its path. */
+    private class UnionWalk(private val defs: Map<String, Any?>) {
+        fun first(node: Any?, path: String, resolving: Set<String>): String? {
+            val schema = node as? Map<*, *> ?: return null
+            val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
+            val positions = schema.list(PREFIX_ITEMS)
+            val union = branches.takeIf { it.size > 1 } ?: positions.takeIf { it.size > 1 }
+            union?.firstNotNullOfOrNull { removalIn(it, resolving) }?.let { found ->
+                return "${path.ifEmpty { "the value" }}: the write-only $found below a union of alternatives (a " +
+                    "polymorphic value or a tuple): a node cannot tell which alternative a stored value is, so it " +
+                    "removes the name from none. Hold the write-only value outside the polymorphic value, or raise it " +
+                    "to a property of the payload"
+            }
+            val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
+            return refKey(schema)?.takeIf { it !in resolving }?.let { first(defs[it], path, resolving + it) }
+                ?: schema.list("allOf").firstNotNullOfOrNull { first(it, path, resolving) }
+                ?: branches.firstNotNullOfOrNull { first(it, path, resolving) }
+                ?: properties.entries.firstNotNullOfOrNull { (name, child) ->
+                    if (writeOnly(child, defs)) null else first(child, if (path.isEmpty()) "$name" else "$path.$name", resolving)
+                }
+                ?: (listOf(schema[ITEMS]) + positions).firstNotNullOfOrNull { first(it, "$path[]", resolving) }
+                ?: first(schema[ADDITIONAL], "$path{}", resolving)
+        }
+
+        /** The first write-only property [node] holds, by its path within it (`card.number`); null for none. */
+        private fun removalIn(node: Any?, resolving: Set<String>): String? {
+            val schema = node as? Map<*, *> ?: return null
+            if (schema[WRITE_ONLY] == true) return "value"
+            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
+                if (writeOnly(child, defs)) return "$name"
+                removalIn(child, resolving)?.let { return "$name.$it" }
+            }
+            return refKey(schema)?.takeIf { it !in resolving }?.let { removalIn(defs[it], resolving + it) }
+                ?: (schema.list("allOf") + ALTERNATIVES.flatMap { schema.list(it) } + schema.list(PREFIX_ITEMS) +
+                    listOf(schema[ITEMS], schema[ADDITIONAL])).firstNotNullOfOrNull { removalIn(it, resolving) }
+        }
+    }
+
     /**
-     * The removal rules met along a payload's paths, keep or remove, by object: a value reached as the payload, a
-     * property's value, an alternative, an item or a map's value, its `$ref` and `allOf` parts merged into one object
-     * whose name is write-only when a part marks it. Two objects at one path that disagree on a name are refused, as is
-     * an open object at a path where another removes a name it does not declare.
+     * The walk of a payload's objects for what no rule here decides: a value reached as the payload, a property's
+     * value, an alternative, an item or a map's value, its `$ref` and `allOf` parts merged into one object whose name
+     * is write-only when a part marks it.
      */
     private class Removals(private val defs: Map<String, Any?>, private val isSegment: (String) -> Boolean) {
-        private val rules = mutableMapOf<String, Boolean>()
         private val problems = mutableListOf<String>()
 
         fun walk(schema: Map<*, *>, root: String): List<String> {
             collect(schema, root, emptySet(), atProperty = false)
-            return problems.distinct()
+            return problems
         }
 
         /** The object [node] is at [path] within the definitions [resolving]; [atProperty] when it is a property's. */
         private fun collect(node: Any?, path: String, resolving: Set<String>, atProperty: Boolean) {
             val schema = node as? Map<*, *> ?: return
-            val merged = objectOf(schema, resolving)
-            merged.declared.forEach { name ->
-                val writeOnly = name in merged.writeOnly
-                val at = if (path.isEmpty()) name else "$path.$name"
-                if (rules.putIfAbsent(at, writeOnly)?.let { it != writeOnly } == true) {
-                    problems += "$at: write-only in one alternative or part and readable in another, while a value takes " +
-                        "one"
-                }
-            }
-            part(schema, path, resolving, atProperty, merged)
+            part(schema, path, resolving, atProperty, removedOf(schema, resolving))
         }
 
-        /** One part of the object [merged]: [schema], its `$ref`'s and its `allOf` members', each at [path]. */
-        private fun part(schema: Map<*, *>, path: String, resolving: Set<String>, atProperty: Boolean, merged: Branch) {
+        /** One part of an object removing [removed]: [schema], its `$ref`'s and its `allOf` members', each at [path]. */
+        private fun part(schema: Map<*, *>, path: String, resolving: Set<String>, atProperty: Boolean, removed: Set<String>) {
             if (!atProperty && schema[WRITE_ONLY] == true) {
                 problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
             }
@@ -378,94 +410,43 @@ object SensitiveSchemas {
                 problems += "${place(path)}: a write-only property below $key, which no walk reads"
             }
             refKey(schema)?.takeIf { it !in resolving }?.let { key ->
-                (defs[key] as? Map<*, *>)?.let { part(it, path, resolving + key, atProperty, merged) }
+                (defs[key] as? Map<*, *>)?.let { part(it, path, resolving + key, atProperty, removed) }
             }
             schema.list("allOf").forEach { member ->
-                (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, merged) }
+                (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, removed) }
             }
-            val branches = ALTERNATIVES.flatMap { schema.list(it) }
-            unionBeside(branches, path, resolving)
-            branches.forEach { collect(it, path, resolving, atProperty) }
+            ALTERNATIVES.flatMap { schema.list(it) }.forEach { collect(it, path, resolving, atProperty) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
-                property("$name", child, path, resolving, merged)
+                val at = if (path.isEmpty()) "$name" else "$path.$name"
+                when {
+                    "$name" in removed -> Unit
+                    // A reader reads nothing below a name no query path takes, so it would answer what is there.
+                    !isSegment("$name") -> writeOnlyIn(child, defs, resolving)?.let { found ->
+                        problems += "$at: the write-only $found below a name no query path takes, which no read reaches"
+                    }
+                    else -> collect(child, at, resolving, atProperty = true)
+                }
             }
             (listOf(schema[ITEMS]) + schema.list(PREFIX_ITEMS)).forEach { collect(it, "$path[]", resolving, false) }
             collect(schema[ADDITIONAL], "$path{}", resolving, false)
         }
 
-        /** The property [name] of [child]'s schema at [path]: below it unless the object [merged] removes it. */
-        private fun property(name: String, child: Any?, path: String, resolving: Set<String>, merged: Branch) {
-            val at = if (path.isEmpty()) name else "$path.$name"
-            if (markOf(child, defs, resolving) == Mark.MIXED) {
-                problems += "$at: its alternatives disagree on whether it is write-only, while a value takes one"
-                return
-            }
-            when {
-                name in merged.writeOnly -> Unit
-                // A reader reads nothing below a name no query path takes, so it would answer what is there as stored.
-                !isSegment(name) -> writeOnlyIn(child, defs, resolving)?.let { found ->
-                    problems += "$at: the write-only $found below a name no query path takes, which no read reaches"
-                }
-                else -> collect(child, at, resolving, atProperty = true)
-            }
-        }
-
-        /**
-         * A union of two or more alternatives not null that holds a removal anywhere below it, one of which holds an
-         * open object anywhere below it (a map, a free object, a value of no type): an open object's entry and a
-         * declared write-only property of one name would be read alike, so one is lost or one is answered.
-         */
-        private fun unionBeside(branches: List<*>, path: String, resolving: Set<String>) {
-            val values = branches.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
-            if (values.size < 2) return
-            val removed = values.firstNotNullOfOrNull { writeOnlyIn(it, defs, resolving) } ?: return
-            if (values.none { holdsOpen(it, resolving) }) return
-            problems += "${place(path)}: the write-only $removed beside an object that holds other names (a map, a " +
-                "free object or a value of no type), whose entry of that name a removal would take"
-        }
-
-        /** Whether [node], or what it holds below a property not write-only, is an open object. */
-        private fun holdsOpen(node: Any?, resolving: Set<String>): Boolean {
-            val schema = node as? Map<*, *> ?: return false
-            if (objectOf(schema, resolving).open) return true
-            val within = resolving + listOfNotNull(refKey(schema))
-            val held = (schema[PROPERTIES] as? Map<*, *>).orEmpty().values.filterNot { writeOnly(it, defs) } +
-                listOf(schema[ITEMS], schema[ADDITIONAL]) + schema.list(PREFIX_ITEMS) + schema.list("allOf") +
-                ALTERNATIVES.flatMap { schema.list(it) } +
-                listOfNotNull(refKey(schema)?.takeIf { it !in resolving }?.let { defs[it] })
-            return held.any { holdsOpen(it, within) }
-        }
-
-        /** The object [schema] is, its `$ref` and `allOf` parts merged: its names, those write-only, whether open. */
-        private fun objectOf(schema: Map<*, *>, resolving: Set<String>): Branch {
-            val parts = ArrayList<Map<*, *>>()
+        /** The names the object [schema] is removes, its `$ref` and `allOf` parts merged: write-only when one marks it. */
+        private fun removedOf(schema: Map<*, *>, resolving: Set<String>): Set<String> {
+            val removed = HashSet<String>()
             fun gather(node: Map<*, *>, within: Set<String>) {
-                parts += node
+                (node[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) -> if (writeOnly(child, defs)) removed += "$name" }
                 refKey(node)?.takeIf { it !in within }?.let { key ->
                     (defs[key] as? Map<*, *>)?.let { gather(it, within + key) }
                 }
                 node.list("allOf").forEach { member -> (member as? Map<*, *>)?.let { gather(it, within) } }
             }
             gather(schema, resolving)
-            val properties = parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }
-            // Read as the reader reads it: an object by its type or its keywords, closed by its class or its
-            // properties; a schema of no type, a class alone among them, is a value of any kind, open.
-            val anObject = parts.any { OBJECT in structures(it) }
-            val noType = parts.all { part -> SHAPES.none { it in part } }
-            val closed = anObject && parts.any { it[CLASS_KEYWORD] is String || PROPERTIES in it } &&
-                parts.none { it[ADDITIONAL].let { value -> value != null && value != false } }
-            return Branch(
-                declared = properties.mapTo(HashSet()) { "${it.key}" },
-                writeOnly = properties.filter { writeOnly(it.value, defs) }.mapTo(HashSet()) { "${it.key}" },
-                open = noType || anObject && !closed,
-            )
+            return removed
         }
 
         private fun place(path: String) = path.ifEmpty { "the value" }
     }
-
-    /** An object as one value: [declared] names, those [writeOnly], and whether it holds others ([open]). */
-    private data class Branch(val declared: Set<String>, val writeOnly: Set<String>, val open: Boolean)
 
     /**
      * Where the [alternatives] of one value, whose `$ref`s point into [defs], mask one path by two rules, said after

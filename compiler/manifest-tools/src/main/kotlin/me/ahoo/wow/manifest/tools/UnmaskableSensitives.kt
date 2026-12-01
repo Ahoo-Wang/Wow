@@ -83,7 +83,9 @@ internal object UnmaskableSensitives {
     fun writeOnly(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
         ManifestPayload.of(contexts).forEach { payload ->
             val root = mapOf(REF to payload.ref)
-            SensitiveSchemas.removals(root, defs, payload.root) { QueryField.isSegment(it) }
+            // A command's schema is not refused for a removal below a union: its scheduled body is answered null.
+            val unions = payload.kind != ManifestPayload.Kind.COMMAND
+            SensitiveSchemas.removals(root, defs, payload.root, unions) { QueryField.isSegment(it) }
                 .forEach { add("${payload.label}: $it") }
             Cycles(defs, "the write-only", { writeOnlyIn(defs, it) }) { add("${payload.label}: $it") }
                 .walk(root, payload.root)

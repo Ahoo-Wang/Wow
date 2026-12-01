@@ -21,6 +21,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -230,7 +231,7 @@ class PayloadMasks(
                         aggregate.commands.firstOrNull { command ->
                             local != name && (command.name == local || local in command.aliases) ||
                                 name in command.aliases
-                        }?.takeIf { holds(candidate, it.schema) }
+                        }?.takeIf { holds(candidate, it.schema) && decides(candidate, it.schema) }
                             ?.let { CommandSchema(context.name, it.schema, source) }
                     }
                 }
@@ -250,6 +251,14 @@ class PayloadMasks(
         val masker = masker(key) ?: return null
         return { payload -> mask(masker, payload) }
     }
+
+    /**
+     * Whether [manifest] decides every removal of the command schema [ref]: none lies below a union
+     * ([SensitiveSchemas.removalBelowUnion]). A scheduled command of one that does not is answered null where it is
+     * read and published, as one the node has no schema of (#7711): the schedule keeps it in the log and fires it.
+     */
+    private fun decides(manifest: Manifest, ref: String): Boolean =
+        SensitiveSchemas.removalBelowUnion(mapOf(REF to ref), manifest.defs, "") == null
 
     private fun eventSchema(type: AggregateType, name: String): EventSchema? =
         eventSchemas.computeIfAbsent(EventKey(type, name)) { key ->
