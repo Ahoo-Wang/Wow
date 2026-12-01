@@ -84,6 +84,25 @@ class ClickHouseDatasetSourcesTest {
         ClickHouseDatasetSources.levelOf("state.phone", "later").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
     }
 
+    @Test
+    fun `a write-only property's flat column should be masked whole, and its document opaque`() {
+        @Suppress("UNCHECKED_CAST")
+        val state = CatalogFixtures.MANIFEST.defs.getValue("MemberState") as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = state.getValue("properties") as Map<String, Any?>
+        val pin = mapOf("type" to "integer", "writeOnly" to true)
+        val manifest = CatalogFixtures.MANIFEST.copyWith(
+            defs = CatalogFixtures.MANIFEST.defs + ("MemberState" to state + ("properties" to properties + ("pin" to pin))),
+        )
+        val sources = ClickHouseDatasetSources(manifest, DATABASE)
+        checkNotNull(sources.sourceOf(over("crm_member_state_flat"))).columns.assert().isEqualTo(
+            mapOf("phone" to PHONE, "pin" to Masked.of("state.pin", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL)),
+        )
+        (checkNotNull(sources.sourceOf(over("crm_member_state"))).columns["state"] as Opaque).paths.assert()
+            .contains("state.pin")
+    }
+
     /** The fixture's definitions, the member's phone marked at [level]. */
     @Suppress("UNCHECKED_CAST")
     private fun phoneAt(level: String): Map<String, Any?> {
