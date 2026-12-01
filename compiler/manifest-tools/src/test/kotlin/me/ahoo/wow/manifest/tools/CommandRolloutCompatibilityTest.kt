@@ -155,6 +155,7 @@ class CommandRolloutCompatibilityTest {
 
         /** Schemas of a property added to a command, as the generator writes them and as a hand-written one may. */
         @JvmStatic
+        @Suppress("LongMethod") // The table.
         fun shapes(): List<Arguments> = listOf(
             shape("a type", STRING, "BREAKING $ADD_ITEM.note: $DEFAULTED"),
             shape(
@@ -207,6 +208,19 @@ class CommandRolloutCompatibilityTest {
                 "a readOnly one",
                 mapOf("type" to "string", "readOnly" to true),
                 "ADDITIVE $ADD_ITEM.note: optional field added",
+            ),
+            shape("any value, as true", true, "ADDITIVE $ADD_ITEM.note: optional field added"),
+            shape("no value, as false", false, "BREAKING $ADD_ITEM.note: $DEFAULTED"),
+            shape(
+                "types without null",
+                mapOf("type" to listOf("string", "integer")),
+                "BREAKING $ADD_ITEM.note: $DEFAULTED",
+            ),
+            // Its alternatives are itself and a string: the walk ends where it meets itself again.
+            shape(
+                "a definition that refers to itself",
+                mapOf("\$ref" to "#/\$defs/shop.Loop"),
+                "BREAKING $ADD_ITEM.note: $DEFAULTED",
             ),
         )
     }
@@ -295,6 +309,7 @@ class CommandRolloutCompatibilityTest {
         val defs = BASELINE
             .def("shop.Note", schema("text" to STRING))
             .def("shop.NullableNote", mapOf("type" to listOf("object", "null")))
+            .def("shop.Loop", mapOf("anyOf" to listOf(mapOf("\$ref" to "#/\$defs/shop.Loop"), STRING)))
         val current = defs.def(
             "shop.AddItem",
             schema("productId" to STRING, "note" to property, required = listOf("productId")),
