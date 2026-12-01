@@ -88,10 +88,10 @@ internal class ManifestSchemaReader(
     private fun writeOnly(schema: Map<*, *>, field: String) {
         SensitiveSchemas.removals(schema, defs, field, unions = true) { it.isValidQueryPathSegment() }
             .firstOrNull()?.let { problem ->
-            throw QuerySchemaConflictException(
-                "Masked query schema holds a write-only property no read can leave out: $problem.",
-            )
-        }
+                throw QuerySchemaConflictException(
+                    "Masked query schema holds a write-only property no read can leave out: $problem.",
+                )
+            }
     }
 
     /**

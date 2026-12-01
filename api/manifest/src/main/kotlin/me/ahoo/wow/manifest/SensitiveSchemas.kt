@@ -399,7 +399,6 @@ object SensitiveSchemas {
     internal fun refKey(schema: Map<*, *>): String? =
         (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 
-
     /** What a schema's values are, as far as masking tells them apart. */
     private sealed interface Shape {
         /** Strings, or arrays of them at any depth, or alternatives of those: what a mask rule sits on. */

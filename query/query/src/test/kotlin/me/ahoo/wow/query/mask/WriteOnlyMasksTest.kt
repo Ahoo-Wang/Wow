@@ -205,16 +205,20 @@ class WriteOnlyMasksTest {
     }
 
     /** The shapes whose removal by name no node could decide, each with the name its refusal names. */
-    private fun undecided(): Map<String, Pair<Map<String, Any?>, String>> {
+    private fun undecided(): Map<String, Pair<Map<String, Any?>, String>> =
+        disagreeingUnions() + belowUnions() + unremovable()
+
+    /**
+     * The shapes with a removal below a union whose alternatives disagree on the name or hold an open value, each with
+     * the name its refusal names.
+     */
+    private fun disagreeingUnions(): Map<String, Pair<Map<String, Any?>, String>> {
         val written = classOf("A", "code" to pin, "a" to string)
         val readable = classOf("B", "code" to string)
-        fun tuple(id: String, value: Map<String, Any?>) =
-            mapOf("type" to "array", "prefixItems" to listOf(mapOf("const" to id), value))
         return mapOf(
             "alternatives" to (mapOf("oneOf" to listOf(written, readable)) to "code"),
             "an open alternative" to
                 (mapOf("oneOf" to listOf(written, mapOf("type" to "object", "additionalProperties" to string))) to "code"),
-            "a recursion" to (ref("Node") to "secret"),
             "a disagreement one level down" to (
                 mapOf(
                     "oneOf" to listOf(
@@ -252,6 +256,16 @@ class WriteOnlyMasksTest {
                 ),
             "a class of no type beside a removal" to
                 (mapOf("oneOf" to listOf(written, mapOf("x-wow-class" to "shop.X"))) to "code"),
+        )
+    }
+
+    /** The other shapes with a removal below a union, each with the name its refusal names. */
+    private fun belowUnions(): Map<String, Pair<Map<String, Any?>, String>> {
+        val written = classOf("A", "code" to pin, "a" to string)
+        val readable = classOf("B", "code" to string)
+        fun tuple(id: String, value: Map<String, Any?>) =
+            mapOf("type" to "array", "prefixItems" to listOf(mapOf("const" to id), value))
+        return mapOf(
             "alternatives that agree" to
                 (mapOf("oneOf" to listOf(written, classOf("C", "code" to pin, "c" to string))) to "code"),
             "one alternative removing" to (mapOf("oneOf" to listOf(written, classOf("D", "d" to string))) to "code"),
@@ -280,6 +294,14 @@ class WriteOnlyMasksTest {
                     "code"
                 ),
             "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
+        )
+    }
+
+    /** The shapes a removal by name misses with no union above it, each with the name its refusal names. */
+    private fun unremovable(): Map<String, Pair<Map<String, Any?>, String>> {
+        val written = classOf("A", "code" to pin, "a" to string)
+        return mapOf(
+            "a recursion" to (ref("Node") to "secret"),
             "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
             "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
             "a tuple's position" to (mapOf("type" to "array", "prefixItems" to listOf(string, pin)) to "value"),

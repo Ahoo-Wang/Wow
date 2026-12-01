@@ -58,9 +58,10 @@ internal class UnionWalk(private val defs: Map<String, Any?>) {
             if (writeOnly(child, defs)) return "$name"
             removalIn(child, resolving)?.let { return "$name.$it" }
         }
+        val below = schema.list("allOf") + ALTERNATIVES.flatMap { schema.list(it) } + schema.list(PREFIX_ITEMS) +
+            listOf(schema[ITEMS], schema[ADDITIONAL])
         return refKey(schema)?.takeIf { it !in resolving }?.let { removalIn(defs[it], resolving + it) }
-            ?: (schema.list("allOf") + ALTERNATIVES.flatMap { schema.list(it) } + schema.list(PREFIX_ITEMS) +
-                listOf(schema[ITEMS], schema[ADDITIONAL])).firstNotNullOfOrNull { removalIn(it, resolving) }
+            ?: below.firstNotNullOfOrNull { removalIn(it, resolving) }
     }
 }
 
@@ -84,13 +85,14 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
     }
 
     /** One part of an object removing [removed]: [schema], its `$ref`'s and its `allOf` members', each at [path]. */
-    private fun part(schema: Map<*, *>, path: String, resolving: Set<String>, atProperty: Boolean, removed: Set<String>) {
-        if (!atProperty && schema[WRITE_ONLY] == true) {
-            problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
-        }
-        unread(schema) { holdsWriteOnly(it, defs) }.forEach { key ->
-            problems += "${place(path)}: a write-only property below $key, which no walk reads"
-        }
+    private fun part(
+        schema: Map<*, *>,
+        path: String,
+        resolving: Set<String>,
+        atProperty: Boolean,
+        removed: Set<String>,
+    ) {
+        marks(schema, path, atProperty)
         refKey(schema)?.takeIf { it !in resolving }?.let { key ->
             (defs[key] as? Map<*, *>)?.let { part(it, path, resolving + key, atProperty, removed) }
         }
@@ -113,11 +115,23 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
         collect(schema[ADDITIONAL], "$path{}", resolving, false)
     }
 
+    /** What [schema] itself marks at [path] that no node removes by a name; [atProperty] when it is a property's. */
+    private fun marks(schema: Map<*, *>, path: String, atProperty: Boolean) {
+        if (!atProperty && schema[WRITE_ONLY] == true) {
+            problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
+        }
+        unread(schema) { holdsWriteOnly(it, defs) }.forEach { key ->
+            problems += "${place(path)}: a write-only property below $key, which no walk reads"
+        }
+    }
+
     /** The names the object [schema] is removes, its `$ref` and `allOf` parts merged: write-only when one marks it. */
     private fun removedOf(schema: Map<*, *>, resolving: Set<String>): Set<String> {
         val removed = HashSet<String>()
         fun gather(node: Map<*, *>, within: Set<String>) {
-            (node[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) -> if (writeOnly(child, defs)) removed += "$name" }
+            (node[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
+                if (writeOnly(child, defs)) removed += "$name"
+            }
             refKey(node)?.takeIf { it !in within }?.let { key ->
                 (defs[key] as? Map<*, *>)?.let { gather(it, within + key) }
             }
