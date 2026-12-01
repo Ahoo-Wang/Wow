@@ -431,6 +431,8 @@ class HttpQueryApiTest {
                                 body("mail.box.marked", mapOf("label" to "c")),
                                 body("mail.box.lost", mapOf("why" to "x")),
                                 body("mail.box.unknown", mapOf("n" to 1)),
+                                // An event at another revision than the contract's: not the class's shape.
+                                mapOf("name" to "mail.box.delivered", "revision" to 2, "body" to mapOf("count" to 3)),
                             ),
                         ),
                     ),
@@ -442,6 +444,8 @@ class HttpQueryApiTest {
             bodies.subList(1, 4).assert().containsExactly(BoxLabelled("a"), BoxLabelled("b"), BoxLabelled("c"))
             (bodies[4] as ObjectNode)["why"].asString().assert().isEqualTo("x")
             (bodies[5] as ObjectNode)["n"].asInt().assert().isEqualTo(1)
+            // Read into its class at the contract's revision alone, as a published stream's consumer reads it.
+            (bodies[6] as ObjectNode)["count"].asInt().assert().isEqualTo(3)
             stream.events.map { it.name }.assert().containsExactly(
                 "mail.box.delivered",
                 "mail.box.labelled",
@@ -449,6 +453,7 @@ class HttpQueryApiTest {
                 "mail.box.marked",
                 "mail.box.lost",
                 "mail.box.unknown",
+                "mail.box.delivered",
             )
         }
 
