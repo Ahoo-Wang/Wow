@@ -673,7 +673,8 @@ class PeerCommandsTest {
             topics.messages(COMMANDS).assert().hasSize(1)
             // With a plan that ends at ACCEPTED it is silent: the caller has SUCCEEDED and nothing runs. A command after
             // it on the same aggregate, one partition, commits, so the peer read the refused one first.
-            sales.gateway.execute(elsewhere(WaitPlan.ACCEPTED)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val accepted = sales.gateway.execute(elsewhere(WaitPlan.ACCEPTED))
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val after = sales.gateway.execute(
                 ServerCommandRequest.of(
                     Reserve(1),

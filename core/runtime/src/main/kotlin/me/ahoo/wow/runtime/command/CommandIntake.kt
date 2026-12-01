@@ -172,13 +172,7 @@ class CommandIntake internal constructor(
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
             is WireCommand.Malformed -> return refuse(wire, wait, read.error)
         }
-        // A caller's request a relaying node relayed for an internal command is one this context does not have, as its
-        // public port answers it, and one for any other is admitted as that port admits it, by this node's own policy
-        // (#7676). Who wrote the record decides, not its caller's kind: the service's own records are not marked.
-        if (wire.relayed && admission.internal(model, received)) {
-            return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
-        }
-        admission.callerRefusalOf(received, wire.target, wire.actingTenant)?.let { return refuse(wire, wait, it) }
+        callerRefusalOf(wire, model, received)?.let { return refuse(wire, wait, it) }
         val relayed = admission.asItsCallers(received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
         admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, it) }
@@ -199,6 +193,20 @@ class CommandIntake internal constructor(
         }
         replyCommitted(wire, settlement.committed, next)
     }
+
+    /**
+     * Why [received], of [model], read from [wire], is refused as this node's port refuses a caller's request (#7676), or
+     * null when it is not: a caller's request a relaying node relayed (and marked so) for an internal command is one this
+     * context does not have, answered as an unknown command type; one for any other is admitted as that port admits it,
+     * by this node's own policy ([ServiceCommandAdmission.callerRefusalOf]). Who wrote the record decides, not its
+     * caller's kind: the service's own records are not marked.
+     */
+    private fun callerRefusalOf(wire: CommandWire, model: AggregateModel<*>, received: Command<*>): ErrorInfo? =
+        if (wire.relayed && admission.internal(model, received)) {
+            ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, "${wire.ref.type} has no command type ${wire.type}.")
+        } else {
+            admission.callerRefusalOf(received, wire.target, wire.actingTenant)
+        }
 
     /**
      * Refuses [wire], of an aggregate type or a command type this context does not know, as
