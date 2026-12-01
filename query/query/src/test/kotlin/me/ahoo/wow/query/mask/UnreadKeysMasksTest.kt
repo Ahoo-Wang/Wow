@@ -88,7 +88,7 @@ class UnreadKeysMasksTest {
     }
 
     @Test
-    fun `a peer's scheduled command of one fails the schedules that hold it, never the node`() {
+    fun `a peer's scheduled command of one is answered null in the schedules that hold it, never failing the node`() {
         refused.forEach { (refusal, schema) ->
             val peer = Manifest(
                 contexts = listOf(
@@ -112,10 +112,10 @@ class UnreadKeysMasksTest {
                 masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
             )
             val scheduled = tree("""{"key":"k","commandType":"peer.card.Pay","command":{}}""")
-            assertThrows<QuerySchemaConflictException> {
-                masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, scheduled)
-            }.message.assert().describedAs(refusal).contains(refusal)
-            assertThrows<QuerySchemaConflictException> { publish(scheduled) }.message.assert().contains(refusal)
+            // A command schema the read side cannot compile masks the command whole, as one it holds no schema of (#7711).
+            masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, scheduled.deepCopy())["command"].isNull
+                .assert().describedAs(refusal).isTrue()
+            publish(scheduled)["command"].isNull.assert().describedAs(refusal).isTrue()
         }
     }
 

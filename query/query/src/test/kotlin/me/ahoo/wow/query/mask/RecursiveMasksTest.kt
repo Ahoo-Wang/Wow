@@ -98,7 +98,7 @@ class RecursiveMasksTest {
     }
 
     @Test
-    fun `a peer's scheduled command of one fails the schedules that hold it, never the node`() {
+    fun `a peer's scheduled command of one is answered null in the schedules that hold it, never failing the node`() {
         val peer = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -124,9 +124,9 @@ class RecursiveMasksTest {
             masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
         )
         val schedule = """{"key":"k","commandType":"peer.tree.Grow","command":$value}"""
-        assertThrows<QuerySchemaConflictException> {
-            masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, tree(schedule))
-        }.message.assert().contains(refused)
-        assertThrows<QuerySchemaConflictException> { publish(tree(schedule)) }.message.assert().contains(refused)
+        // A command schema the read side cannot compile masks the command whole, as one it holds no schema of (#7711).
+        val read = masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, tree(schedule))
+        read["command"].isNull.assert().isTrue()
+        publish(tree(schedule))["command"].isNull.assert().isTrue()
     }
 }
