@@ -169,6 +169,17 @@ class NumberFormatCompatibilityTest {
             .containsExactly("BREAKING s: format uuid imposed")
     }
 
+    @Test
+    fun `a numeric format on a value no number should be compared as any other format`() {
+        // No range is compared for a string, so its format, numeric or not, is a validation keyword as any other.
+        compare(STRING + ("format" to "int64"), STRING, SchemaDirection.OUTPUT).map { it.toString() }.assert()
+            .containsExactly("BREAKING s: format int64 lifted")
+        compare(STRING, STRING + ("format" to "decimal"), SchemaDirection.INPUT).map { it.toString() }.assert()
+            .containsExactly("BREAKING s: format decimal imposed")
+        compare(STRING + ("format" to "int64"), STRING + ("format" to "int32"), SchemaDirection.STORED)
+            .map { it.toString() }.assert().containsExactly("BREAKING s: format changed from int64 to int32")
+    }
+
     /** Every change from [old] to [new] in [direction]. */
     private fun compare(old: Map<String, Any?>, new: Map<String, Any?>, direction: SchemaDirection) =
         SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))

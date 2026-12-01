@@ -252,6 +252,26 @@ class AggregateCompatibilityTest {
     }
 
     @Test
+    fun `a number widened in a state or an event should be reported once, as the break its readers meet`() {
+        val int = mapOf("type" to "integer", "format" to "int32")
+        val long = mapOf("type" to "integer", "format" to "int64")
+        fun changes(name: String, from: Map<String, Any?>, to: Map<String, Any?>) = ManifestCompatibility.compare(
+            UNEXPOSED.def(name, schema("count" to from, required = listOf("count"))),
+            UNEXPOSED.def(name, schema("count" to to, required = listOf("count"))),
+        ).changes.map { it.toString() }
+
+        // Additive for the service's own records, which read an Int as a Long; breaking for the readers.
+        changes("shop.CartState", int, long).assert().containsExactly(
+            "BREAKING $CART.state.count: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold " +
+                "every Long: the state read's clients read it",
+        )
+        changes("shop.ItemAdded", int, long).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.count: range changed from int32 (an Int) to int64 (a Long): an " +
+                "Int cannot hold every Long: the state trace's clients read it",
+        )
+    }
+
+    @Test
     fun `a constraint of a state or an event should count for its readers alone`() {
         val bounded = { max: Int ->
             schema(
