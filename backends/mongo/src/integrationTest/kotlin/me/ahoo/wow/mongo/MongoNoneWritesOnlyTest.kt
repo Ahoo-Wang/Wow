@@ -37,6 +37,7 @@ import me.ahoo.wow.mongo.MongoNoneFixtures.stream
 import me.ahoo.wow.mongo.MongoNoneFixtures.timer
 import me.ahoo.wow.mongo.MongoNoneFixtures.timers
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
@@ -84,6 +85,28 @@ class MongoNoneWritesOnlyTest {
             timers.cancelAll(ref, 1)
             listed(mark).assert().isEmpty()
             collectionExists(database, timers.collectionName(ORDER)).assert().isFalse()
+        }
+
+    @Test
+    fun `a none start makes sure of no collection its registries list, lists no indexes and reads no type's record`(): Unit =
+        runBlocking {
+            val database = newDatabase()
+            val context = MongoLogFixture.newContext("none")
+            val type = AggregateType(context, ORDER)
+            // Both registries list the type: a store under none records a collection at a first use that writes none.
+            log(database, context, Ddl.NONE, aggregates = listOf(ORDER))
+            timers(database, context, Ddl.NONE).find(type.ref("t", "o-1"), "k")
+
+            val mark = CountedMongo.begin()
+            timers(database, context, Ddl.NONE, on = counted)
+            CountedMongo.since(mark).assert().isEmpty()
+
+            val starting = MongoEventLog(counted, database, context, 1, options = MongoEventLogOptions(ddl = Ddl.NONE))
+            starting.serve(mapOf(type to "schema"))
+            val started = CountedMongo.commandsOf { starting.createSchema() }.second
+            started.filter { it.name == LIST_INDEXES }.assert().isEmpty()
+            // Its one read of the registry is its partition count's: no type's record is read.
+            started.filter { it.name == "find" && it.collection == MongoEventLog.REGISTRY }.assert().hasSize(1)
         }
 
     @Test
