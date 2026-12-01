@@ -20,8 +20,8 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
@@ -189,7 +189,8 @@ class WriteOnlyUnionTableTest {
 
     /** The shapes the four review rounds named. */
     private fun reviewed(): Map<String, Row> {
-        fun refused(schema: Map<String, Any?>, stored: String) = Row(schema, listOf(stored), Build.REFUSES, Read.REFUSES)
+        fun refused(schema: Map<String, Any?>, stored: String) =
+            Row(schema, listOf(stored), Build.REFUSES, Read.REFUSES)
         return mapOf(
             "alternatives that agree" to refused(oneOf(card, cls("Pan", "number" to pin)), """{"number":"W1"}"""),
             "alternatives that disagree" to refused(oneOf(card, note), """{"number":"R1"}"""),
@@ -292,7 +293,8 @@ class WriteOnlyUnionTableTest {
         val readable = Regex("\"(R\\d+)\"")
         return when {
             answers.any { (_, answer) -> "\"W" in answer } -> Read.ANSWERS
-            answers.any { (stored, answer) -> readable.findAll(stored).any { it.value !in answer } } -> Read.OVER_REMOVES
+            answers.any { (stored, answer) -> readable.findAll(stored).any { it.value !in answer } } ->
+                Read.OVER_REMOVES
             else -> Read.DECIDES
         }
     }
@@ -372,6 +374,7 @@ class WriteOnlyUnionTableTest {
         const val PIN = """{"type":"string","writeOnly":true}"""
 
         @Suppress("UNCHECKED_CAST")
-        fun schemaOf(json: String): Map<String, Any?> = WowJson.mapper.readValue(json, Map::class.java) as Map<String, Any?>
+        fun schemaOf(json: String): Map<String, Any?> =
+            WowJson.mapper.readValue(json, Map::class.java) as Map<String, Any?>
     }
 }
