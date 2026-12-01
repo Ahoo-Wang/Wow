@@ -44,6 +44,14 @@ class ManifestSchemaInvariantsTest {
     }
 
     @ParameterizedTest(name = "{0}")
+    @MethodSource("integers")
+    fun `the schema should accept an integer of the format exactly when the reader reads it as an Int`(
+        name: String,
+        tree: Map<String, Any?>,
+        reads: Boolean,
+    ) = `the schema should accept a Manifest exactly when the reader reads it`(name, tree, reads)
+
+    @ParameterizedTest(name = "{0}")
     @MethodSource("unstated")
     fun `the schema should accept what only the reader can refuse, as its description says`(
         name: String,
@@ -115,6 +123,51 @@ class ManifestSchemaInvariantsTest {
         )
 
         private fun access(name: String) = listOf(mapOf("name" to name, "type" to "string"))
+
+        /** [tree] with its one context changed by [change]. */
+        @Suppress("UNCHECKED_CAST")
+        private fun context(tree: Map<String, Any?>, change: (Map<String, Any?>) -> Map<String, Any?>) =
+            tree + ("contexts" to listOf(change((tree.getValue("contexts") as List<*>).single() as Map<String, Any?>)))
+
+        /** [node] with the first entry of its list [field] changed by [change]. */
+        @Suppress("UNCHECKED_CAST")
+        private fun first(node: Map<String, Any?>, field: String, change: (Map<String, Any?>) -> Map<String, Any?>) =
+            (node.getValue(field) as List<Map<String, Any?>>).let { node + (field to listOf(change(it[0])) + it.drop(1)) }
+
+        /** Each integer of the format, by what it is, and a Manifest that holds a value in its place. */
+        private val INTEGERS: Map<String, (Any) -> Map<String, Any?>> = mapOf(
+            "the format" to { manifest() + ("format" to it) },
+            "a state revision" to { manifest(snapshot = mapOf("enabled" to true, "stateRevision" to it)) },
+            "an event's revision" to { value ->
+                context(manifest()) { context ->
+                    first(context, "aggregates") { aggregate -> first(aggregate, "events") { it + ("revision" to value) } }
+                }
+            },
+            "an error's status" to { manifest(error = mapOf("code" to "shop.summary.closed", "status" to it)) },
+            "a Retry-After" to { manifest(error = error("retry" to "same-request", "retryAfter" to it)) },
+            "a retry's maxAttempts" to { value ->
+                context(manifest()) { context ->
+                    first(context, "subscriptions") { it + ("retry" to mapOf("maxAttempts" to value)) }
+                }
+            },
+        )
+
+        /**
+         * Every integer of the format read as an Int exactly (#7525): one an Int does not hold, past its maximum (2^32 + 1
+         * wraps to 1) or below its minimum, or with a fraction, or written as `1e10`, is refused by both, as by no
+         * narrowing; one at an Int's maximum reads where the field takes it.
+         */
+        @JvmStatic
+        fun integers(): List<Arguments> = INTEGERS.flatMap { (field, at) ->
+            listOf(
+                example("$field at an Int's maximum", at(Int.MAX_VALUE), reads = field != "the format"),
+                example("$field past an Int's maximum", at(Int.MAX_VALUE + 1L), reads = false),
+                example("$field of 2^32 + 1, which an Int wraps to 1", at(4_294_967_297L), reads = false),
+                example("$field below an Int's minimum", at(Int.MIN_VALUE - 1L), reads = false),
+                example("$field with a fraction", at(1.5), reads = false),
+                example("$field written as 1e10", at(1e10), reads = false),
+            )
+        }
 
         @JvmStatic
         fun examples(): List<Arguments> = listOf(
