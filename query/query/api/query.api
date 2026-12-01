@@ -1294,7 +1294,6 @@ public final class me/ahoo/wow/query/schema/QuerySensitivityPolicy$Companion {
 
 public abstract interface class me/ahoo/wow/query/schema/QueryStorageAdapter {
 	public abstract fun facts (Lme/ahoo/wow/query/schema/LogicalQuerySchema;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun refresh (Lme/ahoo/wow/query/schema/LogicalQuerySchema;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/query/schema/QueryStorageFacts {

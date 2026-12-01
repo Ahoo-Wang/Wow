@@ -95,7 +95,6 @@ class SnapshotPolicyGatewayTest {
     fun `the policy schema is compiled once per type, over no storage`(): Unit = runBlocking {
         catalog.policyProvider(type).assert().isSameAs(catalog.policyProvider(type))
         catalog.policyProvider(type).schema().assert().isNotNull()
-        catalog.versions().assert().isEmpty()
     }
 
     @Test

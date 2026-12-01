@@ -134,6 +134,8 @@ A service's build, or a domain's, can stop over the api modules' contracts ([One
 
 ## Queries are refused or slow
 
+A query model reads its store's indexes and mapping once on each node, when its schema first compiles, and keeps them until the node restarts. So a change made to a store outside a deployment, such as a text index added or dropped by hand, or an Elasticsearch mapping or `max_result_window` changed in place, is picked up when the nodes restart. Until then a search the store no longer backs fails in the store, and a capability the change added is still refused.
+
 `wow.query.busy` (429) means the store's query bound is reached; it adapts down while the store's appends are under pressure. `wow.query.timeout` (504) means the query ran longer than its budget: narrow it rather than run it again. Give the queries a pool or a replica of their own ([PostgreSQL](./postgresql#size-the-pools)).
 
 `wow.query.invalid` (400) with the violation `replay-too-long` on a state read at a version or an instant, or a trace, means the state asked for is more commits away than `wow.query.state.max-replay` (10,000) allows: an older state is replayed from version 1. Read the aggregate's events through the events query instead, which has no such bound, or raise the bound if the deployment reads states that far back ([Read State](../guide/reading-state#replaying-is-bounded)).

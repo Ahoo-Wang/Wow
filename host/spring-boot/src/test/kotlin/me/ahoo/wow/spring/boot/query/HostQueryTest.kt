@@ -192,9 +192,9 @@ class HostQueryTest {
             host.context.getBean(QueryIndexesLifecycle::class.java).reports.assert().isEmpty()
             host.context.getBean(QuerySchemaCatalog::class.java).let { catalog ->
                 // The snapshot model and, on the same engine, the events model (decision D235).
-                val versions = runBlocking { catalog.versions() }
-                versions.map { it.model }.assert().containsExactly(QueryModel.SNAPSHOT, QueryModel.EVENTS)
-                versions.forEach { it.error.assert().isNull() }
+                listOf(QueryModel.SNAPSHOT, QueryModel.EVENTS).forEach { model ->
+                    runBlocking { catalog.schema(ACCOUNT, model) }.model.assert().isEqualTo(model)
+                }
             }
             // In process, the same gateway answers without the HTTP budget.
             runBlocking {

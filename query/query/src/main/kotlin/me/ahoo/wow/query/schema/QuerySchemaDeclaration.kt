@@ -264,9 +264,6 @@ interface QuerySchemaSource {
 
     /** The declarations of [context]'s model this source holds. */
     suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration>
-
-    /** [load], re-reading what this source caches. */
-    suspend fun refresh(context: QuerySchemaContext): List<QuerySchemaDeclaration> = load(context)
 }
 
 /** The priorities of the built-in sources; a host's own source picks one between or above them. */

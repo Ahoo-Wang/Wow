@@ -128,8 +128,9 @@ private object JsonCursorPositionCodec : CursorPositionCodec {
  * The core half of a cursor token: a version, the query fingerprint and the backend's payload, in
  * unpadded Base64URL. The fingerprint is the model (aggregate and read model) with the effective sort's canonical
  * field names and directions; it deliberately leaves out the filter and the schema version, so a caller that
- * recomputes a time bound per page, or a periodic schema refresh, does not invalidate a cursor. The token is not
- * signed: every page is admitted again and the keyset condition is ANDed with the full admitted filter.
+ * recomputes a time bound per page, or a next page served by a node of another version (a rolling update), does not
+ * invalidate a cursor. The token is not signed: every page is admitted again and the keyset condition is ANDed with
+ * the full admitted filter.
  */
 internal object CursorTokens {
     private const val VERSION: Byte = 2
