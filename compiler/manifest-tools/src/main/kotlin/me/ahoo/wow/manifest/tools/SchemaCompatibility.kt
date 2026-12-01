@@ -474,8 +474,9 @@ internal class SchemaCompatibility(
                 val newValue = new[keyword]
                 when {
                     oldValue == newValue -> Unit
-                    // A number's range, which its format is part of ([compareNumbers]).
-                    keyword == FORMAT && listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
+                    // A number's range, which its format is part of, where [compareNumbers] compares one.
+                    keyword == FORMAT && comparesRange(old, new) &&
+                        listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
                     keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
                     newValue == null -> widened(path, "$keyword $oldValue lifted")
                     oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
@@ -492,8 +493,7 @@ internal class SchemaCompatibility(
          * reader is the new schema, reading what the old one took; an output's readers are the old schema's.
          */
         private fun compareNumbers(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val numbers = listOf(old, new).count(WireTypes::isNumber)
-            if (numbers == 0 || listOf(old, new).any { !WireTypes.isNumber(it) && !isAnyValue(it) }) return
+            if (!comparesRange(old, new)) return
             val oldRange = WireTypes.rangeOf(old)
             val newRange = WireTypes.rangeOf(new)
             if (oldRange == newRange) return
@@ -505,6 +505,14 @@ internal class SchemaCompatibility(
                 breaking(path, "$description: ${WireTypes.lossOf(reader, writer)}")
             }
         }
+
+        /**
+         * Whether [compareNumbers] compares the range of [old] and [new]: one describes numbers, and the other numbers
+         * too or any value. A numeric format on another value, a string's `int64`, is a validation keyword as any other.
+         */
+        private fun comparesRange(old: Map<String, Any?>, new: Map<String, Any?>): Boolean =
+            listOf(old, new).any(WireTypes::isNumber) &&
+                listOf(old, new).all { WireTypes.isNumber(it) || isAnyValue(it) }
 
         /** Whether [schema] takes any value: it says nothing of a value's shape (a type, a reference, an enum…). */
         private fun isAnyValue(schema: Map<String, Any?>): Boolean = SHAPES.none { it in schema }

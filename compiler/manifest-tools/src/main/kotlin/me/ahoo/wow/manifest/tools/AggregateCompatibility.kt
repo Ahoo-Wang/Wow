@@ -153,11 +153,12 @@ private fun String.isUnder(ancestor: String): Boolean =
     this == ancestor || listOf(".", "[", "{").any { startsWith(ancestor + it) }
 
 /**
- * What breaks the readers of an output (state, events, the published stream), which read what the service writes
+ * What breaks the [readers] of an output (state, events, the published stream), which read what the service writes
  * now with what they were built against: the changes a reader breaks on ([SchemaDirection.OUTPUT]), such as a
- * field made optional or an enum value added, that do not already break the service's own records. A revision
- * only rebuilds or upgrades the service's own records, so it keeps none of these; without [readers] there is no
- * one to break. Each takes the place of the same change found additive for the service's own records.
+ * field made optional, an enum value added or a number widened, that do not already break the service's own records.
+ * A revision only rebuilds or upgrades the service's own records, so it keeps none of these. Each takes the place of
+ * the same change found additive for the service's own records: at its path, with its description, which the break
+ * follows with what its reader loses (`range changed from int32 (an Int) to int64 (a Long): an Int cannot hold…`).
  */
 private fun Changes.readerBreaks(
     path: String,
@@ -166,14 +167,15 @@ private fun Changes.readerBreaks(
     own: List<ManifestChange>,
     readers: List<String>,
 ) {
-    if (readers.isEmpty()) return
     val ownBreaks = own.filter { it.kind == ChangeKind.BREAKING }.map { it.path }.toSet()
     val breaks = schemas.compare(path, baseline, current, path.endsWith(".state"), SchemaDirection.OUTPUT)
         // A change under one that already breaks the service's own records is reported there.
         .filter { change -> change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } }
     list.removeAll { change ->
-        change.kind == ChangeKind.ADDITIVE &&
-            breaks.any { it.path == change.path && it.description == change.description }
+        change.kind == ChangeKind.ADDITIVE && breaks.any {
+            it.path == change.path &&
+                (it.description == change.description || it.description.startsWith("${change.description}: "))
+        }
     }
     list += breaks.map { it.copy(description = "${it.description}: ${readers.joinToString(" and ")} read it") }
 }

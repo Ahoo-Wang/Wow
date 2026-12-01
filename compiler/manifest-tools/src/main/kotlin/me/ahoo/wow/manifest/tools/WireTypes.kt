@@ -209,10 +209,15 @@ internal object WireTypes {
     /** Whether [format] is a numeric format: a range of the numbers of its type ([holds]). */
     fun isNumeric(format: Any?): Boolean = format in NUMERIC
 
-    /** Whether [schema] describes numbers: a type of `integer` or `number`, or a numeric format ([rangeOf]). */
-    fun isNumber(schema: Map<*, *>): Boolean =
-        typesOf(schema).any { it == JsonType.INTEGER.keyword || it == JsonType.NUMBER.keyword } ||
-            isNumeric(schema[FORMAT])
+    /**
+     * Whether [schema] describes numbers: a type of `integer` or `number`, or a numeric format of no type ([rangeOf]).
+     * A string's numeric format (`int64`) describes a string.
+     */
+    fun isNumber(schema: Map<*, *>): Boolean {
+        val types = typesOf(schema)
+        return types.any { it == JsonType.INTEGER.keyword || it == JsonType.NUMBER.keyword } ||
+            types.isEmpty() && isNumeric(schema[FORMAT])
+    }
 
     /**
      * The range of the numbers [schema] describes: the one of the class it reads back as, when that holds fewer than
