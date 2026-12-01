@@ -18,6 +18,7 @@ import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Blocking
+import me.ahoo.wow.api.annotation.OnCommitted
 import me.ahoo.wow.api.annotation.OnEvent
 import me.ahoo.wow.api.annotation.OnRejected
 import me.ahoo.wow.api.annotation.OnSchedule
@@ -41,7 +42,7 @@ import java.time.ZoneId
  * A saga's `@OnSchedule` handlers: each a job, compiled into a binding of the context's built-in job
  * aggregate and into the Manifest's subscription `job`. The handler:
  *
- * - is a `@Saga`'s, not also `@OnEvent` or `@OnRejected`, and not private;
+ * - is a `@Saga`'s, not also `@OnEvent`, `@OnRejected` or `@OnCommitted`, and not private;
  * - takes a `ScheduleTick` and, optionally, the `SagaContext`, and returns what a saga's handler returns;
  * - names its job with letters, digits, `_` and `-`, gives six cron fields (or a macro, `@daily`) and a time zone Java
  *   knows; a processor's jobs of one name are declared alike. The cron fields
@@ -49,8 +50,10 @@ import java.time.ZoneId
  */
 internal object ScheduleJobResolver {
     val ON_SCHEDULE: String = OnSchedule::class.java.name
-    private val ON_EVENT = OnEvent::class.java.name
-    private val ON_REJECTED = OnRejected::class.java.name
+
+    /** The other handlers' annotations, each by its label: a job's handler is none of them. */
+    private val OTHER_HANDLERS = listOf(OnEvent::class, OnRejected::class, OnCommitted::class)
+        .associate { it.java.name to "@${it.simpleName}" }
     private val TICK = ScheduleTick::class.java.name
     private val SAGA_CONTEXT = SagaContext::class.java.name
     private val SAGA_CONTEXTS = contextsOf(SagaContext::class.java)
@@ -140,8 +143,8 @@ internal object ScheduleJobResolver {
             if (kind != null && kind != SAGA) {
                 add("$where is an @OnSchedule job of a ${LABELS[kind]}: only a @Saga runs jobs")
             }
-            if (function.hasAnnotation(ON_EVENT) || function.hasAnnotation(ON_REJECTED)) {
-                add("$where is @OnSchedule and @OnEvent or @OnRejected: a job's handler takes its ticks only")
+            OTHER_HANDLERS.filterKeys { function.hasAnnotation(it) }.values.forEach {
+                add("$where is both @OnSchedule and $it: a job's handler takes its ticks only")
             }
             if (function.isPrivate()) {
                 add("$where is private: the generated subscription calls it")
