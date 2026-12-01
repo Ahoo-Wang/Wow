@@ -345,16 +345,22 @@ class IntakeRelayedCallersTest {
         landed.operator!!.id.assert().isEqualTo("ops")
     }
 
+    /**
+     * A record with no target is admitted with its caller as written: an older relaying node's, its caller moved to
+     * where it acts, lands where that caller acts by this node's rule, and the backstop holds from the caller's tenant.
+     */
     @Test
-    fun `an older relaying node's caller, moved to where it acts with no target, acts there by this node's rule`(): Unit =
+    fun `an older relaying node's caller, moved to where it acts with no target, is taken as written`(): Unit =
         runBlocking {
             val intake = intake(TenantPolicy.fixed(mapOf(CART to Caller.PLATFORM_TENANT)))
-            // admin of acme, of cross-scope reach, named (platform): moved there, as the release before wrote it.
-            val admin = Caller.of("acme", Scope("admin"), "admin", crossScope = true)
-            intake.execute(movedBy("c-1", admin, TargetScope.of(Caller.PLATFORM_TENANT, Scope.NONE)), null)
+            // ops of (platform), of cross-scope reach, named its tenant with no owner: moved there, as a relaying node
+            // of the release before wrote it, which admitted it (a caller of another tenant it refused, the backstop).
+            val ops = Caller.of(Caller.PLATFORM_TENANT, Scope("ops"), "ops", crossScope = true)
+            intake.execute(movedBy("c-1", ops, TargetScope.of(Caller.PLATFORM_TENANT, Scope.NONE)), null)
             val landed = log.read(CART.ref(Caller.PLATFORM_TENANT, "alice")).toList().single()
-            landed.operator!!.tenantId.assert().isEqualTo("acme")
-            added.single().caller!!.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+            landed.scope.assert().isEqualTo(Scope.NONE)
+            landed.operator!!.actedElsewhere.assert().isTrue()
+            added.single().caller.assert().isEqualTo(ops.copyWith(scope = Scope.NONE))
             // alice of acme, named nothing: the backstop holds from her tenant, nothing newly trusted.
             intake.execute(relayed("c-2", alice, "acme", null, "acme", marked = false), null)
             refusals().single().code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)

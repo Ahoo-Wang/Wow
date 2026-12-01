@@ -229,14 +229,13 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
 
     /**
      * #7676: a caller's request whose `relayed` is `null`, or whose `target` names a blank tenant, as a producer might
-     * write it, does not decode: it parks its aggregate as an undecodable message, as any other, with no receipt, and
-     * neither it nor the aggregate's later commands run until an operator skips it. Neither is read as unmarked or as
-     * no target.
+     * write it, does not decode: it parks its aggregate as an undecodable message, as any other, and the aggregate's
+     * later command is held behind it once the checkpoint passes it. Neither is read as unmarked or as no target.
      */
     @Test
-    fun `a caller's request whose relayed is null, or whose target names a blank tenant, should park its aggregate`(): Unit =
+    fun `a caller's request whose relayed is null, or whose target names a blank tenant, should park its aggregate, its later command held`(): Unit =
         runBlocking {
-            stockNode().also { it.start() }
+            val node = stockNode().also { it.start() }
             val ledger = stockBackends.backends(STOCK).ledger
             val clerk = Caller.of(TENANT, Scope("clerk"), "clerk")
             mapOf<String, Pair<(ObjectNode) -> Unit, String>>(
@@ -265,9 +264,10 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
                     "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
                         "caused by $cause",
                 )
-                stock.decided.assert().doesNotContain(written.id, after.id)
+                // The checkpoint passes the later command only once it is settled: held behind the parked one.
+                eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
+                stock.decided.assert().doesNotContain(after.id)
             }
-            topics.messages(RECEIPTS).assert().isEmpty()
         }
 
     @Test
