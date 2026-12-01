@@ -118,6 +118,11 @@ class JsonValuesReferenceTest {
             Year::class.java to listOf(Year.of(2026), Year.of(0), Year.of(-1), Year.of(12026)),
             Long::class.javaObjectType to listOf(1L, Long.MAX_VALUE),
             BigInteger::class.java to listOf(BigInteger("123456789012345678901234567890")),
+            UByte::class.java to listOf(UByte.MAX_VALUE),
+            UShort::class.java to listOf(UShort.MAX_VALUE),
+            UInt::class.java to listOf(UInt.MAX_VALUE),
+            ULong::class.java to listOf(ULong.MAX_VALUE),
+            Number::class.java to listOf(9007199254740993L, BigDecimal("1.5")),
             Float::class.javaObjectType to listOf(
                 1.5f,
                 0.1f,

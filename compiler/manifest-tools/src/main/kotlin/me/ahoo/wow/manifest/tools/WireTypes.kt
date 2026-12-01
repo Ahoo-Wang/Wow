@@ -19,6 +19,7 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.module.SimpleTypeModule
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * How a schema names the JVM type of a value, in both directions: [SchemaIntrospector] writes a schema's `format` and
@@ -53,6 +54,16 @@ internal object WireTypes {
     private const val INT8 = "int8"
     private const val INT16 = "int16"
     private const val YEAR = "year"
+
+    /**
+     * The ranges of Kotlin's unsigned numbers, which a schema writes as the narrowest signed format that holds them,
+     * with their class and their bounds ([NARROWER], [BOUNDS]): a `UByte` and a `UShort` an `int32`, a `UInt` an
+     * `int64`, a `ULong` a `bigint` (#7679).
+     */
+    private const val UINT8 = "uint8"
+    private const val UINT16 = "uint16"
+    private const val UINT32 = "uint32"
+    private const val UINT64 = "uint64"
     private const val TYPE = "type"
     private const val NULL_TYPE = "null"
     private const val DATE_TIME = "date-time"
@@ -76,6 +87,7 @@ internal object WireTypes {
 
     private val INT32_SCALAR = Scalar(JsonType.INTEGER, INT32)
     private val INT64_SCALAR = Scalar(JsonType.INTEGER, INT64)
+    private val BIGINT_SCALAR = Scalar(JsonType.INTEGER, BIGINT)
     private val STRING_SCALAR = Scalar(JsonType.STRING)
     private val BOOLEAN_SCALAR = Scalar(JsonType.BOOLEAN)
 
@@ -101,12 +113,19 @@ internal object WireTypes {
         java.time.Year::class.java to INT32_SCALAR,
         Long::class.javaPrimitiveType!! to INT64_SCALAR,
         java.lang.Long::class.java to INT64_SCALAR,
-        java.math.BigInteger::class.java to Scalar(JsonType.INTEGER, BIGINT),
+        java.math.BigInteger::class.java to BIGINT_SCALAR,
+        // Kotlin's unsigned numbers, as Wow's JSON writes and reads them: unsigned, each its range ([BOUNDS]).
+        UByte::class.java to INT32_SCALAR,
+        UShort::class.java to INT32_SCALAR,
+        UInt::class.java to INT64_SCALAR,
+        ULong::class.java to BIGINT_SCALAR,
         Float::class.javaPrimitiveType!! to Scalar(JsonType.NUMBER, FLOAT),
         java.lang.Float::class.java to Scalar(JsonType.NUMBER, FLOAT),
         Double::class.javaPrimitiveType!! to Scalar(JsonType.NUMBER),
         java.lang.Double::class.java to Scalar(JsonType.NUMBER),
         java.math.BigDecimal::class.java to Scalar(JsonType.NUMBER, DECIMAL),
+        // A Number, which Wow's JSON reads exactly (a Long, a BigInteger or a BigDecimal), as a BigDecimal holds it.
+        Number::class.java to Scalar(JsonType.NUMBER, DECIMAL),
         java.time.Instant::class.java to Scalar(JsonType.STRING, DATE_TIME),
         java.time.OffsetDateTime::class.java to Scalar(JsonType.STRING, DATE_TIME),
         java.time.ZonedDateTime::class.java to Scalar(JsonType.STRING, DATE_TIME),
@@ -138,6 +157,17 @@ internal object WireTypes {
         java.util.Currency::class.java,
     ).associateWith { STRING_SCALAR }
 
+    /** The least and the greatest value of a class narrower than its format, which its schema states ([BOUNDS]). */
+    data class Bounds(val minimum: Number, val maximum: Number)
+
+    /** The bounds of Kotlin's unsigned numbers: their schemas state them, for a client that validates (#7679). */
+    val BOUNDS: Map<Class<*>, Bounds> = mapOf(
+        UByte::class.java to Bounds(0, UByte.MAX_VALUE.toInt()),
+        UShort::class.java to Bounds(0, UShort.MAX_VALUE.toInt()),
+        UInt::class.java to Bounds(0, UInt.MAX_VALUE.toLong()),
+        ULong::class.java to Bounds(0, java.math.BigInteger(ULong.MAX_VALUE.toString())),
+    )
+
     /** The format of each class whose values a plain JSON type does not tell apart, as [SCALARS] gives it. */
     val FORMATS: Map<Class<*>, String> = SCALARS.mapNotNull { (type, scalar) -> scalar.format?.let { type to it } }.toMap()
 
@@ -158,6 +188,41 @@ internal object WireTypes {
                 CustomPropertyDefinition(schema, CustomDefinition.AttributeInclusion.YES)
             }
         }
+
+    /**
+     * The schema of a property Kotlin declares as an unsigned number, which the JVM holds as its signed primitive: the
+     * unsigned class's ([SCALARS], [BOUNDS]), as Wow's JSON writes it, not the primitive's (#7679). None for any other.
+     */
+    fun <M : MemberScope<*, *>> kotlinUnsigned(): CustomPropertyDefinitionProvider<M> =
+        CustomPropertyDefinitionProvider { member, context ->
+            val declared = (KotlinMembers.typeOf(member)?.classifier as? kotlin.reflect.KClass<*>)?.java
+            val bounds = declared?.let(BOUNDS::get)
+            if (!member.type.erasedType.isPrimitive || bounds == null) {
+                null
+            } else {
+                val scalar = SCALARS.getValue(declared)
+                val schema = context.generatorConfig.createObjectNode()
+                    .put("type", scalar.type.keyword)
+                    .put(FORMAT, scalar.format)
+                    .put(CLASS_KEYWORD, declared.name)
+                putBounds(schema, bounds)
+                CustomPropertyDefinition(schema, CustomDefinition.AttributeInclusion.YES)
+            }
+        }
+
+    /** [bounds] as the `minimum` and `maximum` of [schema]. */
+    fun putBounds(schema: ObjectNode, bounds: Bounds) {
+        listOf(MINIMUM to bounds.minimum, MAXIMUM to bounds.maximum).forEach { (keyword, value) ->
+            when (value) {
+                is java.math.BigInteger -> schema.put(keyword, value)
+                is Long -> schema.put(keyword, value)
+                else -> schema.put(keyword, value.toInt())
+            }
+        }
+    }
+
+    private const val MINIMUM = "minimum"
+    private const val MAXIMUM = "maximum"
 
     /** The schema generator's description of each of [SCALARS], by its JSON type alone; its format is [FORMATS]'. */
     fun module(): SimpleTypeModule = SimpleTypeModule().also { module ->
@@ -186,14 +251,18 @@ internal object WireTypes {
      */
     private val WITHIN: Map<String, Set<String>> = mapOf(
         INT8 to setOf(INT8),
-        INT16 to setOf(INT8, INT16),
-        YEAR to setOf(INT8, INT16, YEAR),
-        INT32 to setOf(INT8, INT16, YEAR, INT32),
-        INT64 to setOf(INT8, INT16, YEAR, INT32, INT64),
-        BIGINT to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT),
-        FLOAT to setOf(INT8, INT16, FLOAT),
-        DOUBLE to setOf(INT8, INT16, YEAR, INT32, FLOAT, DOUBLE),
-        DECIMAL to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, DECIMAL),
+        INT16 to setOf(INT8, INT16, UINT8),
+        YEAR to setOf(INT8, INT16, YEAR, UINT8, UINT16),
+        INT32 to setOf(INT8, INT16, YEAR, INT32, UINT8, UINT16),
+        INT64 to setOf(INT8, INT16, YEAR, INT32, INT64, UINT8, UINT16, UINT32),
+        BIGINT to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, UINT8, UINT16, UINT32, UINT64),
+        UINT8 to setOf(UINT8),
+        UINT16 to setOf(UINT8, UINT16),
+        UINT32 to setOf(UINT8, UINT16, UINT32),
+        UINT64 to setOf(UINT8, UINT16, UINT32, UINT64),
+        FLOAT to setOf(INT8, INT16, UINT8, UINT16, FLOAT),
+        DOUBLE to setOf(INT8, INT16, YEAR, INT32, UINT8, UINT16, UINT32, FLOAT, DOUBLE),
+        DECIMAL to setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, UINT8, UINT16, UINT32, UINT64, DECIMAL),
     )
 
     /** The classes written as an `int32` ([SCALARS]) that read fewer numbers, by the name `x-wow-class` gives them. */
@@ -201,6 +270,10 @@ internal object WireTypes {
         java.lang.Byte::class.java.name to INT8,
         java.lang.Short::class.java.name to INT16,
         java.time.Year::class.java.name to YEAR,
+        UByte::class.java.name to UINT8,
+        UShort::class.java.name to UINT16,
+        UInt::class.java.name to UINT32,
+        ULong::class.java.name to UINT64,
     )
 
     /** The numeric formats: each a range of the numbers of its type ([WITHIN]), `double` a `Double`'s. */
@@ -281,7 +354,7 @@ internal object WireTypes {
 
     /** The class a numeric range reads back as, with its article: `an Int`, `a Double`. */
     private fun named(range: String?): String =
-        CLASSES[range]?.let { if (it.first() in "AEIOU") "an $it" else "a $it" } ?: "any value"
+        CLASSES[range]?.let { if (it.first() in "AEIO") "an $it" else "a $it" } ?: "any value"
 
     /** The class each numeric range reads back as ([SCALARS]); an `integer` of no format, any integer, a BigInteger. */
     private val CLASSES = mapOf(
@@ -294,8 +367,12 @@ internal object WireTypes {
         FLOAT to "Float",
         DOUBLE to "Double",
         DECIMAL to "BigDecimal",
+        UINT8 to "UByte",
+        UINT16 to "UShort",
+        UINT32 to "UInt",
+        UINT64 to "ULong",
     )
-    private val INTEGERS = setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT)
+    private val INTEGERS = setOf(INT8, INT16, YEAR, INT32, INT64, BIGINT, UINT8, UINT16, UINT32, UINT64)
     private val FLOATS = setOf(FLOAT, DOUBLE)
 
     /** The Kotlin type each format reads back as, by its qualified name, as generated code names it. */
@@ -325,6 +402,12 @@ internal object WireTypes {
         "java.lang.Float" to "kotlin.Float",
         "java.lang.Double" to "kotlin.Double",
         "java.lang.Character" to "kotlin.Char",
+        "java.lang.Number" to "kotlin.Number",
+        // Kotlin's unsigned numbers, which no format reads back as (#7679).
+        "kotlin.UByte" to "kotlin.UByte",
+        "kotlin.UShort" to "kotlin.UShort",
+        "kotlin.UInt" to "kotlin.UInt",
+        "kotlin.ULong" to "kotlin.ULong",
     )
 
     /** The classes a plain JSON type reads back as: a string, a boolean, a number. */
@@ -335,7 +418,6 @@ internal object WireTypes {
         Double::class.javaPrimitiveType!!,
         java.lang.Double::class.java,
         Any::class.java,
-        Number::class.java,
     )
 
     private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")

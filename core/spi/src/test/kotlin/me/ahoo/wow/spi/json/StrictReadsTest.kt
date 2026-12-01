@@ -176,6 +176,21 @@ internal object StrictReadsTable {
         wrongKind(BigInteger::class.java, "1.5", "an integer", "a number")
         wrongKind(BigInteger::class.java, "1e3", "an integer", "a number")
         wrongKind(BigInteger::class.java, "\"12\"", "an integer", "a string")
+        // Kotlin's unsigned numbers (#7679): a negative number or one past the range is refused, never wrapped.
+        val unsigned = "Out of the range of its type."
+        refuses(UByte::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
+        refuses(UByte::class.java, "256", Reason.OUT_OF_RANGE, unsigned)
+        refuses(UShort::class.java, "65536", Reason.OUT_OF_RANGE, unsigned)
+        refuses(UInt::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
+        refuses(UInt::class.java, "4294967296", Reason.OUT_OF_RANGE, unsigned)
+        refuses(ULong::class.java, "-1", Reason.OUT_OF_RANGE, unsigned)
+        refuses(ULong::class.java, "18446744073709551616", Reason.OUT_OF_RANGE, unsigned)
+        // A Number reads any number exactly: an integer as a Long or a BigInteger, a decimal as a BigDecimal (#7679).
+        reads(Number::class.java, "9007199254740993")
+        reads(Number::class.java, "12345678901234567890123")
+        reads(Number::class.java, "1.5")
+        reads(Number::class.java, "1e400", "1E+400")
+        refuses(Number::class.java, "\"1.5\"", Reason.INVALID_FORMAT, "Not a valid value of its type, given a string.")
         // Floats: no string but the three Wow writes; a number beyond the range reads as IEEE 754 rounds it.
         listOf(float, double).forEach { type ->
             listOf("\"NaN\"", "\"Infinity\"", "\"-Infinity\"").forEach { reads(type, it) }

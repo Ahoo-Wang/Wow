@@ -117,6 +117,17 @@ class UnsignedNumbersTest {
             .isEqualTo("range changed from int32 (an Int) to int64 (a UInt): a UInt cannot hold every Int")
     }
 
+    @Test
+    fun `a state view reads each back as the class its schema names`() {
+        val contract = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(HeldUnsigned::class.java))
+        val view = StateViewSources(contract.defs, mapOf("shop" to "shop.contract")) { false }
+            .of(contract.contexts.single()).single().text
+        view.assert().contains("val maybe: kotlin.UInt?", "kotlin.collections.List<kotlin.UInt>", "kotlin.ULong>")
+        val numbers = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(UnsignedNumbers::class.java))
+        StateViewSources(numbers.defs, mapOf("shop" to "shop.contract")) { false }.of(numbers.contexts.single()).single()
+            .text.assert().contains("val uByte: kotlin.UByte", "val uLong: kotlin.ULong", "val number: kotlin.Number")
+    }
+
     private companion object {
         val DIRECTIONS = listOf(SchemaDirection.INPUT, SchemaDirection.STORED, SchemaDirection.OUTPUT)
         const val ADDITIVE = "ADDITIVE"

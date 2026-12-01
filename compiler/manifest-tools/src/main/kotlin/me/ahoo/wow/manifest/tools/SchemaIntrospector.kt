@@ -50,6 +50,7 @@ import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
+import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.full.primaryConstructor
@@ -269,14 +270,13 @@ internal class SchemaIntrospector(
         builder.forMethods().withTargetTypeOverridesResolver { TypeArguments.declared(it) }
         // Wow's own words of a type and of a property, ahead of the Jackson module's.
         SchemaWords.applyTo(builder)
+        val names = JacksonNames(
+            JacksonOption.RESPECT_JSONPROPERTY_REQUIRED,
+            JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
+            JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
+        )
         builder
-            .with(
-                JacksonNames(
-                    JacksonOption.RESPECT_JSONPROPERTY_REQUIRED,
-                    JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
-                    JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
-                ),
-            )
+            .with(names)
             // The argument-free methods are the candidates of the computed properties ([JacksonNames.computed]),
             // which keeps those Jackson writes, each named as a property, `total` of `getTotal()`, not as a method.
             .with(
@@ -293,13 +293,15 @@ internal class SchemaIntrospector(
         // A platform value class is the scalar Wow's JSON writes it as ([WireTypes.SCALARS]): after a declared schema,
         // ahead of the generator's own simple types, which the options add when the configuration is built.
         builder.with(WireTypes.module())
+        // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706).
         builder.forFields()
-            .withRequiredCheck(::isKotlinRequired)
-            .withNullableCheck { isKotlinNullable(it) }
+            .withRequiredCheck(names::required)
+            .withNullableCheck(names::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
             .withCustomDefinitionProvider(WireTypes.kotlinDurations<FieldScope>())
+            .withCustomDefinitionProvider(WireTypes.kotlinUnsigned<FieldScope>())
             .withInstanceAttributeOverride { attributes, field, _ ->
                 queryKeywords.overrideMemberAttributes(
                     attributes,
@@ -311,10 +313,11 @@ internal class SchemaIntrospector(
         builder.forMethods()
             .withReadOnlyCheck { true }
             .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
-            .withNullableCheck { isKotlinNullable(it) }
+            .withNullableCheck(names::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
             .withCustomDefinitionProvider(WireTypes.kotlinDurations<MethodScope>())
+            .withCustomDefinitionProvider(WireTypes.kotlinUnsigned<MethodScope>())
             .withInstanceAttributeOverride { attributes, method, _ ->
                 queryKeywords.overrideMemberAttributes(
                     attributes,
@@ -447,6 +450,35 @@ internal class SchemaIntrospector(
             return names
         }
 
+        /** The property Jackson takes [member] as: a field's, by its name, or a computed getter's ([computed]). */
+        private fun propertyOf(member: MemberScope<*, *>): BeanPropertyDefinition? = when (member) {
+            is FieldScope -> getBeanDescriptionForClass(member.declaringType).findProperties()
+                .firstOrNull { it.internalName == member.declaredName }
+            is MethodScope -> computed(member)
+            else -> null
+        }
+
+        /**
+         * Whether [member]'s value takes `null` as Wow's JSON reads and writes it (#7706): a Kotlin property's by its
+         * type, a platform type (one inferred from Java's, `String!`) taking it; a Java property's by its JVM type and
+         * the marks its members carry ([JavaNullability]).
+         */
+        fun takesNull(member: MemberScope<*, *>): Boolean {
+            KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
+            val own = member.rawMember as AnnotatedElement
+            return JavaNullability.takesNull(member.type.erasedType, member.declaringType.erasedType, propertyOf(member), own)
+        }
+
+        /**
+         * Whether a body may not leave [field] out: a Kotlin property as [isKotlinRequired] says; a Java primitive a
+         * creator takes (a record's component, a `@JsonCreator`'s parameter), which Wow's JSON refuses a body without.
+         */
+        fun required(field: FieldScope): Boolean = if (KotlinMembers.propertyOf(field) != null) {
+            isKotlinRequired(field)
+        } else {
+            field.type.erasedType.isPrimitive && JavaNullability.created(propertyOf(field))
+        }
+
         /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
         private fun writeOnly(field: FieldScope): Boolean {
             val property = getBeanDescriptionForClass(field.declaringType).findProperties()
@@ -490,6 +522,8 @@ internal class SchemaIntrospector(
                     attributes.put(WireTypes.FORMAT, format)
                 }
             }
+            // An unsigned number's range, narrower than its format's (#7679).
+            WireTypes.BOUNDS[type]?.let { WireTypes.putBounds(attributes, it) }
             if (Set::class.java.isAssignableFrom(type)) {
                 attributes.put(WireTypes.UNIQUE_ITEMS, true)
             }
@@ -602,7 +636,5 @@ internal class SchemaIntrospector(
                 ?: return !property.returnType.isMarkedNullable
             return !parameter.isOptional && !parameter.type.isMarkedNullable
         }
-
-        fun isKotlinNullable(member: MemberScope<*, *>): Boolean = KotlinMembers.typeOf(member)?.isMarkedNullable == true
     }
 }
