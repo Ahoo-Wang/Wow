@@ -347,12 +347,10 @@ object SensitiveSchemas {
      */
     private class Removals(private val defs: Map<String, Any?>, private val isSegment: (String) -> Boolean) {
         private val rules = mutableMapOf<String, Boolean>()
-        private val objects = linkedMapOf<String, MutableList<Branch>>()
         private val problems = mutableListOf<String>()
 
         fun walk(schema: Map<*, *>, root: String): List<String> {
             collect(schema, root, emptySet(), atProperty = false)
-            objects.forEach { (path, found) -> openBeside(path, found) }
             return problems.distinct()
         }
 
@@ -360,12 +358,12 @@ object SensitiveSchemas {
         private fun collect(node: Any?, path: String, resolving: Set<String>, atProperty: Boolean) {
             val schema = node as? Map<*, *> ?: return
             val merged = objectOf(schema, resolving)
-            objects.getOrPut(path) { mutableListOf() } += merged
             merged.declared.forEach { name ->
                 val writeOnly = name in merged.writeOnly
                 val at = if (path.isEmpty()) name else "$path.$name"
                 if (rules.putIfAbsent(at, writeOnly)?.let { it != writeOnly } == true) {
-                    problems += "$at: write-only in one alternative and readable in another, while a value takes one"
+                    problems += "$at: write-only in one alternative or part and readable in another, while a value takes " +
+                        "one"
                 }
             }
             part(schema, path, resolving, atProperty, merged)
@@ -385,7 +383,9 @@ object SensitiveSchemas {
             schema.list("allOf").forEach { member ->
                 (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, merged) }
             }
-            ALTERNATIVES.flatMap { schema.list(it) }.forEach { collect(it, path, resolving, atProperty) }
+            val branches = ALTERNATIVES.flatMap { schema.list(it) }
+            unionBeside(branches, path, resolving)
+            branches.forEach { collect(it, path, resolving, atProperty) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
                 property("$name", child, path, resolving, merged)
             }
@@ -410,17 +410,30 @@ object SensitiveSchemas {
             }
         }
 
-        /** An open object at [path] beside one that removes a name the open one does not declare. */
-        private fun openBeside(path: String, found: List<Branch>) {
-            val removed = found.flatMapTo(LinkedHashSet()) { it.writeOnly }
-            found.filter { it.open }.forEach { open ->
-                val taken = removed - open.declared
-                if (taken.isNotEmpty()) {
-                    problems += "${place(path)}: the write-only ${taken.joinToString(", ")} beside an object that " +
-                        "holds other names (a map, a free object or a value of no type), whose entry of that name a " +
-                        "removal would take"
-                }
-            }
+        /**
+         * A union of two or more alternatives not null that holds a removal anywhere below it, one of which holds an
+         * open object anywhere below it (a map, a free object, a value of no type): an open object's entry and a
+         * declared write-only property of one name would be read alike, so one is lost or one is answered.
+         */
+        private fun unionBeside(branches: List<*>, path: String, resolving: Set<String>) {
+            val values = branches.filterNot { (it as? Map<*, *>)?.get("type") == "null" }
+            if (values.size < 2) return
+            val removed = values.firstNotNullOfOrNull { writeOnlyIn(it, defs, resolving) } ?: return
+            if (values.none { holdsOpen(it, resolving) }) return
+            problems += "${place(path)}: the write-only $removed beside an object that holds other names (a map, a " +
+                "free object or a value of no type), whose entry of that name a removal would take"
+        }
+
+        /** Whether [node], or what it holds below a property not write-only, is an open object. */
+        private fun holdsOpen(node: Any?, resolving: Set<String>): Boolean {
+            val schema = node as? Map<*, *> ?: return false
+            if (objectOf(schema, resolving).open) return true
+            val within = resolving + listOfNotNull(refKey(schema))
+            val held = (schema[PROPERTIES] as? Map<*, *>).orEmpty().values.filterNot { writeOnly(it, defs) } +
+                listOf(schema[ITEMS], schema[ADDITIONAL]) + schema.list(PREFIX_ITEMS) + schema.list("allOf") +
+                ALTERNATIVES.flatMap { schema.list(it) } +
+                listOfNotNull(refKey(schema)?.takeIf { it !in resolving }?.let { defs[it] })
+            return held.any { holdsOpen(it, within) }
         }
 
         /** The object [schema] is, its `$ref` and `allOf` parts merged: its names, those write-only, whether open. */
@@ -435,13 +448,16 @@ object SensitiveSchemas {
             }
             gather(schema, resolving)
             val properties = parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }
-            val anObject = parts.any { OBJECT in structures(it) } || parts.all { part -> SHAPES.none { it in part } }
-            val closed = parts.any { it[CLASS_KEYWORD] is String || PROPERTIES in it } &&
+            // Read as the reader reads it: an object by its type or its keywords, closed by its class or its
+            // properties; a schema of no type, a class alone among them, is a value of any kind, open.
+            val anObject = parts.any { OBJECT in structures(it) }
+            val noType = parts.all { part -> SHAPES.none { it in part } }
+            val closed = anObject && parts.any { it[CLASS_KEYWORD] is String || PROPERTIES in it } &&
                 parts.none { it[ADDITIONAL].let { value -> value != null && value != false } }
             return Branch(
                 declared = properties.mapTo(HashSet()) { "${it.key}" },
                 writeOnly = properties.filter { writeOnly(it.value, defs) }.mapTo(HashSet()) { "${it.key}" },
-                open = anObject && !closed,
+                open = noType || anObject && !closed,
             )
         }
 

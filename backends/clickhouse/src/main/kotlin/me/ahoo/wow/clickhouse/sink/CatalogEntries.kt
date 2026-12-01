@@ -125,6 +125,8 @@ internal data class Mark(
     val revision: Int = 0,
     val referenceContext: String? = null,
     val referenceAggregate: String? = null,
+    /** Whether the value is a property its schema marks write-only (#7711): its mask is the whole one. */
+    val writeOnly: Boolean = false,
 ) {
     val sensitive: CatalogSensitive?
         get() = level?.let { CatalogSensitive(path, it, mask, event, revision) }
@@ -187,6 +189,7 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
             revision = revision,
             referenceContext = aggregate?.let { reference["context"] as? String ?: context },
             referenceAggregate = aggregate,
+            writeOnly = writeOnly,
         )
     }
 
@@ -202,11 +205,13 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         Mark(
             path = same.first().path,
             level = sensitive?.level,
-            mask = sensitive?.mask.orEmpty(),
+            // A write-only mark keeps the whole mask, whatever level ranks first (#7711).
+            mask = if (same.any { it.writeOnly }) "" else sensitive?.mask.orEmpty(),
             event = same.first().event,
             revision = same.first().revision,
             referenceContext = reference?.referenceContext,
             referenceAggregate = reference?.referenceAggregate,
+            writeOnly = same.any { it.writeOnly },
         )
     }
 

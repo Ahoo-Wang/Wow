@@ -137,6 +137,10 @@ private fun QueryFieldDeclaration.patchAt(
     }
     val children = properties.valueOr(emptyMap()).toMutableMap()
     val name = path.first()
+    // A name the schema marks write-only is no field (#7711): a union's alternative that removes it refuses it too.
+    if (name in removed) {
+        throw QuerySchemaConflictException("Query schema field is write-only in its schema, never answered: [$field].")
+    }
     val child = children[name] ?: additionalProperties.valueOr(null) ?: QueryFieldDeclaration()
     children[name] = child.patchAt(path.drop(1), patch, field, rejectDifferent)
     return copy(properties = DeclarationValue.Set(children))
@@ -147,6 +151,10 @@ private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
     val valueKind = inferredKind()
     if (maskRule is DeclarationValue.Set && !isMaskStringDomain()) {
         throw QuerySchemaConflictException("Masked query schema field must have STRING value type.")
+    }
+    // A removal holds on an object alone, as a mask on a string (#7711).
+    if (removed.isNotEmpty() && valueKind != QueryValueKind.OBJECT) {
+        throw QuerySchemaConflictException("Query schema field that removes write-only names must be an object.")
     }
     val branches = alternatives.valueOr(emptyList()).map { it.materialize() }
     val names = properties.valueOr(emptyMap()).keys

@@ -362,11 +362,13 @@ private fun Changes.writeOnlyRemoved(
     if (topics.isEmpty()) return
     val before = SensitiveLeaves(schemas.baselineDefs).writeOnly(baseline.schema)
     val after = SensitiveLeaves(schemas.currentDefs).writeOnly(current.schema)
-    // Added, write-only, to an event an older node publishes: it publishes the value as the newer events hold it.
-    after.filter { (place, writeOnly) -> writeOnly && place !in before }.keys.forEach { place ->
+    // Write-only now and not before, added or marked (through any allOf member), to an event an older node
+    // publishes: it publishes the value as the newer events hold it.
+    after.filter { (place, writeOnly) -> writeOnly && before[place] != true }.keys.forEach { place ->
+        val what = if (place in before) "a write-only mark added to" else "a write-only property added to"
         breaking(
             "$path.schema.$place",
-            "a write-only property added to the event ${current.name} ($place) at revision ${current.revision}, which " +
+            "$what the event ${current.name} ($place) at revision ${current.revision}, which " +
                 "the published stream ${topics.joinToString(", ")} carries: during a rolling upgrade a node of the " +
                 "older code publishes it as the newer nodes' events hold it. Raise the event's @Revision, with its " +
                 "@Upgrade from revision ${baseline.revision}: an older node does not publish an event of a revision " +
