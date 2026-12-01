@@ -401,7 +401,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 ### Construct the initial state
 
-The generated model builds an aggregate's state, before its first event, with the state class's constructor: its primary one, a Java class's first. The compiler takes four shapes and refuses any other:
+The generated model builds an aggregate's state, before its first event, with a constructor of the state class of one of four shapes: its primary one (a Java class's first) when that is of one, else, of the constructors the generated model can call that are, the one of the fewest arguments. The compiler refuses a state with no constructor of these shapes:
 
 | The constructor | The state is built |
 | --- | --- |
@@ -412,6 +412,7 @@ The generated model builds an aggregate's state, before its first event, with th
 
 - The id and the tenant are passed by position, whatever the parameters are named.
 - A parameter with a default does not receive the id: `(id: String = "")` is a constructor whose parameters all have defaults, so the state starts with `""`. Give `id` no default for the state to receive it. Take the id only when the domain cannot work without it.
+- A constructor of two `String`s that gives only one of them a default, `(id: String, nickname: String = "")`, is of none of these shapes: by position, `nickname` would receive the tenant id. Give both a default. A constructor of two `String`s with no default receives the id and the tenant id, whatever its second parameter is named.
 - A root that is its own state, with no state class beside it, is built the same way.
 
 ### Read the commit

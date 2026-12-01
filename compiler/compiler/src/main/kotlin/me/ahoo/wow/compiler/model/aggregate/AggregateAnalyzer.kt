@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
-import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -47,7 +46,6 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SERVICES
-import me.ahoo.wow.compiler.model.symbol.ModelNames.STRING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_COMMANDS
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
@@ -88,7 +86,7 @@ internal class AggregateAnalyzer(
         val rootArguments = root.argumentsOf(AggregateRoot::class, problems)
         val state = RootStateResolver.stateOf(root, problems)
         val rootIsState = state == root
-        val stateArguments = stateArguments(state, problems)
+        val stateArguments = StateConstructors.stateArguments(state, problems)
 
         val dependencies = linkedMapOf<String, Dependency>()
         val (commands, sourcing, afters) = handlersOf(root, rootArguments, state, dependencies, problems, warnings)
@@ -265,41 +263,6 @@ internal class AggregateAnalyzer(
             } +
             events.distinct().filterNot { it.isFramework() }.flatMap { AnnotationSet.problemsOfType(it, "event") }
         ).distinct()
-
-    /**
-     * The arguments the initial state is built with. The recommended constructor is `()`, or one whose
-     * parameters all have default values: the aggregate's identity lives in its ref and stream, so the state is built
-     * without arguments, and a defaulted `String` keeps its default. Allowed alternatives, for a domain that cannot
-     * work without the id: `(id: String)`, built with `ref.id`, and `(id: String, tenantId: String)`, built with
-     * `ref.id, ref.tenantId`, each with a parameter that has no default.
-     */
-    private fun stateArguments(state: KSClassDeclaration, problems: MutableList<String>): List<String> {
-        // The primary constructor when it is one of these forms, as before; else any other the generated model can call
-        // (#6838), by the forms' order: a secondary `()` beside a primary that takes the state's fields.
-        val reachable = state.getConstructors().filterNot { it.isPrivate() || it.isKotlinProtected() }.toList()
-        val primary = state.primaryConstructor?.takeIf { it in reachable }
-        return primary?.let { argumentsOf(it.parameters) }
-            ?: reachable.mapNotNull { argumentsOf(it.parameters) }.minByOrNull { it.size }
-            ?: stateConstructorProblem(state, problems)
-    }
-
-    /** The arguments a state constructor of [parameters] is called with, or null when it is none of the forms. */
-    private fun argumentsOf(parameters: List<KSValueParameter>): List<String>? {
-        val strings = parameters.all { it.type.resolve().declaration.qualifiedName?.asString() == STRING }
-        return when {
-            parameters.all { it.hasDefault } -> emptyList()
-            parameters.size == 1 && strings -> listOf("ref.id")
-            parameters.size == 2 && strings -> listOf("ref.id", "ref.tenantId")
-            else -> null
-        }
-    }
-
-    private fun stateConstructorProblem(state: KSClassDeclaration, problems: MutableList<String>): List<String> {
-        problems += "the state ${state.simpleName.asString()} needs a constructor () (recommended: the aggregate's " +
-            "id is in its ref), or one whose parameters all have default values; (id: String) and " +
-            "(id: String, tenantId: String) are allowed when the domain needs the id"
-        return emptyList()
-    }
 
     /** How [command] creates its aggregate: `REQUIRED` (`@CreateAggregate`), `ALLOWED` (`@AllowCreate`) or `NONE`. */
     private fun creationOf(command: KSClassDeclaration): String = when {
