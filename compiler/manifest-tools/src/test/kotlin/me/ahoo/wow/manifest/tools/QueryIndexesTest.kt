@@ -179,6 +179,20 @@ class QueryIndexesTest {
         failure(RegionKeys::class.java).assert().contains("has the unknown key [access.region]")
     }
 
+    data class TwigState(@field:QueryIndex @JsonProperty("first twig") val firstTwig: String)
+
+    @QueryIndex(on = "state.status", with = ["state.first twig"])
+    data class WrittenTwig(val status: String, @JsonProperty("first twig") val firstTwig: String)
+
+    @Test
+    fun `a key whose segment no query path reads is refused, from a property's name or written`() {
+        // A path reads `first twig` as no segment: the start would refuse the key, so the build does.
+        failure(TwigState::class.java).assert()
+            .contains("has the key [state.first twig], whose segment [first twig] no query path reads")
+        failure(WrittenTwig::class.java).assert()
+            .contains("has the key [state.first twig], whose segment [first twig] no query path reads")
+    }
+
     data class RepeatedKey(@field:QueryIndex(name = "twice", with = ["state.status"]) val status: String)
 
     @Test
