@@ -85,7 +85,7 @@ class SensitiveWalksTest {
 
     @Test
     fun `a key holds values when it is a value's keyword or Wow's own`() {
-        listOf("const", "enum", "default", "examples", "x-wow-sensitive", "x-wow-note").forEach {
+        listOf("const", "enum", "default", "examples", "dependentRequired", "x-wow-sensitive", "x-wow-note").forEach {
             SensitiveSchemas.holdsValues(it).assert().describedAs(it).isTrue()
         }
         listOf("properties", "if", "x-vendor-note", "\$defs").forEach {
@@ -129,6 +129,11 @@ class SensitiveWalksTest {
             "\$recursiveRef # at allOf[0]",
             "\$ref #card at if",
         )
+    }
+
+    @Test
+    fun `a name a dependentRequired lists is no reference`() {
+        SensitiveSchemas.unfollowed(mapOf("dependentRequired" to mapOf("\$ref" to listOf("a")))).assert().isEmpty()
     }
 
     @Test

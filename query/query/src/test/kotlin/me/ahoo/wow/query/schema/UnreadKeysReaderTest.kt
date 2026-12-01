@@ -251,6 +251,43 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `below a name no path takes, a name is a name, a value no schema, and a list in a list is walked`() {
+        val pan = mapOf("type" to "string", SensitiveSchemas.SENSITIVE to mapOf("level" to "confidential"))
+        fun hidden(schema: Map<String, Any?>) = mapOf("type" to "object", "properties" to mapOf("a.b" to schema))
+        // A property named as the mark is no mark, and a value below `default` or `examples` holds no schema.
+        listOf(
+            mapOf("type" to "object", "properties" to mapOf(SensitiveSchemas.SENSITIVE to mapOf("type" to "string"))),
+            mapOf("type" to "string", "default" to pan, "examples" to listOf(pan)),
+        ).forEach { schema -> read(emptyMap(), hidden(schema)).assert().describedAs("$schema").isNotNull() }
+        // A mark in a list nested in a list is one: the value would be answered as stored.
+        assertThrows<QuerySchemaConflictException> {
+            read(emptyMap(), hidden(mapOf("type" to "object", "x-vendor" to listOf(listOf(pan)))))
+        }.message.assert().contains("is not a valid QueryField")
+    }
+
+    @Test
+    fun `below a recursive reference, a property named as the mark is no mark`() {
+        val node = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "next" to mapOf("\$ref" to "#/\$defs/a.Node"),
+                SensitiveSchemas.SENSITIVE to mapOf("type" to "string"),
+            ),
+        )
+        read(mapOf("a.Node" to node), mapOf("\$ref" to "#/\$defs/a.Node")).assert().isNotNull()
+    }
+
+    @Test
+    fun `a dependentRequired holds names and no schema, so a name there is no reference`() {
+        val schema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("a" to mapOf("type" to "string")),
+            "dependentRequired" to mapOf("\$ref" to listOf("a")),
+        )
+        read(emptyMap(), schema).assert().isNotNull()
+    }
+
+    @Test
     fun `a key that holds values and no schema should be read as before, whatever it holds`() {
         val values = mapOf(
             "type" to "object",
