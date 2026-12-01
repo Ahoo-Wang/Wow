@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.annotation.JsonAppend
 
 /** Which classes [PolymorphicTypes] takes a value of a type of a type id for, and what it refuses (#7299). */
@@ -98,6 +99,35 @@ class PolymorphicTypesTest {
         (single["allOf"] as List<*>).size.assert().isEqualTo(1)
         Polymorphs.alternatives(defs, single).map { Polymorphs.constOf(it, "kind") }.assert()
             .containsExactly("PolymorphicTypesTest\$Single\$Only")
+    }
+
+    /**
+     * A type of a type id no schema can name that lists its subtypes, each of which declares a named type id of its
+     * own (#7524): Jackson writes a value through the type's id, `{"@c":".OwnIdCard"}`, not the subtype's, so a
+     * schema read from the subtypes would state `"OwnIdCard"`, a value no writer writes.
+     */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.MINIMAL_CLASS, property = "@c")
+    @JsonSubTypes(JsonSubTypes.Type(OwnIdCard::class), JsonSubTypes.Type(OwnIdWallet::class))
+    interface OwnIdPayment
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "@c")
+    data class OwnIdCard(val number: String) : OwnIdPayment
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "@c")
+    data class OwnIdWallet(val id: String) : OwnIdPayment
+
+    data class OwnIdHolder(val payment: OwnIdPayment)
+
+    @Test
+    fun `a type that lists its subtypes should still be refused a type id no schema can name`() {
+        val unnamed = "its type id (use = MINIMAL_CLASS, include = PROPERTY) is one no schema can name: declare use = " +
+            "NAME or CLASS"
+        PolymorphicTypes.problemOf(OwnIdPayment::class.java).assert().isEqualTo(unnamed)
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(OwnIdHolder::class.java))
+        }.message.assert().contains("${OwnIdHolder::class.java.name}.payment (${OwnIdPayment::class.java.name}): $unnamed")
+        // A listed type of a type id a schema names is generated, as before.
+        PolymorphicTypes.problemOf(Listed::class.java).assert().isNull()
     }
 
     /** A class a writer appends an attribute to: Jackson's virtual property, which no member of the class declares. */
