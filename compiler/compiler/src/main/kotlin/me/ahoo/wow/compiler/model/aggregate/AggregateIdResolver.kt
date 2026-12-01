@@ -205,8 +205,8 @@ internal object AggregateIdResolver {
 
     /**
      * What [command]'s unmarked [id] is, and how it is marked: as it is, or once the generated model can read it and
-     * Wow's JSON writes it. The marks the compiler sees only shape this advice on a command reported anyway; whether
-     * Wow's JSON writes and reads a marked id the Manifest generation says, with the class loaded (#7672).
+     * Wow's JSON writes it. A Jackson mark the compiler sees is said as a mark, not as Jackson's answer, which the
+     * Manifest generation gives with the class loaded (#7672); it shapes only this advice on a command reported anyway.
      */
     private fun unmarked(
         command: KSClassDeclaration,
@@ -217,14 +217,16 @@ internal object AggregateIdResolver {
         val hindrance = when {
             !id.readable(command) -> "not visible to the generated model"
             id.jsonIgnored(problems) || ID in ignored ||
-                id.wireName(problems, command.jsonNaming(problems)) in ignored -> "not written by Wow's JSON"
+                id.wireName(problems, command.jsonNaming(problems)) in ignored ->
+                "marked @JsonIgnore or listed in @JsonIgnoreProperties"
             else -> null
         }
         val mark = if (hindrance == null) {
             "mark it @AggregateId (an inherited $ID is marked where the command overrides it)"
         } else {
             "make it a public property Wow's JSON writes, then mark it @AggregateId: the mark is refused on a " +
-                "property the generated model cannot read or a body does not carry"
+                "property the generated model cannot read, and generating the Manifest refuses one Wow's JSON does not " +
+                "write"
         }
         return "a String property $ID ${originOf(command, id, hindrance)}" to mark
     }

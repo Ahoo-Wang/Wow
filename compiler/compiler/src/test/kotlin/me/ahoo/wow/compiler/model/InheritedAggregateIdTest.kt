@@ -188,9 +188,9 @@ class InheritedAggregateIdTest {
         }
         // Reported as well, saying the mark alone will not do: 9.x bound them by reflection.
         val unmarkable = mapOf(
-            "Hidden" to "not written by Wow's JSON",
-            "Dropped" to "not written by Wow's JSON",
-            "Referenced" to "not written by Wow's JSON",
+            "Hidden" to "marked @JsonIgnore or listed in @JsonIgnoreProperties",
+            "Dropped" to "marked @JsonIgnore or listed in @JsonIgnoreProperties",
+            "Referenced" to "marked @JsonIgnore or listed in @JsonIgnoreProperties",
             "Kept" to "not visible to the generated model",
             "Guarded" to "not visible to the generated model",
             "Sealed" to "not visible to the generated model",
