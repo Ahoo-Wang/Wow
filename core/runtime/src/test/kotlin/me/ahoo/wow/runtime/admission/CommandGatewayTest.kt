@@ -163,9 +163,13 @@ class CommandGatewayTest : CommandGatewayFixtures() {
         val result = gateway().execute(request(caller = bob, target = TargetScope(scope = Scope("alice", "home"))))
         result.assertRefused(FrameworkCodes.AUTH_FORBIDDEN)
         decided.assert().isEmpty()
-        // Not even a target naming the caller's own scope.
-        gateway().execute(request(caller = bob, target = TargetScope(TENANT, bob.scope)))
+        // Not even the caller's own tenant beside another scope.
+        gateway().execute(request(caller = bob, target = TargetScope(TENANT, Scope.NONE)))
             .assertRefused(FrameworkCodes.AUTH_FORBIDDEN)
+        // A target of exactly the caller's own tenant and scope is no target, which any caller sends (#7498).
+        val own = gateway().execute(request(caller = bob, target = TargetScope(TENANT, bob.scope)))
+        own.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        decided.assert().hasSize(1)
     }
 
     @Test
@@ -207,7 +211,8 @@ class CommandGatewayTest : CommandGatewayFixtures() {
             request(caller = admin, target = TargetScope(null, Scope("alice", "home")), wait = WaitPlan.COMMITTED)
         )
             .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        val conflict = gateway.execute(request(caller = admin, target = TargetScope("ops", Scope("admin"))))
+        // The caller's own tenant, beside another scope than its own, is named: a target, malformed here.
+        val conflict = gateway.execute(request(caller = admin, target = TargetScope("ops", Scope("alice", "home"))))
         conflict.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
         conflict.error!!.message.assert().contains("fixed to t0")
         conflict.ref.tenantId.assert().isEqualTo("t0")
