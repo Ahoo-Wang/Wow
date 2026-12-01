@@ -1,0 +1,148 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+data class BodyStock(val quantity: Int)
+
+data class SetterIgnored(@set:JsonIgnore var productId: String, val quantity: Int)
+
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD)
+@Retention(AnnotationRetention.RUNTIME)
+@JacksonAnnotationsInside
+@JsonIgnore
+annotation class HiddenMark
+
+data class Bundled(@get:HiddenMark val productId: String, val quantity: Int)
+
+@JsonIgnoreProperties("productId")
+data class Listed(val productId: String, val quantity: Int)
+
+/** Written, as its getter is allowed, and never read back. */
+@JsonIgnoreProperties(value = ["productId"], allowGetters = true)
+data class IdWrittenOnly(val productId: String?, val quantity: Int)
+
+/** Read, as its setter is allowed, and never written. */
+@JsonIgnoreProperties(value = ["productId"], allowSetters = true)
+data class IdReadOnly(val productId: String, val quantity: Int)
+
+data class OccurredHidden(val source: String, @set:JsonIgnore var placedAt: Long)
+
+open class ParamMarked(@JsonIgnore open val productId: String)
+
+/** The superclass's mark is on its own constructor's parameter: Jackson reads this class through its own. */
+class Redeclared(override val productId: String, val quantity: Int) : ParamMarked(productId)
+
+abstract class GetterMarked {
+    @get:JsonIgnore
+    abstract val productId: String
+}
+
+/** The nearer mark sets the inherited one back. */
+class SetBack(@get:JsonIgnore(false) override val productId: String, val quantity: Int) : GetterMarked()
+
+data class IdRenamed(@JsonProperty("stock") val productId: String, val quantity: Int)
+
+/**
+ * A command's `@AggregateId` and `@OccurredAt` properties are read from its body as Wow's JSON writes it, and its class
+ * reads them back (#7672): the Manifest generation, which has the classes loaded, asks Wow's JSON itself which properties
+ * it writes and reads, so a mark the compiler cannot weigh as Jackson does (a setter's, a bundle's, a Java bean
+ * accessor's, an interface's, a superclass constructor's, one set back) is decided as Jackson decides it.
+ */
+class CommandBodyPropertiesTest {
+    private fun fragment(type: Class<*>, idProperty: String? = null, occurredAtProperty: String? = null) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "stock",
+                        state = StateManifest(schemaRef(BodyStock::class.java.name)),
+                        commands = listOf(
+                            CommandManifest(
+                                "Reserve",
+                                schema = schemaRef(type.name),
+                                idProperty = idProperty,
+                                occurredAtProperty = occurredAtProperty,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun complete(fragment: Manifest): Manifest = SchemaIntrospector(javaClass.classLoader).complete(fragment)
+
+    private fun refusal(fragment: Manifest): String =
+        assertThrows<IllegalStateException> { complete(fragment) }.message.orEmpty()
+
+    @Test
+    fun `an id property Wow's JSON neither writes nor reads should fail the generation, named`() {
+        listOf(
+            SetterIgnored::class.java to "productId",
+            Bundled::class.java to "productId",
+            Listed::class.java to "productId",
+            JavaIgnoredGetter::class.java to "stockId",
+            JavaMarkedRecord::class.java to "stockId",
+        ).forEach { (type, property) ->
+            refusal(fragment(type, idProperty = property)).assert().describedAs(type.name).contains(
+                "shop.stock command Reserve (${type.name}): its @AggregateId property $property is neither written " +
+                    "nor read by Wow's JSON",
+                "Commands whose bodies Wow's JSON writes or reads without the property",
+            )
+        }
+    }
+
+    @Test
+    fun `an id property Wow's JSON writes and does not read, or reads and does not write, should fail too`() {
+        refusal(fragment(IdWrittenOnly::class.java, idProperty = "productId")).assert()
+            .contains("(${IdWrittenOnly::class.java.name}): its @AggregateId property productId is not read by Wow's JSON")
+        refusal(fragment(IdReadOnly::class.java, idProperty = "productId")).assert()
+            .contains("(${IdReadOnly::class.java.name}): its @AggregateId property productId is not written by Wow's JSON")
+    }
+
+    @Test
+    fun `an occurred-at property Wow's JSON does not carry should fail the generation, named`() {
+        refusal(fragment(OccurredHidden::class.java, occurredAtProperty = "placedAt")).assert().contains(
+            "shop.stock command Reserve (${OccurredHidden::class.java.name}): its @OccurredAt property placedAt is " +
+                "neither written nor read by Wow's JSON",
+        )
+    }
+
+    @Test
+    fun `a property Wow's JSON writes and reads should be generated, whatever marks the compiler sees`() {
+        listOf(
+            fragment(Redeclared::class.java, idProperty = "productId"),
+            fragment(SetBack::class.java, idProperty = "productId"),
+            // Named as Jackson writes it, which is what the Manifest gives.
+            fragment(IdRenamed::class.java, idProperty = "stock"),
+        ).forEach { fragment ->
+            complete(fragment).defs.assert().isNotEmpty()
+        }
+    }
+}

@@ -205,6 +205,33 @@ class AggregateIdManifestTest {
     }
 
     @Test
+    fun `a mark Jackson does not apply should not refuse the id, which the Manifest generation decides`() {
+        // A superclass constructor's mark, where the command declares the property anew, and an inherited mark the
+        // command sets back: Wow's JSON writes and reads both ids (#7672).
+        val (compilation, result) = compileModel(
+            "generate",
+            context,
+            stock(
+                commands = """
+                open class Marked(@JsonIgnore open val productId: String)
+                data class Redeclare(@AggregateId override val productId: String, val quantity: Int) : Marked(productId)
+                abstract class GetterMarked { @get:JsonIgnore abstract val productId: String }
+                data class SetBack(@AggregateId @get:JsonIgnore(false) override val productId: String, val quantity: Int) :
+                    GetterMarked()
+                """.trimIndent(),
+                functions = """
+                fun onCommand(command: Redeclare): Stocked = Stocked(command.quantity)
+                fun onCommand(command: SetBack): Stocked = Stocked(command.quantity)
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        read(fragments(compilation).single()).contexts.single().aggregates.single().commands
+            .filter { it.name in setOf("Redeclare", "SetBack") }.map { it.idProperty }.assert()
+            .containsExactly("productId", "productId")
+    }
+
+    @Test
     fun `a record's AggregateId should be named as Jackson writes it, and refused when it writes none`() {
         // The component's @JsonProperty, else the record's @JsonNaming; @JsonIgnore is no id a body holds (#6839).
         fun compile(record: String) = compileModel(
