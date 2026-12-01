@@ -43,6 +43,16 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
     private val byContext: Map<String, Map<String, ErrorManifest>> =
         manifest.contexts.associate { context -> context.name to context.errors.associateBy { it.code } }
 
+    /**
+     * The description of each domain code the Manifest's contexts declare, wherever a problem of it is answered: one
+     * description the contexts that declare the code agree on. A code two contexts declare with two descriptions has
+     * none here, so only its own context's table names it.
+     */
+    private val descriptions: Map<String, String> = manifest.contexts.flatMap { it.errors }
+        .groupBy({ it.code }, { it.description })
+        .mapNotNull { (code, described) -> described.filterNotNull().distinct().singleOrNull()?.let { code to it } }
+        .toMap()
+
     /** The kept names a domain's extension took that this node warned of: one warning per name, so a few at most. */
     private val warned: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -65,12 +75,14 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
 
     /**
      * The title of a problem with [code] and [status], the same for every occurrence of the code (RFC 9457): a
-     * framework code's short title ([FrameworkErrors.TITLES]), a domain code's description in its context's table,
-     * else the reason phrase. The request's own account is the problem's `detail`.
+     * framework code's short title ([FrameworkErrors.TITLES]); a domain code's description in [context]'s table, else
+     * as the Manifest's contexts declare it ([descriptions]), on a route that resolves in no context or in another
+     * one; else the reason phrase. The request's own account is the problem's `detail`.
      */
     fun title(code: String, context: String?, status: Int): String =
         FrameworkErrors.TITLES[code]
             ?: context?.let { byContext[it]?.get(code)?.description }
+            ?: descriptions[code]
             ?: HttpStatus.resolve(status)?.reasonPhrase
             ?: code
 
