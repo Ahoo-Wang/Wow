@@ -613,7 +613,7 @@ class PeerCommandsTest {
             val refused = sales.gateway.execute(restock(clerk))
             refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
-            refused.error!!.message.assert().isEqualTo("$ITEM has no command ${Restock::class.java.name}.")
+            refused.error!!.message.assert().isEqualTo("$ITEM has no command $ITEM.Restock.")
             topics.messages(COMMANDS).assert().isEmpty()
             val own = sales.gateway.execute(restock(Caller.ofService(SALES_SERVICE, TENANT)))
             own.status.assert().describedAs(own.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)

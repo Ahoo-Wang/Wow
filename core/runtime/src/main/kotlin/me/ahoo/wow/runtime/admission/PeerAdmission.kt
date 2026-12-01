@@ -81,6 +81,11 @@ internal class PeerAdmission(
                     "to a peer: send it to ${type.context}'s service.",
             )
         }
+        // A peer's internal command is none of its commands to a caller's request, as at its public port: refused as one
+        // it does not have, before anything is written (#7676). The service as itself relays it.
+        if (peer.internal && !request.caller.service) {
+            return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
+        }
         val commandType = peer.commandType ?: return facts.refuse(
             FrameworkCodes.COMMAND_UNHANDLED,
             "The class of ${peer.name} is not on the class path: depend on the api module of ${type.context}, whose " +

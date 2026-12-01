@@ -83,6 +83,7 @@ class PeerCommands(
             },
             manifest.idProperty,
             builtIn = manifest.system && manifest.name in SYSTEM_COMMANDS && manifest.name !in RELAYED.commands,
+            internal = manifest.internal,
         )
     }
 
@@ -144,6 +145,8 @@ class PeerCommand(
     val idProperty: String? = null,
     /** Whether it is a command of the peer's built-in aggregates (its rebuild, its jobs), which this node does not relay. */
     val builtIn: Boolean = false,
+    /** Whether the peer's contract marks it internal (`@InternalCommand`), which no caller's request sends (#7676). */
+    val internal: Boolean = false,
 ) {
     /** The command type, for authorization and validation; null when its class is not on the class path. */
     val commandType: CommandType? = type?.let { CommandType(name, it) }

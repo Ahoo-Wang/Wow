@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
@@ -126,6 +127,15 @@ internal class ServiceCommandAdmission(
             caller = actingCaller(caller, ref, origin.scope),
         )
     }
+
+    /**
+     * Whether [command], of [model], is a caller's request for an internal command (`@InternalCommand`, its class's own
+     * mark), which this context answers as one it does not have, as its public port does (#7676). The service's own
+     * command, with no caller or as its own identity, is not.
+     */
+    fun internalToItsCaller(model: AggregateModel<*>, command: Command<*>): Boolean =
+        command.caller?.service == false &&
+            model.commandType(command.body.javaClass).type.isAnnotationPresent(InternalCommand::class.java)
 
     private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
         val caller = command.caller ?: return null
