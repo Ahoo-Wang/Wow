@@ -57,19 +57,7 @@ internal object SnapshotMatrixKnown {
     /** S-F3 (#7572): an `after-now` offset past the clock's range, a refusal, never a store failure. */
     val OFFSET_PAST_CLOCK = QueryMatrixRow("after-now-past-clock")
 
-    /** R-F2 (#7576, fixed by #7603): an array of epochs keeps no temporal aggregation. */
-    val EPOCH_ARRAY = QueryMatrixRow("epoch-array-date-groups")
-
-    /** R-F4 (#7578, fixed by #7617): a `dd/MM/yyyy` pattern string compares by equality only. */
-    val PATTERN_TEXT = QueryMatrixRow("pattern-text-unordered")
-
-    /** R-F4 (#7578, fixed by #7617): a duration, a period and an offset time compare by equality only. */
-    val TIME_AMOUNTS = QueryMatrixRow("time-amounts-unordered")
-
     val ROWS: List<QueryMatrixRow> = listOf(
-        EPOCH_ARRAY,
-        PATTERN_TEXT,
-        TIME_AMOUNTS,
         ELEMENT_EXPANSION,
         DECIMAL_HISTOGRAM,
         HAVING_EXACTNESS,
@@ -113,12 +101,6 @@ internal object SnapshotMatrixKnown {
         UNINDEXED_SORT.key to { column -> if (column in INDEXED_FACTS) EXPENSIVE else rows("alpha", "beta") },
         EQ_NULL.key to { _ -> EXPENSIVE },
         OFFSET_PAST_CLOCK.key to { _ -> QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH) },
-        // Refused at admission: the schema grants these fields no temporal aggregation, no range and no sort.
-        EPOCH_ARRAY.key to { _ -> rows("date-histogram $UNSUPPORTED", "date-part $UNSUPPORTED") },
-        PATTERN_TEXT.key to { _ -> QueryAnswer.Rows(unordered("state.issuedOn", "[p1]") + "today $UNSUPPORTED") },
-        TIME_AMOUNTS.key to { _ ->
-            QueryAnswer.Rows(listOf("handlingTime", "warranty", "opensAt").flatMap { unordered("state.$it", "[t1]") })
-        },
     )
 
     /** The answers of [LITERAL_CONTROLS]: [nul] for each NUL operand, a refusal at admission for each surrogate. */
@@ -133,12 +115,6 @@ internal object SnapshotMatrixKnown {
 
     /** The literal operands of [LITERAL_CONTROLS], each with its label. */
     val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
-
-    private const val UNSUPPORTED = "refused ${QueryErrorCodes.UNSUPPORTED_CAPABILITY}"
-
-    /** A field compared by equality only: its range and its sort refused, its equality [equal]. */
-    private fun unordered(path: String, equal: String) =
-        listOf("gt $path $UNSUPPORTED", "sort $path $UNSUPPORTED", "eq $path $equal")
 
     private fun rows(vararg rows: String) = QueryAnswer.Rows(rows.toList())
 

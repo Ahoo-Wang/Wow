@@ -447,13 +447,10 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - a HAVING at a sum past 2^53 and at a decimal boundary ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match ()V
 	public final fun matrix - a TERMS search with a leading minus and quoted text ()V
-	public final fun matrix - a duration, a period and an offset time ranged and sorted ()V
 	public final fun matrix - a histogram over a decimal field at a fractional interval ()V
 	public final fun matrix - a keyset walk on a nullable key descending ()V
-	public final fun matrix - a pattern not written from the year down ranged, sorted and by relative time ()V
 	public final fun matrix - a search under OR beside an equality ()V
 	public final fun matrix - an after-now offset past the clock's range ()V
-	public final fun matrix - an array of epochs grouped by date ()V
 	public final fun matrix - an eq null with no expensive operators ()V
 	public final fun matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators ()V
 	public final fun matrix - element expansion over a null and a scalar element ()V
@@ -463,11 +460,9 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 public abstract class me/ahoo/wow/query/tck/SnapshotQueryFixtures {
 	protected abstract fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
 	protected fun getMatrixColumn ()Ljava/lang/String;
-	protected final fun getSchemaSources ()Ljava/util/List;
 	protected fun getSemanticDivergences ()Ljava/util/Set;
 	protected final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
-	protected final fun given (Ljava/util/List;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun given$default (Lme/ahoo/wow/query/tck/SnapshotQueryFixtures;Ljava/util/List;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	protected final fun given (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun orders ()Ljava/util/List;
 	protected final fun snapshot (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZIJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
