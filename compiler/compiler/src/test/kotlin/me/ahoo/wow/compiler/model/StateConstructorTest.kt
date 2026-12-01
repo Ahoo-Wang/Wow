@@ -159,6 +159,23 @@ class StateConstructorTest {
     }
 
     @Test
+    fun `a primary that defaults one of two Strings should give way to another constructor of a shape`() {
+        // On main the primary took the tenant id in nickname; now it is of no shape, and the search goes on (#6838).
+        val (result, source) = generate(
+            """
+            class CounterState(val id: String, val nickname: String = "") {
+                constructor(id: String) : this(id, "none")
+                var count = 0
+                fun onSourcing(event: Started) { count += event.by }
+                fun describe() = nickname + "/" + id + "=" + count
+            }
+            """,
+        )
+        source.assert().contains("initial { ref -> sample.CounterState(ref.id) }")
+        result.run().assert().isEqualTo("none/c-1=3")
+    }
+
+    @Test
     fun `a state that takes the id is built with the ref's`() {
         val (result, source) = generate(
             """
