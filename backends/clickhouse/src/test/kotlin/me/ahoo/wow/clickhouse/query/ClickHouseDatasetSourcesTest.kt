@@ -97,7 +97,10 @@ class ClickHouseDatasetSourcesTest {
         )
         val sources = ClickHouseDatasetSources(manifest, DATABASE)
         checkNotNull(sources.sourceOf(over("crm_member_state_flat"))).columns.assert().isEqualTo(
-            mapOf("phone" to PHONE, "pin" to Masked.of("state.pin", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL)),
+            mapOf(
+                "phone" to PHONE,
+                "pin" to Masked("state.pin", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL, writeOnly = true),
+            ),
         )
         (checkNotNull(sources.sourceOf(over("crm_member_state"))).columns["state"] as Opaque).paths.assert()
             .contains("state.pin")
