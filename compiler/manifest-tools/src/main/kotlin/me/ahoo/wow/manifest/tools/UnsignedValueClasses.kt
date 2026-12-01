@@ -14,7 +14,10 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.BeanPropertyDefinition
 import kotlin.reflect.KClass
+import kotlin.reflect.KProperty
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
@@ -61,27 +64,66 @@ internal object UnsignedValueClasses {
 
     /**
      * The properties of [type] Jackson writes or reads whose type holds a value class over an unsigned number: as the
-     * property's own type, or as an element, a key or a value, or a type argument of it, nested.
+     * property's own type, or as an element, a map's key or value, or a type argument of it, nested. Kotlin's declared
+     * type tells of a property held unboxed, whose JVM type is the signed carrier; Jackson's resolved type tells of a
+     * type argument a supertype binds, a Java subclass's among them, which has no Kotlin type to read.
      */
     private fun signed(type: Class<*>): List<String> {
-        if (!type.isAnnotationPresent(Metadata::class.java)) return emptyList()
-        val properties = runCatching { type.kotlin.memberProperties }.getOrNull() ?: return emptyList()
-        val found = properties.mapNotNull { property -> unsignedIn(property.returnType)?.let { property to it } }
-        if (found.isEmpty()) return emptyList()
-        val seen = jacksonNames(type)
-        return found.filter { (property, _) -> property.name in seen }.map { (property, width) ->
-            val where = if (unsignedUnder(property.returnType) != null) "" else " in its type ${property.returnType}"
-            "${type.name}#${property.name}, a value class over ${width.simpleName}$where"
+        val described = descriptionsOf(type)
+        val names = described.mapTo(HashSet()) { it.internalName }
+        val declared = kotlinPropertiesOf(type).filter { it.name in names }.mapNotNull { property ->
+            unsignedIn(property.returnType)?.let { width ->
+                Found(property.name, width, unsignedUnder(property.returnType) != null, property.returnType.toString())
+            }
+        }
+        val resolved = described.mapNotNull { property ->
+            val resolvedType = property.primaryType ?: return@mapNotNull null
+            unsignedIn(resolvedType, HashSet())?.let { width ->
+                Found(
+                    property.internalName,
+                    width,
+                    unsignedOf(resolvedType.rawClass) != null,
+                    resolvedType.toCanonical()
+                )
+            }
+        }
+        return (declared + resolved).distinctBy { it.name }.map { found ->
+            val where = if (found.direct) "" else " in its type ${found.declared}"
+            "${type.name}#${found.name}, a value class over ${found.width.simpleName}$where"
         }
     }
+
+    /** A property [name] whose type holds a value class over [width]: as its own type ([direct]), or in [declared]. */
+    private class Found(val name: String, val width: KClass<*>, val direct: Boolean, val declared: String)
+
+    /** [type]'s Kotlin properties, none for a class Kotlin reflection does not read (a Java class). */
+    private fun kotlinPropertiesOf(type: Class<*>): Collection<KProperty<*>> =
+        if (type.isAnnotationPresent(Metadata::class.java)) {
+            runCatching { type.kotlin.memberProperties }.getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
 
     /** The unsigned type a value class in [type] holds: [type] itself, or one of its type arguments, nested. */
     private fun unsignedIn(type: KType): KClass<*>? =
         unsignedUnder(type) ?: type.arguments.firstNotNullOfOrNull { argument -> argument.type?.let(::unsignedIn) }
 
+    /** The unsigned type a value class in Jackson's resolved [type] holds: it, or a type it contains, nested. */
+    private fun unsignedIn(type: JavaType, seen: MutableSet<JavaType>): KClass<*>? {
+        if (!seen.add(type)) return null
+        unsignedOf(type.rawClass)?.let { return it }
+        val contained = listOfNotNull(type.contentType, type.keyType) + type.bindings.typeParameters
+        return contained.firstNotNullOfOrNull { unsignedIn(it, seen) }
+    }
+
     /** The unsigned type a value class [type] holds, through value classes over value classes; null for another. */
-    private fun unsignedUnder(type: KType): KClass<*>? {
-        val value = type.classifier as? KClass<*> ?: return null
+    private fun unsignedUnder(type: KType): KClass<*>? = (type.classifier as? KClass<*>)?.let(::unsignedOf)
+
+    /** The unsigned type the class [raw] holds when it is a Kotlin value class over one; null for another. */
+    private fun unsignedOf(raw: Class<*>): KClass<*>? =
+        if (raw.isAnnotationPresent(Metadata::class.java)) runCatching { unsignedOf(raw.kotlin) }.getOrNull() else null
+
+    private fun unsignedOf(value: KClass<*>): KClass<*>? {
         if (!value.isValue || value in UNSIGNED) return null
         val held = value.primaryConstructor?.parameters?.singleOrNull()?.type ?: return null
         val heldClass = held.classifier as? KClass<*>
@@ -89,10 +131,10 @@ internal object UnsignedValueClasses {
     }
 
     /**
-     * The names of [type]'s properties Wow's JSON writes or reads, as Jackson's descriptions for both have them: a
-     * property only read (write-only, or a creator's parameter alone) is read as wrongly as one written.
+     * [type]'s properties as Jackson's descriptions for writing and reading have them: a property only read (write-only,
+     * or a creator's parameter alone) is read as wrongly as one written is written.
      */
-    private fun jacksonNames(type: Class<*>): Set<String> {
+    private fun descriptionsOf(type: Class<*>): List<BeanPropertyDefinition> {
         val mapper = StateJson.mapper
         val written = mapper.serializationConfig().let { config ->
             val introspector = config.classIntrospectorInstance()
@@ -104,6 +146,6 @@ internal object UnsignedValueClasses {
             val javaType = config.constructType(type)
             introspector.introspectForDeserialization(javaType, introspector.introspectClassAnnotations(javaType))
         }
-        return (written.findProperties() + read.findProperties()).mapTo(HashSet()) { it.internalName }
+        return written.findProperties() + read.findProperties()
     }
 }
