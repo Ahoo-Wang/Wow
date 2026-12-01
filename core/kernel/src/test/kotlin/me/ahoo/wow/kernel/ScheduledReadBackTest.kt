@@ -29,6 +29,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import org.junit.jupiter.api.Test
@@ -133,32 +134,37 @@ class ScheduledReadBackTest {
     @Test
     fun `a decide function's schedule whose stored command does not read back is refused, by the path`() = runTest {
         val seal = misuseOf(Seal("door", "1234"))
-        val pay = misuseOf(Pay(Card("4242")))
 
         seal.assert().isInstanceOf(Misuse.Argument::class.java)
         seal!!.message.assert().contains("test.order.Seal", "at code").doesNotContain("1234")
-        pay.assert().isInstanceOf(Misuse.Argument::class.java)
-        pay!!.message.assert().contains("test.order.Pay", "at means")
     }
 
     @Test
     fun `a SetSchedule whose stored command does not read back is rejected, storing no schedule`() = runTest {
         val seal = JsonNodeFactory.instance.objectNode().put("note", "door").put("code", "1234")
-        val pay = JsonNodeFactory.instance.objectNode()
-            .apply { putObject("means").put("last4", "4242").put("kind", "card") }
-
         kernel.execute(model, Command("c-0", "r-0", ref, Place(Note("placed"))))
         val before = log.read(ref).toList()
 
         val sealed = setSchedule("r-1", "test.order.Seal", seal) as CommandOutcome.Rejected
-        val paid = setSchedule("r-2", "test.order.Pay", pay) as CommandOutcome.Rejected
 
         sealed.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         sealed.rejection.message.assert().contains("test.order.Seal", "at code").doesNotContain("1234")
-        paid.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-        paid.rejection.message.assert().contains("test.order.Pay", "at means")
         log.read(ref).toList().assert().isEqualTo(before)
     }
+
+    @Test
+    fun `a value whose type id its holder declares on a read-only property is stored with it, and reads back`() =
+        runTest {
+            val placed = kernel.execute(model, Command("c-1", "r-1", ref, Place(Pay(Card("4242")))))
+            val pay = JsonNodeFactory.instance.objectNode()
+                .apply { putObject("means").put("last4", "4242").put("kind", "card") }
+            val set = setSchedule("r-2", "test.order.Pay", pay)
+
+            for (outcome in listOf(placed, set)) {
+                (outcome as CommandOutcome.Committed).stream.events.single { it.name == Schedules.SCHEDULE_SET }.body
+                    .assert().contains(""""command":{"means":{"last4":"4242","kind":"card"}}""")
+            }
+        }
 
     @Test
     fun `a value the two writings do not pair is refused with its own cause, no write-only value named`() = runTest {

@@ -108,6 +108,21 @@ class CommandBodyReadersTest {
         val part: Part,
     )
 
+    /** A type whose type id its property declares, a getter each subtype marks read-only. */
+    @JsonSubTypes(JsonSubTypes.Type(Sheet::class, name = "sheet"))
+    interface Panel
+
+    data class Sheet(val height: Int) : Panel {
+        @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        val kind: String get() = "sheet"
+    }
+
+    data class Clad(
+        val a: String,
+        @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+        val panel: Panel,
+    )
+
     /** Writes a part as its class writes it whole, the type id among its properties. */
     class PartWriter : ValueSerializer<Part>() {
         override fun serialize(value: Part, gen: JsonGenerator, ctxt: SerializationContext) {
@@ -304,6 +319,11 @@ class CommandBodyReadersTest {
                 "a polymorphic value whose type id its property declares, a computed getter of its subtype",
                 Assemble("a", Leaf(2)),
                 """{"a":"a","part":{"kind":"leaf","width":2}}""",
+            ),
+            BodyRow(
+                "a polymorphic value whose type id its holder declares, a read-only getter of each subtype",
+                Clad("a", Sheet(3)),
+                """{"a":"a","panel":{"height":3,"kind":"sheet"}}""",
             ),
             BodyRow(
                 "a polymorphic value whose external type id its holder computes",

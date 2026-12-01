@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.cluster
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
@@ -60,6 +62,22 @@ data class PinnedDeposit(
 data class DefaultedPinDeposit(
     val amount: Int = 1,
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = "none",
+)
+
+/** A means of deposit whose type id its holder declares: a read-only getter of each means. */
+@JsonSubTypes(JsonSubTypes.Type(CardMeans::class, name = "card"))
+interface DepositMeans
+
+data class CardMeans(val last4: String) : DepositMeans {
+    @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    val kind: String get() = "card"
+}
+
+/** A deposit by a means whose type id it declares an existing property of the means. */
+data class MeansDeposit(
+    val amount: Int,
+    @param:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    val means: DepositMeans,
 )
 
 /** A deposit of one release with a write-only property that has no default (#7574). */
@@ -214,6 +232,25 @@ class NewerSenderForwardTest : ClusterTestCase() {
         ClusterCodec.storedCommand(newer<DefaultedPinDeposit>(), wire)!!.body.assert()
             .isEqualTo(DefaultedPinDeposit(1, null))
     }
+
+    @Test
+    fun `a value whose type id its holder declares, a read-only getter, reaches the owner of the same release`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val received = CopyOnWriteArrayList<Any>()
+            val model = newer<MeansDeposit>(received)
+            val owner = ForwardEndpoint(two.coordinator, listOf(model), listOf(two.ownership))
+            val router =
+                PartitionedRouter(listOf(one.ownership), { _, request -> owner.forward(request) }, cluster.options)
+            val command = commandOf(id, MeansDeposit(1, CardMeans("4242")))
+
+            val settlement = router.route(model, command, null) { error("${command.id} runs on its owner") }
+
+            settlement.committed.status.assert().describedAs("${settlement.committed.error}")
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            received.assert().containsExactly(MeansDeposit(1, CardMeans("4242")))
+        }
 
     @Test
     fun `a write-only property reaches the owner of the same release with the value its sender gave`(): Unit =
