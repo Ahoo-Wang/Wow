@@ -69,7 +69,7 @@ class FormatShapesTest {
             "$owner.dateNumber (java.util.Date): @JsonFormat(shape = NUMBER_INT) writes it as a number",
             "$owner.decimalText (java.math.BigDecimal): @JsonFormat(shape = STRING) writes it as a string, which its " +
                 "schema describes as a number",
-            "$owner.longText (java.lang.Long): @JsonFormat(shape = STRING) writes it as a string",
+            "$owner.longText (long): @JsonFormat(shape = STRING) writes it as a string",
             "$owner.datePattern (java.time.LocalDate): @JsonFormat(pattern = \"yyyy/MM/dd\") writes it in its own " +
                 "text, which its schema does not describe",
             "$owner.localPattern (java.time.LocalDateTime): @JsonFormat(pattern = \"yyyy-MM-dd HH:mm:ss\")",
