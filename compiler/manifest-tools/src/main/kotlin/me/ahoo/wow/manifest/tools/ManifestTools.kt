@@ -54,8 +54,8 @@ object ManifestTools {
      * a schema reference no fragment resolves, on another context's event a handler takes whose aggregate the peer
      * contracts on the [classpath] do not say ([PeerSources], naming the entry its class is in), on a contract whose
      * classes its types lack ([ContractClasses]), on a command a saga derives or calls by its class that neither a
-     * context of the service nor a peer contract on the [classpath] decides ([undecidedCommands]), or on two fragments
-     * of one name ([fragmentsOf]). A peer contract holding a value this version does not know, from a peer on the next minor
+     * context of the service nor a peer contract on the [classpath] decides, or a call of a system command or of a
+     * command of the service's own context ([untakenCommands]), or on two fragments of one name ([fragmentsOf]). A peer contract holding a value this version does not know, from a peer on the next minor
      * version, is read as a node reads it, and what it leaves out is told to [warn] ([ManifestJson.contract]). Returns the
      * number of fragments merged.
      */
@@ -93,8 +93,8 @@ object ManifestTools {
         )
         val unresolved = manifest.unresolvedSchemaRefs
         check(unresolved.isEmpty()) { unresolvedProblem(unresolved, fragments) }
-        val undecided = undecidedCommands(manifest, contracts.map { it.manifest })
-        check(undecided.isEmpty()) { undecidedProblem(undecided) }
+        val untaken = untakenCommands(manifest, contracts.map { it.manifest })
+        check(untaken.isEmpty()) { untakenProblem(untaken) }
         ManifestJson.write(manifest, output)
         return fragments.size
     }
@@ -201,49 +201,78 @@ object ManifestTools {
     }
 
     /**
-     * What the subscriptions of [manifest] send that no context will take, each by subscription and command, as a node
-     * refuses it at its start (`NodeChecks`), so the build refuses it first:
+     * What the subscriptions of [manifest] send that no context will take, each by subscription and command, so the
+     * build refuses it before a node does (`NodeChecks`):
      * - a command derived by its class's schema reference (`#/$defs/<binary name>`, one no module of its context
      *   decides) that no context of [manifest] or of the peer [contracts] decides; a system command is left out
-     *   ([SystemCommandGroups.ALL]: the framework decides each, and the saga sends it through a command topic);
-     * - a command called the same way, and a system command called, by its name or its class: a call goes to another
-     *   context's gateway, which takes no system command.
+     *   ([SystemCommandGroups.ALL]: the framework decides each, and the saga sends it through a command topic). Here
+     *   the build is stricter than a node, which refuses such a command only when it has no command transport;
+     * - a command called the same way, a system command called (by its name, its class, or the reference of its
+     *   body's schema, which `$defs` keys by its name), and a command of the service's own context called (by its full
+     *   name, or by the class one of its aggregates decides): a call goes to another context's gateway, which takes no system command,
+     *   and a node refuses a call of a context it serves. Here too the build is stricter: it refuses a call of any of
+     *   the service's contexts, where a node that serves only some of them would call another through its gateway.
      */
-    internal fun undecidedCommands(manifest: Manifest, contracts: List<Manifest>): List<UndecidedCommand> {
+    internal fun untakenCommands(manifest: Manifest, contracts: List<Manifest>): List<UntakenCommand> {
         val decided = (listOf(manifest) + contracts).flatMap { it.contexts }.flatMap { it.aggregates }
             .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted }.map { it.schema } }.toSet()
+        val own = manifest.contexts.map { it.name }.toSet()
+        // The class of each command one of the service's own aggregates decides, with its context.
+        val ownSchemas = manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { it.commands }.filterNot { it.mounted }.map { it.schema to context.name }
+        }.toMap()
         val system = SystemCommandGroups.ALL.names + SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }
+        val keyedByName = SystemCommandGroups.ALL.names.map(Manifest::schemaRef).toSet()
         fun undecided(command: String) = Manifest.isSchemaRef(command) && command !in decided && command !in system
+        fun ownContextOf(call: String): String? =
+            ownSchemas[call] ?: call.substringBefore('.').takeIf { !Manifest.isSchemaRef(call) && it in own }
         return manifest.contexts.flatMap { context ->
             context.subscriptions.flatMap { subscription ->
                 val name = "${context.name}/${subscription.name}"
-                val derived = subscription.derives.orEmpty().filter(::undecided)
-                    .map { UndecidedCommand(name, called = false, Manifest.schemaKey(it), system = false) }
-                val called = subscription.calls.orEmpty().filter { undecided(it) || it in system }.map {
-                    val command = if (Manifest.isSchemaRef(it)) Manifest.schemaKey(it) else it
-                    UndecidedCommand(name, called = true, command, system = it in system)
+                val derived = subscription.derives.orEmpty().filter(::undecided).map {
+                    UntakenCommand(name, called = false, Manifest.schemaKey(it), UntakenCommand.Kind.UNDECIDED)
+                }
+                val called = subscription.calls.orEmpty().mapNotNull { call ->
+                    val command = if (Manifest.isSchemaRef(call)) Manifest.schemaKey(call) else call
+                    val ownContext = ownContextOf(call)
+                    when {
+                        call in system || call in keyedByName ->
+                            UntakenCommand(name, called = true, command, UntakenCommand.Kind.SYSTEM)
+                        ownContext != null ->
+                            UntakenCommand(name, called = true, command, UntakenCommand.Kind.OWN, ownContext)
+                        undecided(call) -> UntakenCommand(name, called = true, command, UntakenCommand.Kind.UNDECIDED)
+                        else -> null
+                    }
                 }
                 derived + called
             }
         }
     }
 
-    /** The failure of the [undecided] commands, one a line, then what to do for each verb among them. */
-    private fun undecidedProblem(undecided: List<UndecidedCommand>): String {
+    /** The failure of the [untaken] commands, one a line, then what to do for each kind among them, a line each. */
+    private fun untakenProblem(untaken: List<UntakenCommand>): String {
+        val kinds = untaken.map { it.kind }
         val hints = listOfNotNull(
-            DERIVED_HINT.takeIf { undecided.any { !it.called } },
-            CALLED_HINT.takeIf { undecided.any { it.called } },
+            DERIVED_HINT.takeIf { untaken.any { !it.called } },
+            CALLED_HINT.takeIf { untaken.any { it.called && it.kind == UntakenCommand.Kind.UNDECIDED } },
+            OWN_HINT.takeIf { UntakenCommand.Kind.OWN in kinds },
+            SYSTEM_HINT.takeIf { UntakenCommand.Kind.SYSTEM in kinds },
         )
-        return "The Manifest's sagas derive or call commands no context decides:\n" +
-            undecided.joinToString("\n") { "- $it" } + "\n" + hints.joinToString(" ")
+        return "The Manifest's sagas send commands no context will take:\n" +
+            untaken.joinToString("\n") { "- $it" } + "\n" + hints.joinToString("\n")
     }
 
     private const val DERIVED_HINT = "A derived command: depend on the api module of the context that decides it " +
         "(its jar carries the context's contract), or name a command of the service."
 
-    private const val CALLED_HINT = "A called command: depend on the api module of the context that decides it (its " +
-        "jar carries the context's contract). A saga calls another context's command, never one of its own service's " +
-        "or a system command: it derives those."
+    private const val CALLED_HINT = "A called command no context decides: depend on the api module of the context " +
+        "that decides it (its jar carries the context's contract)."
+
+    private const val OWN_HINT = "A command of the service's own context: derive it, since a call goes to another " +
+        "context's gateway."
+
+    private const val SYSTEM_HINT = "A system command: derive it, since no context's gateway takes one; a derived one " +
+        "goes through a command topic."
 
     /**
      * The peer contracts on [classpath], as the merge reads them ([ManifestJson.contract]); what one leaves out of a
@@ -518,15 +547,31 @@ object ManifestTools {
 
 /**
  * A command the [subscription] (`context/processor.function`) derives, or [called] calls, that no context will take
- * ([ManifestTools.undecidedCommands]): [command] by its system name or the binary name of its class, [system] when it
- * is a system command.
+ * ([ManifestTools.untakenCommands]): [command] by its full name, its system name or the binary name of its class, and
+ * why ([kind]); [context] is the service's own context a call of [Kind.OWN] names.
  */
-internal data class UndecidedCommand(
+internal data class UntakenCommand(
     val subscription: String,
     val called: Boolean,
     val command: String,
-    val system: Boolean,
+    val kind: Kind,
+    val context: String? = null,
 ) {
-    override fun toString(): String =
-        "$subscription ${if (called) "calls" else "derives"} $command" + if (system) ", a system command" else ""
+    /** Why no context takes the command as it is sent. */
+    enum class Kind {
+        /** No context of the service or of its peers decides it. */
+        UNDECIDED,
+
+        /** A system command, which no context's gateway takes. */
+        SYSTEM,
+
+        /** A command of the service's own context, which a call does not reach. */
+        OWN,
+    }
+
+    override fun toString(): String = "$subscription ${if (called) "calls" else "derives"} $command" + when (kind) {
+        Kind.UNDECIDED -> ""
+        Kind.SYSTEM -> ", a system command"
+        Kind.OWN -> ", a command of the service's own context $context"
+    }
 }

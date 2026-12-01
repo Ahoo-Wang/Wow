@@ -573,22 +573,22 @@ class ManifestToolsTest {
                 ),
             ),
         )
-        ManifestTools.undecidedCommands(shop, emptyList()).assert().isEmpty()
-        ManifestTools.undecidedCommands(silent, emptyList()).assert().isEmpty()
+        ManifestTools.untakenCommands(shop, emptyList()).assert().isEmpty()
+        ManifestTools.untakenCommands(silent, emptyList()).assert().isEmpty()
     }
 
     @Test
     fun `a derived system command should not be reported undecided, whichever group it is of`() {
         // Each is decided by the framework somewhere: every aggregate's kernel, a built-in aggregate, or an intake.
         val system = SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }.toTypedArray()
-        ManifestTools.undecidedCommands(deriving("shop", *system), emptyList()).assert().isEmpty()
+        ManifestTools.untakenCommands(deriving("shop", *system), emptyList()).assert().isEmpty()
         val derived = deriving(
             "shop",
             Manifest.schemaRef(SetSchedule::class.java.name),
             Manifest.schemaRef(RebuildSnapshot::class.java.name),
         )
-        ManifestTools.undecidedCommands(derived, emptyList()).assert().isEmpty()
-        ManifestTools.undecidedCommands(deriving("shop", Manifest.schemaRef("shop.aggregate.Nowhere")), emptyList())
+        ManifestTools.untakenCommands(derived, emptyList()).assert().isEmpty()
+        ManifestTools.untakenCommands(deriving("shop", Manifest.schemaRef("shop.aggregate.Nowhere")), emptyList())
             .map { it.toString() }.assert().containsExactly("shop/CartSaga.onEvent derives shop.aggregate.Nowhere")
     }
 

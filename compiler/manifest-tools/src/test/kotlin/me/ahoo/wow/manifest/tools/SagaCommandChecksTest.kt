@@ -32,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The merge's check of the commands a saga derives or calls ([ManifestTools.undecidedCommands]), as a node checks them
+ * The merge's check of the commands a saga derives or calls ([ManifestTools.untakenCommands]), as a node checks them
  * at its start: a call goes to another context's gateway, so a system command, which no context's gateway takes, and a
  * command of the service's own context are refused as calls and kept as derives, and each kind is told what to do.
  */
@@ -100,7 +100,7 @@ class SagaCommandChecksTest {
 
     @Test
     fun `a saga's call by a reference keyed by a system command's name should be refused as a system command's`() {
-        // No writer keys a system command's schema by its name; a hand-written Manifest may, and a node refuses it.
+        // A system command's body is keyed by its name in `$defs`: a reference to it names the system command.
         val keyed = schemaRef("wow.lifecycle.TransferOwner")
         assertThrows<IllegalStateException> { merge(calls = listOf(keyed)) }.message.assert()
             .contains("- shop/CartSaga.onEvent calls wow.lifecycle.TransferOwner, a system command")
@@ -162,7 +162,7 @@ class SagaCommandChecksTest {
                 ),
             ),
         )
-        ManifestTools.undecidedCommands(manifest, emptyList()).map { it.toString() }.assert().containsExactly(
+        ManifestTools.untakenCommands(manifest, emptyList()).map { it.toString() }.assert().containsExactly(
             "shop/CartSaga.onEvent calls ${Reserve::class.java.name}, a command of the service's own context shop",
         )
     }
