@@ -174,11 +174,12 @@ class NumberFormatCompatibilityTest {
     fun `a range changed inside an alternative should be told as the alternative, with no range`() {
         // A Double rounds an integer past 2^53: the old alternative is no longer accepted whole, and the change names
         // the alternative, not the two ranges.
-        compare(mapOf("anyOf" to listOf(INTEGER, STRING)), mapOf("anyOf" to listOf(NUMBER, STRING)), SchemaDirection.INPUT)
-            .map { it.toString() }.assert().containsExactlyInAnyOrder(
-                "BREAKING s.anyOf[0]: alternative no longer accepted",
-                "ADDITIVE s.anyOf[0]: alternative added",
-            )
+        val integer = mapOf("anyOf" to listOf(INTEGER, STRING))
+        val number = mapOf("anyOf" to listOf(NUMBER, STRING))
+        compare(integer, number, SchemaDirection.INPUT).map { it.toString() }.assert().containsExactlyInAnyOrder(
+            "BREAKING s.anyOf[0]: alternative no longer accepted",
+            "ADDITIVE s.anyOf[0]: alternative added",
+        )
     }
 
     @Test

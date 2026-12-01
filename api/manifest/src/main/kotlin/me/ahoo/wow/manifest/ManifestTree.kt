@@ -521,6 +521,7 @@ object ManifestTree {
 
         fun stringOrNull(field: String): String? = typed<String>(field, "a string")
         fun string(field: String): String = required(field, stringOrNull(field))
+
         /**
          * The number [field] as an Int, null when it is absent; refused when it is not a whole number an Int holds
          * (`1.5`, `2^32 + 1`, `1e10`), which a narrowing would read as another value.
@@ -529,6 +530,7 @@ object ManifestTree {
             val exact = runCatching { BigDecimal(value.toString()).intValueExact() }.getOrNull()
             requireNotNull(exact) { "$path.$field is not a whole number an Int holds: $value" }
         }
+
         fun doubleOrNull(field: String): Double? = typed<Number>(field, "a number")?.toDouble()
         fun int(field: String): Int = required(field, intOrNull(field))
         fun booleanOrNull(field: String): Boolean? = typed<Boolean>(field, "a boolean")

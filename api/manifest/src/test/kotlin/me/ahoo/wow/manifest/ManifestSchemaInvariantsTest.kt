@@ -126,13 +126,25 @@ class ManifestSchemaInvariantsTest {
 
         /** [tree] with its one context changed by [change]. */
         @Suppress("UNCHECKED_CAST")
-        private fun context(tree: Map<String, Any?>, change: (Map<String, Any?>) -> Map<String, Any?>) =
-            tree + ("contexts" to listOf(change((tree.getValue("contexts") as List<*>).single() as Map<String, Any?>)))
+        private fun context(
+            tree: Map<String, Any?>,
+            change: (Map<String, Any?>) -> Map<String, Any?>,
+        ): Map<String, Any?> {
+            val context = (tree.getValue("contexts") as List<*>).single() as Map<String, Any?>
+            return tree + ("contexts" to listOf(change(context)))
+        }
 
         /** [node] with the first entry of its list [field] changed by [change]. */
         @Suppress("UNCHECKED_CAST")
-        private fun first(node: Map<String, Any?>, field: String, change: (Map<String, Any?>) -> Map<String, Any?>) =
-            (node.getValue(field) as List<Map<String, Any?>>).let { node + (field to listOf(change(it[0])) + it.drop(1)) }
+        private fun first(
+            node: Map<String, Any?>,
+            field: String,
+            change: (Map<String, Any?>) -> Map<String, Any?>,
+        ): Map<String, Any?> {
+            val entries = node.getValue(field) as List<Map<String, Any?>>
+            val changed = listOf(change(entries.first())) + entries.drop(1)
+            return node + (field to changed)
+        }
 
         /** Each integer of the format, by what it is, and a Manifest that holds a value in its place. */
         private val INTEGERS: Map<String, (Any) -> Map<String, Any?>> = mapOf(
