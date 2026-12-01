@@ -34,9 +34,10 @@ import tools.jackson.databind.JsonNode
 /**
  * A recursive type whose values hold a `@Sensitive` value fails every masked path rather than answer that value raw
  * below the recursion, where no mask path reaches (#7400). The build refuses such a type, so the node meets it only in
- * a Manifest another build wrote: its own fails the read, the schema and the writer of that type; a peer's contract,
- * which the node reads only for a scheduled command's schema, fails the reads and the publication of the schedules
- * that hold such a command, never the node. A recursive type of nothing sensitive reads as before. The defs are the
+ * a Manifest another build wrote: its own fails the read, the schema and the writer of that type; a schedule of a
+ * command of such a type (a peer's contract, which the node reads only for a scheduled command's schema, or its own)
+ * answers that command null, read and published, as one the node holds no schema of (#7711): no read fails, nor the
+ * node. A recursive type of nothing sensitive reads as before. The defs are the
  * generator's own (`RecursiveSensitivesTest`'s snapshot, [ManifestFixtures.RECURSIVE_DEFS]), its `label` marked as
  * an older build would have left it.
  */

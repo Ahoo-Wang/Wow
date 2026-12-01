@@ -32,10 +32,12 @@ import org.junit.jupiter.api.Test
 /**
  * The build and the read side decide a write-only removal by two derivations (#7711, D503 ⑫): the build's walk
  * (`SensitiveSchemas.removals`, which `manifest-tools` asks) refuses early, and the read side decides where it joins a
- * union's alternatives, refusing where it compiles the payload's model. This table holds the two together, one row a shape: the
- * generated shapes, every shape a review named, and the probes'. Where they differ, the row says which way and why it
- * is closed. No row reads "the build accepts, the read answers the value", and none the build accepts loses a readable
- * value; the one row that does is one the build refuses (`items: true`).
+ * union's alternatives, refusing where it compiles the payload's model. This table holds the two together, one row a
+ * shape: the generated shapes, the shapes the reviews named of a union or a null alternative, and the probes'. Where
+ * they differ, the row says which way and why it is closed. No row reads "the build accepts, the read answers the
+ * value", and none the build accepts loses a readable value; the rows that do are ones the build refuses (a tuple of no
+ * `items`, or of `items: true`). One shape a review named is not here: a typed map beside a property whose name no
+ * query path takes (#7746), which is no union and which `WriteOnlyUnqueriedNamesTest` shows.
  *
  * A stored value holds write-only values `W…` and readable ones `R…`: a read decides a removal when it answers no `W`
  * and every `R`, through the read's mask and the writer's.
@@ -210,6 +212,20 @@ class WriteOnlyUnionTableTest {
                 Row(mapOf("type" to "array", "prefixItems" to listOf(card), "items" to false), tuple, Build.ACCEPTS, Read.DECIDES),
             // The reader reads `items: true` as no items, so a later position is pruned by the first one's schema: the
             // build refuses it, and a read of a Manifest that holds it anyway removes a readable value (reported).
+            // No `items` allows any value after the prefix, as `items: true` does: the build counts it as one more position.
+            "a tuple of no items" to Row(
+                mapOf("type" to "array", "prefixItems" to listOf(card)),
+                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
+                Build.REFUSES,
+                Read.OVER_REMOVES,
+            ),
+            // A property write-only in its one alternative not null, by either spelling of null: removed by its name.
+            "a write-only alternative beside a null written as a type list" to Row(
+                oneOf(pin, mapOf("type" to listOf("null"))),
+                listOf(""""W1"""", "null"),
+                Build.ACCEPTS,
+                Read.DECIDES,
+            ),
             "a tuple whose items are true" to Row(
                 mapOf("type" to "array", "prefixItems" to listOf(card), "items" to true),
                 listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),

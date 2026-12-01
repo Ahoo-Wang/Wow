@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.query.events
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -37,6 +41,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * The schema a schedule's command is masked by (#7711): the first command of its type a Manifest names with its schema
@@ -65,6 +70,7 @@ class ScheduledCommandSchemasTest {
                         commands = listOf(
                             CommandManifest("Charge", schema = Manifest.schemaRef("Charge")),
                             CommandManifest("Walk", schema = Manifest.schemaRef("Walk")),
+                            CommandManifest("Remark", schema = Manifest.schemaRef("Remark")),
                         ),
                     ),
                 ),
@@ -80,6 +86,8 @@ class ScheduledCommandSchemasTest {
             // A recursive type that holds a write-only property: no read reaches below the recursion.
             "Walk" to cls("Walk", "node" to ref("Node")),
             "Node" to cls("Node", "next" to ref("Node"), "pin" to pin),
+            // A schema the read side compiles: its command answered with what it declares.
+            "Remark" to cls("Remark", "note" to string),
         ),
     )
 
@@ -116,6 +124,7 @@ class ScheduledCommandSchemasTest {
 
     private val charge = schedule("Charge", """{"payment":{"pin":"1234"}}""")
     private val walk = schedule("Walk", """{"node":{"pin":"1234","next":{"pin":"5678"}}}""")
+    private val remark = schedule("Remark", """{"note":"n","added":"a"}""")
 
     /** The command a schedule [event] answers, read and published. */
     private fun answered(event: String): List<String> = listOf(
@@ -135,8 +144,34 @@ class ScheduledCommandSchemasTest {
         answered(walk).assert().containsOnly("null")
     }
 
+    /** The WARN and higher events of [PayloadMasks]' log while [block] runs. */
+    private fun logged(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(PayloadMasks::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        return try {
+            block()
+            synchronized(appender) { appender.list.toList() }.filter { it.level.isGreaterOrEqual(Level.WARN) }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
     @Test
-    fun `an events query answers such a command null and its other events as they are`() {
+    fun `a command schema that does not compile is said once for its type, by its type and the reason, no value`() {
+        val warned = logged {
+            answered(walk)
+            answered(walk)
+        }
+        warned.map { it.level }.assert().containsExactly(Level.WARN)
+        warned.single().formattedMessage.assert()
+            .contains("shop.order.Walk", "below the recursive reference")
+            .doesNotContain("1234", "5678")
+    }
+
+    @Test
+    fun `an events query answers such a command null and a command of a schema it compiles by its schema`() {
         val stream = EventStreamRecord(
             ref = type.ref("t", "o-1"),
             version = 1,
@@ -147,6 +182,7 @@ class ScheduledCommandSchemasTest {
             events = listOf(
                 EventRecord(Schedules.SCHEDULE_SET, 1, walk),
                 EventRecord(Schedules.SCHEDULE_SET, 1, charge),
+                EventRecord(Schedules.SCHEDULE_SET, 1, remark),
             ),
             scope = Scope.NONE,
         )
@@ -160,6 +196,7 @@ class ScheduledCommandSchemasTest {
         )
         val query = ListQuery(AggregateIdFilter("o-1"), limit = 10)
         val rows = runBlocking { gateway.list(query, QueryCaller.IN_PROCESS).toList() }
-        rows.single()["events"].values().map { it["body"]["command"].toString() }.assert().containsOnly("null")
+        rows.single()["events"].values().map { it["body"]["command"].toString() }.assert()
+            .containsExactly("null", "null", """{"note":"n"}""")
     }
 }

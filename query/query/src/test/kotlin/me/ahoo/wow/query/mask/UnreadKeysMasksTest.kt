@@ -34,9 +34,9 @@ import tools.jackson.databind.JsonNode
 /**
  * A payload whose schema holds a `@Sensitive` value below a key no walk reads, or a reference no walk follows (#7691),
  * fails every masked path of the node's own Manifest, as a recursive type of one does ([RecursiveMasksTest]): the read,
- * the schema and the writer of that payload, the events model through its variants. A peer's contract, which the node
- * reads only for a scheduled command's schema, fails the reads and the publication of the schedules that hold such a
- * command, never the node. And a schema without `type` that holds an array's keywords and an object's is either, each
+ * the schema and the writer of that payload, the events model through its variants. A schedule of a command of such a
+ * schema (a peer's contract, which the node reads only for a scheduled command's schema, or its own) answers that
+ * command null, read and published, as one the node holds no schema of (#7711): no read fails, nor the node. And a schema without `type` that holds an array's keywords and an object's is either, each
  * masked.
  */
 class UnreadKeysMasksTest {
