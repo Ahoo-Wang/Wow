@@ -22,9 +22,9 @@ import java.sql.SQLException
 import java.sql.Statement
 
 /**
- * A transaction's connection whose first statement also carries the transaction's [bound] (`SET LOCAL`, `SET
- * TRANSACTION READ ONLY`), in the same round trip: the statement's text is the bound, then the statement, which pgjdbc
- * sends as one message. A caller sees plain JDBC: an execution steps past the bound's results to the statement's own.
+ * A transaction's connection whose first statement also carries the transaction's [bound] (`SET LOCAL`, a query's
+ * `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`), in the same round trip: the statement's text is the
+ * bound, then the statement, which pgjdbc sends as one message. A caller sees plain JDBC: an execution steps past the bound's results to the statement's own.
  *
  * pgjdbc cannot batch a statement of several statements, so a first prepared statement refuses to batch
  * ([IllegalStateException]): a store that needs a batch first sends a statement of its own before it, which carries

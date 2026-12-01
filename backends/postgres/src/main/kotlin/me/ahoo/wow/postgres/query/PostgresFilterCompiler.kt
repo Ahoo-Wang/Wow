@@ -443,8 +443,8 @@ internal class PostgresFilterCompiler(
         /**
          * The [operands] of a membership of an integer column, [values] as equality binds each ([integral]): `int8[]`
          * when every one is an `int8`, so the column is compared as it is and its index serves the membership (#7593).
-         * Otherwise (an integer past a long; admission refuses a decimal of an integer field) `numeric[]`, which holds
-         * it exactly, the column cast to it.
+         * Otherwise (an integer past a long or a JSON `null`, which match no row; admission refuses a decimal or a
+         * string of an integer field) `numeric[]`, as before, the column cast to it.
          */
         private fun integralArray(values: List<SqlParameter>, operands: List<JsonNode>): SqlParameter {
             val longs = values.mapNotNull { (it as? SqlParameter.Int8)?.value }

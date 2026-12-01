@@ -85,9 +85,8 @@ object PostgresTimeouts {
      * Bounds the transaction [connection] has just opened by its network timeout: its statements and its
      * lock waits by [serverMillis], its idle time, between two statements, by twice the network timeout. A query's
      * transaction gives its own budget instead ([statementMillis]) and is [readOnly], of one snapshot
-     * ([TransactionBound]). One round trip,
-     * before the transaction's first statement; nothing on a connection without a network timeout that is given
-     * neither. A store's own transaction sends them with its first statement instead ([inTransaction]).
+     * ([TransactionBound]). One round trip, before the transaction's first statement (`SET TRANSACTION` fails after a
+     * query); nothing on a connection without a network timeout that is given neither. A store's own transaction sends them with its first statement instead ([inTransaction]).
      */
     fun boundTransaction(connection: Connection, statementMillis: Long? = null, readOnly: Boolean = false) {
         val bound = transactionBound(connection, statementMillis, readOnly) ?: return
@@ -135,8 +134,9 @@ object PostgresTimeouts {
      * A [readOnly] transaction is a query's, and reads one snapshot: `REPEATABLE READ`, so a read of two statements (a
      * keyset window's two parts, an offset page's rows and total) answers as of one moment, never with a row a commit
      * between them moved from one to the other. A transaction that only reads pays nothing for it: its snapshot is taken
-     * at its first query, as `READ COMMITTED` takes one at each, and PostgreSQL fails no such transaction to serialize
-     * it: at this level only a write or a row lock can fail so.
+     * at its first query, as `READ COMMITTED` takes one at each, and at this level a primary fails it for no
+     * serialization, which only a write or a row lock can meet. (A standby may still cancel a query that conflicts with
+     * its recovery, at any level; one snapshot held over two statements is exposed to that a little longer.)
      */
     internal class TransactionBound(
         private val network: Int,

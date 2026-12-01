@@ -49,9 +49,8 @@ internal inline fun <T> DataSource.autoCommitted(block: (Connection) -> T): T = 
  * Runs [block] in one transaction of [connection]: commits when it returns, rolls back whatever it did when it
  * throws, and leaves the connection in the autocommit mode it found it in. The transaction is bounded on the server
  * by the connection's network timeout first, or by [statementMillis] for its statements, is [readOnly] when asked
- * (and then reads one snapshot, `REPEATABLE READ`),
- * and commits [asynchronous]ly, without waiting for its WAL flush, when asked ([PostgresTimeouts.transactionBound]),
- * and only it: `SET LOCAL` ends with it. The bound costs no round trip of its own: [block] gets the connection as a
+ * (and then reads one snapshot, `REPEATABLE READ`), and commits [asynchronous]ly, without waiting for its WAL flush,
+ * when asked ([PostgresTimeouts.transactionBound]), and only it: `SET LOCAL` ends with it. The bound costs no round trip of its own: [block] gets the connection as a
  * [BoundConnection], whose first statement carries it.
  */
 internal inline fun <T> inTransaction(

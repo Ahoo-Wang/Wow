@@ -113,10 +113,11 @@ class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, 
 
     private companion object {
         /**
-         * How a query's transaction starts: read-only, with its bounds, in the text of its first statement. Every
-         * transaction of the stores bounds itself (`SET LOCAL statement_timeout`), so only a query's starts read-only.
+         * How a query's transaction starts: `SET TRANSACTION` (one snapshot, read-only), with its bounds, in the text
+         * of its first statement. Every transaction of the stores bounds itself with `SET LOCAL` alone
+         * (`statement_timeout`), so only a query's starts with `SET TRANSACTION`.
          */
-        const val QUERY_START = "SET TRANSACTION READ ONLY"
+        const val QUERY_START = "SET TRANSACTION"
         const val HOLD_SECONDS = 30L
     }
 }

@@ -57,6 +57,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.math.BigInteger
 
 class PostgresSnapshotSqlCompilerTest {
     private val schema = QueryTestSchemas.SCHEMA
@@ -235,7 +236,7 @@ class PostgresSnapshotSqlCompilerTest {
         member("version", 3, Long.MAX_VALUE).assert().contains(SqlParameter.Array("int8", listOf(3L, Long.MAX_VALUE)))
         // An integer past a long is no int8: the whole array stays numeric, which holds it exactly (admission refuses
         // a decimal operand of an integer field).
-        val past = Long.MAX_VALUE.toBigInteger() + java.math.BigInteger.ONE
+        val past = Long.MAX_VALUE.toBigInteger() + BigInteger.ONE
         member("lastEventTime", 3, past).assert()
             .contains(SqlParameter.Array("numeric", listOf(BigDecimal.valueOf(3), BigDecimal(past))))
         // A state field compares as numeric whatever its declared number type: its array stays numeric.

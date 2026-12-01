@@ -47,7 +47,7 @@ import javax.sql.DataSource
  * see: read at `READ COMMITTED`, each statement took a snapshot of its own, and a row whose key was cleared between them
  * was in the window twice.
  */
-class PostgresQuerySnapshotTest {
+class PostgresQueryRepeatableReadTest {
     private val type = AggregateType("snap_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
 
     /** The change the next connection lent commits, on a connection of its own, before its second statement. */
