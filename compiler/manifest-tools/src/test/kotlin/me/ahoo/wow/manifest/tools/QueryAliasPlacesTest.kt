@@ -241,4 +241,22 @@ class QueryAliasPlacesTest {
         val events = complete(aggregate(OneAddressState::class.java, events = sameName))
         events.defs.keys.assert().contains(OneAddressState::class.java.name, Shipped::class.java.name)
     }
+
+    @Test
+    fun `an alias below a property write-only through a reference or a part holds no place, as the reader reads none`() {
+        val city = mapOf("type" to "string", QueryKeywords.ALIAS_KEYWORD to listOf("state.shipping.town"))
+        val address = mapOf("type" to "object", "properties" to mapOf("city" to city))
+        val defs = mapOf(
+            "Plan" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "home" to address,
+                    "office" to mapOf("\$ref" to "#/\$defs/Secret"),
+                    "spare" to mapOf("allOf" to listOf(address, mapOf("writeOnly" to true))),
+                ),
+            ),
+            "Secret" to address + ("writeOnly" to true),
+        )
+        QueryAliasPlaces.problems(plan("Plan"), defs).assert().isEmpty()
+    }
 }

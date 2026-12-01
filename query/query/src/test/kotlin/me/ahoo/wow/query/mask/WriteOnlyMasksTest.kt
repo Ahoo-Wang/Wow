@@ -177,8 +177,6 @@ class WriteOnlyMasksTest {
             mapOf("type" to "array", "prefixItems" to listOf(mapOf("const" to id), value))
         mapOf(
             "alternatives" to (mapOf("oneOf" to listOf(written, readable)) to "code"),
-            "parts" to (mapOf("allOf" to listOf(written, readable)) to "code"),
-            "siblings" to ((ref("B") + ("properties" to mapOf("code" to pin))) to "code"),
             "an open alternative" to
                 (mapOf("oneOf" to listOf(written, mapOf("type" to "object", "additionalProperties" to string))) to "code"),
             "a recursion" to (ref("Node") to "secret"),
@@ -189,6 +187,14 @@ class WriteOnlyMasksTest {
                         classOf("ByVoucher", "card" to classOf("Voucher", "number" to string)),
                     ),
                 ) to "card.number"
+                ),
+            "an open map one level down" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("ByCard", "card" to classOf("Card", "number" to pin)),
+                        classOf("ByMap", "card" to mapOf("type" to "object", "additionalProperties" to string)),
+                    ),
+                ) to "number"
                 ),
             "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
             "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
@@ -309,5 +315,25 @@ class WriteOnlyMasksTest {
         val record = json("""{"state":{"lines":[{"pin":"1234","sku":"s"}]}}""") as ObjectNode
         checkNotNull(SchemaMasker.create(schema)).mask(record)["state"].toString().assert()
             .isEqualTo("""{"lines":[{"sku":"s"}]}""")
+    }
+
+    @Test
+    fun `parts or siblings that add the mark, and an empty class beside a removal, are read as one object, closed`() {
+        val readable = classOf("B", "code" to string, "a" to string)
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf(
+                "parts" to mapOf("allOf" to listOf(readable, mapOf("properties" to mapOf("code" to pin)))),
+                "siblings" to (ref("B") + ("properties" to mapOf("code" to pin))),
+                // A sealed type's `data object`, a class of no property, beside a subtype holding a write-only name.
+                "lock" to mapOf("oneOf" to listOf(classOf("Keyed", "key" to pin), classOf("Open"))),
+            ),
+            extra = mapOf("B" to readable),
+        )
+        val stored = """{"parts":{"code":"k","a":"x"},"siblings":{"code":"k","a":"x"},"lock":{"key":"k"}}"""
+        val answered = """{"parts":{"a":"x"},"siblings":{"a":"x"},"lock":{}}"""
+        val masks = PayloadMasks(shapes)
+        masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+            .isEqualTo(answered)
     }
 }

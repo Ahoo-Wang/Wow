@@ -107,6 +107,20 @@ sealed interface Auth {
 
 data class Login(val auth: Auth)
 
+/** A sealed type whose empty subtype, a `data object`, is a closed class beside one holding a write-only name. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+@JsonSubTypes(
+    JsonSubTypes.Type(Lock.Keyed::class, name = "keyed"),
+    JsonSubTypes.Type(Lock.Open::class, name = "open"),
+)
+sealed interface Lock {
+    data class Keyed(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val key: String) : Lock
+
+    data object Open : Lock
+}
+
+data class Safe(val lock: Lock)
+
 /**
  * A property a schema marks `writeOnly` is never answered nor published (#7711): a node removes it by its name, as
  * the closed object it is in and the writer's walk of the schema say. So the build refuses, naming the payload, the
@@ -191,16 +205,34 @@ class WriteOnlyShapesTest {
     }
 
     @Test
-    fun `parts and a reference's siblings that disagree should fail the generation, as an open alternative should`() {
+    fun `alternatives that disagree should fail the generation, as an open alternative should, at any depth`() {
         val written = """{"type":"object","properties":{"code":{"type":"string","writeOnly":true}}}"""
         val readable = """{"type":"object","properties":{"code":{"type":"string"}}}"""
+        val map = """{"type":"object","additionalProperties":{"type":"string"}}"""
         mapOf(
-            "parts" to """{"allOf":[$written,$readable]}""",
             "alternatives" to """{"oneOf":[$written,$readable]}""",
-            "an open alternative" to """{"oneOf":[$written,{"type":"object","additionalProperties":{"type":"string"}}]}""",
+            "an open alternative" to """{"oneOf":[$written,$map]}""",
+            "an open object one level down" to
+                """{"oneOf":[{"type":"object","properties":{"card":$written}},""" +
+                """{"type":"object","properties":{"card":$map}}]}""",
         ).forEach { (shape, schema) ->
             refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert().describedAs(shape)
                 .contains("shop.plan state: state.cards", "write-only", "code")
         }
+    }
+
+    @Test
+    fun `parts or a reference's siblings that add the mark are one object, taken, its name write-only`() {
+        val written = """{"type":"object","properties":{"code":{"type":"string","writeOnly":true}}}"""
+        val readable = """{"type":"object","properties":{"code":{"type":"string"}}}"""
+        // A reference's siblings are the node's reader row's (WriteOnlyMasksTest): a declared schema here holds parts.
+        val overrides = mapOf("${Purse::class.java.name}#cards" to """{"allOf":[$readable,$written]}""")
+        SchemaIntrospector(javaClass.classLoader, overrides).complete(stateFragment(Purse::class.java))
+    }
+
+    @Test
+    fun `a sealed type's empty subtype is a closed class, taken beside one holding a write-only name`() {
+        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Safe::class.java)).defs
+        SensitiveSchemas.writeOnlyIn(defs.getValue(Safe::class.java.name), defs).assert().isEqualTo("key")
     }
 }
