@@ -16,12 +16,17 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.Executor
@@ -51,6 +56,22 @@ import org.junit.jupiter.api.Test
  * (`CommandWire.target`); one of an older version writes the caller moved to where it acts and no target.
  */
 class IntakeRelayedCallersTest {
+    /** A box's seal, which only the service's own code sends. */
+    @InternalCommand
+    data class Seal(val reason: String)
+
+    data class Sealed(val reason: String)
+
+    class BoxState
+
+    private val box = AggregateType(SHOP, "box")
+
+    private val boxModel = aggregate<BoxState>(SHOP, "box") {
+        initial { BoxState() }
+        decide<Seal>(Creation.ALLOWED) { _, body -> Decision.events(Sealed(body.reason)) }
+        evolve<Sealed> { }
+    }
+
     private val log = InMemoryEventLog()
     private val topics = InMemoryTopics(1)
     private val sourceTopics = SourceTopics(topics, "", topics, intake = true)
@@ -66,7 +87,13 @@ class IntakeRelayedCallersTest {
             Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
             WaitOptions(),
         )
-        return CommandIntake(SHOP, listOf(cartModel()), coordinator, sourceTopics, admissionOf(tenants = tenants))
+        return CommandIntake(
+            SHOP,
+            listOf(cartModel(), boxModel),
+            coordinator,
+            sourceTopics,
+            admissionOf(tenants = tenants),
+        )
     }
 
     private val alice = Caller.of("acme", Scope("alice"), "alice")
@@ -123,6 +150,32 @@ class IntakeRelayedCallersTest {
             log.read(CART.ref("acme", "alice")).toList().map { it.operator!!.actedElsewhere }
                 .assert().containsExactly(false, true)
         }
+
+    /** A seal of box `b-1`, sent by [caller]: none for the service's own code. */
+    private fun seal(id: String, caller: Caller?) = ClusterCodec.wire(
+        "shop.box.Seal",
+        Command(id, id, box.ref("acme", "b-1"), Seal("audit"), caller = caller),
+        ReplyTo("desk", "DeskSaga.onAsked", box.ref("acme", "order-1"), 1),
+        actingTenant = "acme",
+    )
+
+    /**
+     * #7676: a caller's request relayed for an internal command (`@InternalCommand`) is one this context does not have,
+     * as its public port answers it: `wow.command.unhandled` with its REJECTED result, as an unknown command type, by the
+     * resolved command's own mark. The service's own command, with no caller or as its own identity, runs as before.
+     */
+    @Test
+    fun `a caller's request for an internal command is unhandled, and the service's own runs`(): Unit = runBlocking {
+        val intake = intake(TenantPolicy.CALLERS)
+        intake.execute(seal("c-1", alice), null)
+        val refused = refusals().single()
+        refused.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+        refused.message.assert().isEqualTo("shop.box has no command type shop.box.Seal.")
+        log.read(box.ref("acme", "b-1")).toList().assert().isEmpty()
+        intake.execute(seal("c-2", null), null)
+        intake.execute(seal("c-3", Caller.ofService(SHOP_SERVICE, "acme")), null)
+        log.read(box.ref("acme", "b-1")).toList().assert().hasSize(2)
+    }
 
     @Test
     fun `a caller of another tenant is refused a type this node fixes to the platform tenant`(): Unit = runBlocking {

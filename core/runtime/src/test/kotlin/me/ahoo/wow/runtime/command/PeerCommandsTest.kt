@@ -582,6 +582,44 @@ class PeerCommandsTest {
             wire.actingTenant.assert().isEqualTo(TENANT)
         }
 
+    /**
+     * #7676: a peer's internal command, as its contract marks it, is none of its commands to a caller's request: the
+     * relaying node refuses it as one the peer does not have, `wow.command.unhandled`, and writes nothing. The service as
+     * itself relays it.
+     */
+    @Test
+    fun `a caller's request for a peer's internal command should be refused before anything is written`(): Unit =
+        runBlocking {
+            val contract = stockManifest().copyWith(
+                contexts = stockManifest().contexts.map { context ->
+                    context.copyWith(
+                        aggregates = context.aggregates.map { aggregate ->
+                            aggregate.copyWith(
+                                commands = aggregate.commands.map {
+                                    if (it.name == "Restock") it.copyWith(internal = true) else it
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            val sales = salesNode(stockContract = contract).also { it.start() }
+            fun restock(caller: Caller) = ServerCommandRequest.of(
+                Restock("i-1", 1),
+                ITEM.ref(TENANT, "i-1"),
+                caller = caller,
+                wait = WaitPlan.ACCEPTED,
+            )
+            val refused = sales.gateway.execute(restock(clerk))
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+            refused.error!!.message.assert().isEqualTo("$ITEM has no command ${Restock::class.java.name}.")
+            topics.messages(COMMANDS).assert().isEmpty()
+            val own = sales.gateway.execute(restock(Caller.ofService(SALES_SERVICE, TENANT)))
+            own.status.assert().describedAs(own.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            topics.messages(COMMANDS).assert().hasSize(1)
+        }
+
     @Test
     fun `a peer's command should carry its caller's application, never one its request names (#6536)`(): Unit =
         runBlocking {
