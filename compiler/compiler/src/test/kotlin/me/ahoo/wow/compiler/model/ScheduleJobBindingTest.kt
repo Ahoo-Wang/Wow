@@ -222,13 +222,66 @@ class ScheduleJobBindingTest {
             .contains("handler Wrong.misnamed names its job \"bad name\"")
             .contains("handler Wrong.misnamed runs by \"0 0 *\", of 3 fields")
             .contains("handler Wrong.misnamed runs in the time zone \"Mars/Olympus\", which is not one")
-            .contains("handler Wrong.both is @OnSchedule and @OnEvent or @OnRejected")
+            .contains("handler Wrong.both is both @OnSchedule and @OnEvent: a job's handler takes its ticks only")
             .contains("handler Wrong.params must take a me.ahoo.wow.api.schedule.ScheduleTick first")
             .contains("handler Wrong.params takes kotlin.String")
             .contains("handler Wrong.params takes 3 parameters")
             .contains("handler Wrong.returns returns kotlin.String")
             .contains("processor Wrong declares the job same twice, differently")
             .contains("handler Wrong.hidden is private")
+    }
+
+    @Test
+    fun `a job handler that is a handler of another kind too should fail, naming both annotations`() {
+        // Each other kind takes something else first, so its own check of the first parameter refused it too (#7520).
+        val clashing = SourceFile.kotlin(
+            "Clashing.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnCommitted
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.OnRejected
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            @Saga
+            object Clashing {
+                @OnSchedule(name = "event", cron = "@daily")
+                @OnEvent
+                fun event(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "rejected", cron = "@daily")
+                @OnRejected
+                fun rejected(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "committed", cron = "@daily")
+                @OnCommitted
+                fun committed(tick: ScheduleTick) = Unit
+            }
+
+            abstract class Scheduled {
+                @OnSchedule(name = "inherited", cron = "@daily")
+                @OnCommitted
+                open fun inherited(tick: ScheduleTick) = Unit
+            }
+
+            // An override that leaves the annotations out is still a receipt handler, and refused as both.
+            @Saga
+            class Overriding : Scheduled() {
+                override fun inherited(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, clashing)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "handler Clashing.event is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Clashing.rejected is both @OnSchedule and @OnRejected: a job's handler takes its ticks only",
+            "handler Clashing.committed is both @OnSchedule and @OnCommitted: a job's handler takes its ticks only",
+            "handler Overriding.inherited is both @OnSchedule and @OnCommitted: a job's handler takes its ticks only",
+        )
     }
 
     @Test
