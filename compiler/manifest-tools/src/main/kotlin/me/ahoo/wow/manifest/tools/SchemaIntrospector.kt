@@ -464,14 +464,13 @@ internal class SchemaIntrospector(
             return names
         }
 
-        /** The property Jackson takes [member] as: a field's, by its name, or a computed getter's ([computed]). */
-        private fun propertyOf(member: MemberScope<*, *>): BeanPropertyDefinition? = if (member is FieldScope) {
-            // The class being described, not the one that declares the field: its creator is the one Jackson uses.
-            getBeanDescriptionForClass(member.declarationDetails.schemaTargetType).findProperties()
-                .firstOrNull { it.internalName == member.declaredName }
-        } else {
-            computed(member as MethodScope)
-        }
+        /**
+         * The property Jackson takes [field] as, by its name, in the class being described, not the one that declares
+         * the field: its creator is the one Jackson uses.
+         */
+        private fun propertyOf(field: FieldScope): BeanPropertyDefinition? =
+            getBeanDescriptionForClass(field.declarationDetails.schemaTargetType).findProperties()
+                .firstOrNull { it.internalName == field.declaredName }
 
         /**
          * Whether [member]'s value takes `null` as Wow's JSON reads and writes it (#7706): a Kotlin property's by its
