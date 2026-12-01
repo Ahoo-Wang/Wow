@@ -163,6 +163,37 @@ class ManifestLoaderTest {
     }
 
     @Test
+    fun `a fragment that names a schema it does not hold fails the start, naming the reference and the fragment`() {
+        // A fragment the build did not write: it names the schemas of Deposit and Deposited, and holds neither. The
+        // other fragment names no schema.
+        val bank = accountManifest(null, "bank")
+        fragment("bank", bank.copyWith(defs = bank.defs - "Deposit" - "Deposited"))
+        fragment("ledger", Manifest(contexts = listOf(ContextManifest("ledger"))))
+        val classLoader = classLoader(BankModels::class.java, LedgerModels::class.java)
+
+        val problems = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }.problems
+        problems.single().assert().isEqualTo(
+            "fragment META-INF/wow/manifest/bank.json refers to schemas it does not hold: #/\$defs/Deposit, " +
+                "#/\$defs/Deposited; generate the fragment with the Wow Gradle plugin, which writes every schema it " +
+                "names, or give it these schemas",
+        )
+    }
+
+    @Test
+    fun `a fragment whose schema refers to a definition it does not hold fails the start, naming it`() {
+        // The schema of Deposit is held, and its amount refers to a definition the fragment lacks.
+        val bank = accountManifest(null, "bank")
+        val deposit = mapOf("type" to "object", "properties" to mapOf("amount" to mapOf("\$ref" to "#/\$defs/Amount")))
+        fragment("bank", bank.copyWith(defs = bank.defs + ("Deposit" to deposit)))
+
+        val problems = assertThrows<ManifestLoadException> {
+            ManifestLoader(classLoader(BankModels::class.java)).load(NODE_SERVICE)
+        }.problems
+        problems.single().assert()
+            .startsWith("fragment META-INF/wow/manifest/bank.json refers to schemas it does not hold: #/\$defs/Amount;")
+    }
+
+    @Test
     fun `conflicting fragments fail with every conflict listed`() {
         // Both fragments declare context bank, with its aggregate, command and event.
         fragment("bank", accountManifest(null, "bank"))
@@ -284,9 +315,13 @@ class ManifestLoaderTest {
             start = SubscriptionStart.BEGINNING,
         )
         val bank = accountManifest(null, "bank")
+        // The fragment holds the peer event's schema, as a completed fragment does.
         fragment(
             "bank",
-            bank.copyWith(contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(peerHandler)) })
+            bank.copyWith(
+                contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(peerHandler)) },
+                defs = bank.defs + ("billing.Charged" to mapOf("type" to "object")),
+            ),
         )
         val classLoader = classLoader(BankModels::class.java)
 
