@@ -65,9 +65,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * - in service mode, on the internal port with `Wow-Call`: the caller's own tenant, scope, operator and application as
  *   the root context, a new command id its own root, and beside them its reach across scopes and the
- *   [CommandRequest.targetScope] it names ([rootOf]), which the peer admits as that caller's request, by its own rules
- *   (#7509); the peer answers once the command is committed, so [send], [wait] and [stream] answer that one result,
- *   whatever the request's wait plan;
+ *   [CommandRequest.targetScope] it names ([rootOf]): the peer decides by its own rules whether that caller may send it
+ *   there and where it lands (#7509), and runs it as this service's derived command (#7692); the peer answers once the
+ *   command is committed, so [send], [wait] and [stream] answer that one result, whatever the request's wait plan;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
  *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop.
  *

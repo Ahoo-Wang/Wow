@@ -133,7 +133,7 @@ class CallerAdmission private constructor(
                 return Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
             }
             val tenantId = try {
-                if (called) tenants.tenantOf(type, target?.tenantId, acting) else tenants.tenantOf(type, caller, target)
+                tenantOf(type, caller, target, tenants, called, acting)
             } catch (conflict: TenantConflictException) {
                 return Refused(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
             }
@@ -154,6 +154,23 @@ class CallerAdmission private constructor(
             }
             return of(caller, target, tenantId)
         }
+
+        /**
+         * The tenant a command of [type] that [caller] sends in [target] is in ([tenants]' one rule): a [called] one,
+         * a service's synchronous call, in the tenant its root names for the [acting] tenant its saga acts for; any
+         * other in the target's, else the caller's. A [TenantConflictException] when it names another than the type's
+         * fixed one. The rule of [admit] and of a transformation's result, which decide a command's tenant alike.
+         */
+        @JvmStatic
+        fun tenantOf(
+            type: AggregateType,
+            caller: Caller,
+            target: TargetScope?,
+            tenants: TenantPolicy,
+            called: Boolean,
+            acting: String?,
+        ): String =
+            if (called) tenants.tenantOf(type, target?.tenantId, acting) else tenants.tenantOf(type, caller, target)
 
         /** The most characters of one request fact a command records; the rest is cut off. */
         const val MAX_FACT_LENGTH: Int = 512

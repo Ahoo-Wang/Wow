@@ -262,9 +262,12 @@ sealed interface CommandBody {
  * existing one is not checked against them, its propagating facts are [facts] (not the calling service's own), and its
  * result is the one at COMMITTED.
  *
- * A call made for a caller's [request] (a service's `wow-client` in service mode) is no derived command: its
- * [tenantId], [scope] and [operator] are the caller's own, and the target admits it as that caller's request, the caller
- * as [callerOf] reads it, in the target the request names (#7509).
+ * A call made for a caller's [request] (a service's `wow-client` in service mode) has [tenantId], [scope] and
+ * [operator] of the caller's own. Admission decides it for that caller, as [callerOf] reads it, in the target the
+ * request names: its reserved subject, its reach or a target this node reserves, a type's fixed tenant, the platform
+ * tenant (#7509). The command then runs as a derived one, as a saga's call does: under the root's causation, no caller
+ * recorded, so the kernel asks nothing of the caller of the aggregate it changes, nor do its access policy and the
+ * authorizer (#7692).
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
@@ -319,6 +322,10 @@ class CallContext @InternalWowApi constructor(
     init {
         require(commandId.isNotBlank()) { "A call names its command id." }
         require(tenantId.isNotBlank()) { "A call names its tenant." }
+        // A reach across scopes is an authenticated caller's: one with no subject has none to claim (#7509).
+        require(request?.crossScope != true || operator != null) {
+            "A call's root that names no operator, an anonymous caller, may not act across scopes."
+        }
     }
 
     override fun equals(other: Any?): Boolean =

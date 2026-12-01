@@ -53,8 +53,12 @@ object CallHeader {
  * Two kinds of call carry it. A saga's call ([request] null) acts for the root command its saga derived from, which its
  * own service admitted: the target takes it as the service's own derived command. A service's request for a caller
  * (`wow-client` in service mode: its commands and its reads) carries [request]: [tenantId], [ownerId], [spaceId] and
- * [operator] are then the caller's own, as the calling service authenticated it, and the target admits the request as
- * that caller's, by its own rules (#7509).
+ * [operator] are then the caller's own, as the calling service authenticated it. The target decides by its own rules
+ * whether that caller may send the command there and where it lands: its reserved subjects, the caller's reach or a
+ * target it reserves, a type's fixed tenant, the platform tenant (#7509). It then runs the command as the service's own
+ * derived command, as a saga's call: under the root's causation and with no caller recorded, so neither the
+ * aggregate's owner and space, nor its access policy, nor the authorizer asks anything of the caller (#7692). A read
+ * runs as that caller, its scope and access policies restricting it.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
  * call did not run there. A reader of the release before [request] drops it, as any member it does not know.

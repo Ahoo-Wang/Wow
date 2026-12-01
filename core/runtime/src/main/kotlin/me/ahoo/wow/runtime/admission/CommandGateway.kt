@@ -101,7 +101,11 @@ import kotlin.time.Duration
  *      from a service, the command's id, tenant, scope, operator, causation and propagating request facts
  *      ([CallContext.facts]) are the call's: a derived command, executed with the
  *      call's wait context as one from another context's command topic, and answered at COMMITTED, apart from
- *      the caller and within the default wait timeout ([WaitCoordinator.call]);
+ *      the caller and within the default wait timeout ([WaitCoordinator.call]). A call made for a caller's request
+ *      ([CallContext.request]) is admitted for that caller instead ([CallContext.callerOf]: the reserved subject, the
+ *      target, the tenant and the platform tenant above, #7509), its operator recorded as admission derives it, and
+ *      then runs as a derived command too: no caller recorded, so the kernel's owner and space, the access policies
+ *      and the authorizer ask nothing of the caller (#7692);
  *    - a request header in the framework's namespace (`Wow-…`, `wow.…`) is refused: identity, ids and the wait have
  *      fields of their own.
  * 3. Authorize the action with [authorizer], before the body is decoded unless it names the aggregate; without one,
@@ -463,7 +467,8 @@ class CommandGateway @InternalWowApi constructor(
         val call = request.call
         callProblem(request)?.let { (code, message) -> return facts.refuse(code, message) }
         // A saga's call is the service's own derived command, trusted in its root's tenant and scope. A service's call
-        // for a caller's request is that caller's request, admitted by this node's rules in the target it names (#7509).
+        // for a caller's request is admitted for that caller by this node's rules, in the target it names (#7509), and
+        // still runs as a derived command (#7692).
         val asked = call?.request
         val derived = call != null && asked == null
         val sender = if (call != null && asked != null) call.callerOf(request.caller) else request.caller
@@ -545,6 +550,8 @@ class CommandGateway @InternalWowApi constructor(
                 tenantId,
                 target,
                 scope,
+                called = derived,
+                acting = call?.actingTenant,
             )
             command = when (transformed) {
                 is Admission.Refused -> return transformed

@@ -27,8 +27,10 @@ import me.ahoo.wow.api.wire.TargetWire
  * [commandId], its commands' and its reads' alike: the caller as this service authenticated it (its tenant and scope,
  * its subject as the operator, its application as `app_id`) and, apart, its request (#7509): whether it may act across
  * scopes, and the [target] it names, null for none, its scope as `Wow-Scope` writes it (the caller's own where it names
- * none). The peer admits it as this caller's request, by its own rules: whether the caller may name the target (its
- * reach, or a target the peer reserves), a type's fixed tenant, the platform tenant and a reserved subject.
+ * none). The peer decides by its own rules whether this caller may send a command there and where it lands: a reserved
+ * subject, whether the caller may name the target (its reach, or a target the peer reserves), a type's fixed tenant,
+ * the platform tenant (#7509); it runs the command as this service's derived command, asking nothing of the caller of
+ * the aggregate it changes (#7692). A read runs as this caller, the peer's scope and access policies restricting it.
  */
 internal fun Caller.rootOf(commandId: String, target: TargetScope?): CallWire = CallWire(
     commandId = commandId,
