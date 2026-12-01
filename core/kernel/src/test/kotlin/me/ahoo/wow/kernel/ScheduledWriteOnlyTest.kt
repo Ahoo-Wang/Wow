@@ -353,21 +353,7 @@ class ScheduledWriteOnlyTest {
     @Test
     fun `a decide function's schedule of a schedule for another aggregate type reads it by that type's class`() =
         runTest {
-            val lock = AggregateType("test", "lock").ref("t", "l-1")
-            val outer = aggregate<Order>("test", "order") {
-                initial { Order(it.id) }
-                decide<Place>(Creation.REQUIRED) { _, body ->
-                    val inner = SetSchedule(
-                        "inner",
-                        ScheduleRule.after(30.minutes),
-                        "test.lock.Unlock",
-                        unlockWith(body.pin)
-                    )
-                    schedule("outer", ScheduleRule.after(30.minutes), inner, lock)
-                    Decision.events(Placed(0))
-                }
-                evolve<Placed> { }
-            }
+            val outer = lockScheduler()
             val naming = Kernel(log, commandTypes = anywhere)
 
             val failure = runCatching { naming.execute(outer, Command("c-1", "r-1", ref, Place(pin = "1234"))) }
@@ -379,6 +365,36 @@ class ScheduledWriteOnlyTest {
             (committed as CommandOutcome.Committed).stream.events.single { it.name == Schedules.SCHEDULE_SET }.body
                 .assert().contains(""""command":{"note":"door","pin":null}""")
         }
+
+    @Test
+    fun `a decide function's schedule of a schedule whose command type no model decides is refused`() = runTest {
+        // A lock's type named, its classes unknown (no classOf), as a node knows a peer's; and the order's own type.
+        val names = CommandTypes { _, command -> Schedules.SET_SCHEDULE.takeIf { command == SetSchedule::class.java } }
+        val unknownClass = runCatching {
+            Kernel(log, commandTypes = names).execute(lockScheduler(), Command("c-1", "r-1", ref, Place()))
+        }.exceptionOrNull()
+        val lost = SetSchedule("inner", ScheduleRule.after(30.minutes), "test.order.Lost", unlockWith(null))
+        val unknownType = runCatching { place(Place(payload = lost)) }.exceptionOrNull()
+
+        unknownClass.assert().isInstanceOf(Misuse.Argument::class.java)
+        unknownClass!!.message.assert()
+            .isEqualTo("test.lock has no command type test.lock.Unlock, which the schedule inner would send.")
+        unknownType.assert().isInstanceOf(Misuse.Argument::class.java)
+        unknownType!!.message.assert()
+            .isEqualTo("test.order has no command type test.order.Lost, which the schedule inner would send.")
+        log.read(ref).toList().assert().isEmpty()
+    }
+
+    /** An order that schedules, for a lock, a schedule of the lock's Unlock with the PIN its Place gives. */
+    private fun lockScheduler(): AggregateModel<Order> = aggregate("test", "order") {
+        initial { Order(it.id) }
+        decide<Place>(Creation.REQUIRED) { _, body ->
+            val inner = SetSchedule("inner", ScheduleRule.after(30.minutes), "test.lock.Unlock", unlockWith(body.pin))
+            schedule("outer", ScheduleRule.after(30.minutes), inner, AggregateType("test", "lock").ref("t", "l-1"))
+            Decision.events(Placed(0))
+        }
+        evolve<Placed> { }
+    }
 
     private fun unlockWith(pin: String?): ObjectNode =
         JsonNodeFactory.instance.objectNode().put("note", "door").put("pin", pin)

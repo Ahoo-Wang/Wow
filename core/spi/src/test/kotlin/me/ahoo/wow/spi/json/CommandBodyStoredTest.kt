@@ -83,14 +83,16 @@ class CommandBodyStoredTest {
     @Test
     fun `where the two writings do not pair, the path is refused and the tree holds Wow's JSON's value`() {
         val pruned = CommandBodyJson.pruned(
-            written = tree("""{"array":{"x":1},"sizes":[1,2],"scalar":{"x":1},"differs":"x","same":[1]}"""),
-            shown = tree("""{"array":[1],"sizes":[1],"scalar":1,"differs":"y","same":[1]}"""),
+            written = tree(
+                """{"array":{"x":1},"object":[1],"sizes":[1,2],"scalar":{"x":1},"differs":"x","same":[1]}""",
+            ),
+            shown = tree("""{"array":[1],"object":{"x":1},"sizes":[1],"scalar":1,"differs":"y","same":[1]}"""),
         )
 
-        pruned.unpaired.assert().containsExactly("array", "sizes", "scalar", "differs")
+        pruned.unpaired.assert().containsExactly("array", "object", "sizes", "scalar", "differs")
         pruned.writeOnly.assert().isEmpty()
         pruned.tree.toString().assert()
-            .isEqualTo("""{"array":[1],"sizes":[1],"scalar":1,"differs":"y","same":[1]}""")
+            .isEqualTo("""{"array":[1],"object":{"x":1},"sizes":[1],"scalar":1,"differs":"y","same":[1]}""")
     }
 
     companion object {
