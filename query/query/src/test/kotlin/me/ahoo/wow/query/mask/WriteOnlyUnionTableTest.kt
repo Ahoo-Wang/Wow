@@ -41,7 +41,8 @@ import org.junit.jupiter.api.Test
 class WriteOnlyUnionTableTest {
     private enum class Build { ACCEPTS, REFUSES }
 
-    private enum class Read { DECIDES, REFUSES, ANSWERS, OVER_REMOVES }
+    /** A read refuses the schema, decides each removal, answers a write-only value, loses a readable one, or fails. */
+    private enum class Read { DECIDES, REFUSES, ANSWERS, OVER_REMOVES, FAILS_AT_RESPONSE }
 
     /** One shape: the state property `v`'s [schema] among [defs], the [stored] values of `v`, and the two verdicts. */
     private class Row(
@@ -223,7 +224,18 @@ class WriteOnlyUnionTableTest {
             return Read.REFUSES
         }
         val masks = PayloadMasks(manifest)
-        val answers = row.stored.flatMap { value ->
+        val answers = runCatching { answersOf(masks, row) }.getOrElse { return Read.FAILS_AT_RESPONSE }
+        val readable = Regex("\"(R\\d+)\"")
+        return when {
+            answers.any { (_, answer) -> "\"W" in answer } -> Read.ANSWERS
+            answers.any { (stored, answer) -> readable.findAll(stored).any { it.value !in answer } } -> Read.OVER_REMOVES
+            else -> Read.DECIDES
+        }
+    }
+
+    /** Each stored value of [row] with what a read and a writer's mask answer for it. */
+    private fun answersOf(masks: PayloadMasks, row: Row): List<Pair<String, String>> =
+        row.stored.flatMap { value ->
             val state = WowJson.mapper.readTree("""{"v":$value}""")
             listOf(
                 masks.state(ManifestFixtures.ORDER, state.deepCopy()).toString(),
@@ -232,13 +244,6 @@ class WriteOnlyUnionTableTest {
                     .toString(),
             ).map { value to it }
         }
-        val readable = Regex("\"(R\\d+)\"")
-        return when {
-            answers.any { (_, answer) -> "\"W" in answer } -> Read.ANSWERS
-            answers.any { (stored, answer) -> readable.findAll(stored).any { it.value !in answer } } -> Read.OVER_REMOVES
-            else -> Read.DECIDES
-        }
-    }
 
     @Test
     fun `the build and the read side decide each shape as the table says`() {
