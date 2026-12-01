@@ -62,21 +62,15 @@
       "reads": { "tenantId": "café 50%\"\\", "scope": null }
     },
     {
-      "name": "a control character, a Display String",
-      "target": { "spaceId": "a\u0009b" },
-      "header": "space=%\"a%09b\"",
-      "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": "a\u0009b" } }
-    },
-    {
       "name": "every tenant on a query route, in the sender's own owner and space",
       "target": { "tenantId": "*" },
-      "header": "tenant=\"*\"",
+      "header": "tenant=*",
       "reads": { "tenantId": null, "scope": null, "crossTenant": "*" }
     },
     {
       "name": "every tenant on a query route, with no owner and no space",
       "target": { "tenantId": "*", "ownerId": null, "spaceId": null },
-      "header": "tenant=\"*\", owner=?0, space=?0",
+      "header": "tenant=*, owner=?0, space=?0",
       "reads": { "tenantId": null, "scope": { "ownerId": null, "spaceId": null }, "crossTenant": "*" }
     },
     {
@@ -90,6 +84,28 @@
       "target": { "tenantId": "(platform)", "ownerId": "(system)" },
       "header": "tenant=\"(platform)\", owner=\"(system)\"",
       "reads": { "tenantId": "(platform)", "scope": { "ownerId": "(system)", "spaceId": null } }
+    }
+  ],
+  "refusals": [
+    {
+      "name": "an id holding a control character",
+      "target": { "spaceId": "a\u0009b" },
+      "header": "space=%\"a%09b\""
+    },
+    {
+      "name": "a tenant * spelt as a string",
+      "target": null,
+      "header": "tenant=\"*\""
+    },
+    {
+      "name": "a tenant * spelt as a Display String",
+      "target": null,
+      "header": "tenant=%\"*\""
+    },
+    {
+      "name": "a tenant list holding *",
+      "target": null,
+      "header": "tenant=(\"t1\" \"*\")"
     }
   ]
 }
