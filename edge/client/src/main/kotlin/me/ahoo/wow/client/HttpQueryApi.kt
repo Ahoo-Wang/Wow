@@ -157,7 +157,8 @@ internal class HttpQueryApi(
 
         /**
          * The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`, the
-         * scope the read acts in ([scopeHeaderOf]); a target that names nothing is none.
+         * scope the read acts in ([scopeHeaderOf]); a target that names nothing once its caller's own tenant is dropped
+         * is none.
          */
         fun headers(): Map<String, String> = buildMap {
             if (revealing) putAll(REVEAL_HEADER)

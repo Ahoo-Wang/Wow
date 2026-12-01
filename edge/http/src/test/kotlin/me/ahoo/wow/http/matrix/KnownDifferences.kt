@@ -29,7 +29,8 @@ object KnownDifferences {
     private val ACT_REFUSAL = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
 
     /** `viewer`'s own scope, `(shared)`, as the caller's own request: not recorded acting elsewhere. */
-    private val OWN_SHARED = Admitted(TENANT, owner = "(shared)", space = null, "viewer", TENANT, actedElsewhere = false)
+    private val OWN_SHARED =
+        Admitted(TENANT, owner = "(shared)", space = null, operator = "viewer", TENANT, actedElsewhere = false)
 
     private fun listed(row: EntryCase, column: EntryColumn, issue: Int, answer: EntryAnswer) =
         KnownDifference(row.key, column.key, issue, answer)
