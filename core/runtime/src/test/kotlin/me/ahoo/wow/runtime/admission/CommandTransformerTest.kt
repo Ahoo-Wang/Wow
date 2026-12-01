@@ -352,7 +352,8 @@ class CommandTransformerTest {
                 "call-1",
                 TENANT,
                 Scope("alice"),
-                Causation("root-1", "root-1"),
+                // A saga's call names its causation; a caller's request none (#7692).
+                Causation("root-1", "root-1").takeIf { request == null },
                 Operator(operator, TENANT),
                 actingTenant = actingTenant,
                 request = request,

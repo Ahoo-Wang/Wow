@@ -313,7 +313,6 @@ class ServiceCallRoutesTest {
             CallWire(
                 commandId = "call-x",
                 tenantId = TENANT,
-                causation = root,
                 request = RequestWire(crossScope = true, target = TargetWire(tenantId = "other")),
             ),
         )

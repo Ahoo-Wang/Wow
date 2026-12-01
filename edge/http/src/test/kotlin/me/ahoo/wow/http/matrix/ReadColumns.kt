@@ -252,7 +252,7 @@ private class ReadNode(case: ReadCase) {
             )
             val routed = RoutedQueryApi(api, peers, emptySet())
             val sender = case.row.sender
-            listing { case.row.target?.let { routed.of(sender, it) } ?: routed.of(sender) }
+            listing { case.row.target?.let { routed.of(sender, sender, it) } ?: routed.of(sender) }
         }
     }
 

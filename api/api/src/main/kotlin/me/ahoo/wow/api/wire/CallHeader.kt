@@ -50,15 +50,14 @@ object CallHeader {
  * [actingTenant] the calling saga's execution acts for, which the target decides its type's tenant from (none from a
  * writer that does not say, [tenantId] then counting as named), and the [request] of a caller the call is made for.
  *
- * Two kinds of call carry it. A saga's call ([request] null) acts for the root command its saga derived from, which its
- * own service admitted: the target takes it as the service's own derived command. A service's request for a caller
- * (`wow-client` in service mode: its commands and its reads) carries [request]: [tenantId], [ownerId], [spaceId] and
- * [operator] are then the caller's own, as the calling service authenticated it. The target decides by its own rules
- * whether that caller may send the command there and where it lands: its reserved subjects, the caller's reach or a
- * target it reserves, a type's fixed tenant, the platform tenant (#7509). It then runs the command as the service's own
- * derived command, as a saga's call: under the root's causation and with no caller recorded, so neither the
- * aggregate's owner and space, nor its access policy, nor the authorizer asks anything of the caller (#7692). A read
- * runs as that caller, its scope and access policies restricting it.
+ * Two kinds of call carry it, and a root is exactly one of them. The service's own call names its [causation] and no
+ * [request]: a saga's call, which acts for the root command its saga derived from, which its own service admitted, or
+ * a call the service makes as itself; the target takes it as the service's own derived command. A service's request
+ * for a caller (`wow-client` in service mode: its commands and its reads) carries [request] and no causation, as a
+ * request at a public port carries none: [tenantId], [ownerId], [spaceId] and [operator] are the caller's own, as the
+ * calling service vouches for it, and the target decides it as that caller's request, by its own rules: where it may
+ * land (#7509), and the aggregate's owner and space, its access policy and the authorizer (#7692). A read runs as that
+ * caller too. A root with both, or neither, is malformed.
  *
  * Its reader compares the [format] and refuses a call of another, which a target answers as a malformed request: the
  * call did not run there. A reader of the release before [request] drops it, as any member it does not know.
@@ -70,7 +69,7 @@ data class CallWire(
     val tenantId: String,
     val ownerId: String? = null,
     val spaceId: String? = null,
-    val causation: Causation,
+    val causation: Causation? = null,
     val operator: Operator? = null,
     val wait: WaitWire? = null,
     val facts: Map<String, String> = emptyMap(),

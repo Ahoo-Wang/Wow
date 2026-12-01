@@ -119,11 +119,12 @@ class InProcessQueryApi @InternalWowApi constructor(
     override fun of(caller: Caller): Queries = Scoped(QueryCaller(caller, QueryEntry.IN_PROCESS))
 
     /**
-     * [caller]'s queries, acting in [target]: its in-process caller carries [target], which the engine holds each read
-     * of a type to ([QueryTargets.recheck]), so a type whose tenant is fixed refuses a target naming another.
+     * The queries of [caller] admitted in [target] as [acting]: read as [acting], its in-process caller carrying
+     * [target], which the engine holds each read of a type to ([QueryTargets.recheck]), so a type whose tenant is fixed
+     * refuses a target naming another. This node reads no peer, so [caller] is not read here.
      */
-    override fun of(caller: Caller, target: TargetScope): Queries =
-        Scoped(QueryCaller(caller, QueryEntry.IN_PROCESS, targetScope = target))
+    override fun of(caller: Caller, acting: Caller, target: TargetScope): Queries =
+        Scoped(QueryCaller(acting, QueryEntry.IN_PROCESS, targetScope = target))
 
     override fun trusted(): TrustedQueries = trusted
 

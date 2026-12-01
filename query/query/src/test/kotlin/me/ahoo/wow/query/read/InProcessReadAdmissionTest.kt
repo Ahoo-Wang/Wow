@@ -112,7 +112,7 @@ class InProcessReadAdmissionTest {
 
     @Test
     fun `a target naming another tenant than a type's fixed one is refused, its state reads too`() {
-        val queries = api.of(acting("other"), TargetScope.of("other"))
+        val queries = api.of(acting("other"), acting("other"), TargetScope.of("other"))
         val expected = "The tenant of shop.cart is fixed to warehouse; the request names other."
         listOf<suspend () -> Unit>(
             { queries.snapshots(cart).list(ListQuery(MatchAllFilter)).toList() },
@@ -128,9 +128,15 @@ class InProcessReadAdmissionTest {
 
     @Test
     fun `a target naming the fixed tenant, or no tenant, reads in it`() {
-        listed(api.of(acting("warehouse"), TargetScope.of("warehouse"))).assert().containsExactly("warehouse")
-        listed(api.of(acting("acme"), TargetScope.of(scope = Scope("bob")))).assert().containsExactly("warehouse")
-        runBlocking { api.of(acting("warehouse"), TargetScope.of("warehouse")).snapshots(cart).state("c-1") }
+        listed(
+            api.of(acting("warehouse"), acting("warehouse"), TargetScope.of("warehouse"))
+        ).assert().containsExactly("warehouse")
+        listed(
+            api.of(acting("acme"), acting("acme"), TargetScope.of(scope = Scope("bob")))
+        ).assert().containsExactly("warehouse")
+        runBlocking {
+            api.of(acting("warehouse"), acting("warehouse"), TargetScope.of("warehouse")).snapshots(cart).state("c-1")
+        }
             .assert().isNotNull()
     }
 

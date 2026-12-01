@@ -262,12 +262,11 @@ sealed interface CommandBody {
  * existing one is not checked against them, its propagating facts are [facts] (not the calling service's own), and its
  * result is the one at COMMITTED.
  *
- * A call made for a caller's [request] (a service's `wow-client` in service mode) has [tenantId], [scope] and
- * [operator] of the caller's own. Admission decides it for that caller, as [callerOf] reads it, in the target the
- * request names: its reserved subject, its reach or a target this node reserves, a type's fixed tenant, the platform
- * tenant (#7509). The command then runs as a derived one, as a saga's call does: under the root's causation, no caller
- * recorded, so the kernel asks nothing of the caller of the aggregate it changes, nor do its access policy and the
- * authorizer (#7692).
+ * A call made for a caller's [request] (a service's `wow-client` in service mode) names no [causation], as a request
+ * at a public port names none, and has [tenantId], [scope] and [operator] of the caller's own. Admission decides it as
+ * that caller's request, the caller as [callerOf] reads it, in the target the request names: where it may land
+ * (#7509), and, since it records that caller and no causation, the kernel's owner and space guard, the access policies
+ * and the authorizer (#7692). A call has a causation or a request, never both and never neither.
  *
  * Fields may be added: construct it with [of]; the constructor is internal to Wow.
  */
@@ -275,7 +274,7 @@ class CallContext @InternalWowApi constructor(
     val commandId: String,
     val tenantId: String,
     val scope: Scope,
-    val causation: Causation,
+    val causation: Causation?,
     val operator: Operator? = null,
     val wait: WaitContext? = null,
     facts: Map<String, String> = emptyMap(),
@@ -322,6 +321,11 @@ class CallContext @InternalWowApi constructor(
     init {
         require(commandId.isNotBlank()) { "A call names its command id." }
         require(tenantId.isNotBlank()) { "A call names its tenant." }
+        // The service's own call names its causation; a caller's request names none, as one at a public port (#7692).
+        require((request == null) == (causation != null)) {
+            "A call's root is the service's own, naming its causation, or a caller's request, naming none: this one " +
+                "names ${if (request == null) "neither" else "both"}."
+        }
         // A reach across scopes is an authenticated caller's: one with no subject has none to claim (#7509).
         require(request?.crossScope != true || operator != null) {
             "A call's root that names no operator, an anonymous caller, may not act across scopes."

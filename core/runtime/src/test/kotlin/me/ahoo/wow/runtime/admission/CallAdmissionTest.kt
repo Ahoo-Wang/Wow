@@ -218,7 +218,8 @@ class CallAdmissionTest {
                 commandId = id,
                 tenantId = TENANT,
                 scope = Scope("alice"),
-                causation = root,
+                // A caller's request names no causation (#7692).
+                causation = root.takeIf { request == null },
                 operator = Operator("alice", TENANT),
                 request = request,
             )
@@ -245,6 +246,10 @@ class CallAdmissionTest {
             commands.assert().hasSize(2)
         }
 
+    /** A call made for alice's request, naming no causation. */
+    private fun requested(id: String) =
+        CallContext(id, TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+
     /**
      * #7692: the caller a service-mode request is made for is its principal. Its command records that caller, as a
      * request at the public port does, and no causation, so it is no derived command: the kernel's owner and space
@@ -253,7 +258,7 @@ class CallAdmissionTest {
     @Test
     fun `a call made for a caller's request should record that caller and no causation, a saga's call neither`(): Unit =
         runBlocking {
-            val request = CallContext("call-1", TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+            val request = requested("call-1")
             gateway().execute(request(service, request)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             commands.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
             commands.single().causation.assert().isNull()
@@ -276,7 +281,7 @@ class CallAdmissionTest {
                     Authorization.Allowed
                 },
             )
-            val request = CallContext("call-1", TENANT, Scope("alice"), null, Operator("alice", TENANT), request = CallRequest())
+            val request = requested("call-1")
             gateway.execute(request(service, request))
             gateway.execute(request(service, call("call-2"), requestId = "request-2"))
             asked.assert().containsExactly(Caller(TENANT, Scope("alice"), subject = "alice"), service)

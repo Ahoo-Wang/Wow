@@ -93,7 +93,9 @@ class CallWaitOriginTest {
         val root = Causation("root-1", "basket/acme/alice@2")
         val facts = mapOf(RequestFacts.APP_ID to "console")
         val alice = Operator("alice", TENANT)
-        val call = CallContext("call-1", TENANT, Scope("alice"), root, alice, wait, facts, acting, request)
+        // A saga's call names its causation; a caller's request none (#7692).
+        val causation = root.takeIf { request == null }
+        val call = CallContext("call-1", TENANT, Scope("alice"), causation, alice, wait, facts, acting, request)
         return calls.post().uri("/shop/cart/open-cart")
             .header(WowHeaders.SERVICE, CALLER_SERVICE)
             .header(WowHeaders.CALL, CallHeaders.format(call))

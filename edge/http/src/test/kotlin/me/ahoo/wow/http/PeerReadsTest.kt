@@ -222,7 +222,7 @@ class PeerReadsTest {
                 commandId = "c",
                 tenantId = TENANT,
                 scope = Scope("alice"),
-                causation = me.ahoo.wow.api.decide.Causation("c", "c"),
+                causation = me.ahoo.wow.api.decide.Causation("c", "c").takeIf { request == null },
                 operator = alice,
                 request = request,
             ),

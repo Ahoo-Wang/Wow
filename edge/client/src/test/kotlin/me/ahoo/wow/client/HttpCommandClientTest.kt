@@ -126,7 +126,8 @@ class HttpCommandClientTest {
             Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("alice"))
             root.operator.assert().isEqualTo(Operator("alice", "t1", false))
             root.facts.assert().isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
-            root.causation.correlationId.assert().isEqualTo(root.commandId)
+            // A caller's request names no causation, as a request at the public port names none (#7692).
+            root.causation.assert().isNull()
         }
 
     @Test

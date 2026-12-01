@@ -214,12 +214,12 @@ fun interface CommandAuthorizer {
     }
 }
 
-/** The authorizer's denial of [action], or null when it allows it. */
-internal suspend fun CommandAuthorizer.authorize(
-    request: ServerCommandRequest,
-    action: CommandAction
-): Authorization.Denied? =
-    authorize(request.caller, action) as? Authorization.Denied
+/**
+ * The authorizer's denial of [action] by [caller], or null when it allows it: the caller admission admitted, the
+ * request's own, or the caller a service's call is made for ([CallContext.callerOf], #7692).
+ */
+internal suspend fun CommandAuthorizer.refusalOf(caller: Caller, action: CommandAction): Authorization.Denied? =
+    authorize(caller, action) as? Authorization.Denied
 
 /**
  * Validates a command that is decoded and transformed and not yet decided ([CommandCandidate]): the violations it

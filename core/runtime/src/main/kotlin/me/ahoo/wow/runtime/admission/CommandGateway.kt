@@ -102,10 +102,10 @@ import kotlin.time.Duration
  *      ([CallContext.facts]) are the call's: a derived command, executed with the
  *      call's wait context as one from another context's command topic, and answered at COMMITTED, apart from
  *      the caller and within the default wait timeout ([WaitCoordinator.call]). A call made for a caller's request
- *      ([CallContext.request]) is admitted for that caller instead ([CallContext.callerOf]: the reserved subject, the
- *      target, the tenant and the platform tenant above, #7509), its operator recorded as admission derives it, and
- *      then runs as a derived command too: no caller recorded, so the kernel's owner and space, the access policies
- *      and the authorizer ask nothing of the caller (#7692);
+ *      ([CallContext.request]), which names no causation, is that caller's request instead ([CallContext.callerOf]):
+ *      admitted by the rules above (#7509), authorized as that caller, and recorded with that caller and no causation,
+ *      so the kernel's owner and space guard and the access policies decide it for that caller, as at the public port
+ *      (#7692); its id and wait are the call's;
  *    - a request header in the framework's namespace (`Wow-…`, `wow.…`) is refused: identity, ids and the wait have
  *      fields of their own.
  * 3. Authorize the action with [authorizer], before the body is decoded unless it names the aggregate; without one,
@@ -466,9 +466,9 @@ class CommandGateway @InternalWowApi constructor(
         }
         val call = request.call
         callProblem(request)?.let { (code, message) -> return facts.refuse(code, message) }
-        // A saga's call is the service's own derived command, trusted in its root's tenant and scope. A service's call
-        // for a caller's request is admitted for that caller by this node's rules, in the target it names (#7509), and
-        // still runs as a derived command (#7692).
+        // The service's own call (a saga's, or the service as itself) is a derived command, trusted in its root's
+        // tenant and scope. A call made for a caller's request is that caller's request, in the target it names (#7509,
+        // #7692).
         val asked = call?.request
         val derived = call != null && asked == null
         val sender = if (call != null && asked != null) call.callerOf(request.caller) else request.caller
@@ -527,7 +527,7 @@ class CommandGateway @InternalWowApi constructor(
         // A creation that names no aggregate is authorized as one: its id is chosen once it is admitted, at step 7.
         facts.ref = facts.type.ref(tenantId, namedId ?: UNADDRESSED)
         // 3. Action-level authorization.
-        authorizer.authorize(request, CommandAction(commandType, facts.ref, scope, creation))
+        authorizer.refusalOf(sender, CommandAction(commandType, facts.ref, scope, creation))
             ?.let { return facts.refuse(it) }
         // 4. The body, unless it was read for its aggregate.
         val decoded = early ?: run {
@@ -561,9 +561,9 @@ class CommandGateway @InternalWowApi constructor(
         // 6. Validation.
         // A derived command keeps its root's operator; a request's is its caller's, as admission recorded it.
         val operator = if (derived) call?.operator else origin.operator
-        // A call's command carries no caller, and the access policies trust it: a saga's is derived, and a service's
-        // request for a caller is taken on the calling service's word.
-        val caller = if (call == null) actingCaller(request.caller, facts.ref, scope) else null
+        // A saga's call, the service's own, is derived and carries no caller: the access policies trust it. A request,
+        // the caller's own or one a service makes for a caller, records that caller, which they decide (#7692).
+        val caller = if (derived) null else actingCaller(sender, facts.ref, scope)
         val violations = validators.violationsOf { candidateOf(command, facts.ref, scope, operator, caller) }
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
