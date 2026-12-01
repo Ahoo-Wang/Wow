@@ -211,13 +211,18 @@ class SchemaIntrospectorTest {
             """{"anyOf":[{"type":"string"},false]}""" to "anyOf[1] (false)",
             """{"type":"array","prefixItems":[true]}""" to "prefixItems[0] (true)",
             """{"type":"array","items":{"type":"object","properties":{"n":true}}}""" to "items.properties.n (true)",
+            """{"oneOf":[{"type":"string"},true]}""" to "oneOf[1] (true)",
+            // Below a property and below a member, as far down as the reader reads.
+            """{"type":"object","properties":{"a":{"type":"object","properties":{"b":true}}}}""" to
+                "properties.a.properties.b (true)",
+            """{"allOf":[{"type":"object","properties":{"n":false}}]}""" to "allOf[0].properties.n (false)",
         )
         declared.forEach { (schema, place) ->
             assertThrows<IllegalArgumentException> {
                 SchemaIntrospector(javaClass.classLoader, mapOf(Money::class.java.name to schema)).complete(fragment())
             }.message.assert().describedAs(schema).isEqualTo(
                 "The schema override of ${Money::class.java.name} holds $place where Wow's reader takes a schema " +
-                    "object: write {} for any value.",
+                    "object: write {} for true (any value) and {\"not\": {}} for false (no value).",
             )
         }
         // A map's values may be a boolean: the reader takes `additionalProperties` of true or false.
