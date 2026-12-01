@@ -136,6 +136,9 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val rewritten = NestedUnwrapping.problems(states + events + commands + responses)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
+        // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
+        val uncarried = CommandBodyProperties.problems(fragment, types)
+        check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
         // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
         val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }

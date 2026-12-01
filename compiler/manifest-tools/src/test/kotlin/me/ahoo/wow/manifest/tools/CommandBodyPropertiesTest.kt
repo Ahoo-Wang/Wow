@@ -120,10 +120,11 @@ class CommandBodyPropertiesTest {
 
     @Test
     fun `an id property Wow's JSON writes and does not read, or reads and does not write, should fail too`() {
+        val property = "its @AggregateId property productId"
         refusal(fragment(IdWrittenOnly::class.java, idProperty = "productId")).assert()
-            .contains("(${IdWrittenOnly::class.java.name}): its @AggregateId property productId is not read by Wow's JSON")
+            .contains("(${IdWrittenOnly::class.java.name}): $property is not read by Wow's JSON")
         refusal(fragment(IdReadOnly::class.java, idProperty = "productId")).assert()
-            .contains("(${IdReadOnly::class.java.name}): its @AggregateId property productId is not written by Wow's JSON")
+            .contains("(${IdReadOnly::class.java.name}): $property is not written by Wow's JSON")
     }
 
     @Test

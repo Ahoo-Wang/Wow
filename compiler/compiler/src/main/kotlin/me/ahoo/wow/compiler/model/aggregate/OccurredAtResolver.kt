@@ -22,9 +22,6 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
-import me.ahoo.wow.compiler.model.symbol.jsonIgnored
-import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
-import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
@@ -74,12 +71,8 @@ internal object OccurredAtResolver {
         if ((property.isPrivate() || property.isProtected()) && JavaBeans.getterOf(property, command) == null) {
             problems += "$where is not visible to the generated model: make it public or internal"
         }
-        val ignored = command.jsonIgnoredProperties(problems)
+        // Whether Wow's JSON writes and reads it is the Manifest generation's to ask, with the class loaded (#7672).
         val wireName = property.wireName(problems, command.jsonNaming(problems))
-        if (property.jsonIgnored(problems) || propertyName in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): a sender's body " +
-                "holds when the command occurred"
-        }
         return OccurredAtBinding(propertyName, wireName, type.isMarkedNullable)
     }
 
@@ -96,12 +89,7 @@ internal object OccurredAtResolver {
         val name = command.simpleName.asString()
         val where = "command $name's @OccurredAt record component ${component.name}"
         checkTime(where, name, component.type, creation, problems)
-        val ignored = command.jsonIgnoredProperties(problems)
         val wireName = wireNameAt(component.name, component.sites, problems, command.jsonNaming(problems))
-        if (jsonIgnoredAt(component.sites, problems) || component.name in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): a sender's body " +
-                "holds when the command occurred"
-        }
         // A Java Long is a platform type: a sender may leave it out.
         return OccurredAtBinding(component.name, wireName, nullable = true)
     }
