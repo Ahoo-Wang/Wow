@@ -122,7 +122,7 @@ class HttpQueryTargetsTest {
     }
 
     @Test
-    fun `a user-mode read should drop a target tenant that is its caller's own, as the command client does`() {
+    fun `a user-mode read should drop its caller's own tenant alone, and keep it named beside a scope`() {
         val user = queries(ClientMode.User(UserCredential.FORWARDED))
         fun scopeOf(target: TargetScope): String? = runBlocking {
             withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
@@ -132,10 +132,11 @@ class HttpQueryTargetsTest {
             }
         }
         // The node resolves its own caller from the credential, whose scope may not be the client's caller's: its own
-        // tenant alone is no target, and beside a scope that scope alone.
+        // tenant alone is no target, written out in no scope. Beside a scope it names the target as admission reads
+        // it, a reserved one naming the caller's own tenant included.
         scopeOf(TargetScope.of("t1")).assert().isNull()
-        scopeOf(TargetScope.of("t1", Scope("bob"))).assert().isEqualTo("owner=\"bob\"")
-        scopeOf(TargetScope.of("t1", Scope.NONE)).assert().isEqualTo("owner=?0, space=?0")
+        scopeOf(TargetScope.of("t1", Scope("bob"))).assert().isEqualTo("tenant=\"t1\", owner=\"bob\"")
+        scopeOf(TargetScope.of("t1", Scope.NONE)).assert().isEqualTo("tenant=\"t1\", owner=?0, space=?0")
     }
 
     private companion object {

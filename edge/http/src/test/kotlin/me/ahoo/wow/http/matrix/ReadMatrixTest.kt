@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http.matrix
 
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.runtime.matrix.Cell
 import me.ahoo.wow.runtime.matrix.KnownDifference
 import me.ahoo.wow.runtime.matrix.Matrix
@@ -48,17 +47,7 @@ class ReadMatrixTest {
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
     private companion object {
-        /** The cells that answer otherwise on `main`, each with the issue that holds it. */
-        val KNOWN: List<KnownDifference<ReadAnswer>> = listOf(
-            // #7564: the Kotlin clients drop a target tenant that is the caller's own before admission compares it, the
-            // query client's user-mode read as the command client (#7498), so a reserved target naming the caller's
-            // own tenant is no longer the one reserved.
-            KnownDifference(
-                ReservedRows.OWN_TENANT_WITHOUT_REACH.key,
-                ReadColumn.KOTLIN_CLIENT_USER.key,
-                7564,
-                ReadAnswer.Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not read in another scope."),
-            ),
-        )
+        /** The cells that answer otherwise on `main`, each with the issue that holds it: none. */
+        val KNOWN: List<KnownDifference<ReadAnswer>> = emptyList()
     }
 }
