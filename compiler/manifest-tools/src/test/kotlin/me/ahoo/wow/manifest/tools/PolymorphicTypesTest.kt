@@ -130,6 +130,29 @@ class PolymorphicTypesTest {
         PolymorphicTypes.problemOf(Listed::class.java).assert().isNull()
     }
 
+    /** A type of no type id of its own whose subtypes each declare a named one. */
+    interface PlainPayment
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "@c")
+    data class PlainCard(val number: String) : PlainPayment
+
+    /** A property that declares a type id no schema can name, and lists the subtypes: Jackson writes the property's. */
+    data class OwnIdProperty(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.MINIMAL_CLASS, property = "@c")
+        @field:JsonSubTypes(JsonSubTypes.Type(PlainCard::class))
+        val payment: PlainPayment,
+    )
+
+    @Test
+    fun `a property that lists its subtypes should still be refused a type id no schema can name`() {
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(OwnIdProperty::class.java))
+        }.message.assert().contains(
+            "${OwnIdProperty::class.java.name}.payment (${PlainPayment::class.java.name}): its type id " +
+                "(use = MINIMAL_CLASS, include = PROPERTY) is one no schema can name",
+        )
+    }
+
     /** A class a writer appends an attribute to: Jackson's virtual property, which no member of the class declares. */
     @JsonAppend(attrs = [JsonAppend.Attr(value = "appended")])
     data class Appended(val sku: String)
