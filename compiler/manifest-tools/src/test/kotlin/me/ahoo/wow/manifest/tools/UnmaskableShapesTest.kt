@@ -118,6 +118,28 @@ class UnmaskableShapesTest {
             .contains("${NestedKeyed::class.java.name}.groups keys a map by the sensitive value type")
     }
 
+    /** A wallet whose cards' schema the module declares (`schemaOverrides`), which may use any keyword. */
+    data class Wallet(val cards: Map<String, String>)
+
+    @Test
+    fun `a sensitive value below a keyword no walk reads should fail the generation, naming the keyword`() {
+        val card = """{"type":"object","properties":{"number":{"type":"string",""" +
+            """"x-wow-sensitive":{"level":"confidential"}}}}"""
+        val declared = mapOf(
+            "patternProperties" to """{"type":"object","patternProperties":{"^.+$":$card}}""",
+            "then" to """{"type":"object","if":{"required":["kind"]},"then":$card}""",
+            "contains" to """{"type":"array","contains":$card}""",
+            "items" to """{"type":"array","items":[$card]}""",
+        )
+        declared.forEach { (keyword, schema) ->
+            val overrides = overrides + ("${Wallet::class.java.name}#cards" to schema)
+            assertThrows<IllegalStateException> {
+                SchemaIntrospector(javaClass.classLoader, overrides).complete(stateFragment(Wallet::class.java))
+            }.message.assert().describedAs(keyword)
+                .contains("shop.plan state: state.cards holds a @Sensitive value below $keyword, which no read walks")
+        }
+    }
+
     @Test
     fun `the shapes a read masks should still be marked`() {
         val properties = complete(stateFragment(Maskable::class.java)).defs[Maskable::class.java.name]

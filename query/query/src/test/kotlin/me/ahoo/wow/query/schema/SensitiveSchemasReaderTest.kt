@@ -101,6 +101,27 @@ class SensitiveSchemasReaderTest {
         }
     }
 
+    @Test
+    fun `a sensitive value below a keyword no walk reads should be refused, naming the keyword`() {
+        val number = mapOf("type" to "string", SensitiveSchemas.SENSITIVE to mapOf("level" to "confidential"))
+        val card = mapOf("type" to "object", "properties" to mapOf("number" to number))
+        val defs = mapOf("a.Card" to card)
+        val declared = mapOf(
+            // Through a reference, as a declared schema holds a generated class.
+            "patternProperties" to mapOf(
+                "type" to "object",
+                "patternProperties" to mapOf("^.+$" to mapOf("\$ref" to "#/\$defs/a.Card")),
+            ),
+            "then" to mapOf("type" to "object", "if" to mapOf("required" to listOf("kind")), "then" to card),
+            "contains" to mapOf("type" to "array", "contains" to card),
+            "items" to mapOf("type" to "array", "items" to listOf(card)),
+        )
+        declared.forEach { (keyword, schema) ->
+            assertThrows<QuerySchemaConflictException> { read(defs, schema) }.message.assert().describedAs(keyword)
+                .contains("Masked query schema holds a @Sensitive value below $keyword at [state], which no read walks")
+        }
+    }
+
     private companion object {
         val FIXTURES: Path = Path.of("src", "test", "resources", "manifest")
         val ALTERNATIVES = listOf("anyOf", "oneOf")

@@ -79,6 +79,21 @@ class PublishedSensitiveCompatibilityTest {
     }
 
     @Test
+    fun `a sensitive value below a keyword no walk reads is one, named by the keyword`() {
+        val card = schema("number" to SENSITIVE)
+        val declared = mapOf(
+            "patternProperties" to mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to card)),
+            "then" to mapOf("type" to "object", "if" to mapOf("required" to listOf("kind")), "then" to card),
+            "contains" to mapOf("type" to "array", "contains" to card),
+            "items" to mapOf("type" to "array", "items" to listOf(card)),
+        )
+        declared.forEach { (keyword, cards) ->
+            sensitive(itemAddedWith("cards" to cards)).assert().describedAs(keyword)
+                .containsExactly("BREAKING $itemAdded.cards.$keyword")
+        }
+    }
+
+    @Test
     fun `a sensitive value of a map's values is one`() {
         val meta = mapOf("type" to "object", "additionalProperties" to SENSITIVE)
         sensitive(itemAddedWith("meta" to meta)).assert().containsExactly("BREAKING $itemAdded.meta{}")
