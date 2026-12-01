@@ -67,6 +67,8 @@ wow {
 Wow's JSON does not write java.nio.charset.Charset, which com.example.ledger.Ledger#encoding holds, as an object, and it is no scalar Wow describes, so its schema would not be what is written: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger#encoding", "<JSON Schema>") }, or hold it as a String.
 ```
 
+包装无符号数（`UInt`、`ULong`、`UShort` 或 `UByte`）的值类，无论是否可空、为它声明了什么 schema，都会让构建停下。Kotlin 模块把它写成其有符号的载体（`UInt.MAX_VALUE` 写作 `-1`），其可空形式也读不回来。请直接持有无符号数本身，Wow 的 JSON 按无符号写出和读取它；或者使用包装 `Long` 或 `String` 的值类。
+
 Jackson 的树不需要声明。Wow 的 JSON 把它写成它所承载的 JSON，所以 Manifest 把 `tools.jackson.databind` 的 `ObjectNode` 描述为对象（`{"type":"object"}`），把 `ArrayNode` 描述为数组，把其他任何 `JsonNode` 描述为任意值（`{}`），不以类名指明：这就是状态、命令或事件承载无类内容（例如没有 V10 类型的 9.x 结构）的自由形状。为它声明的 schema 优先，与任何类一样。Jackson 2 的树（`com.fasterxml.jackson.databind.JsonNode`）无论是否声明都会被拒绝：Wow 的 JSON 是 Jackson 3 的，它把这种树当作由 getter 组成的 bean 写出（`"nodeType"`、`"object"`……），而不是写出它承载的 JSON，所以请改用 Jackson 3 的树。
 
 展开成员（`@JsonUnwrapped`）按其类型的属性描述，这些属性作为外层对象自己的属性，名字是 Jackson 写出的名字，各自带上该成员的 `prefix` 和 `suffix`。带前缀或后缀、且其类型自己还展开一个成员的展开成员，在状态、事件、命令或服务路由的响应中都会让构建停下，并指明该成员及其类型展开的成员：Jackson 写出内层成员的属性时不带外层的前缀或后缀，读入时却要求带上，所以这样的值无法读回，响应发出时也不是其 schema 描述的样子。服务路由的请求按 schema 给出的名字读入，所以这种形状的请求按读入的样子描述。请只在内层成员上写前缀或后缀，或者把内层的值作为一个属性持有。状态的展开属性是其契约 `<State>View` 的字段，也是其契约的查询常量，与快照中扁平保存的样子一致。
