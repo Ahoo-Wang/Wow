@@ -277,8 +277,6 @@ class ClickHouseDatasetStorageParsingTest {
         now = 10
         metadata.table()
         reads.assert().isEqualTo(2)
-        metadata.refresh()
-        reads.assert().isEqualTo(3)
         val backend = factory().binding(DATASET)!!.backend
         backend.aggregateType.assert().isEqualTo(DATASET.name)
         backend.toString().assert().isEqualTo("ClickHouseDatasetQueryBackend(bi.orders on bi.orders)")

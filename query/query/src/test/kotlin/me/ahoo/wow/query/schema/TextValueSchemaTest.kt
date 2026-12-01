@@ -20,7 +20,6 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.ManifestFixtures.ORDER
 import me.ahoo.wow.query.schema.ManifestFixtures.schemaOf
 import me.ahoo.wow.query.schema.ManifestFixtures.stateManifest
-import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -159,31 +158,7 @@ class TextValueSchemaTest {
     }
 
     @Test
-    fun `the marker is part of a value's definition`() {
-        val plain = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING))
-        val marked = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING), text = true)
-        plain.sameDefinitionAs(marked).assert().isFalse()
-        // Beside it on the same lines: aliases, deprecation and enumeration still tell definitions apart.
-        listOf(
-            QueryValueSchema(
-                QueryValueKind.SCALAR,
-                valueTypes = setOf(QueryValueType.STRING),
-                aliases = setOf(QueryField("a"))
-            ),
-            QueryValueSchema(
-                QueryValueKind.SCALAR,
-                valueTypes = setOf(QueryValueType.STRING),
-                deprecated = QueryDeprecation()
-            ),
-            QueryValueSchema(
-                QueryValueKind.SCALAR,
-                valueTypes = setOf(QueryValueType.STRING),
-                enumValues = listOf(WowJson.mapper.valueToTree("A")),
-            ),
-        ).forEach { other -> plain.sameDefinitionAs(other).assert().isFalse() }
-        marked.sameDefinitionAs(
-            QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING), text = true),
-        ).assert().isTrue()
+    fun `the marker is part of a field declaration`() {
         QueryFieldDeclaration(text = DeclarationValue.Set(true)).assert()
             .isNotEqualTo(QueryFieldDeclaration())
         QueryFieldDeclaration.of(text = DeclarationValue.Set(true)).toString().assert().contains("text=Set(value=true)")

@@ -251,17 +251,21 @@ class ClickHouseDatasetStorageTest {
     }
 
     @Test
-    fun `a refresh should read the table again`(): Unit = runBlocking {
+    fun `a dataset its table refused compiles at a later read, once the table is read again`(): Unit = runBlocking {
         ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.growing")
         ClickHouseContainers.execute(
             "CREATE TABLE $database.growing (id String, tenant_id String) ENGINE = MergeTree ORDER BY id"
         )
         val declared = dataset("growing", "NONE") { field("extra") { types(QueryValueType.STRING) } }
-        val target = DatasetTarget(declared, factory)
+        // Every read reads the table again: no metadata is kept between them.
+        val rereading = ClickHouseDatasetBindings(
+            ClickHouseContainers.client,
+            ClickHouseDatasetOptions(database = database, metadataTtl = Duration.ZERO),
+        )
+        val target = DatasetTarget(declared, rereading)
         assertThrows<QuerySchemaException> { target.schema() }
         ClickHouseContainers.execute("ALTER TABLE $database.growing ADD COLUMN extra Nullable(String)")
-        target.catalog.provider(declared.name, me.ahoo.wow.query.schema.QueryModel.DATASET).refresh()
-            .field(QueryField("extra")).assert().isNotNull()
+        target.schema().field(QueryField("extra")).assert().isNotNull()
     }
 
     private fun endless() {

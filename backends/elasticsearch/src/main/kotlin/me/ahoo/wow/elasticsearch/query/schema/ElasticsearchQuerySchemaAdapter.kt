@@ -58,19 +58,10 @@ internal class ElasticsearchQuerySchemaAdapter(
     private val model: QueryModel = QueryModel.SNAPSHOT,
     private val beforeLoad: suspend (LogicalQuerySchema) -> Unit = {},
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        load(logicalSchema) { mappingResolver.currentOrLoad(indexName) }
-
-    override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        load(logicalSchema) { mappingResolver.refresh(indexName) }
-
     @Suppress("TooGenericExceptionCaught") // Any failure to read the mapping is the schema's unavailability.
-    private suspend fun load(
-        logicalSchema: LogicalQuerySchema,
-        mapping: suspend () -> ElasticsearchIndexMapping,
-    ): QueryStorageFacts = try {
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = try {
         beforeLoad(logicalSchema)
-        facts(logicalSchema, mapping(), model)
+        facts(logicalSchema, mappingResolver.currentOrLoad(indexName), model)
     } catch (error: QuerySchemaUnavailableException) {
         throw error
     } catch (error: Exception) {
@@ -207,7 +198,10 @@ internal class ElasticsearchQuerySchemaAdapter(
 
         private val log = KotlinLogging.logger {}
 
-        /** The `index:path` pairs already warned of: the schema is revalidated periodically. */
+        /**
+         * The `index:path` pairs already warned of: a schema compiled again (after a load that failed, or by another
+         * Catalog of the same process) warns once.
+         */
         private val truncatedDecimalWarnings = ConcurrentHashMap.newKeySet<String>()
 
         /**

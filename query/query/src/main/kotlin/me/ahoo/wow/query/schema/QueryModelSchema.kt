@@ -313,20 +313,6 @@ class QueryModelSchema(
      */
     val version: String by lazy { queryModelSchemaVersion(this) }
 
-    /**
-     * Whether [other] is the same schema as this one, so a refresh can keep this instance: the same native facts —
-     * bindings, storage support — and the same logical definition, compared structurally.
-     */
-    internal fun compilesSameAs(other: QueryModelSchema): Boolean =
-        model == other.model && profile == other.profile && provisional == other.provisional &&
-            definition.sensitivity == other.definition.sensitivity &&
-            fullProjectionAvailable == other.fullProjectionAvailable && storage == other.storage &&
-            capabilities == other.capabilities && approximateMetrics == other.approximateMetrics &&
-            definition.root.sameDefinitionAs(other.definition.root) &&
-            bindings.keys == other.bindings.keys &&
-            bindings.all { (path, native) -> native.sameAs(other.bindings.getValue(path)) } &&
-            version == other.version
-
     /** Whether some field has an alias a query may use instead of its canonical path. */
     val hasAliases: Boolean
         get() = definition.aliases.isNotEmpty()
@@ -502,6 +488,3 @@ internal fun mergeQueryValues(matches: List<QueryValueMatch>): QueryValueSchema?
 private val APPROXIMABLE_METRICS: Set<String> = setOf("DISTINCT_COUNT", "PERCENTILE")
 private const val MAX_CACHED_DYNAMIC_FIELDS = 1024
 private const val MAX_CACHED_DESCRIPTORS = 16
-
-private fun QueryValueBindings.sameAs(other: QueryValueBindings): Boolean =
-    bindings == other.bindings && projectionPath == other.projectionPath && responsePath == other.responsePath

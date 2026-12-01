@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -27,9 +28,13 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 class DefaultQueryModelSchemaProviderTest {
     @Test
@@ -53,210 +58,23 @@ class DefaultQueryModelSchemaProviderTest {
     }
 
     @Test
-    fun `a schema a refresh published is answered without a first load`() {
-        runTest {
-            val source = CountingSource()
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-
-            val refreshed = provider.refresh()
-
-            provider.schema().assert().isSameAs(refreshed)
-            source.loads.get().assert().isEqualTo(0)
-            adapter.resolves.get().assert().isEqualTo(0)
-        }
-    }
-
-    @Test
-    fun `refresh should remain published when an earlier first load completes later`() {
+    fun `a cancelled first caller does not fail the callers sharing its load`() {
         runTest {
             val gate = CompletableDeferred<Unit>()
-            val source = CountingSource()
-            val adapter = CountingAdapter(beforeFacts = { gate.await() })
+            val attempts = AtomicInteger()
+            val source = CountingSource(beforeLoad = { if (attempts.getAndIncrement() == 0) gate.await() })
+            val adapter = CountingAdapter()
             val provider = provider(source, adapter)
 
-            val initial = async { provider.schema() }
+            val cancelled = async { provider.schema() }
             runCurrent()
-            val refreshed = provider.refresh()
-            gate.complete(Unit)
-
-            initial.await().assert().isNotSameAs(refreshed)
-            provider.schema().assert().isSameAs(refreshed)
-        }
-    }
-
-    @Test
-    fun `successful refresh should publish the new immutable schema`() {
-        runTest {
-            val source = CountingSource()
-            val adapter = CountingAdapter(
-                refreshedFacts = { QueryStorageFacts(emptyMap(), fullProjectionAvailable = false) }
-            )
-            val provider = provider(source, adapter)
-            val initial = provider.schema()
-
-            val refreshed = provider.refresh()
-
-            refreshed.assert().isNotSameAs(initial)
-            refreshed.fullProjectionAvailable.assert().isFalse()
-            refreshed.version.assert().isNotEqualTo(initial.version)
-            provider.schema().assert().isSameAs(refreshed)
-            source.refreshes.get().assert().isEqualTo(1)
-            adapter.refreshes.get().assert().isEqualTo(1)
-        }
-    }
-
-    @Test
-    fun `refresh with unchanged facts keeps the instance`() {
-        runTest {
-            val source = CountingSource()
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-            val initial = provider.schema()
-            val field = initial.field(QueryField("aggregateId"))
-
-            val refreshed = provider.refresh()
-
-            refreshed.assert().isSameAs(initial)
-            provider.schema().assert().isSameAs(initial)
-            // The kept instance keeps its compiled fields.
-            refreshed.field(QueryField("aggregateId")).assert().isSameAs(field)
-            source.refreshes.get().assert().isEqualTo(1)
-            adapter.refreshes.get().assert().isEqualTo(1)
-        }
-    }
-
-    @Test
-    fun `refresh with changed bindings publishes a new instance`() {
-        runTest {
-            val path = QueryField("aggregateId").toPathTemplate()
-            fun facts(physical: String) = QueryStorageFacts(
-                mapOf(
-                    path to QueryValueBindings(
-                        mapOf(
-                            QueryCapability.EXACT_MATCH to
-                                QueryFieldBindingTemplate(QueryField(physical).toPathTemplate(), null)
-                        )
-                    )
-                )
-            )
-            val adapter = object : QueryStorageAdapter {
-                override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = facts("aggregateId")
-
-                override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts = facts("_id")
-            }
-            val provider = provider(CountingSource(), adapter)
-            val initial = provider.schema()
-
-            val refreshed = provider.refresh()
-
-            refreshed.assert().isNotSameAs(initial)
-            refreshed.field(QueryField("aggregateId"))!!.bindings.values.single().physicalField.assert()
-                .isEqualTo(QueryField("_id"))
-        }
-    }
-
-    @Test
-    fun `refresh with a changed logical definition publishes a new instance`() {
-        runTest {
-            val titled = AtomicBoolean()
-            val source = object : QuerySchemaSource {
-                override val priority: Int = QuerySchemaSourcePriority.BEAN
-
-                override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> = listOf(
-                    querySchema {
-                        field("state.name") {
-                            types(QueryValueType.STRING)
-                            if (titled.get()) title("Name")
-                        }
-                    },
-                )
-            }
-            val provider = DefaultQueryModelSchemaProvider(CONTEXT, listOf(source), CountingAdapter())
-            val initial = provider.schema()
-            titled.set(true)
-
-            val refreshed = provider.refresh()
-
-            refreshed.assert().isNotSameAs(initial)
-            refreshed.root.properties.getValue("state").properties.getValue("name").title.assert().isEqualTo("Name")
-        }
-    }
-
-    @Test
-    fun `concurrent refresh callers should share one generation`() {
-        runTest {
-            val gate = CompletableDeferred<Unit>()
-            val source = CountingSource(beforeRefresh = { gate.await() })
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-
-            val first = async { provider.refresh() }
-            val second = async { provider.refresh() }
-            runCurrent()
-            gate.complete(Unit)
-
-            first.await().assert().isSameAs(second.await())
-            source.refreshes.get().assert().isEqualTo(1)
-            adapter.refreshes.get().assert().isEqualTo(1)
-        }
-    }
-
-    @Test
-    fun `completed refresh should allow a new generation`() {
-        runTest {
-            val source = CountingSource()
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-
-            val first = provider.refresh()
-            val second = provider.refresh()
-
-            // Each refresh reloads the sources and the storage; the facts are unchanged, so the instance is kept.
-            second.assert().isSameAs(first)
-            source.refreshes.get().assert().isEqualTo(2)
-            adapter.refreshes.get().assert().isEqualTo(2)
-        }
-    }
-
-    @Test
-    fun `a cancelled refresh caller does not fail the callers sharing its generation`() {
-        runTest {
-            val gate = CompletableDeferred<Unit>()
-            val generation = AtomicInteger()
-            val source = CountingSource(beforeRefresh = { if (generation.getAndIncrement() == 0) gate.await() })
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-
-            val cancelled = async { provider.refresh() }
-            runCurrent()
-            val shared = async { provider.refresh() }
+            val shared = async { provider.schema() }
             runCurrent()
             cancelled.cancel()
 
             shared.await().assert().isNotNull()
-            source.refreshes.get().assert().isEqualTo(2)
-            adapter.refreshes.get().assert().isEqualTo(1)
-        }
-    }
-
-    @Test
-    fun `failed refresh should preserve the previous schema and allow retry`() {
-        runTest {
-            val source = CountingSource()
-            val adapter = CountingAdapter()
-            val provider = provider(source, adapter)
-            val initial = provider.schema()
-            adapter.failRefresh.set(true)
-
-            assertThrows<QuerySchemaUnavailableException> { provider.refresh() }.assert()
-                .isSameAs(adapter.refreshFailure)
-
-            provider.schema().assert().isSameAs(initial)
-            adapter.failRefresh.set(false)
-            val refreshed = provider.refresh()
-            provider.schema().assert().isSameAs(refreshed)
-            adapter.refreshes.get().assert().isEqualTo(2)
+            source.loads.get().assert().isEqualTo(2)
+            adapter.resolves.get().assert().isEqualTo(1)
         }
     }
 
@@ -288,15 +106,11 @@ class DefaultQueryModelSchemaProviderTest {
                     }
                     return newFacts()
                 }
-
-                override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts = facts(
-                    logicalSchema
-                )
             }
             val provider = provider(CountingSource(), adapter)
             val failure = assertThrows<QueryStorageUnavailableException> { provider.schema() }
             failure.errorCode.assert().isEqualTo(QueryErrors.STORAGE_UNAVAILABLE)
-            assertThrows<QueryStorageUnavailableException> { provider.refresh() }
+            assertThrows<QueryStorageUnavailableException> { provider.schema() }
             down.set(false)
             provider.schema().assert().isNotNull()
         }
@@ -308,10 +122,6 @@ class DefaultQueryModelSchemaProviderTest {
             val adapter = object : QueryStorageAdapter {
                 override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
                     throw CancellationException("The caller went away.")
-
-                override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts = facts(
-                    logicalSchema
-                )
             }
             assertThrows<CancellationException> { provider(CountingSource(), adapter).schema() }
         }
@@ -390,10 +200,8 @@ class DefaultQueryModelSchemaProviderTest {
                 ),
             )
             val schema = DefaultQueryModelSchemaProvider(CONTEXT, listOf(source), adapter).schema()
-            // The default adapter refresh reads the current facts again.
-            DefaultQueryModelSchemaProvider(CONTEXT, listOf(source), adapter).refresh()
 
-            compiled.assert().hasSize(2)
+            compiled.assert().hasSize(1)
             compiled.first().value(QueryField("state.name").toPathTemplate()).assert().isNotNull()
             compiled.first().value(QueryField("tenantId").toPathTemplate()).assert().isNotNull()
             schema.definition.assert().isSameAs(compiled.first())
@@ -431,10 +239,6 @@ class DefaultQueryModelSchemaProviderTest {
             provider.schema().assert().isNotSameAs(first)
             resolves.get().assert().isEqualTo(2)
 
-            provider.refresh().provisional.assert().isTrue()
-            provider.schema()
-            resolves.get().assert().isEqualTo(3)
-
             // The storage now exists: once the provisional schema expires, its own schema is published.
             provisional.set(false)
             provider.schema().provisional.assert().isTrue()
@@ -443,24 +247,75 @@ class DefaultQueryModelSchemaProviderTest {
             existing.provisional.assert().isFalse()
             now.addAndGet(ttl.toNanos())
             provider.schema().assert().isSameAs(existing)
-            resolves.get().assert().isEqualTo(4)
+            resolves.get().assert().isEqualTo(3)
 
-            // A refresh that finds the storage gone again answers provisionally and unpublishes the schema.
+            // Once published, the schema is kept: the storage is not asked again, gone or not.
             provisional.set(true)
-            provider.refresh().provisional.assert().isTrue()
-            provider.schema().provisional.assert().isTrue()
+            now.addAndGet(ttl.toNanos())
+            provider.schema().assert().isSameAs(existing)
+            resolves.get().assert().isEqualTo(3)
             DefaultQueryModelSchemaProvider.DEFAULT_PROVISIONAL_TTL.assert().isEqualTo(Duration.ofSeconds(2))
         }
     }
 
     @Test
-    fun `a fixed provider answers its schema on every load and refresh`() {
+    fun `a caller that found nothing published as another's load published takes that schema without compiling it`() {
+        val provisional = AtomicBoolean(true)
+        val resolves = AtomicInteger()
+        val adapter = object : QueryStorageAdapter {
+            override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+                resolves.incrementAndGet()
+                return QueryStorageFacts(bindings = emptyMap(), provisional = provisional.get())
+            }
+        }
+        val ttl = Duration.ofSeconds(2)
+        val now = AtomicLong()
+        // The late caller's first look at the clock, past the published check, waits until the early one published.
+        val late = AtomicReference<Thread>()
+        val lateAtClock = CountDownLatch(1)
+        val published = CountDownLatch(1)
+        val held = AtomicBoolean()
+        val provider = DefaultQueryModelSchemaProvider(
+            context = CONTEXT,
+            sources = listOf(CountingSource()),
+            adapter = adapter,
+            provisionalTtl = ttl,
+            nanoTime = {
+                if (Thread.currentThread() === late.get() && held.compareAndSet(false, true)) {
+                    lateAtClock.countDown()
+                    published.await(WAIT_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+                }
+                now.get()
+            },
+        )
+        runBlocking { provider.schema().provisional.assert().isTrue() }
+        // The provisional schema expires, and the storage exists now.
+        now.addAndGet(ttl.toNanos())
+        provisional.set(false)
+
+        var lateSchema: QueryModelSchema? = null
+        val lateCaller = thread {
+            late.set(Thread.currentThread())
+            lateSchema = runBlocking { provider.schema() }
+        }
+        lateAtClock.await(WAIT_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+        val early = runBlocking { provider.schema() }
+        published.countDown()
+        lateCaller.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+
+        early.provisional.assert().isFalse()
+        lateSchema.assert().isSameAs(early)
+        resolves.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a fixed provider answers its schema on every load`() {
         runTest {
             val schema = boundSchemaFixture(objectFixture("name" to scalarFixture()))
             val provider = FixedQueryModelSchemaProvider(schema)
 
             provider.schema().assert().isSameAs(schema)
-            provider.refresh().assert().isSameAs(schema)
+            provider.schema().assert().isSameAs(schema)
         }
     }
 
@@ -472,7 +327,6 @@ class DefaultQueryModelSchemaProviderTest {
             assertThrows<QuerySchemaUnavailableException> { provider.schema() }.message.assert().isEqualTo(
                 "No backend."
             )
-            assertThrows<QuerySchemaUnavailableException> { provider.refresh() }
         }
     }
 
@@ -487,49 +341,33 @@ class DefaultQueryModelSchemaProviderTest {
 
     private class CountingSource(
         private val failLoads: AtomicInteger = AtomicInteger(),
-        private val beforeRefresh: suspend () -> Unit = {},
+        private val beforeLoad: suspend () -> Unit = {},
     ) : QuerySchemaSource {
         override val priority: Int = QuerySchemaSourcePriority.MANIFEST
         val loads = AtomicInteger()
-        val refreshes = AtomicInteger()
 
         override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
             loads.incrementAndGet()
+            beforeLoad()
             if (failLoads.getAndUpdate { failures -> (failures - 1).coerceAtLeast(0) } > 0) {
                 throw QuerySchemaUnavailableException("Load failed.")
             }
             return listOf(QuerySchemaDeclaration(emptyMap()))
         }
-
-        override suspend fun refresh(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
-            refreshes.incrementAndGet()
-            beforeRefresh()
-            return listOf(QuerySchemaDeclaration(emptyMap()))
-        }
     }
 
     private class CountingAdapter(
-        private val refreshedFacts: () -> QueryStorageFacts = ::newFacts,
         private val beforeFacts: suspend () -> Unit = {},
     ) : QueryStorageAdapter {
         val resolves = AtomicInteger()
-        val refreshes = AtomicInteger()
         val failFacts = AtomicBoolean()
-        val failRefresh = AtomicBoolean()
         val factsFailure = QuerySchemaUnavailableException("Load failed.")
-        val refreshFailure = QuerySchemaUnavailableException("Refresh failed.")
 
         override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
             resolves.incrementAndGet()
             beforeFacts()
             if (failFacts.get()) throw factsFailure
             return newFacts()
-        }
-
-        override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
-            refreshes.incrementAndGet()
-            if (failRefresh.get()) throw refreshFailure
-            return refreshedFacts()
         }
     }
 
@@ -538,6 +376,8 @@ class DefaultQueryModelSchemaProviderTest {
             AggregateType("test-context", "test-aggregate"),
             QueryModel.SNAPSHOT,
         )
+
+        private const val WAIT_SECONDS = 10L
 
         private fun newFacts() = QueryStorageFacts(emptyMap())
     }

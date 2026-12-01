@@ -134,6 +134,8 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 
 ## 查询被拒绝或很慢 {#queries-are-refused-or-slow}
 
+查询模型在每个节点上只读取一次存储的索引和映射，即它的 schema 第一次编译时，并一直保留到节点重启。所以在部署之外对存储做的改变，例如手工添加或删除文本索引，或者就地修改 Elasticsearch 的映射或 `max_result_window`，要等节点重启后才生效。在那之前，存储已不再支持的搜索会在存储里失败，而这次改变新增的能力仍会被拒绝。
+
 `wow.query.busy`（429）表示达到了存储的查询上限；存储的追加处于压力之下时，这个上限会自适应地降低。`wow.query.timeout`（504）表示查询运行的时间超出了它的预算：收窄它，而不是再运行一次。给查询一个单独的连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
 
 按版本或时刻读取状态、或读取轨迹时，返回 `wow.query.invalid`（400）且 violation 为 `replay-too-long`，表示要读的状态离得比 `wow.query.state.max-replay`（10,000）允许的提交数更远：较旧的状态要从第一个版本开始重放。改经事件查询读取聚合的事件，它没有这个上限；或者，如果部署需要读到那么早的状态，就调高上限（[读取状态](../guide/reading-state#replaying-is-bounded)）。

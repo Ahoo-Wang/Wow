@@ -140,9 +140,6 @@ class EventsQuerySchemas(
         override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
             stable(storage.facts(logicalSchema), logicalSchema)
 
-        override suspend fun refresh(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-            stable(storage.refresh(logicalSchema), logicalSchema)
-
         private fun stable(facts: QueryStorageFacts, logicalSchema: LogicalQuerySchema): QueryStorageFacts {
             val unstable = unstableBodyPaths(logicalSchema)
             return QueryStorageFacts(

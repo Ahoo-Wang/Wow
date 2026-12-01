@@ -182,8 +182,6 @@ class QueryGatewayTest {
                     providerCalls.incrementAndGet()
                     return checkNotNull(schemas.poll())
                 }
-
-                override suspend fun refresh(): QueryModelSchema = schema()
             }
             val prepared = CopyOnWriteArrayList<QueryModelSchema>()
             val backend = GatewayBackend(row = ::snapshotNode)
@@ -204,7 +202,6 @@ class QueryGatewayTest {
             val observed = mutableListOf<Throwable>()
             val provider = object : QueryModelSchemaProvider {
                 override suspend fun schema(): QueryModelSchema = throw original
-                override suspend fun refresh(): QueryModelSchema = schema()
             }
             val backend = GatewayBackend()
             val gateway = gateway(

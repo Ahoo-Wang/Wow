@@ -24,10 +24,11 @@ import type {
 export type Describe = (previous?: string) => Promise<DescriptorResult>;
 
 /**
- * How old a descriptor may be before a trigger checks it again: the
- * service's own default revalidation interval
- * (`wow.query.schema.revalidate-interval`), so a check never runs more
- * often than the answer can change.
+ * How old a descriptor may be before a trigger checks it again. A service
+ * compiles a query model's schema as a node starts, so its descriptor
+ * changes with a deployment or a restart (or a dataset's declaration), not
+ * on its own: five minutes keeps a long-open view near the current one
+ * without asking on every trigger.
  */
 export const DESCRIPTOR_MAX_AGE_MS = 5 * 60 * 1000;
 

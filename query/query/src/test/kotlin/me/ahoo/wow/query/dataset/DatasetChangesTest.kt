@@ -125,8 +125,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         val schema = catalog.schema(orders.name, QueryModel.DATASET)
         schema.field(QueryField("region")).assert().isNotNull()
         schema.field(QueryField("city")).assert().isNull()
-        catalog.versions().map { it.aggregate }.assert().contains("analytics.orders")
-        catalog.revalidate("analytics.orders", QueryModel.DATASET).single().version.assert().isEqualTo(schema.version)
+        catalog.schema(orders.name, QueryModel.DATASET).assert().isSameAs(schema)
         assertThrows<IllegalArgumentException> { datasets.add(orders.with(name = OTHER)) }
             .message.assert().contains("aggregate")
         datasets[OTHER].assert().isNull()

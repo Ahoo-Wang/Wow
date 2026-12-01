@@ -40,7 +40,7 @@ class QuerySchemaSourcesTest {
 
             source.priority.assert().isEqualTo(QuerySchemaSourcePriority.BEAN)
             source.load(ORDER_CONTEXT).assert().containsExactly(orderDeclaration)
-            source.refresh(CART_CONTEXT).assert().containsExactly(cartDeclaration)
+            source.load(CART_CONTEXT).assert().containsExactly(cartDeclaration)
             source.load(ORDER_CONTEXT.copy(aggregateType = AggregateType("test-context", "other"))).assert().isEmpty()
         }
     }
