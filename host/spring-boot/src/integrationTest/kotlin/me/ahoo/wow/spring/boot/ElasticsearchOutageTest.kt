@@ -62,7 +62,7 @@ class OutageElasticsearchClient {
 class ElasticsearchOutageTest {
     private val run: String = UUID.randomUUID().toString().take(SUFFIX)
 
-    private val settings: Array<Pair<String, Any>> = arrayOf(
+    private fun settings(): Array<Pair<String, Any>> = arrayOf(
         "wow.log.partitions" to 2,
         "wow.state-cache.capacity" to 0,
         "wow.stores.mongo.type" to "mongo",
@@ -80,12 +80,14 @@ class ElasticsearchOutageTest {
 
     /**
      * The host the outage is seen from, its store's requests bounded by 2 s. A host's first start creates the store's
-     * indexes, which a loaded runner's Elasticsearch may take longer than that to answer (#7689, #7103): a host bounded
-     * by the store's default creates them first, so the 2 s bound holds the requests of the outage, not the creation.
+     * indexes and waits for their shards, the slowest requests a start makes, which a loaded runner's Elasticsearch may
+     * take longer than that to answer (#7689, #7103): a host bounded by the store's default makes them first. The 2 s
+     * bound then holds the outage's requests and the reads the second start makes of indexes already there and active,
+     * not their creation.
      */
     private val host: Host by lazy {
-        startHost(*settings, sources = SOURCES).close()
-        startHost(*settings, "wow.stores.es.operation-timeout" to "PT2S", sources = SOURCES)
+        startHost(*settings(), sources = SOURCES).close()
+        startHost(*settings(), "wow.stores.es.operation-timeout" to "PT2S", sources = SOURCES)
     }
 
     @AfterAll

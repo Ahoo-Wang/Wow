@@ -41,6 +41,7 @@ import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -107,12 +108,19 @@ class PostgresEventLogTest : EventLogSpec() {
         // B.D diagnostics: the poll a commit wakes finds the entry and keeps the backoff, without a run of short polls.
         // What makes the count certain (#7709): the tail waits on a clock the test holds, so only a commit or the test
         // ends a wait and no idle poll falls among the commits, however slow the runner; and its last idle read is held
-        // once its query has answered, so the first commit lands while no read is under way. A read that took its mark
-        // before a commit and queried after it would find the entry unwoken, and rightly bring the tail back to its
-        // poll interval.
+        // once its query has answered, so the first commit comes after every read so far has queried. A read that took
+        // its mark before a commit and queried after it would find the entry unwoken, and rightly bring the tail back
+        // to its poll interval.
         val held = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val counted = CountedDataSource(holdingTailRead(PostgresFixture.dataSource, IDLE_POLLS + 1, held, release))
+        val clock = TestCoroutineScheduler()
+        // The clock's time as each read of the tail queries: when the wait before it ended.
+        val queriedAt = CopyOnWriteArrayList<Long>()
+        val counted = CountedDataSource(
+            holdingTailRead(PostgresFixture.dataSource, IDLE_POLLS + 1, held, release) {
+                queriedAt += clock.currentTime
+            },
+        )
         val context = PostgresFixture.newContext()
         val log = PostgresEventLog(
             counted.dataSource,
@@ -123,13 +131,12 @@ class PostgresEventLogTest : EventLogSpec() {
         val type = AggregateType(context, "order")
         log.append(stream("a", 1, aggregate = type))
         fun reads(mark: Int) = counted.since(mark).count { it.contains(TAIL_READ) }
-        val clock = TestCoroutineScheduler()
         val received = Channel<LogEntry>(Channel.UNLIMITED)
         val tail = launch(UnconfinedTestDispatcher(clock)) { log.tail(0).collect { received.send(it) } }
         try {
             withTimeout(tailTimeout) { received.receive() }
-            // Twelve empty polls, each fired by the clock, back the tail off to seconds between polls. The read after
-            // them is held.
+            // Twelve empty polls, each fired by the clock, back the tail off to seconds between polls; the twelfth is
+            // held once its query has answered.
             withTimeout(tailTimeout) {
                 while (held.count > 0) {
                     clock.advanceUntilIdle()
@@ -137,8 +144,9 @@ class PostgresEventLogTest : EventLogSpec() {
                 }
             }
             val mark = counted.begin()
-            val idleSince = clock.currentTime
-            // A commit the held read cannot find: released, the tail sees it in its wait, and its next poll is woken.
+            val idleSince = queriedAt.last()
+            // A commit the held read cannot find: released, the tail finds the commit counted since its mark, so its
+            // next poll is woken.
             log.append(stream("a", 2, aggregate = type))
             release.countDown()
             withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(2)
@@ -147,15 +155,17 @@ class PostgresEventLogTest : EventLogSpec() {
                 withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(version)
             }
             reads(mark).assert().isEqualTo(COMMITS)
-            // The backoff is kept: the clock moved on, the tail polls next once the wait it had backed off to is over,
-            // not after its poll interval.
+            // The backoff is kept: the clock moved on, the tail reads next once the wait it had backed off to is over,
+            // not after its poll interval. That read's time is the one taken as it queried: by the time the clock is
+            // read again, it may have run the wait after that read too.
+            val woken = queriedAt.size
             withTimeout(tailTimeout) {
-                while (clock.currentTime == idleSince) {
+                while (queriedAt.size == woken) {
                     clock.advanceUntilIdle()
                     delay(1)
                 }
             }
-            (clock.currentTime - idleSince).milliseconds.assert().isEqualTo(BACKED_OFF)
+            (queriedAt[woken] - idleSince).milliseconds.assert().isEqualTo(BACKED_OFF)
         } finally {
             release.countDown()
             tail.cancel()
@@ -163,14 +173,15 @@ class PostgresEventLogTest : EventLogSpec() {
     }
 
     /**
-     * [target], whose [nth] read of a tail, once its query has answered, counts [held] down and waits for [release]:
-     * what is committed meanwhile, that read cannot find.
+     * [target], calling [queried] as each read of a tail queries, and whose [nth] read, once its query has answered,
+     * counts [held] down and waits for [release]: what is committed meanwhile, that read cannot find.
      */
     private fun holdingTailRead(
         target: DataSource,
         nth: Int,
         held: CountDownLatch,
         release: CountDownLatch,
+        queried: () -> Unit,
     ): DataSource {
         val reads = AtomicInteger()
         return proxy(DataSource::class.java, target) { name, _ ->
@@ -181,7 +192,9 @@ class PostgresEventLogTest : EventLogSpec() {
                 if (method != "prepareStatement" || sql?.contains(TAIL_READ) != true) return@proxy null
                 val statement = connection.prepareStatement(sql)
                 proxy(PreparedStatement::class.java, statement) { call, _ ->
-                    if (call != "executeQuery" || reads.incrementAndGet() != nth) return@proxy null
+                    if (call != "executeQuery") return@proxy null
+                    queried()
+                    if (reads.incrementAndGet() != nth) return@proxy null
                     statement.executeQuery().also {
                         held.countDown()
                         release.await()

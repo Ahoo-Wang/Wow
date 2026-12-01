@@ -101,7 +101,8 @@ class RecreatedTopicReadTest {
     /**
      * Records at the leader epochs [epochs] (by offset) arriving at [consumer] in its next poll, all of them: added one
      * by one from the test's thread, a read that a lower epoch ends could close the consumer before the last was added,
-     * and the add would fail (#7652). The task runs inside the reading thread's poll, which the read cannot leave.
+     * and the add would fail (#7652). The task runs inside the consumer's next poll, on the thread that polls it, which
+     * closes the consumer only once that poll has returned.
      */
     private fun arriveInOnePoll(consumer: MockConsumer<String, ByteArray>, epochs: List<Int?>) =
         consumer.schedulePollTask {
