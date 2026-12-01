@@ -73,8 +73,11 @@ object SensitiveSchemas {
     /** An array, a kind of structure a schema is read as ([structures]). */
     const val ARRAY: String = "array"
 
-    /** The keys that hold values and no schema, whatever they hold: an example, a default, a constant. */
-    private val VALUES = setOf("const", "enum", "default", "examples")
+    /**
+     * The keys that hold values and no schema, whatever they hold: an example, a default, a constant, and the names a
+     * `dependentRequired` lists.
+     */
+    private val VALUES = setOf("const", "enum", "default", "examples", "dependentRequired")
 
     /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
     private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
@@ -129,7 +132,8 @@ object SensitiveSchemas {
     }
 
     /**
-     * Whether the key [key] holds values and no schema: `const`, `enum`, `default`, `examples` and Wow's `x-wow-*`.
+     * Whether the key [key] holds values and no schema: `const`, `enum`, `default`, `examples`, `dependentRequired`
+     * (names) and Wow's `x-wow-*`.
      * Wow's keywords hold values, so a Wow keyword that held a schema would be passed by its prefix: one must be read
      * by a walk, added to [WALKED] and to the reader's reading, or a sensitive value below it is masked by none.
      */
@@ -210,8 +214,13 @@ object SensitiveSchemas {
         else -> emptyList()
     }
 
-    /** Whether [node], or a schema it holds or refers to through [defs], declares `x-wow-sensitive`; a value is none. */
-    private fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Boolean = when (node) {
+    /**
+     * Whether [node], or a schema it holds or refers to through [defs], declares `x-wow-sensitive`, the definitions
+     * [seen] not entered again: by the schemas below each key ([held]), so a name is a name and a value holds none, and
+     * through lists at any depth. The reader asks it where it reads no further, below a name no query path takes and
+     * below a recursive reference, so a sensitive value there fails rather than be answered as stored.
+     */
+    fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean = when (node) {
         is Map<*, *> ->
             SENSITIVE in node ||
                 refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], defs, seen + key) } == true ||

@@ -139,7 +139,7 @@ internal class ManifestSchemaReader(
      * refuses such a type.
      */
     private fun recursion(key: String, target: Map<*, *>, field: String): QueryFieldDeclaration {
-        if (target.hasSensitiveValues(setOf(key))) {
+        if (SensitiveSchemas.holdsSensitive(target, defs, setOf(key))) {
             throw QuerySchemaConflictException(
                 "Masked query schema holds a sensitive value below the recursive reference [$key] at [$field], " +
                     "which no mask path reaches.",
@@ -231,7 +231,7 @@ internal class ManifestSchemaReader(
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
-                if (property.hasSensitiveValues(emptySet())) {
+                if (SensitiveSchemas.holdsSensitive(property, defs)) {
                     throw QuerySchemaConflictException(
                         "Masked query schema property is not a valid QueryField: [$field[\"$name\"]].",
                     )
@@ -363,24 +363,6 @@ internal class ManifestSchemaReader(
         }
         if (keywords.text()) result = result.withText(field)
         return result
-    }
-
-    /** Whether this schema, or any it reaches, declares `x-wow-sensitive`. */
-    private fun Map<*, *>.hasSensitiveValues(resolving: Set<String>): Boolean {
-        if (ManifestQueryKeywords.SENSITIVE in this) return true
-        val referenced = ref()?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
-        if (referenced != null && referenced !in resolving &&
-            (defs[referenced] as? Map<*, *>)?.hasSensitiveValues(resolving + referenced) == true
-        ) {
-            return true
-        }
-        return values.any { value ->
-            when (value) {
-                is Map<*, *> -> value.hasSensitiveValues(resolving)
-                is List<*> -> value.any { (it as? Map<*, *>)?.hasSensitiveValues(resolving) == true }
-                else -> false
-            }
-        }
     }
 
     private fun Map<*, *>.ref(): String? = this[REF] as? String
