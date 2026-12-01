@@ -86,7 +86,7 @@ class PeerCommandsTest {
         nodes.forEach { it.stop() }
     }
 
-    private fun stockNode(): ServiceNode = ServiceNode(
+    private fun stockNode(tenants: TenantPolicy = TenantPolicy.CALLERS): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         "stock-1",
         "stock-1.internal:9090",
@@ -96,6 +96,7 @@ class PeerCommandsTest {
         channel,
         remoteSignals = signals,
         options = fastNodeOptions(),
+        admission = AdmissionPlugins(tenants = tenants),
         topics = SourceTopics(topics, PREFIX, topics, intake = true),
     ).also {
         nodes += it
@@ -285,6 +286,8 @@ class PeerCommandsTest {
         sales.gateway.execute(reserve(0)).error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         sales.gateway.execute(reserve(1, caller = Caller(TENANT, Scope("m"), subject = "mallory")))
             .error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // A target the caller may not name, and a ref of another tenant, are the peer's to decide by its policy
+        // (#7676): relayed, and refused there with the same answer.
         sales.gateway.execute(
             ServerCommandRequest.of(
                 Reserve(1),
@@ -325,7 +328,7 @@ class PeerCommandsTest {
             it.message.assert()
                 .isEqualTo("The owner id is at most ${AdmissionLimits.MAX_ID_LENGTH} characters; this one has 257.")
         }
-        topics.messages(COMMANDS).assert().isEmpty()
+        topics.messages(COMMANDS).map { it.key }.assert().containsExactly("stock.item/t/i", "stock.item/other/i")
     }
 
     @Test
@@ -362,7 +365,7 @@ class PeerCommandsTest {
                 ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
                 CommandSender(ContractDirectory(stockManifest()), SourceTopics(topics, PREFIX, topics)),
             )
-            peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null)!!.topic.assert().isEqualTo(COMMANDS)
+            peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null, null)!!.topic.assert().isEqualTo(COMMANDS)
         }
 
     @Test
@@ -572,10 +575,11 @@ class PeerCommandsTest {
         }
 
     @Test
-    fun `a target naming another tenant than the one fixed for a peer's aggregate type should be refused`(): Unit =
+    fun `a target naming another tenant than the one the peer fixes for its type should be refused there`(): Unit =
         runBlocking {
-            stockNode().start()
-            val sales = salesNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null }).also { it.start() }
+            // The peer fixes its type's tenant; the relaying node, which does not know it, relays (#7676).
+            stockNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null }).start()
+            val sales = salesNode().also { it.start() }
             val refused = sales.gateway.execute(
                 ServerCommandRequest.of(
                     Reserve(1),
@@ -588,7 +592,7 @@ class PeerCommandsTest {
             refused.error!!.message.assert().isEqualTo(
                 "The tenant of stock.item is fixed to $TENANT; the request names other."
             )
-            topics.messages(COMMANDS).assert().isEmpty()
+            topics.messages(COMMANDS).assert().hasSize(1)
         }
 
     @Test

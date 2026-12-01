@@ -1,0 +1,140 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.binding.AddItems
+import me.ahoo.wow.runtime.binding.CART
+import me.ahoo.wow.runtime.binding.SHOP
+import me.ahoo.wow.runtime.binding.SHOP_SERVICE
+import me.ahoo.wow.runtime.binding.cartModel
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.SubscriptionDirectory
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.WaitOptions
+import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.tenant.TenantPolicy
+import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.wait.Origin
+import org.junit.jupiter.api.Test
+
+/**
+ * #7676: a caller's request another service relayed through the command topic is admitted by the service that serves
+ * its type, as its own port admits that caller's request, by its own tenant policy and reserved targets, whatever the
+ * relaying node's are. The relaying node writes the caller as authenticated and the target its request named apart
+ * (`CommandWire.target`); one of an older version writes the caller moved to where it acts and no target.
+ */
+class IntakeRelayedCallersTest {
+    private val log = InMemoryEventLog()
+    private val topics = InMemoryTopics(1)
+    private val sourceTopics = SourceTopics(topics, "", topics, intake = true)
+
+    /** The cart's intake, of [tenants]. */
+    private fun intake(tenants: TenantPolicy): CommandIntake {
+        val registry = WaitRegistry()
+        val coordinator = WaitCoordinator(
+            Executor(Kernel(log)),
+            registry,
+            SubscriptionDirectory.NONE,
+            LocalSignalSender("node-1", registry),
+            Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+            WaitOptions(),
+        )
+        return CommandIntake(SHOP, listOf(cartModel()), coordinator, sourceTopics, admissionOf(tenants = tenants))
+    }
+
+    private val alice = Caller.of("acme", Scope("alice"), "alice")
+
+    /** [caller]'s request for alice's cart in [tenant], relayed in the [target] it named, for the [acting] tenant. */
+    private fun relayed(id: String, caller: Caller, tenant: String, target: TargetScope?, acting: String?) =
+        ClusterCodec.wire(
+            "shop.cart.AddItems",
+            Command(
+                id,
+                id,
+                CART.ref(tenant, "alice"),
+                AddItems(listOf("apple")),
+                scope = target?.scopeFor(caller.scope) ?: caller.scope,
+                operator = caller.toOperator(actedElsewhere = target != null),
+                caller = caller,
+            ),
+            ReplyTo("desk", "DeskSaga.onAsked", CART.ref(tenant, "order-1"), 1),
+            actingTenant = acting,
+            target = target,
+        )
+
+    private fun refusals() = topics.messages(sourceTopics.receiptsOf("desk")).map {
+        CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).error
+    }
+
+    @Test
+    fun `a target this node reserves is the caller's to name, and one only the relaying node reserves is refused`(): Unit =
+        runBlocking {
+            val intake = intake(TenantPolicy.CALLERS.withReserved(listOf(TargetScope.of(scope = Scope("(shared)")))))
+            intake.execute(relayed("c-1", alice, "acme", TargetScope.of(scope = Scope("(shared)")), "acme"), null)
+            val shared = log.read(CART.ref("acme", "alice")).toList().single()
+            shared.scope.assert().isEqualTo(Scope("(shared)"))
+            shared.operator!!.actedElsewhere.assert().isTrue()
+            // A target the relaying node may reserve, this node does not: the caller, of no reach, may not name it.
+            intake.execute(relayed("c-2", alice, "acme", TargetScope.of(scope = Scope("(team)")), "acme"), null)
+            val refused = refusals().single()
+            refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            refused.message.assert().isEqualTo("The caller may not act in another scope.")
+            log.read(CART.ref("acme", "alice")).toList().assert().hasSize(1)
+        }
+
+    @Test
+    fun `a caller of another tenant is refused a type this node fixes to the platform tenant`(): Unit = runBlocking {
+        val intake = intake(TenantPolicy.fixed(mapOf(CART to Caller.PLATFORM_TENANT)))
+        // The relaying node, which does not know the fixed tenant, sent it for alice's own tenant.
+        intake.execute(relayed("c-1", alice, "acme", null, "acme"), null)
+        val refused = refusals().single()
+        refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.message.assert().startsWith("A caller of tenant acme may not send a command into tenant (platform)")
+        log.read(CART.ref(Caller.PLATFORM_TENANT, "alice")).toList().assert().isEmpty()
+        // A caller of the platform tenant lands there.
+        val ops = Caller.of(Caller.PLATFORM_TENANT, Scope.NONE, "ops")
+        intake.execute(relayed("c-2", ops, Caller.PLATFORM_TENANT, null, Caller.PLATFORM_TENANT), null)
+        val landed = log.read(CART.ref(Caller.PLATFORM_TENANT, "alice")).toList().single()
+        landed.operator!!.id.assert().isEqualTo("ops")
+    }
+
+    @Test
+    fun `an older relaying node's caller, moved to where it acts with no target, acts there by this node's rule`(): Unit =
+        runBlocking {
+            val intake = intake(TenantPolicy.fixed(mapOf(CART to Caller.PLATFORM_TENANT)))
+            // admin of acme, of cross-scope reach, named (platform): moved there, as the release before wrote it.
+            val moved = Caller.of(Caller.PLATFORM_TENANT, Scope.NONE, "admin", crossScope = true)
+            intake.execute(relayed("c-1", moved, Caller.PLATFORM_TENANT, null, null), null)
+            log.read(CART.ref(Caller.PLATFORM_TENANT, "alice")).toList().assert().hasSize(1)
+            // alice of acme, named nothing: the backstop holds from her tenant, nothing newly trusted.
+            intake.execute(relayed("c-2", alice, "acme", null, "acme"), null)
+            refusals().single().code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
+}

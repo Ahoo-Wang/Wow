@@ -107,21 +107,16 @@ internal class ServiceCommandAdmission(
         }
 
     /**
-     * [command], a relayed caller's request [callerRefusalOf] admits, as that admission decides it: in its tenant and
-     * scope, sent by the caller's operator there with the caller's request facts, recording the caller acting there
-     * ([AdmissionIdentity.actingCaller]). A command with no caller is itself.
+     * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
+     * recording the caller acting there ([AdmissionIdentity.actingCaller]). Its operator and request facts stay the ones
+     * its sender recorded, which admit the same caller alike: a command this service routed through its own topic keeps
+     * an operator that acted elsewhere. A command with no caller is itself.
      */
     fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
         val caller = command.caller ?: return command
         val origin = callerAnswerOf(command, target, acting) as CallerAdmission
         val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
-        return command.copyWith(
-            ref = ref,
-            scope = origin.scope,
-            headers = origin.headersOf(command.headers),
-            operator = origin.operator,
-            caller = actingCaller(caller, ref, origin.scope),
-        )
+        return command.copyWith(ref = ref, scope = origin.scope, caller = actingCaller(caller, ref, origin.scope))
     }
 
     private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
