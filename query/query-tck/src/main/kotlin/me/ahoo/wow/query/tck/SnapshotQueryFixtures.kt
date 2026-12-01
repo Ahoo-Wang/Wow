@@ -57,8 +57,8 @@ import java.util.UUID
  * queries, and the snapshots it stores ([snapshot], [orders]).
  *
  * The contract's cases come in families, one class each: [SnapshotFilterCases], [SnapshotRecordCases],
- * [SnapshotKeysetCases], [SnapshotAggregationCases], [SnapshotDateBucketCases] and [SnapshotValueComparisonCases], then
- * [QueryBackendSpec] with the timeouts and the gateway. They form one chain, in that order, each extending the one
+ * [SnapshotKeysetCases], [SnapshotAggregationCases], [SnapshotDateBucketCases], [SnapshotValueComparisonCases] and
+ * [SnapshotMatrixCases], then [QueryBackendSpec] with the timeouts and the gateway. They form one chain, in that order, each extending the one
  * before, because a class has one superclass and JUnit runs the cases a test class inherits. The order means nothing:
  * every family reads only this class's fixtures, hooks and constants, and the suite's public constants on
  * [QueryBackendSpec], never a member of the family it extends, so any order would run the same cases.
@@ -73,6 +73,16 @@ abstract class SnapshotQueryFixtures internal constructor() {
 
     /** The ids of the [FilterSemantics] cases this backend is known to diverge on; they are skipped. */
     protected open val semanticDivergences: Set<String> = emptySet()
+
+    /**
+     * This backend's column in the backend matrix ([SnapshotMatrixCases], #7612): the key Wow's tables of known differences
+     * list a cell under, one of Wow's own columns. A backend outside Wow keeps its class name and lists none, so each
+     * of its cells must give the row's expected answer: the same for every backend, or read from the backend's own
+     * binding where the row's answer depends on what the store says (a sort no index leads is refused where the
+     * field's `SORT` binding says `indexed == false`). A store that cannot plan a search under OR answers that row
+     * otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
+     */
+    protected open val matrixColumn: String = javaClass.simpleName
 
     /** The aggregate type of this test: a fresh context, so each test has its own records. */
     protected val type: AggregateType =

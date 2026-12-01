@@ -23,8 +23,12 @@ import me.ahoo.wow.http.matrix.EntryAnswer.Refused
  * - Concepts › Identity: the caller stays itself where it acts; a command records it as the operator in its own
  *   tenant, acting elsewhere when the request names a `Wow-Scope`.
  * - `CallerAdmission.admit`: a target is the caller's to name only when it acts across scopes, else
- *   `wow.auth.forbidden`; the tenant is the target's, else the caller's; the scope is the target's as a whole (a
- *   header always names one: an owner or a space it leaves out is none), else the caller's.
+ *   `wow.auth.forbidden`; one that acts in exactly the caller's own tenant and scope is no target, which any caller
+ *   names (#7498); the tenant is the target's, else the caller's; the scope is the target's as a whole, else the
+ *   caller's.
+ * - Reference › HTTP, `Wow-Scope`: a header that names neither an owner nor a space keeps the caller's own (#7498); one
+ *   that names either names the scope, a member it leaves out or `?0` being none; an id no string holds is a Display
+ *   String (#7700).
  */
 object TargetRows {
     /** `alice` of acme, in her own tenant and scope. */
@@ -59,12 +63,44 @@ object TargetRows {
         expected = Admitted("acme", owner = null, space = "s1", "admin", "acme", actedElsewhere = true),
     )
 
-    /** `admin` naming only its own tenant: a scope of no owner and no space, acting elsewhere all the same. */
+    /** `admin` naming only its own tenant: its own tenant and scope, so no target (#7498). */
     val OWN_TENANT_ONLY = EntryCase(
         "own-tenant-only",
         caller = "admin",
         scope = "tenant=\"acme\"",
-        expected = Admitted("acme", owner = null, space = null, "admin", "acme", actedElsewhere = true),
+        expected = Admitted("acme", owner = "admin", space = null, "admin", "acme", actedElsewhere = false),
+    )
+
+    /** `alice`, who may not act across scopes, naming only her own tenant: no target, which any caller names. */
+    val OWN_TENANT_WITHOUT_REACH = EntryCase(
+        "own-tenant-without-reach",
+        caller = "alice",
+        scope = "tenant=\"acme\"",
+        expected = Admitted("acme", owner = "alice", space = null, "alice", "acme", actedElsewhere = false),
+    )
+
+    /** `admin` naming only the tenant `other`: there, in its own owner and space (#7498). */
+    val OTHER_TENANT_ONLY = EntryCase(
+        "other-tenant-only",
+        caller = "admin",
+        scope = "tenant=\"other\"",
+        expected = Admitted("other", owner = "admin", space = null, "admin", "acme", actedElsewhere = true),
+    )
+
+    /** `admin` naming the tenant `other` with no owner and no space. */
+    val OTHER_TENANT_NO_SCOPE = EntryCase(
+        "other-tenant-no-scope",
+        caller = "admin",
+        scope = "tenant=\"other\", owner=?0, space=?0",
+        expected = Admitted("other", owner = null, space = null, "admin", "acme", actedElsewhere = true),
+    )
+
+    /** `admin` naming the owner `张三` of its own tenant, an id no string holds, as a Display String (#7700). */
+    val OWNER_DISPLAY_STRING = EntryCase(
+        "owner-display-string",
+        caller = "admin",
+        scope = "owner=%\"%e5%bc%a0%e4%b8%89\"",
+        expected = Admitted("acme", owner = "张三", space = null, "admin", "acme", actedElsewhere = true),
     )
 
     /** `alice`, who may not act across scopes, naming the owner `bob` of the tenant `other`. */
@@ -75,6 +111,16 @@ object TargetRows {
         expected = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope."),
     )
 
-    val ALL: List<EntryCase> =
-        listOf(OWN, OTHER_TENANT_AND_OWNER, OWNER_ONLY, SPACE_ONLY, OWN_TENANT_ONLY, ELSEWHERE_WITHOUT_REACH)
+    val ALL: List<EntryCase> = listOf(
+        OWN,
+        OTHER_TENANT_AND_OWNER,
+        OWNER_ONLY,
+        SPACE_ONLY,
+        OWN_TENANT_ONLY,
+        OWN_TENANT_WITHOUT_REACH,
+        OTHER_TENANT_ONLY,
+        OTHER_TENANT_NO_SCOPE,
+        OWNER_DISPLAY_STRING,
+        ELSEWHERE_WITHOUT_REACH,
+    )
 }

@@ -359,8 +359,8 @@ internal class NodePublicPort {
             val operational = operationalCommands().takeUnless { decides || it.isEmpty() } ?: return null
             return "No CommandAuthorizer decides Wow's operational commands: the public port refuses " +
                 "$operational with 403 until the application gives one (CommandAuthorizer.operational, or CoSec's " +
-                "with wow.cosec.authorizer.enabled); the jobs, the sagas and the internal port's calls send them as " +
-                "before."
+                "with wow.cosec.authorizer.enabled), and so does the internal port to a caller's request made through " +
+                "a call; the jobs, the sagas and a service's own calls send them as before."
         }
 
         /** The error codes [contracts] declare: each Manifest's framework table and its contexts' tables. */

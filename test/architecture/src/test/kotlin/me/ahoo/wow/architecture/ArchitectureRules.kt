@@ -81,11 +81,14 @@ object ArchitectureRules {
     /** The TCK's shared Testcontainers, apart from [TCK] so a spec needs no Docker. */
     val TCK_CONTAINERS = WowProject("tck-containers", "test/tck-containers")
 
+    /** The matrix frame every matrix suite shares (#7629, #7612): rows by columns, one rule, known differences. */
+    val TEST_MATRIX = WowProject("test-matrix", "test/matrix")
+
     /**
      * The test modules (decision D196), the gate of every iteration: any module's tests may build on them, through a
      * test configuration (`testImplementation`, `integrationTestImplementation`, ...); no module's main code may.
      */
-    val TEST_MODULES = listOf(TEST_DSL, TEST_QUERY, TEST_SPRING_BOOT, TCK, QUERY_TCK, TCK_CONTAINERS)
+    val TEST_MODULES = listOf(TEST_DSL, TEST_QUERY, TEST_SPRING_BOOT, TCK, QUERY_TCK, TCK_CONTAINERS, TEST_MATRIX)
 
     /** The ops context's API: its commands and events (roadmap 6.3f, 7.1a; decision D141). */
     val OPS_API = WowProject("ops-api", "platform/ops/ops-api")
@@ -235,8 +238,9 @@ object ArchitectureRules {
         OPENAPI to setOf("manifest") + ESHOP_CONTEXTS.map { "eshop-$it-domain" },
         // query for the query routes (06 §3, decisions D118, D127); openapi for GET /wow/openapi; client for the tests
         // only, which call the routes as a peer does (the main code shares only `:api`'s wire grammar, decision D286:
-        // [HTTP_IGNORES_CLIENT]).
-        HTTP to setOf("runtime", "query", "openapi", "client"),
+        // [HTTP_IGNORES_CLIENT]); manifest-tools for the tests only, whose shape matrix holds what the build accepts to
+        // what the start and every read take (#7613).
+        HTTP to setOf("runtime", "query", "openapi", "client", "manifest-tools"),
         // Wow's contracts and its ports, no engine (decision D293): the wire grammar and read API of :api, the peer
         // contracts of :manifest, the query protocol and :spi's JSON, ids and saga call port.
         CLIENT to setOf("api", "manifest", "query-api", "spi"),
@@ -309,9 +313,12 @@ object ArchitectureRules {
         TEST_SPRING_BOOT to setOf("spring-boot", "test-dsl", "quickstart"),
         // The contract specs test the ports, and only them (06 §1).
         TCK to setOf("spi"),
-        // The query backend specs test the query engine's backend SPI, and only it.
-        QUERY_TCK to setOf("query"),
+        // The query backend specs test the query engine's backend SPI, and only it; their backend matrix (#7612) is
+        // built on the frame every matrix shares.
+        QUERY_TCK to setOf("query", "test-matrix"),
         TCK_CONTAINERS to emptySet(),
+        // The frame knows nothing of what a cell does.
+        TEST_MATRIX to emptySet(),
         // A platform domain is an application's domain (decision D149): its API on wow-api, its domain on the kernel,
         // compiled by the compiler; never the runtime. The ops domain declares its state's times to the query engine
         // (`@QueryTemporal`, roadmap 7.1c), as the eShop's catalog declares its indexes.

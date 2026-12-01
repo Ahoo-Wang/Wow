@@ -88,8 +88,12 @@ internal class PeerAdmission(
         )
         // The peer decides the tenant of its type, which this node cannot know: it is told the tenant the caller acts
         // for when the request names none, its own target's or its ref's, so a type it fixes lands in its fixed tenant.
-        val acting = request.caller.tenantId.takeIf { request.targetScope?.tenantId == null && request.tenantId == null }
+        // A target of the caller's own tenant and scope is none, as admission keeps it (#7498), unless the peer
+        // reserves it, which only the peer knows: this node takes it so for the tenant the caller acts for and for what
+        // it decides itself, and relays the target as named, which the peer's admission keeps or drops (#7676).
         val target = request.targetScope
+        val named = target?.elsewhereFor(request.caller)
+        val acting = request.caller.tenantId.takeIf { named?.tenantId == null && request.tenantId == null }
         val relay = peers.relayOf(type.context, peer.name, acting, target) ?: return facts.refuse(
             FrameworkCodes.COMMAND_UNHANDLED,
             "$type is of context ${type.context}, which another service serves: its commands go through its command " +
@@ -114,8 +118,8 @@ internal class PeerAdmission(
         Caller.reservedSubjectRefusal(request.caller)?.let { return facts.refuse(FrameworkCodes.AUTH_FORBIDDEN, it) }
         val origin = CallerAdmission.of(
             request.caller,
-            target,
-            request.tenantId ?: target?.tenantId ?: request.caller.tenantId,
+            named,
+            request.tenantId ?: named?.tenantId ?: request.caller.tenantId,
         )
         val tenantId = origin.tenantId
         val scope = origin.scope
@@ -147,7 +151,7 @@ internal class PeerAdmission(
         AggregateIds.oversized(facts.requestId, facts.ref.id, tenantId, scope)
             ?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
         // 3. Action-level authorization.
-        authorizer.authorize(request, CommandAction(commandType, facts.ref, scope, peer.creation))
+        authorizer.refusalOf(request.caller, CommandAction(commandType, facts.ref, scope, peer.creation))
             ?.let { return facts.refuse(it) }
         // 4. The body, unless it was read for its aggregate.
         val decoded = early ?: run {

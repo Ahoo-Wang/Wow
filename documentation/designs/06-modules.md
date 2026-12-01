@@ -147,7 +147,7 @@ query/          wow-query  query-tck
 backends/       wow-postgres  wow-mongo  wow-elasticsearch  wow-clickhouse  wow-kafka
 edge/           wow-http  wow-client  wow-openapi  wow-cosec  wow-opentelemetry
 host/           wow-spring-boot
-test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  architecture  code-coverage-report  benchmarks/  migration-rehearsal（不发布）  routing-spike  lease-spike（spike）
+test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  test-matrix  architecture  code-coverage-report  benchmarks/  migration-rehearsal（不发布）  routing-spike  lease-spike（spike）
 extensions/     wow-models  wow-cosid
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）

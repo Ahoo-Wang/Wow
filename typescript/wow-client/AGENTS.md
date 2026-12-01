@@ -43,6 +43,10 @@ function kind and ownership, and the query protocol's enumerations) to
 writes from `WireNames`. An enumeration declared here goes in both tests'
 lists. Regenerate the fixture from the repository root, never edit it:
 `./gradlew :api:test --tests "*TypeScriptWireNamesTest" --rerun -Dwow-test.snapshot.update=true`.
+`test/scopeSpellings.test.ts` holds `formatScope` the same way to
+`test/fixtures/scope-spellings.json`, which `TypeScriptScopeSpellingsTest` of
+`:api` writes from `ScopeHeader`: each target's `Wow-Scope` and what the node
+reads it as (`--tests "*TypeScriptScopeSpellingsTest"`, same command).
 
 ## Project Structure
 
@@ -78,6 +82,7 @@ test/
   api/                — API Extractor reports: the signatures of each entry
   layerBoundaries.test.ts — Each layer rule of eslint.config.js fires on a violation, and src/ has none
   wireNames.test.ts, fixtures/wire-names.json — Each Wow enumeration declared here, held to what the JVM writes
+  scopeSpellings.test.ts, fixtures/scope-spellings.json — Wow-Scope as formatScope spells it, held to what the JVM reads
   golden/dsl-wire.json, dslWire.test.ts — Every DSL builder's JSON
   commandClient.test.ts, commandResults.test.ts, commandStream.test.ts, queries.test.ts, state.test.ts, manifest.test.ts,
   edges.test.ts, resumableStreams.test.ts — The clients against a stubbed fetch (fixtures/fetchStub.ts, fixtures/clients.ts)

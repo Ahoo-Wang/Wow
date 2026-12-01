@@ -76,8 +76,8 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
-import me.ahoo.wow.runtime.matrix.MatrixKey
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.test.matrix.MatrixKey
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -252,7 +252,7 @@ private class ReadNode(case: ReadCase) {
             )
             val routed = RoutedQueryApi(api, peers, emptySet())
             val sender = case.row.sender
-            listing { case.row.target?.let { routed.of(sender, it) } ?: routed.of(sender) }
+            listing { case.row.target?.let { routed.of(sender, sender, it) } ?: routed.of(sender) }
         }
     }
 

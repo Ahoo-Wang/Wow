@@ -59,5 +59,11 @@ internal object KotlinMembers {
     fun nameOf(member: MemberScope<*, *>): String =
         if (member is FieldScope) member.declaredName else propertyOf(member)?.name ?: member.declaredName
 
+    /**
+     * Whether [type] is a platform type: one Kotlin infers from a Java declaration of no nullability (`String!`), which
+     * may hold `null`. Kotlin reflection tells it by its rendering alone, a `!` after the type.
+     */
+    fun isPlatform(type: KType): Boolean = type.toString().endsWith("!")
+
     private fun Class<*>.isKotlin(): Boolean = isAnnotationPresent(Metadata::class.java)
 }

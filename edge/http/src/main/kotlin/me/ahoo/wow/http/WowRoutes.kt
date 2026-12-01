@@ -284,7 +284,8 @@ private fun CoRouterFunctionDsl.document(
  * jobs, whose routes are the public port's too) only when listed; any other is answered 403
  * [CallPermits.COMMAND_FORBIDDEN]. A call of a command route the Manifest does not have, in a context it serves, is
  * answered 400 `wow.command.unhandled` with its REJECTED result, not 404: the caller's contract names a
- * command this service does not decide, which a retry does not mend. A path with matrix parameters is refused 400
+ * command this service does not decide, which a retry does not mend. A caller's request there, any call but the
+ * service's own, is the public port's 404 of a path it has no route for (#7692). A path with matrix parameters is refused 400
  * `wow.request.malformed` before any route ([MatrixParameters]), as on the public port. The streamed answers are
  * produced in [scope], as [wowRoutes]'s are.
  */
@@ -322,10 +323,11 @@ fun callRoutes(
         }
         // The job commands, which a service calls when its permits list them.
         manifest.contexts.forEach { context -> contextRoutes(context, commands, problems) }
-        // A command route of a served context that is none of the above: a command the caller's contract names and
-        // this service does not decide, such as one of a newer version of it. The gateway refuses it as
-        // `wow.command.unhandled` with its REJECTED result, which the calling saga takes as a rejection, not as a
-        // failure to retry.
+        // A command route of a served context that is none of the above, by a name no route of the Manifest carries: a
+        // command the caller's contract names and this service does not decide, such as one of a newer version of it,
+        // the gateway refuses as `wow.command.unhandled` with its REJECTED result, which the calling saga takes as a
+        // rejection, not as a failure to retry. A caller's request there is the public port's 404 of a path it has no
+        // route for (#7692).
         manifest.contexts.forEach { context ->
             POST("/${context.name}/{$AGGREGATE}/${CommandRoutes.ID}/{$COMMAND}") { request ->
                 problems.answering { commands.handle(request, unknownTarget(context.name, request, byId = true)) }
@@ -396,7 +398,7 @@ private const val COMMAND = "command"
 
 /** The target of a call [request] to a command route of [context] that no route of the Manifest matched. */
 private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean): CommandTarget =
-    CommandTarget(context, request.pathVariable(AGGREGATE), request.pathVariable(COMMAND), byId)
+    CommandTarget(context, request.pathVariable(AGGREGATE), request.pathVariable(COMMAND), byId, routed = false)
 
 /**
  * The routes of [aggregate]'s commands, its system commands among them; on the [publicPort], its internal commands'
@@ -422,6 +424,7 @@ private fun CoRouterFunctionDsl.commandRoutes(
                     command.name,
                     route.path.contains(CommandRoutes.ID),
                     creates = command.creation == Creation.REQUIRED,
+                    internal = command.internal,
                 )
             }
             route(route, target, handler, problems, parameters)

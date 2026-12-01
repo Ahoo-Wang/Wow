@@ -117,6 +117,8 @@ const val TENANT = "acme"
 
 data class OpenCart(val note: String = "")
 data class AddItem(val sku: String, val quantity: Int = 1)
+
+/** Formerly `CloseCart`, a former name [cartModel] and [cartManifest] record and a call may still name it by. */
 data class Checkout(val note: String = "")
 
 /** A command mounted under the cart (decision D182): a transformer turns it into [OpenCart]. */
@@ -169,6 +171,7 @@ fun cartModel(commands: MutableList<Command<*>>, mounted: Boolean = false) = agg
             else -> Decision.NoOp
         }
     }
+    alias<Checkout>("$CONTEXT.cart.CloseCart")
     evolve<CartOpened> { note = it.note }
     evolve<ItemAdded> { items += it.quantity }
 }
@@ -187,11 +190,12 @@ fun cartManifest(
     unaddressed: Set<String> = emptySet(),
     internal: Set<String> = emptySet(),
 ): Manifest {
-    fun command(name: String, creation: Creation) = CommandManifest(
+    fun command(name: String, creation: Creation, aliases: List<String> = emptyList()) = CommandManifest(
         name = name,
         schema = Manifest.schemaRef(name),
         creation = creation,
         routes = CommandRoutes.of(CONTEXT, "cart", name, creation, name in unaddressed),
+        aliases = aliases,
         internal = name in internal,
     )
     return Manifest(
@@ -205,7 +209,7 @@ fun cartManifest(
                         state = StateManifest(Manifest.schemaRef("Cart")),
                         commands = listOf(
                             command("AddItem", Creation.ALLOWED),
-                            command("Checkout", Creation.NONE),
+                            command("Checkout", Creation.NONE, aliases = listOf("CloseCart")),
                             command("OpenCart", Creation.REQUIRED),
                         ) + listOfNotNull(
                             CommandManifest(

@@ -42,6 +42,8 @@ import org.junit.jupiter.api.Test
 
 /** The query backend contract against PostgreSQL: each test's fresh context is a fresh snapshot table. */
 class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
+    override val matrixColumn: String = "postgres"
+
     override suspend fun store(snapshots: List<SnapshotRecord>) {
         val store = PostgresFixture.snapshotStore(type.context)
         snapshots.forEach { store.save(it) }

@@ -6,6 +6,8 @@ dependencies {
     // The guard of the hand-written equals (finding R5.B-13).
     testImplementation(project(":tck"))
     api(project(":query"))
+    // The backend matrix (#7612) on the frame every matrix shares.
+    implementation(project(":test-matrix"))
     api("org.junit.jupiter:junit-jupiter-api")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-test")
     implementation("me.ahoo.test:fluent-assert-core")

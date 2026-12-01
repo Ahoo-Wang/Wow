@@ -12,6 +12,8 @@ dependencies {
     testImplementation(project(":test-dsl"))
     // ContractWaitHopsTest: every hop the contract generator names for a context is one its own node and a peer accept.
     testImplementation(project(":manifest-tools"))
+    // The version matrix (#7611) on the frame every matrix shares.
+    testImplementation(project(":test-matrix"))
     api(project(":kernel"))
     // The Manifest the node is built from: its contexts, routes and contracts (decision D231 ③: the kernel does not
     // bring it).

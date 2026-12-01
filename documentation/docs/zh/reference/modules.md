@@ -46,6 +46,7 @@ Gradle 插件会加上 `platform("me.ahoo.wow:wow-bom:<其版本>")`，所以 `i
 | `me.ahoo.wow:wow-tck` | [`test/tck`](https://github.com/Ahoo-Wang/Wow/tree/main/test/tck) | The contract specs of the SPI ports that every backend runs |
 | `me.ahoo.wow:wow-query-tck` | [`query/query-tck`](https://github.com/Ahoo-Wang/Wow/tree/main/query/query-tck) | The contract specs every query backend runs (snapshots, events, datasets) |
 | `me.ahoo.wow:wow-tck-containers` | [`test/tck-containers`](https://github.com/Ahoo-Wang/Wow/tree/main/test/tck-containers) | The Testcontainers the backends' integration tests run the TCK specs against |
+| `me.ahoo.wow:wow-test-matrix` | [`test/matrix`](https://github.com/Ahoo-Wang/Wow/tree/main/test/matrix) | The frame every matrix suite of Wow shares (rows by columns, one rule, a table of known differences) |
 | `me.ahoo.wow:wow-ops-api` | [`platform/ops/ops-api`](https://github.com/Ahoo-Wang/Wow/tree/main/platform/ops/ops-api) | The commands, events and value types of the ops context |
 | `me.ahoo.wow:wow-view-store-api` | [`platform/view-store/view-store-api`](https://github.com/Ahoo-Wang/Wow/tree/main/platform/view-store/view-store-api) | The commands, events and value types of the view store context |
 | `me.ahoo.wow:wow-compiler` | [`compiler/compiler`](https://github.com/Ahoo-Wang/Wow/tree/main/compiler/compiler) | Aggregate models and Manifest fragments from the annotations |

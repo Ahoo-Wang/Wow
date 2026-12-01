@@ -38,6 +38,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.type.ArrayType
 import tools.jackson.databind.type.LogicalType
+import java.math.BigInteger
 import java.net.URL
 import java.time.DateTimeException
 import java.time.MonthDay
@@ -57,6 +58,9 @@ import java.util.TimeZone
  *
  * - **An integer** (`int`, `short`, `long`, `byte`, `BigInteger` and their boxes) from a float (`1.5`, `1e2`, `1.0`)
  *   or a string (`"7"`) is refused, and a `byte` beyond `-128` to `127`, which Jackson takes up to `255` and wraps.
+ *   **Kotlin's unsigned numbers** (`UByte`, `UShort`, `UInt`, `ULong`) are read by the same rule, and refuse a number
+ *   below 0 or past their range naming it: jackson-module-kotlin's readers of them take a decimal by truncating it
+ *   (`1.5` as `1`) and answer a string or a boolean as a number out of range (#7715).
  * - **A boolean** from a number or a string; **a `String`** from a number or a boolean; **a `char`** from a number.
  * - **A float, a double or a `BigDecimal`** from a string, except `"NaN"`, `"Infinity"` and `"-Infinity"`, which Wow
  *   writes for those values. A number too large for a float or a double reads as infinity, as IEEE 754 rounds it.
@@ -126,6 +130,14 @@ internal object StrictReads {
         .addDeserializer(TimeZone::class.java, TimeZones)
 
     private val BYTES = setOf(Byte::class.javaPrimitiveType, Byte::class.javaObjectType)
+
+    /** Kotlin's unsigned numbers, each with its largest value. */
+    private val UNSIGNED: Map<Class<*>, BigInteger> = mapOf(
+        UByte::class.java to UByte.MAX_VALUE.toLong().toBigInteger(),
+        UShort::class.java to UShort.MAX_VALUE.toLong().toBigInteger(),
+        UInt::class.java to UInt.MAX_VALUE.toLong().toBigInteger(),
+        ULong::class.java to ULong.MAX_VALUE.toString().toBigInteger(),
+    )
     private val DATES = setOf(Date::class.java, Calendar::class.java, GregorianCalendar::class.java)
 
     /** A date alone, as `StdDateFormat` reads one at UTC's midnight. */
@@ -138,6 +150,7 @@ internal object StrictReads {
             deserializer: ValueDeserializer<*>,
         ): ValueDeserializer<*> = when (val type = beanDesc.beanClass) {
             in BYTES -> Checked(deserializer, type, Check.BYTE)
+            in UNSIGNED -> Checked(deserializer, type, Check.UNSIGNED)
             Year::class.java -> Checked(deserializer, type, Check.YEAR)
             MonthDay::class.java -> Checked(deserializer, type, Check.NO_ARRAY)
             in DATES -> Checked(deserializer, type, Check.DATE)
@@ -184,7 +197,7 @@ internal object StrictReads {
         }
     }
 
-    private enum class Check { BYTE, YEAR, DATE, NO_ARRAY, LOCALE }
+    private enum class Check { BYTE, UNSIGNED, YEAR, DATE, NO_ARRAY, LOCALE }
 
     /** Jackson's reader of [type], refusing first what [check] says it takes and Wow does not. */
     private class Checked(delegate: ValueDeserializer<*>, private val type: Class<*>, private val check: Check) :
@@ -196,6 +209,7 @@ internal object StrictReads {
             val token = p.currentToken()
             when (check) {
                 Check.BYTE -> if (token == JsonToken.VALUE_NUMBER_INT) checkByte(p)
+                Check.UNSIGNED -> return unsigned(p, ctxt)
                 Check.YEAR -> if (token == JsonToken.VALUE_STRING) return ctxt.handleUnexpectedToken(type, p)
                 Check.NO_ARRAY -> if (token == JsonToken.START_ARRAY) return ctxt.handleUnexpectedToken(type, p)
                 Check.DATE -> if (token == JsonToken.VALUE_STRING && DATE_ALONE.matches(p.string.trim())) {
@@ -216,6 +230,28 @@ internal object StrictReads {
                 token.isNumeric || token.isBoolean -> ctxt.handleUnexpectedToken(type, p)
                 else -> null
             }
+        }
+
+        /**
+         * The unsigned [type] read as an integer is: Jackson's reader of it takes an integer of its range alone, and
+         * refuses a decimal, a value of another kind and a number below 0 or past its range. A null never gets here:
+         * Jackson answers one with the reader's null value.
+         */
+        private fun unsigned(p: JsonParser, ctxt: DeserializationContext): Any? = when (p.currentToken()) {
+            JsonToken.VALUE_NUMBER_INT -> {
+                val largest = UNSIGNED.getValue(type)
+                val value = p.bigIntegerValue
+                if (value.signum() < 0 || value > largest) {
+                    val message = "${p.string} is out of the range of a ${type.simpleName}, 0 to $largest."
+                    throw OutOfRange(p, message, p.string, type)
+                }
+                super.deserialize(p, ctxt)
+            }
+            JsonToken.VALUE_NUMBER_FLOAT -> {
+                val message = "A decimal is not a ${type.simpleName}."
+                throw InvalidFormatException.from(p, message, p.numberValue, type)
+            }
+            else -> throw MismatchedInputException.from(p, type, "A ${type.simpleName} is read from an integer alone.")
         }
 
         private fun checkByte(p: JsonParser) {

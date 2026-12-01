@@ -126,7 +126,9 @@ private val SPEC_REFUSAL = Regex(
 /**
  * The test DSL's aggregate specification sending [case]'s command as its caller, the target's tenant as the
  * specification's and its scope as `whenCommand`'s, which admits it by the kernel's rule (`CallerAdmission.admit`):
- * the cart model records the command it decides, so the answer is what the specification admitted.
+ * the cart model records the command it decides, so the answer is what the specification admitted. `whenCommand` takes
+ * a scope alone, so a target that keeps the caller's own (a tenant alone, #7498) passes that scope, which means the
+ * same.
  */
 fun aggregateSpecOf(case: EntryCase): EntryAnswer {
     val recorded = CopyOnWriteArrayList<Command<*>>()
@@ -139,7 +141,7 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
             fixedTenant = case.fixedTenant,
             tenantId = target?.tenantId ?: case.fixedTenant ?: case.sender.tenantId,
         ) {
-            whenCommand(AddItem("apple"), scope = target?.scope) {}
+            whenCommand(AddItem("apple"), scope = target?.scopeFor(case.sender.scope)) {}
         }
         EntryAnswer.admitted(recorded.single())
     } catch (refused: IllegalArgumentException) {

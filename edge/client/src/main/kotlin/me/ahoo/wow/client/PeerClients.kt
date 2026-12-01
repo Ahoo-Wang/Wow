@@ -227,9 +227,6 @@ class RoutedQueryApi(
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
-    /** [caller]'s queries in [target], [caller] already in it: [of] a call's, its caller and acting caller alike. */
-    override fun of(caller: Caller, target: TargetScope): Queries = of(caller, caller, target)
-
     /**
      * The queries of a call whose entry authenticated [caller] and admitted it into [target] as [acting]: the node's
      * own models through the local API's ([TenantQueryApi.of] a target), as [acting], held to the read side's rule of a
@@ -238,7 +235,7 @@ class RoutedQueryApi(
      * the target (its reach, or a target the peer reserves), and a type's fixed tenant.
      */
     override fun of(caller: Caller, acting: Caller, target: TargetScope): Queries =
-        Routed((local as? TenantQueryApi)?.of(acting, target) ?: local.of(acting), caller, target = target)
+        Routed((local as? TenantQueryApi)?.of(caller, acting, target) ?: local.of(acting), caller, target = target)
 
     override fun trusted(): TrustedQueries = local.trusted()
 

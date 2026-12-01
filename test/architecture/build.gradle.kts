@@ -7,7 +7,7 @@ val moduleDirs = listOf(
     "core/reactor", "query/query", "backends/postgres", "backends/mongo", "backends/kafka", "backends/clickhouse",
     "backends/elasticsearch",
     "edge/openapi", "edge/http", "edge/client", "edge/cosec", "edge/observability", "host/spring-boot", "extensions/spring-cloud", "extensions/cosid", "extensions/cocache-api", "extensions/cocache", "extensions/models", "migration/migrate-data", "compiler/compiler",
-    "compiler/gradle-plugin", "compiler/manifest-tools", "test/test-dsl", "test/test-query", "test/test-spring-boot", "test/tck", "query/query-tck", "test/tck-containers",
+    "compiler/gradle-plugin", "compiler/manifest-tools", "test/test-dsl", "test/test-query", "test/test-spring-boot", "test/tck", "query/query-tck", "test/tck-containers", "test/matrix",
 ) + listOf("catalog", "basket", "ordering", "inventory", "payment").flatMap { context ->
     listOf("api", "domain", "server").map { "examples/eshop/$context/$context-$it" }
 } + listOf("examples/eshop/e2e", "examples/quickstart", "examples/java-smoke", "test/benchmarks/server") +

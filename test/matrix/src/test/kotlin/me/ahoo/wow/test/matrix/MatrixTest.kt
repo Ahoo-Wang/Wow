@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.matrix
+package me.ahoo.wow.test.matrix
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
@@ -74,6 +74,8 @@ class MatrixTest {
         assertDoesNotThrow { matrix(listOf(KnownDifference("one", "left", 1, 9)), answered).checkKnown() }
         assertThrows<AssertionError> { matrix(listOf(KnownDifference("three", "left", 1, 9)), answered).checkKnown() }
             .message.assert().contains("three × left")
+        assertThrows<AssertionError> { matrix(listOf(KnownDifference("one", "middle", 1, 9)), answered).checkKnown() }
+            .message.assert().contains("one × middle")
         assertThrows<AssertionError> {
             matrix(listOf(KnownDifference("one", "left", 1, 9), KnownDifference("one", "left", 2, 8)), answered)
                 .checkKnown()

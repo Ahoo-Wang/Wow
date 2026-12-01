@@ -171,7 +171,7 @@ internal object AdmissionIdentity {
             reserved != null -> "Header $reserved is reserved: identity, ids and the wait have fields of their own."
             request.requestId?.isBlank() == true -> "A request id, when given, is not blank."
             request.requestId?.let(DerivedIds::isFrameworkRequestId) == true &&
-                request.call == null && !request.frameworkRequestId ->
+                request.call?.isOwn != true && !request.frameworkRequestId ->
                 "A request id never starts with ${DerivedIds.PREFIX}: the framework gives those to its own commands."
             request.aggregateId?.isBlank() == true -> "An aggregate id, when given, is not blank."
             request.aggregateId == AggregateRef.UNASSIGNED ->

@@ -70,6 +70,7 @@ import kotlin.time.Duration.Companion.seconds
  * the stock's contract, and sends it to the stock's command topic, the path a saga's command takes; the stock intake
  * executes it and signals the waiting sales node.
  */
+@Suppress("LargeClass")
 class PeerCommandsTest {
     private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
@@ -554,6 +555,29 @@ class PeerCommandsTest {
         // A target names its tenant: the peer holds the command to it.
         wire.actingTenant.assert().isNull()
     }
+
+    @Test
+    fun `a reserved target of the caller's own tenant and scope should stay a target, its tenant named (#7498)`(): Unit =
+        runBlocking {
+            stockNode().start()
+            val team = TargetScope(TENANT, Scope("(team)"))
+            val sales = salesNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team))).also { it.start() }
+            val accepted = sales.gateway.execute(
+                ServerCommandRequest.of(
+                    Reserve(1),
+                    ITEM.ref(TENANT, "i-6"),
+                    tenantId = null,
+                    caller = Caller(TENANT, Scope("(team)"), subject = "clerk"),
+                    targetScope = team,
+                    wait = WaitPlan.ACCEPTED,
+                ),
+            )
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
+            wire.scope.assert().isEqualTo(Scope("(team)"))
+            // Not the caller's own request: the peer is told the tenant the target names, not the one acted for.
+            wire.actingTenant.assert().isNull()
+        }
 
     @Test
     fun `a peer's command should carry its caller's application, never one its request names (#6536)`(): Unit =

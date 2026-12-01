@@ -351,12 +351,14 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryFixtures` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetRecordCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetColumn` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetTable` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventAnalyticsCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.EventMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventQueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.EventQueryFixtures` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SemanticShape` | class | `wow-query-tck` |
@@ -370,6 +372,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotKeysetCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.SnapshotMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotQueryFixtures` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotRecordCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotValueComparisonCases` | class | `wow-query-tck` |

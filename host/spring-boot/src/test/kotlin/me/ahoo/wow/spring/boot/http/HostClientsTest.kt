@@ -215,8 +215,8 @@ class HostClientsTest {
         val ledger = AggregateType("ledger", "entry")
         val inTarget = mockk<Queries>(relaxed = true)
         val localQueries = mockk<TenantQueryApi>(relaxed = true)
-        every { localQueries.of(acting, target) } returns inTarget
-        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(acting, target)
+        every { localQueries.of(dave, acting, target) } returns inTarget
+        val queries = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(dave, acting, target)
         // The node's own models through the local API's queries in the target, held to the rule of a target.
         queries.snapshots(ledger).assert().isSameAs(inTarget.snapshots(ledger))
         queries.events(ledger).assert().isSameAs(inTarget.events(ledger))
@@ -224,7 +224,7 @@ class HostClientsTest {
         queries.events(account).javaClass.name.assert().contains("HttpQueryApi")
         // A local API that is no TenantQueryApi reads as the caller acting there.
         val plain = mockk<NodeQueryApi>(relaxed = true)
-        RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(acting, target).snapshots(ledger)
+        RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(dave, acting, target).snapshots(ledger)
             .assert().isSameAs(plain.of(acting).snapshots(ledger))
     }
 
@@ -293,7 +293,7 @@ class HostClientsTest {
         // Nor read in a target, which only wow-client's HTTP query API sends to the peer (#7665).
         assertThrows<IllegalStateException> {
             RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
-                .of(Caller.of("t1"), TargetScope.of("t2")).events(account)
+                .of(Caller.of("t1"), Caller.of("t1"), TargetScope.of("t2")).events(account)
         }.message.assert().contains("cannot read in a target")
     }
 

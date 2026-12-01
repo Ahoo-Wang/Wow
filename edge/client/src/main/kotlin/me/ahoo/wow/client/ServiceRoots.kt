@@ -23,25 +23,56 @@ import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.TargetWire
 
 /**
- * The root a service-mode request of this caller asserts in `Wow-Call`, a request of its own whose id is
- * [commandId], its commands' and its reads' alike: the caller as this service authenticated it (its tenant and scope,
- * its subject as the operator, its application as `app_id`) and, apart, its request (#7509): whether it may act across
- * scopes, and the [target] it names, null for none, its scope as `Wow-Scope` writes it (the caller's own where it names
- * none). The peer decides by its own rules whether this caller may send a command there and where it lands: a reserved
- * subject, whether the caller may name the target (its reach, or a target the peer reserves), a type's fixed tenant,
- * the platform tenant (#7509); it runs the command as this service's derived command, asking nothing of the caller of
- * the aggregate it changes (#7692). A read runs as this caller, the peer's scope and access policies restricting it.
+ * The root a service-mode call of this caller asserts in `Wow-Call`, whose id is [commandId], its commands' and its
+ * reads' alike, which is one of two kinds (#7692):
+ *
+ * - The service's own call, when this caller is the client's own [service] identity (`Caller.ofService(<its name>)`):
+ *   its causation, a root of its own, and no request; the root's tenant and scope are where it acts, the [target]'s
+ *   when it names one. The peer takes it as the service's own derived command, as a saga's call.
+ * - Any other caller's request, the anonymous caller and another service's identity included: the caller as this
+ *   service vouches for it (its tenant and scope, its subject as the operator, its application as `app_id`), no
+ *   causation, and, apart, its request (#7509): whether it may act across scopes, and the [target] it names, null for
+ *   none, its scope in full (the caller's own owner and space where it names none). The peer decides it as that
+ *   caller's request by its own rules: where it may land, the aggregate's owner and space, its access policy, its
+ *   authorizer and its public port's refusals. A read runs as that caller, the peer's scope and access policies
+ *   restricting it.
  */
-internal fun Caller.rootOf(commandId: String, target: TargetScope?): CallWire = CallWire(
-    commandId = commandId,
-    tenantId = tenantId,
-    ownerId = scope.ownerId,
-    spaceId = scope.spaceId,
-    causation = Causation(commandId, commandId),
-    operator = toOperator(actedElsewhere = target != null),
-    facts = app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty(),
-    request = RequestWire(crossScope, target?.let { targetOf(it.tenantId, it.scopeFor(scope)) }),
-)
+internal fun Caller.rootOf(commandId: String, target: TargetScope?, service: String?): CallWire {
+    val own = this.service && service != null && subject == Caller.SERVICE_SUBJECT_PREFIX + service
+    val facts = app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty()
+    val operator = toOperator(actedElsewhere = target != null)
+    if (own) {
+        val acts = target?.scopeFor(scope) ?: scope
+        return CallWire(
+            commandId = commandId,
+            tenantId = target?.tenantId ?: tenantId,
+            ownerId = acts.ownerId,
+            spaceId = acts.spaceId,
+            causation = Causation(commandId, commandId),
+            operator = operator,
+            facts = facts,
+        )
+    }
+    return CallWire(
+        commandId = commandId,
+        tenantId = tenantId,
+        ownerId = scope.ownerId,
+        spaceId = scope.spaceId,
+        operator = operator,
+        facts = facts,
+        request = RequestWire(crossScope, target?.let { targetOf(it.tenantId, it.scopeFor(scope)) }),
+    )
+}
 
 /** A target on the wire: [tenantId] and [scope]. */
 private fun targetOf(tenantId: String?, scope: Scope): TargetWire = TargetWire(tenantId, scope.ownerId, scope.spaceId)
+
+/**
+ * This root, its request marking the call's request id as one the framework derived ([RequestWire.frameworkRequestId])
+ * when [derived]: a decide function's call that names no id of its own, which the peer then takes in the framework's
+ * namespace (#7692). The service's own call needs no mark: the peer takes its id there whatever it is.
+ */
+internal fun CallWire.markingDerivedId(derived: Boolean): CallWire {
+    val asked = request?.takeIf { derived } ?: return this
+    return copy(request = asked.copy(frameworkRequestId = true))
+}

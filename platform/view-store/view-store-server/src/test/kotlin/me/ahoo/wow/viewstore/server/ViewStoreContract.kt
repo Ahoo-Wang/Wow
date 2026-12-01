@@ -193,6 +193,16 @@ abstract class ViewStoreContract {
     }
 
     @Test
+    fun `a shared write should be recorded as acting elsewhere, its resolver making the reserved owner the caller's`() {
+        val id = create(CAROL.shared, definition())
+        // The resolver makes (shared) the caller's own owner; the target is one the service reserves, so it stays a
+        // target and the commit records that its operator acted elsewhere (#7498).
+        val events = """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
+        store.post(VIEW_EVENTS, events, CAROL.shared).assertOk().json.values().single()["operator"]["actedElsewhere"]
+            .asBoolean().assert().isTrue()
+    }
+
+    @Test
     fun `a view's owner should change only by sharing or claiming`() {
         val id = create(ALICE, definition())
         store.post("/view-store/view/$id/wow.lifecycle.transfer-owner", """{"ownerId":"bob"}""", ALICE)

@@ -54,6 +54,27 @@ object IdentityRows {
         ),
     )
 
+    /**
+     * `admin` naming only its own tenant for the cart fixed to `warehouse`: its own tenant and scope are no target
+     * (#7498), so the command lands in the fixed tenant as one naming none, on every path a relayed one included.
+     */
+    val FIXED_OWN_TENANT = EntryCase(
+        "fixed-tenant-own-tenant",
+        caller = "admin",
+        scope = "tenant=\"acme\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "admin", space = null, "admin", "acme", actedElsewhere = false),
+        outside = mapOf(
+            EntryColumn.TEST_DSL_AGGREGATE_SPEC to Outside(
+                "an aggregate specification of a type fixed to a tenant is in that tenant, and refuses another as it " +
+                    "starts: it cannot send this case",
+            ) { case, _ ->
+                val refused = assertThrows<IllegalArgumentException> { aggregateSpecOf(case) }
+                refused.message.assert().contains("is fixed to tenant warehouse")
+            },
+        ),
+    )
+
     /** The anonymous caller: the default tenant, no scope, no operator recorded (it has no subject). */
     val ANONYMOUS = EntryCase(
         "anonymous",
@@ -130,6 +151,7 @@ object IdentityRows {
     val ALL: List<EntryCase> = listOf(
         FIXED_WITHOUT_TARGET,
         FIXED_OTHER_TENANT,
+        FIXED_OWN_TENANT,
         ANONYMOUS,
         RESERVED_SUBJECT,
         SERVICE_IDENTITY,

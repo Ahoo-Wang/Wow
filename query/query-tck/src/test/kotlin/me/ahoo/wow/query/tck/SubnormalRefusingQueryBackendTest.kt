@@ -44,6 +44,9 @@ class SubnormalRefusingQueryBackendTest : QueryBackendSpec() {
 
     override val semanticDivergences: Set<String> = setOf(SUBNORMAL_REFUSED)
 
+    // The in-memory reference, refusing subnormals: the reference's column of the matrix.
+    override val matrixColumn: String = "memory"
+
     override suspend fun store(snapshots: List<SnapshotRecord>) {
         snapshots.forEach(storage::save)
     }

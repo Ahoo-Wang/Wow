@@ -5,6 +5,8 @@ dependencies {
     testImplementation(project(":tck"))
     // HeldDeadlines: the tests that time a wait out after a hop pass its deadline themselves.
     testImplementation(testFixtures(project(":runtime")))
+    // The entry and read matrices on the frame every matrix shares.
+    testImplementation(project(":test-matrix"))
     api(project(":runtime"))
     // The query routes (decision D127) run the query engine's gateways and read its protocol with QueryJson.
     api(project(":query"))
@@ -36,6 +38,8 @@ dependencies {
     testImplementation(project(":test-dsl"))
     // The answers of the routes, checked against the schemas of the document GET /wow/openapi serves.
     testImplementation(libs.json.schema.validator)
+    // The shape matrix's build column (#7613): what the build accepts is what the start and every read take.
+    testImplementation(project(":manifest-tools"))
 }
 
 // DocumentedQueriesTest reads the query examples of the user documentation, the skills and the READMEs: declare them

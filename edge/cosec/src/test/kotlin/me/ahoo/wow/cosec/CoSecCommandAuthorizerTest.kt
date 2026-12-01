@@ -145,6 +145,38 @@ class CoSecCommandAuthorizerTest {
         cosec.asked.assert().isEmpty()
     }
 
+    /**
+     * #7692: a caller a calling service vouches for in a service-mode request carries no credential this node saw:
+     * CoSec cannot evaluate it, with or without a request's context, so it is denied, an operational command
+     * included. The calling service's own identity, vouched for by itself, is the service, request-less.
+     */
+    @Test
+    fun `a caller a calling service vouches for is denied, an operational command too, and CoSec is not asked`() =
+        runTest {
+            val vouched = CommandAction.of(action.type, action.ref, action.scope, action.creation, vouched = true)
+            val rebuild = CommandAction.of(
+                CommandType(SnapshotRebuilds.REBUILD_SNAPSHOT, Any::class.java),
+                AggregateType(CONTEXT, SnapshotRebuilds.AGGREGATE).ref("acme", "cart"),
+                Scope.NONE,
+                Creation.NONE,
+                vouched = true,
+            )
+            val denied = authorizer.authorize(editor(), vouched) as Authorization.Denied
+            denied.message.assert().isEqualTo(
+                "CoSec cannot authorize shop:AddItem on cart/c-1: the caller is one a calling service vouches for, " +
+                    "whose credential this node never saw. Call this service in user mode, forwarding the caller's " +
+                    "credential, or decide such callers with an authorizer of your own in place of " +
+                    "wow.cosec.authorizer.enabled.",
+            )
+            inRequest(alice()) { authorizer.authorize(editor(), vouched) }
+                .assert().isInstanceOf(Authorization.Denied::class.java)
+            authorizer.authorize(Caller.of("acme", subject = "ops", roles = listOf("operator")), rebuild)
+                .assert().isInstanceOf(Authorization.Denied::class.java)
+            authorizer.authorize(Caller(subject = "service:basket", service = true), vouched)
+                .assert().isEqualTo(Authorization.Allowed)
+            cosec.asked.assert().isEmpty()
+        }
+
     @Test
     fun `a service identity is request-less, the internal port alone taking it and CoSec not running there`() =
         runTest {

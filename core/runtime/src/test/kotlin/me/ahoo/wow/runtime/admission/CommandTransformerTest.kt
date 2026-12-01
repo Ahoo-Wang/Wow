@@ -352,7 +352,8 @@ class CommandTransformerTest {
                 "call-1",
                 TENANT,
                 Scope("alice"),
-                Causation("root-1", "root-1"),
+                // A saga's call names its causation; a caller's request none (#7692).
+                Causation("root-1", "root-1").takeIf { request == null },
                 Operator(operator, TENANT),
                 actingTenant = actingTenant,
                 request = request,
@@ -374,6 +375,22 @@ class CommandTransformerTest {
         }
 
     @Test
+    fun `a request naming its caller's own tenant alone should be transformed as one naming none (#7498)`(): Unit =
+        runBlocking {
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(mutableListOf())),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+            )
+            // No target, so admission and the transformation decide the result's tenant alike: the fixed one.
+            val own = request("Register", """{"username":"hal"}""").copyWith(targetScope = TargetScope(TENANT))
+            val result = gateway.execute(own)
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            decided.single().ref.tenantId.assert().isEqualTo("ledgers")
+            decided.single().operator!!.actedElsewhere.assert().isFalse()
+        }
+
+    @Test
     fun `a call made for a caller's request should be transformed as that caller's, in its tenant`(): Unit =
         runBlocking {
             val inputs = mutableListOf<CommandInput>()
@@ -387,6 +404,39 @@ class CommandTransformerTest {
             // The transformer sees the caller the request was made for, not the calling service (#7509).
             inputs.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
             decided.single().ref.tenantId.assert().isEqualTo("ledgers")
+        }
+
+    /**
+     * #7692: a transformed command of a call made for a caller's request is authorized again as that caller, vouched
+     * for by the calling service, as it was as it arrived; a saga's call, the service's own, as the service.
+     */
+    @Test
+    fun `a call made for a caller's request should be authorized again as that caller once transformed`(): Unit =
+        runBlocking {
+            val asked = CopyOnWriteArrayList<Pair<Caller, CommandAction>>()
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(mutableListOf())),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+                authorizer = CommandAuthorizer { caller, action ->
+                    asked += caller to action
+                    Authorization.Allowed
+                },
+            )
+            val result = gateway.execute(called("alice", actingTenant = null, request = CallRequest()))
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            asked.map { it.second.type.type }.assert().containsExactly(Register::class.java, OpenLedger::class.java)
+            asked.forEach { (caller, action) ->
+                caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+                action.vouched.assert().isTrue()
+            }
+            asked.clear()
+            gateway.execute(called("alice", actingTenant = TENANT, request = null))
+            asked.map { it.second.type.type }.assert().containsExactly(Register::class.java, OpenLedger::class.java)
+            asked.forEach { (caller, action) ->
+                caller.service.assert().isTrue()
+                action.vouched.assert().isFalse()
+            }
         }
 
     @Test

@@ -44,7 +44,7 @@ class HttpCommandTargetsTest {
 
     private val alice = Caller.of(tenantId = "t1", scope = Scope("alice"), subject = "alice", crossScope = true)
 
-    private fun client(mode: ClientMode) = WowClient.builder()
+    private fun client(mode: ClientMode, caller: Caller = alice) = WowClient.builder()
         .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
         .apply {
             when (mode) {
@@ -56,16 +56,16 @@ class HttpCommandTargetsTest {
         .contracts(contractOf(BOX, DeliverItems::class.java))
         .build()
         .commands
-        .of(alice)
+        .of(caller)
 
     private fun request(target: TargetScope) =
         CommandRequest.builder(DeliverItems(emptyList())).aggregateId("x").targetScope(target).build()
 
-    private fun userMode(target: TargetScope): Map<String, String> {
+    private fun userMode(target: TargetScope, caller: Caller = alice): Map<String, String> {
         peer.reply(Reply.json(resultOf(BOX.ref("t1", "x"))))
         runBlocking {
             withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
-                client(ClientMode.User(UserCredential.FORWARDED)).wait(request(target))
+                client(ClientMode.User(UserCredential.FORWARDED), caller).wait(request(target))
             }
         }
         return peer.taken.last().headers
@@ -74,6 +74,25 @@ class HttpCommandTargetsTest {
     @Test
     fun `a user-mode target naming only a scope should write it, in the caller's own tenant`() {
         userMode(TargetScope.of(scope = Scope("bob")))[WowHeaders.SCOPE].assert().isEqualTo("owner=\"bob\"")
+    }
+
+    @Test
+    fun `a user-mode target should write the scope it acts in, which a node of the release before reads alike`() {
+        // A tenant alone acts in the caller's own scope: each member the caller has, beside it (#7498).
+        userMode(TargetScope.of("t2"))[WowHeaders.SCOPE].assert().isEqualTo("tenant=\"t2\", owner=\"alice\"")
+        val both = Caller.of(tenantId = "t1", scope = Scope("alice", "s1"), subject = "alice", crossScope = true)
+        userMode(TargetScope.of("t2"), both)[WowHeaders.SCOPE].assert()
+            .isEqualTo("tenant=\"t2\", owner=\"alice\", space=\"s1\"")
+        // A caller with no owner and no space writes the tenant alone, which both releases read as that.
+        val none = Caller.of(tenantId = "t1", subject = "ops", crossScope = true)
+        userMode(TargetScope.of("t2"), none)[WowHeaders.SCOPE].assert().isEqualTo("tenant=\"t2\"")
+        userMode(TargetScope.of("t2", Scope.NONE))[WowHeaders.SCOPE].assert()
+            .isEqualTo("tenant=\"t2\", owner=?0, space=?0")
+        // #7700.
+        userMode(TargetScope.of(scope = Scope("张三")))[WowHeaders.SCOPE].assert()
+            .isEqualTo("owner=%\"%e5%bc%a0%e4%b8%89\"")
+        // A target that names nothing is none: no header, as the query client writes none.
+        userMode(TargetScope.of()).containsKey(WowHeaders.SCOPE).assert().isFalse()
     }
 
     @Test

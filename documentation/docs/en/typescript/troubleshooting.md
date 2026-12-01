@@ -20,7 +20,7 @@ Search this page for the message you see.
 | Message | Cause | Fix |
 | --- | --- | --- |
 | `TS2345` on a filter field, such as `'status'` or `'state.statsu'` | A query client types its fields: the system fields and the generated `<Aggregate>StateField`. A state field lives under `state.` | Name it `state.status`; regenerate if the service changed |
-| `TS2322: Type 'number' is not assignable to type 'string'` on an amount or an id | A `Long`, `BigInteger` or `BigDecimal` field is a `string`, read and written exactly | Pass its digits as text: `unitPrice: '19.90'` ([Exact numbers](./generate#exact-numbers)) |
+| `TS2322: Type 'number' is not assignable to type 'string'` on an amount or an id | A `Long`, `UInt`, `BigInteger`, `ULong`, `BigDecimal` or `Number` field is a `string`, read and written exactly | Pass its digits as text: `unitPrice: '19.90'` ([Exact numbers](./generate#exact-numbers)) |
 | `TS2339: Property '…' does not exist` on a query's record | The query's `projection.include` left that path out, and the result is narrowed to what it includes | Include the path, or drop the projection |
 | `TS2307: Cannot find module './generated'` under `NodeNext` | Node resolution needs the file | Import `./generated/index.js` |
 | `TS2882: Cannot find module or type declarations for side-effect import of '…/styles.css'` | TypeScript 6 checks side-effect imports | A Vite project declares `*.css` through `vite/client`; elsewhere add `declare module '*.css';` |

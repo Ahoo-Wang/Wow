@@ -147,6 +147,8 @@ include(":tck")
 project(":tck").projectDir = file("test/tck")
 include(":tck-containers")
 project(":tck-containers").projectDir = file("test/tck-containers")
+include(":test-matrix")
+project(":test-matrix").projectDir = file("test/matrix")
 // The platform (roadmap M7): the ops context, the aggregation and operation surface of every service's failure ledger
 // (decision D141); work package 6.3f gives it its API and the parked aggregate, 7.1a its service.
 include(":ops-api")

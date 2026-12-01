@@ -145,7 +145,7 @@ class DatasetRoutesTest {
                             "c",
                             TENANT,
                             Scope("alice"),
-                            Causation("c", "c"),
+                            null,
                             Operator("alice", TENANT),
                             request = CallRequest(crossScope, TargetScope.of(scope = Scope("bob"))),
                         ),
@@ -210,9 +210,12 @@ class DatasetRoutesTest {
         ids(listed).assert().containsExactly("s-1", "s-2", "s-5")
         listed.body!![0]["amount"].asLong().assert().isEqualTo(10)
         ids(node.query(all, user = "bob")).assert().containsExactly("s-3")
-        // A tenant alone, across scopes: every owner of that tenant, never another tenant's.
-        val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes")
+        // A tenant with no owner and no space, across scopes: every owner of that tenant, never another tenant's.
+        val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\", owner=?0, space=?0", "X-Admin" to "yes")
         ids(node.query(all, headers = tenant)).assert().containsExactly("s-1", "s-2", "s-3", "s-5")
+        // A tenant alone keeps the caller's own owner and space (#7498).
+        ids(node.query(all, headers = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes")))
+            .assert().containsExactly("s-1", "s-2", "s-5")
         ids(
             node.query(
                 """{"kind":"list","filter":{"op":"eq","field":"tenant_id","value":"other"}}""",
@@ -311,7 +314,7 @@ class DatasetRoutesTest {
         val platform = node.get(
             "/wow/dataset",
             "alice",
-            mapOf(WowHeaders.SCOPE to "tenant=\"(0)\"", "X-Admin" to "yes"),
+            mapOf(WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0, space=?0", "X-Admin" to "yes"),
         )
         platform.body!!.values().map { it["name"].asString() }.assert().containsExactly(
             "platform.regions",
@@ -341,7 +344,7 @@ class DatasetRoutesTest {
         node.get(REGIONS, "alice").assertQueryProblem(404, notFound)
         // A path whose context or name is no aggregate type's names no dataset either.
         node.get("/wow/dataset/shop/-/query", "alice").assertQueryProblem(404, notFound)
-        val platform = mapOf(WowHeaders.SCOPE to "tenant=\"(0)\"", "X-Admin" to "yes")
+        val platform = mapOf(WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0, space=?0", "X-Admin" to "yes")
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = REGIONS, headers = platform)
             .body!!["count"].asLong().assert().isEqualTo(1)
     }
@@ -351,7 +354,7 @@ class DatasetRoutesTest {
         val count = """{"kind":"count","filter":{"op":"match-all"}}"""
         val more = AggregateType(CONTEXT, "more")
         val path = "/wow/dataset/shop/more/query"
-        val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes")
+        val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\", owner=?0, space=?0", "X-Admin" to "yes")
         node.query(count, path = path, headers = tenant).status.assert().isEqualTo(404)
         datasets.add(
             QueryDataset.of(more) {

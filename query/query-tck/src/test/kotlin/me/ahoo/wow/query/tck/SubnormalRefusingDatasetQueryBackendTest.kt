@@ -29,6 +29,8 @@ import java.time.Instant
  * refusal branch here, and its computed one on the memory backend's own subclass; every other case answers as there.
  */
 class SubnormalRefusingDatasetQueryBackendTest : DatasetQueryBackendSpec() {
+    override val matrixColumn: String = "memory"
+
     private val storage = InMemoryDatasetStorage()
 
     override val semanticDivergences: Set<String> = setOf(SUBNORMAL_REFUSED)
