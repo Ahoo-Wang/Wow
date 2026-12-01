@@ -67,13 +67,15 @@ import tools.jackson.databind.json.JsonMapper
  * [target] (an addition within format 1 too) is the target a relayed caller's request named, as it named it (#7676):
  * its tenant, null for none, and its scope, null to keep the caller's own. A relayed command carries its [caller] as
  * the relaying node authenticated it, not moved to where it acts, and the target apart; the service that serves its
- * type admits it as that caller's request at its own port, by its own tenant policy and reserved targets. A relaying
+ * type admits it again by its own tenant policy and reserved targets, as its port admits that caller. A relaying
  * node of an older version writes no target and a caller moved to where it acts, which the target reads as acting in
  * its own scope. A reader of an older version ignores it.
  *
  * [relayed] (an addition within format 1 too) says that a relaying node wrote it for a caller's request
  * ([me.ahoo.wow.runtime.admission.PeerCommands.relayOf] alone sets it): the target's intake answers such a record for
- * an internal command (`@InternalCommand`) as one it does not have, as its public port answers that caller (#7676).
+ * an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, from its
+ * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
+ * (#7676).
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
  * carry, and neither is a relaying node's of an older version.
  */
@@ -178,6 +180,8 @@ class CommandWire(
             replyTo: ReplyTo? = null,
             caller: CallerWire? = null,
             actingTenant: String? = null,
+            target: TargetScope? = null,
+            relayed: Boolean = false,
         ): CommandWire = CommandWire(
             type,
             id,
@@ -192,6 +196,8 @@ class CommandWire(
             replyTo,
             caller,
             actingTenant,
+            target,
+            relayed,
         )
     }
 }

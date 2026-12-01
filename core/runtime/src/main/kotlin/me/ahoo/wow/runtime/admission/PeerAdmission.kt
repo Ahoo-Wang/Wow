@@ -64,8 +64,8 @@ internal class PeerAdmission(
      * that refuses, and authorizes and validates it in the tenant and scope that admission decides. It relays the
      * caller as authenticated and the target its request named, apart
      * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked as a caller's request
-     * ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), and the peer's intake admits it again as that caller's
-     * request at its own port, by its own policy, which decides where it lands: what only the peer refuses (a tenant
+     * ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), and the peer's intake admits it again by its own tenant
+     * policy and reserved targets, as its port admits that caller, which decides where it lands: what only the peer refuses (a tenant
      * its type does not take, a target only this node reserves) is answered here through the wait. So a target only
      * the peer reserves is refused here to a caller without reach, until no node of an earlier release is supported
      * (#7740).
@@ -77,6 +77,12 @@ internal class PeerAdmission(
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "No aggregate $type is served here.")
         val peer = peers.resolve(type, aggregate, request.command)
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
+        // A peer's internal command is none of its commands to a caller's request: refused as one the contract does not
+        // list, before anything is written and before its function is known, so that the answer is an unknown
+        // command's in every member, a former name's included (#7676). The service as itself relays it.
+        if (peer.internal && !request.caller.service) {
+            return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
+        }
         facts.function = FunctionInfo(FunctionKind.COMMAND, type.context, type.name, peer.name.substringAfterLast('.'))
         if (peer.builtIn) {
             return facts.refuse(
@@ -84,11 +90,6 @@ internal class PeerAdmission(
                 "${peer.name} is a command of ${type.context}'s built-in aggregates, which this node does not relay " +
                     "to a peer: send it to ${type.context}'s service.",
             )
-        }
-        // A peer's internal command is none of its commands to a caller's request, as at its public port: refused as one
-        // it does not have, before anything is written (#7676). The service as itself relays it.
-        if (peer.internal && !request.caller.service) {
-            return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
         }
         val commandType = peer.commandType ?: return facts.refuse(
             FrameworkCodes.COMMAND_UNHANDLED,

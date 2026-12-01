@@ -93,13 +93,16 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Why [command], a caller's request another service relayed through the command topic, is refused as this node's
-     * own port refuses that caller's request (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], the
-     * caller acting in [target], the target its request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and
-     * its ref naming its tenant unless that is the [acting] one. So a target the caller may not name, a tenant its type
-     * does not take, the platform tenant from a caller of another and a subject the framework reserves are refused
-     * here, by this node's policy, whatever the relaying node's is. A command with no caller (a saga's, a timer's, a
-     * producer's that names none) is not one: null.
+     * Why [command], a caller's request another service relayed through the command topic, is refused by this node's
+     * caller admission (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], as this node's port
+     * admits that caller, the caller acting in [target], the target its request named
+     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and its ref naming its tenant unless that is the [acting] one.
+     * So a target the caller may not name, a tenant its type does not take, the platform tenant from a caller of
+     * another, a ref naming another tenant and a subject the framework reserves are refused here, by this node's
+     * policy, whatever the relaying node's is. Its authorizer is not asked (#7739). A command with no target is
+     * admitted with its caller as written, an older relaying node's caller moved to where it acts or a producer's,
+     * whose reach is not checked again. A command with no caller (a saga's, a timer's, a producer's that names none) is
+     * not one: null.
      */
     fun callerRefusalOf(command: Command<*>, target: TargetScope?, acting: String?): ErrorInfo? =
         when (val answer = callerAnswerOf(command, target, acting)) {
@@ -111,9 +114,10 @@ internal class ServiceCommandAdmission(
      * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
      * recording the caller acting there ([AdmissionIdentity.actingCaller]). With a [target], its operator is the one
      * that admission decides, acting elsewhere only when this node keeps the target (one of the caller's own tenant and
-     * scope is none unless this node reserves it, #7498). With none, its operator stays the one its sender recorded,
-     * which admission would decide alike: a command this service routed through its own topic, or a relaying node's of
-     * an older version, keeps an operator that acted elsewhere. Its request facts stay its sender's. A command with no
+     * scope is none unless this node reserves it, #7498). With none, its operator stays the one its sender recorded: a
+     * command this service routed through its own topic keeps the one its own admission decided alike, and a relaying
+     * node's of an older version the original caller's, acting elsewhere, beside a caller moved to where it acts, which
+     * this admission would not give it. Its request facts stay its sender's. A command with no
      * caller is itself.
      */
     fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
@@ -129,11 +133,12 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Whether [command], of [model], is an internal command (`@InternalCommand`, its class's own mark), which this
-     * context answers as one it does not have to a caller's request a relaying node relayed (#7676).
+     * Whether the command type [name] (or a former name of it) of [model] is an internal command (`@InternalCommand`,
+     * its class's own mark), which this context answers as one it does not have to a caller's request a relaying node
+     * relayed (#7676); false for a name it does not know.
      */
-    fun internal(model: AggregateModel<*>, command: Command<*>): Boolean =
-        model.commandType(command.body.javaClass).type.isAnnotationPresent(InternalCommand::class.java)
+    fun internal(model: AggregateModel<*>, name: String): Boolean =
+        model.findCommandType(name)?.type?.isAnnotationPresent(InternalCommand::class.java) == true
 
     private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
         val caller = command.caller ?: return null
