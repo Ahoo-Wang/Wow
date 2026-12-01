@@ -139,6 +139,9 @@ internal class SchemaIntrospector(
         // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
         val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
+        // A value is written as its schema describes it, or the build names the @JsonFormat that writes it otherwise.
+        val reshaped = FormatShapes.problems(types.values + states, schemaOverrides.keys)
+        check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
         val queryKeywords = QueryFieldKeywords(states.toSet())
         val builder = generator(queryKeywords).buildMultipleSchemaDefinitions()
         val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }

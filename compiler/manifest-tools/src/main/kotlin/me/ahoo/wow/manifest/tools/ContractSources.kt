@@ -508,8 +508,10 @@ internal object StateFields {
             }
             nullable(node)?.let { return collect(it, path, seen) }
             node[ITEMS]?.let { return collect(it, path, seen) }
-            val required = (node[REQUIRED] as? List<*>).orEmpty().toSet()
-            (node[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
+            // An unwrapped member's properties are in an `allOf` part, as Jackson writes them (#7524).
+            val parts = SchemaShapes.parts(node)
+            val required = parts.flatMap { (it[REQUIRED] as? List<*>).orEmpty() }.toSet()
+            parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }.forEach { (name, property) ->
                 if (name !is String || !QueryFieldNames.isSegment(name)) return@forEach
                 val child = "$path.$name"
                 // Nullable as the view's property is: when its schema accepts null or does not require it.
