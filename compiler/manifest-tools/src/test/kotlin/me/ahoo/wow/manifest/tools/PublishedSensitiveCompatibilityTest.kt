@@ -72,6 +72,13 @@ class PublishedSensitiveCompatibilityTest {
     }
 
     @Test
+    fun `a sensitive value at a tuple's position is one, as a WRAPPER_ARRAY subtype is written`() {
+        // `[type id, value]`, whose schema is `prefixItems` (#7529): the walk the masks take, which this gate missed.
+        val shape = mapOf("type" to "array", "prefixItems" to listOf(STRING, schema("code" to SENSITIVE)))
+        sensitive(itemAddedWith("shape" to shape)).assert().containsExactly("BREAKING $itemAdded.shape[1].code")
+    }
+
+    @Test
     fun `a sensitive value of a map's values is one`() {
         val meta = mapOf("type" to "object", "additionalProperties" to SENSITIVE)
         sensitive(itemAddedWith("meta" to meta)).assert().containsExactly("BREAKING $itemAdded.meta{}")

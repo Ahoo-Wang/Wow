@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** A sensitive property under a name no query path takes that Jackson only reads, never writes. */
 data class WrittenOnly(
@@ -29,13 +30,22 @@ data class WrittenOnly(
     val pinCode: String,
 )
 
+/** A sensitive property whose JSON name holds a dot: no query path names it as one segment (#7624). */
+data class Dotted(
+    val sku: String,
+    @get:JsonProperty("contact.email")
+    @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val email: String,
+)
+
 /** A tree under a name no query path takes, holding nothing sensitive. */
 data class Twig(val label: String, val next: Twig?)
 
 data class TwigHolder(@JsonProperty("first twig") val first: Twig)
 
 /**
- * What the check of the sensitive values no query path names ([UnmaskableSensitives]) leaves to the reader: a
+ * The check of the sensitive values no query path names ([UnmaskableSensitives]): it refuses a sensitive value under
+ * a name of more than one segment (`contact.email`), as every masked read refuses it, and leaves to the reader a
  * `writeOnly` property, which no read answers, and a name over values of nothing sensitive, recursive ones included.
  */
 class UnmaskableNamesTest {
@@ -47,6 +57,12 @@ class UnmaskableNamesTest {
         val pin = (schemaOf(WrittenOnly::class.java)["properties"] as Map<*, *>)["pin code"] as Map<*, *>
         pin["writeOnly"].assert().isEqualTo(true)
         pin["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+    }
+
+    @Test
+    fun `a sensitive value under a name with a dot should fail the generation, as every masked read refuses it`() {
+        assertThrows<IllegalStateException> { schemaOf(Dotted::class.java) }.message.assert()
+            .contains("Sensitive values no query path can name", "state[\"contact.email\"]")
     }
 
     @Test

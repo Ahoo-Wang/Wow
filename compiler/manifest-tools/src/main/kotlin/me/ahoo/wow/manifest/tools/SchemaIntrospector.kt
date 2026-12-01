@@ -331,7 +331,33 @@ internal class SchemaIntrospector(
     private fun parse(type: String, schema: String): ObjectNode {
         val node = mapper.readTree(schema)
         require(node is ObjectNode) { "The schema override of $type is not a JSON object: $schema" }
+        val other = otherThanSchemaIn(schemaMap(node), "")
+        require(other == null) {
+            "The schema override of $type holds $other where Wow's reader takes a schema object: write {} for true " +
+                "(any value) and {\"not\": {}} for false (no value)."
+        }
         return node
+    }
+
+    /**
+     * The first place of [schema] where Wow's reader takes a schema object and the override holds another value, a
+     * boolean schema say, with that value (`properties.note (true)`); null when it holds none. The reader takes one for
+     * a property, a member of the lists of schemas ([SchemaShapes.BRANCHES]) and what it reads below them and the
+     * contained schemas ([SchemaShapes.CONTAINED]); a map's values may be `true` or `false`. It looks further than the
+     * reader reads: below a `writeOnly` property, a property whose name is no query path segment, and the keywords a
+     * `type` excludes, which the reader leaves unread. That is a refusal too many there, never one too few.
+     */
+    private fun otherThanSchemaIn(schema: Map<*, *>, place: String): String? {
+        val properties = (schema[SchemaShapes.PROPERTIES] as? Map<*, *>).orEmpty()
+            .map { (name, child) -> "${place}properties.$name" to child }
+        val members = SchemaShapes.BRANCHES.flatMap { keyword ->
+            (schema[keyword] as? List<*>).orEmpty().mapIndexed { index, child -> "$place$keyword[$index]" to child }
+        }
+        val contained = SchemaShapes.CONTAINED.keys.map { "$place$it" to schema[it] }.filter { it.second is Map<*, *> }
+        return (properties + members).firstOrNull { it.second !is Map<*, *> }?.let { (at, value) -> "$at ($value)" }
+            ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
+                otherThanSchemaIn(child as Map<*, *>, "$at.")
+            }
     }
 
     /**

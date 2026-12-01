@@ -464,7 +464,7 @@ class OtelObserverTest {
     }
 
     @Test
-    fun `a failure should be recorded on the span, a cancellation only named`(): Unit = runBlocking {
+    fun `a failure should be recorded on the span by its class alone, a cancellation only named`(): Unit = runBlocking {
         assertThrows<IllegalStateException> {
             observer.executing(command, PLACE_ORDER).observe { error("The store is down.") }
         }
@@ -473,8 +473,8 @@ class OtelObserverTest {
         }
         val (failed, cancelled) = telemetry.named("execute $ORDER")
         failed.status.statusCode.assert().isEqualTo(StatusCode.ERROR)
-        failed.status.description.assert().isEqualTo("The store is down.")
-        failed.events.map { it.name }.assert().containsExactly("exception")
+        failed.status.description.assert().isEqualTo(IllegalStateException::class.java.name)
+        failed.events.assert().isEmpty()
         failed.attr(WowAttributes.OUTCOME).assert().isEqualTo(ObservedOutcome.ERROR.value)
         failed.attr(WowAttributes.ERROR_TYPE).assert().isEqualTo(IllegalStateException::class.java.name)
         cancelled.status.statusCode.assert().isEqualTo(StatusCode.UNSET)

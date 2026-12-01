@@ -59,7 +59,8 @@ class StateEventPayload private constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision, body=$body)"
+    /** The event, never its body: a payload printed in a log or an exception holds no value of it. */
+    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
@@ -190,10 +191,15 @@ class StateEventRecord @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    /**
+     * Its fields, the events by their names, the state by its version, the declared access attributes by their names,
+     * and the scope by its ids, the owner's and the space's, as the ref names the aggregate by its: no value of a body,
+     * of the state or of a declared attribute, since the text goes to logs and exceptions (#7529).
+     */
     override fun toString(): String =
         "StateEventRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, state=$state, scope=$scope, " +
-            "deleted=$deleted, access=$access, causation=$causation, headers=$headers, operator=$operator, " +
+            "deleted=$deleted, access=${access?.keys}, causation=$causation, headers=$headers, operator=$operator, " +
             "transport=$transport, imported=$imported, accessVersion=$accessVersion)"
 
     private fun valueFields(): List<Any?> = listOf(

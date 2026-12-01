@@ -120,7 +120,9 @@ class MetricsTest {
         cancelled.close()
         val (failed, left) = telemetry.named("send orders")
         failed.status.statusCode.assert().isEqualTo(StatusCode.ERROR)
-        failed.status.description.assert().isEqualTo("The broker is down.")
+        // The class alone: a message may hold a value it failed on, and a span leaves the node (#7529).
+        failed.status.description.assert().isEqualTo(IllegalStateException::class.java.name)
+        failed.events.assert().isEmpty()
         failed.attr(WowAttributes.MESSAGING_SYSTEM).assert().isEqualTo("kafka")
         failed.attr(WowAttributes.OUTCOME).assert().isEqualTo(ObservedOutcome.ERROR.value)
         failed.attr(WowAttributes.ERROR_TYPE).assert().isEqualTo(IllegalStateException::class.java.name)

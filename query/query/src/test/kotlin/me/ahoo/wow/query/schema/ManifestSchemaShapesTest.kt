@@ -260,6 +260,8 @@ class ManifestSchemaShapesTest {
                 mapOf("type" to mapOf("a" to 1)),
                 mapOf("type" to listOf("string", 1)),
                 mapOf("allOf" to listOf("x")),
+                // A boolean schema where a schema object is taken; the build refuses one in a schema override.
+                mapOf("type" to "object", "properties" to mapOf("note" to true)),
                 mapOf("type" to "integer", ManifestQueryKeywords.TEMPORAL to emptyMap<String, Any?>()),
                 mapOf("type" to "integer", ManifestQueryKeywords.TEMPORAL to "SECONDS"),
                 mapOf(
