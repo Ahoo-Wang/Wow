@@ -107,6 +107,7 @@ object ReadRows {
         ReadCase(ReservedRows.NO_TENANT_WITH_REACH, Allowed("acme", "(shared)", null)),
         ReadCase(ReservedRows.OWN_TENANT_WITHOUT_REACH, Allowed("acme", "(team)", null)),
         ReadCase(ReservedRows.OWN_TENANT_WITH_REACH, Allowed("acme", "(team)", null)),
+        ReadCase(ReservedRows.OWN_SCOPE, Allowed("acme", "(shared)", null)),
     )
 
     /**

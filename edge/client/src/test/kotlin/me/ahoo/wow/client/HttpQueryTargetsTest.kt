@@ -116,7 +116,26 @@ class HttpQueryTargetsTest {
         scopeOf(TargetScope.of("t2")).assert().isEqualTo("tenant=\"t2\", owner=\"admin\"")
         scopeOf(TargetScope.of("t2"), Caller.of(tenantId = "t1", subject = "ops", crossScope = true))
             .assert().isEqualTo("tenant=\"t2\"")
+        val inSpace = Caller.of(tenantId = "t1", scope = Scope(spaceId = "s1"), subject = "ops", crossScope = true)
+        scopeOf(TargetScope.of("t2"), inSpace).assert().isEqualTo("tenant=\"t2\", space=\"s1\"")
         scopeOf(TargetScope.of()).assert().isNull()
+    }
+
+    @Test
+    fun `a user-mode read should drop a target tenant that is its caller's own, as the command client does`() {
+        val user = queries(ClientMode.User(UserCredential.FORWARDED))
+        fun scopeOf(target: TargetScope): String? = runBlocking {
+            withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
+                peer.reply(Reply.json(emptyList<Any>()))
+                user.of(admin, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+                peer.taken.last().headers[WowHeaders.SCOPE]
+            }
+        }
+        // The node resolves its own caller from the credential, whose scope may not be the client's caller's: its own
+        // tenant alone is no target, and beside a scope that scope alone.
+        scopeOf(TargetScope.of("t1")).assert().isNull()
+        scopeOf(TargetScope.of("t1", Scope("bob"))).assert().isEqualTo("owner=\"bob\"")
+        scopeOf(TargetScope.of("t1", Scope.NONE)).assert().isEqualTo("owner=?0, space=?0")
     }
 
     private companion object {

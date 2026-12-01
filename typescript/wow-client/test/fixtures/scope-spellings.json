@@ -1,5 +1,5 @@
 {
-  "source": "api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, and what ScopeHeader reads it as; a scope of null is the sender's own",
+  "source": "api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, but every tenant's bare token *, written by hand since format refuses a tenant *, and what ScopeHeader reads it as; a scope of null is the sender's own",
   "spellings": [
     {
       "name": "a tenant alone keeps the sender's own owner and space",
@@ -91,6 +91,16 @@
       "name": "an id holding a control character",
       "target": { "spaceId": "a\u0009b" },
       "header": "space=%\"a%09b\""
+    },
+    {
+      "name": "an id holding a line separator",
+      "target": { "ownerId": "a\u2028b" },
+      "header": "owner=%\"a%e2%80%a8b\""
+    },
+    {
+      "name": "an id holding a paragraph separator",
+      "target": { "tenantId": "t\u2029" },
+      "header": "tenant=%\"t%e2%80%a9\""
     },
     {
       "name": "a tenant * spelt as a string",

@@ -54,6 +54,23 @@ object ReservedRows {
         expected = Admitted("acme", owner = "(team)", space = null, "admin", "acme", actedElsewhere = true),
     )
 
-    val ALL: List<EntryCase> =
-        listOf(NO_TENANT_WITHOUT_REACH, NO_TENANT_WITH_REACH, OWN_TENANT_WITHOUT_REACH, OWN_TENANT_WITH_REACH)
+    /**
+     * `viewer`, whose own owner is the reserved `(shared)`, naming it: a reserved target stays a target though it is
+     * the caller's own tenant and scope (#7498), on a service route and through the relay too, recorded acting
+     * elsewhere.
+     */
+    val OWN_SCOPE = EntryCase(
+        "reserved-own-scope",
+        caller = "viewer",
+        scope = "owner=\"(shared)\"",
+        expected = Admitted("acme", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = true),
+    )
+
+    val ALL: List<EntryCase> = listOf(
+        NO_TENANT_WITHOUT_REACH,
+        NO_TENANT_WITH_REACH,
+        OWN_TENANT_WITHOUT_REACH,
+        OWN_TENANT_WITH_REACH,
+        OWN_SCOPE,
+    )
 }

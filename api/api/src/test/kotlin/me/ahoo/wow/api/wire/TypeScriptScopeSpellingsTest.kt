@@ -27,7 +27,8 @@ import kotlin.io.path.writeText
  * The `Wow-Scope` spellings of the targets a TypeScript client names, and what the node reads each as, which
  * `typescript/wow-client`'s `test/scopeSpellings.test.ts` holds its `formatScope` to: the target is the TypeScript
  * `TargetScope` (a member absent where the Kotlin target leaves it out, `null` where it names none), the header is
- * what [ScopeHeader.format] writes for it, and the reading is what [ScopeHeader.parse] (on a query route,
+ * what [ScopeHeader.format] writes for it (every tenant's bare token `*` written by hand, since [ScopeHeader.format]
+ * refuses a tenant `*`), and the reading is what [ScopeHeader.parse] (on a query route,
  * [ScopeHeader.parseQuery]) gives, stated here by hand and checked against the reader. So a target that names only a
  * tenant is held to keep the sender's own scope (a reading of no scope, #7498) in both languages, and so are the view
  * store's reserved scopes, which name an owner.
@@ -107,17 +108,20 @@ class TypeScriptScopeSpellingsTest {
                 TargetScope(scope = Scope(spaceId = "a\tb")),
                 "space=%\"a%09b\"",
             ),
+            // U+2028 and U+2029 break a line in most viewers, as a line feed does.
+            Refusal("an id holding a line separator", TargetScope(scope = Scope("a\u2028b")), "owner=%\"a%e2%80%a8b\""),
+            Refusal("an id holding a paragraph separator", TargetScope("t\u2029"), "tenant=%\"t%e2%80%a9\""),
             Refusal("a tenant * spelt as a string", null, "tenant=\"*\""),
             Refusal("a tenant * spelt as a Display String", null, "tenant=%\"*\""),
             Refusal("a tenant list holding *", null, "tenant=(\"t1\" \"*\")"),
         )
 
-        /** [value] as a JSON string: a quote, a backslash and a control character escaped. */
+        /** [value] as a JSON string: a quote, a backslash, a control character and a line separator escaped. */
         private fun json(value: String?): String = value?.let { text ->
             text.map { char ->
                 when {
                     char == '"' || char == '\\' -> "\\$char"
-                    char.code < 0x20 -> "\\u%04x".format(char.code)
+                    char.isISOControl() || char == '\u2028' || char == '\u2029' -> "\\u%04x".format(char.code)
                     else -> char.toString()
                 }
             }.joinToString("", "\"", "\"")
@@ -154,7 +158,8 @@ class TypeScriptScopeSpellingsTest {
 
         private fun render(): String = buildString {
             append("{\n")
-            append("  \"source\": \"api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, and what ")
+            append("  \"source\": \"api TypeScriptScopeSpellingsTest: ScopeHeader.format of each target, but ")
+            append("every tenant's bare token *, written by hand since format refuses a tenant *, and what ")
             append("ScopeHeader reads it as; a scope of null is the sender's own\",\n")
             append("  \"spellings\": [\n")
             append(

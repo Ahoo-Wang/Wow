@@ -231,6 +231,24 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a reserved target is a target, its tenant named though it is the caller's own (#7498)`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val fixed = TenantPolicy.fixed(mapOf(cart to "shared")).withReserved(listOf(team, shared))
+        val asTeam = Caller.of(tenantId = "acme", scope = Scope("(team)"), subject = "alice")
+        // Its tenant is named, so a type fixed to another tenant refuses it, as it refuses any target naming another.
+        refused(CallerAdmission.admit(cart, asTeam, team, null, fixed)).assert().isEqualTo(
+            FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to shared; the request names acme.",
+        )
+        // One that names no tenant is in the fixed one, as a request naming none.
+        val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
+        (CallerAdmission.admit(cart, asShared, shared, null, fixed) as CallerAdmission).run {
+            tenantId.assert().isEqualTo("shared")
+            operator!!.actedElsewhere.assert().isTrue()
+        }
+    }
+
+    @Test
     fun `a caller whose subject the framework reserves is refused in any letter case, a service identity not`() {
         listOf("service:billing", "system:importer", "Service:billing", "SYSTEM:importer").forEach { subject ->
             val caller = Caller.of(tenantId = "acme", subject = subject)

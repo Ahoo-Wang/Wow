@@ -28,6 +28,9 @@ object KnownDifferences {
     /** The cross-scope refusal of admission. */
     private val ACT_REFUSAL = Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
 
+    /** `viewer`'s own scope, `(shared)`, as the caller's own request: not recorded acting elsewhere. */
+    private val OWN_SHARED = Admitted(TENANT, owner = "(shared)", space = null, "viewer", TENANT, actedElsewhere = false)
+
     private fun listed(row: EntryCase, column: EntryColumn, issue: Int, answer: EntryAnswer) =
         KnownDifference(row.key, column.key, issue, answer)
 
@@ -56,5 +59,8 @@ object KnownDifferences {
         listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         listed(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
+        // #7632 too: neither keeps a reserved target that is the caller's own tenant and scope, so neither records it.
+        listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED),
+        listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_SHARED),
     )
 }

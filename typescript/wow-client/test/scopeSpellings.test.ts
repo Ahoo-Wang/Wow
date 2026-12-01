@@ -57,6 +57,10 @@ describe('Wow-Scope as the node reads it', () => {
     },
   );
 
+  // Only a refusal with a target reaches the writer: an id holding a control
+  // character or a line separator. The three spellings of `*` the node refuses
+  // have none (the client writes a tenant of '*' as the bare token), so they are
+  // held on the Kotlin side alone, by `TypeScriptScopeSpellingsTest`.
   it.each(
     fixture.refusals
       .filter(it => it.target !== null)

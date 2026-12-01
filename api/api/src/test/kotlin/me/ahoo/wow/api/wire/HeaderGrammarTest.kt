@@ -202,11 +202,17 @@ class HeaderGrammarTest {
     }
 
     @Test
-    fun `no id holds a control character, read or written`() {
-        // C0, DEL and C1: a line of the audit log or a NUL a store keeps no more than it reads (#7498 review).
-        listOf("a\tb", "a\u0000", "a\u007f", "a\u0085", "\n").forEach { id ->
+    fun `no id holds a control character or a line separator, read or written`() {
+        // C0, DEL and C1: a line of the audit log or a NUL a store keeps no more than it reads (#7498 review), and the
+        // line and paragraph separators, which break a line in most viewers as a line feed does.
+        listOf("a\tb", "a\u0000", "a\u007f", "a\u0085", "\n", "a\u2028b", "b\u2029").forEach { id ->
             assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope(scope = Scope(id))) }
             assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope(id)) }
+        }
+        // A format character is kept: an id in some scripts holds a zero-width joiner or a direction mark.
+        listOf("a\u200db", "\u200f\u05d0").forEach { id ->
+            ScopeHeader.parse(ScopeHeader.format(TargetScope(scope = Scope(id)))).assert()
+                .isEqualTo(TargetScope(scope = Scope(id)))
         }
     }
 
@@ -214,10 +220,11 @@ class HeaderGrammarTest {
     @ValueSource(
         strings = [
             "owner=%\"a%09b\"", "owner=%\"%00\"", "owner=%\"a%0ab\"", "space=%\"%7f\"", "owner=%\"%c2%80\"",
-            "owner=%\"%c2%85x\"", "tenant=%\"t%0d\"", "tenant=(t1 %\"t%0a\")",
+            "owner=%\"%c2%85x\"", "tenant=%\"t%0d\"", "tenant=(t1 %\"t%0a\")", "owner=%\"a%e2%80%a8b\"",
+            "space=%\"s%e2%80%a9\"",
         ],
     )
-    fun `a Display String that decodes to an id holding a control character does not parse`(value: String) {
+    fun `a Display String decoding to a control character or a line separator does not parse`(value: String) {
         assertThrownBy<IllegalArgumentException> { ScopeHeader.parseQuery(value) }
     }
 
@@ -225,8 +232,9 @@ class HeaderGrammarTest {
     fun `only the bare token * is every tenant, and no writer writes an id *`() {
         ScopeHeader.parseQuery("tenant=*").crossTenant.assert().isEqualTo(CrossTenant.ALL)
         assertThrownBy<IllegalArgumentException> { ScopeHeader.format(TargetScope("*")) }
-        // A tenant id that only starts with one is an id.
+        // A tenant id that only starts with one is an id, a token's included.
         ScopeHeader.format(TargetScope("*t1")).assert().isEqualTo("tenant=\"*t1\"")
+        ScopeHeader.parse("tenant=*abc").assert().isEqualTo(TargetScope("*abc"))
     }
 
     @ParameterizedTest
