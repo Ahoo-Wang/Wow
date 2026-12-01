@@ -57,7 +57,7 @@ internal object CommandBodyProperties {
                     val body = CommandBodyJson.properties(type)
                     val writers = listOf(body, CommandBodyJson.properties(type, WowJson.mapper))
                     if (writers.any { it == null }) return@forEach
-                    val written = writers.flatMap { it.orEmpty() }.toSet()
+                    val written = writers.filterNotNull().flatten().toSet()
                     named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
                         val what = "its $mark property $property"
                         add("$label: $what is written neither by a node's body nor by Wow's JSON")
