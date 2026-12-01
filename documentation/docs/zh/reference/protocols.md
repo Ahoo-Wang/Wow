@@ -66,7 +66,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `commandId`、`requestId` | 产生它的命令，以及该命令的幂等键。 |
 | `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型时被拒绝；用于同一类型时视为重试。 |
 | `commitTime` | 提交的时间。 |
-| `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象；节点没有该命令类型的 schema 时为 `null`（[查询](../guide/queries#describe-what-types-cannot)）。 |
+| `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
 | `access` | 聚合的访问属性（`owner` 与 `space` 也在其中）：先是这次提交之后的值，之后随属性变化保持为当前值；未盖章的流为 null。 |
 | `accessVersion` | `access` 所属的版本：随提交写入时是这次提交自己的版本，之后某次提交改变了属性时是那次提交的版本。属性的每一份副本（日志、流的索引、Sink 的表）都保留版本更晚的那一份；与 `access` 一同为 null。 |
@@ -88,7 +88,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `deleted` | 这次提交之后聚合是否已删除。 |
 | `imported` | `migrate-data` 从 9.x 导入、位于上下文切换点及之前的提交为 `true`，其他提交不写这个字段。另一个上下文的 Saga 或反应器会跳过它，因为 9.x 已经对它采取过行动。 |
 
-事件在发布前升级到当前修订号。发布流的 `headers` 不带客户端的地址和 User-Agent（`remote_ip`、`user_agent`），它们留在请求到达的那个服务里；`app_id` 和宿主的请求事实照常发布。
+事件在发布前升级到当前修订号。定时的命令（`wow.schedule.ScheduleSet` 的 `command`）发布时只带它的命令类型的 schema 所声明的内容；节点没有该类型的 schema，或者该类型是 Wow 自己的（`wow.schedule.SetSchedule`、`wow.lifecycle.*`）时，发布为 `null`：事件查询和轨迹也这样作答（[查询](../guide/queries#describe-what-types-cannot)）。发布流的 `headers` 不带客户端的地址和 User-Agent（`remote_ip`、`user_agent`），它们留在请求到达的那个服务里；`app_id` 和宿主的请求事实照常发布。
 
 发布的事件流为聚合类型的每个提交都写一条记录，所以一个聚合在主题上的版本从它的第一条记录起连续，没有空缺。事件全部被聚合退役的提交以空的 `events` 发布：Wow 的订阅略过它，不调用任何处理函数，与上下文自己日志里的同一个提交一样。只设置或取消调度的提交带着它的 `wow.schedule.*` 事件发布，与任何提交里的调度事件一样。主题上缺一个版本，只会是发布方服务的运维跳过了传输 Sink 写不出的提交，或者 Sink 被设为从聚合的头几个提交之后开始。10.0 预发布版写过的状态主题，与每个预发布版的存储一样，要在 10.0 正式版向它发布之前重新创建。
 

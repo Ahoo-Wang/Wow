@@ -297,8 +297,9 @@ export interface SpaceTransferred {
  * schedule `key`, to send `target` the command of type `commandType`
  * (`command` its body, a JSON object) as `rule` says. `command` is `null`
  * when the node holds no schema of `commandType` (no Manifest or peer
- * contract it reads defines it): it cannot tell what in it is sensitive, so
- * it answers none of it.
+ * contract it reads defines it), or `commandType` is one of Wow's own
+ * (`wow.schedule.SetSchedule`, `wow.lifecycle.*`): it cannot tell what in it
+ * is sensitive, so it answers none of it.
  */
 export interface ScheduleSet {
   readonly key: string;

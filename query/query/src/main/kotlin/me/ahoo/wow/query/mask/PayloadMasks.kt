@@ -137,8 +137,8 @@ class PayloadMasks(
     /**
      * The masked fields of what [body], the body of an event named [name], holds beside the event's own properties, by
      * their paths within the body: a schedule's command (`command.<path>`), by its command type's schema, as [event]
-     * and [eventMaskOf] mask it. None for any other event, nor for a command whose schema the node does not hold, which
-     * is masked whole.
+     * and [eventMaskOf] mask it. None for any other event, nor for a command masked whole (one whose schema the node
+     * does not hold, or of Wow's own types): nothing of it is answered, so the audit lists none of its fields.
      */
     internal fun heldFields(name: String, body: JsonNode): MaskedPaths {
         if (name != Schedules.SCHEDULE_SET) return MaskedPaths.NONE
