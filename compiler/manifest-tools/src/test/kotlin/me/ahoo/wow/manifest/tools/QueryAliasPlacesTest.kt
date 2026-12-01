@@ -208,7 +208,9 @@ class QueryAliasPlacesTest {
     @Test
     fun `a property of any value, as a schema override may write it, holds no alias the walk follows`() {
         val city = mapOf("type" to "string", QueryKeywords.ALIAS_KEYWORD to listOf("state.shipping.town"))
-        val defs = mapOf("Plan" to mapOf("type" to "object", "properties" to mapOf("note" to true, "city" to city)))
+        // `{}`, any value: a boolean schema `true` is refused by the reader and in a schema override by the build.
+        val note = emptyMap<String, Any?>()
+        val defs = mapOf("Plan" to mapOf("type" to "object", "properties" to mapOf("note" to note, "city" to city)))
         QueryAliasPlaces.problems(plan("Plan"), defs).assert().isEmpty()
     }
 
