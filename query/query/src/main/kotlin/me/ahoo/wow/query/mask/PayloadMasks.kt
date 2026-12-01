@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.mask
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -235,7 +236,7 @@ class PayloadMasks(
                             ?.let { CommandSchema(context.name, it.schema, source) }
                     }
                 }
-            }?.takeIf(::compiles),
+            }?.takeIf { compiles(name, it) },
         )
     }.orElse(null)
 
@@ -257,13 +258,18 @@ class PayloadMasks(
      * below a union fails (its model refuses it, [DeclaredOnly.requireDecided]), and so does one it refuses for any
      * other reason (a recursive type that holds a write-only value, a name no query path takes, a mask it cannot
      * resolve). A scheduled command of one it does not compile is answered null where it is read and published, as one
-     * the node has no schema of, never a failed read (#7711): the schedule keeps it in the log and fires it, and a
-     * schedule holds no write-only value but null (#7596).
+     * the node has no schema of, rather than its read failing at its schema (#7711): the schedule keeps it in the log
+     * and fires it, and a schedule holds no write-only value but null (#7596). One WARN line says so, once for the
+     * command type [name] (the answer is kept), naming it, its schema and why, and no value.
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to compile it is the same answer: the command masked whole.
-    private fun compiles(schema: CommandSchema): Boolean = try {
+    private fun compiles(name: String, schema: CommandSchema): Boolean = try {
         schema(SchemaKey(schema.context, schema.ref, schema.source)) != null
-    } catch (_: RuntimeException) {
+    } catch (error: RuntimeException) {
+        log.warn {
+            "Scheduled commands of $name are answered null where they are read and published: its schema " +
+                "${schema.ref} does not compile: ${error.message}"
+        }
         false
     }
 
@@ -345,6 +351,8 @@ class PayloadMasks(
 
     @InternalWowApi
     companion object {
+        private val log = KotlinLogging.logger(PayloadMasks::class.java.name)
+
         /** Masks nothing, not even what it knows no schema for. */
         @JvmField
         val NONE: PayloadMasks = PayloadMasks(Manifest(), masksUnknown = false)
