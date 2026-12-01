@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.binding
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.kernel.AggregateModel
@@ -64,11 +65,17 @@ fun orderModel(): AggregateModel<OrderState> = aggregate<OrderState>(SHOP, "orde
     evolve<Placed> { items = it.items }
 }
 
-/** The cart; every command its decide function decides is recorded in [decided], by id. */
-fun cartModel(decided: MutableList<String> = CopyOnWriteArrayList()): AggregateModel<CartState> =
+/** The cart; the removals its decide function decides are recorded in [decided], by id, and the additions in [added]. */
+fun cartModel(
+    decided: MutableList<String> = CopyOnWriteArrayList(),
+    added: MutableList<Command<*>> = CopyOnWriteArrayList(),
+): AggregateModel<CartState> =
     aggregate<CartState>(SHOP, "cart") {
         initial { CartState() }
-        decide<AddItems>(Creation.ALLOWED) { _, body -> Decision.events(ItemsAdded(body.items)) }
+        decide<AddItems>(Creation.ALLOWED) { _, body ->
+            added += command
+            Decision.events(ItemsAdded(body.items))
+        }
         decide<RemoveItems> { state, body ->
             decided += command.id
             // A require refuses the command as a rejection does (decision D311): wow.command.invalid.

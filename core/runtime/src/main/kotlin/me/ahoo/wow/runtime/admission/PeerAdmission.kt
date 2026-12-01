@@ -58,6 +58,17 @@ internal class PeerAdmission(
      * authorized and the body decoded and validated here. The peer runs no transformer of this node, and a synchronous
      * call goes to the context that serves the aggregate, not through here. Its plan
      * ([peerPlanProblem]) waits for ACCEPTED, or for the peer's COMMITTED, the default.
+     *
+     * Both ends decide whether its caller may send it (#7676): this node admits the caller's request by its own
+     * tenant policy and reserved targets ([CallerAdmission.admit]), as for its own aggregates, refusing at once what
+     * that refuses, and authorizes and validates it in the tenant and scope that admission decides. It relays the
+     * caller as authenticated and the target its request named, apart
+     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked as a caller's request
+     * ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), and the peer's intake admits it again by its own tenant
+     * policy and reserved targets, as its port admits that caller, which decides where it lands: what only the peer refuses (a tenant
+     * its type does not take, a target only this node reserves) is answered here through the wait. So a target only
+     * the peer reserves is refused here to a caller without reach, until no node of an earlier release is supported
+     * (#7740).
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal suspend fun admitPeer(request: ServerCommandRequest, facts: Facts): Admission {
@@ -66,6 +77,12 @@ internal class PeerAdmission(
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "No aggregate $type is served here.")
         val peer = peers.resolve(type, aggregate, request.command)
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
+        // A peer's internal command is none of its commands to a caller's request: refused as one the contract does not
+        // list, before anything is written and before its function is known, so that the answer is an unknown
+        // command's in every member, a former name's included (#7676). The service as itself relays it.
+        if (peer.internal && !request.caller.service) {
+            return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
+        }
         facts.function = FunctionInfo(FunctionKind.COMMAND, type.context, type.name, peer.name.substringAfterLast('.'))
         if (peer.builtIn) {
             return facts.refuse(
@@ -81,14 +98,19 @@ internal class PeerAdmission(
         )
         // The peer decides the tenant of its type, which this node cannot know: it is told the tenant the caller acts
         // for when the request names none, its own target's or its ref's, so a type it fixes lands in its fixed tenant.
-        // A target of the caller's own tenant and scope is none, as admission keeps it (#7498).
-        val named = tenants.targetOf(request.caller, request.targetScope)
+        // A target of the caller's own tenant and scope is none, as admission keeps it (#7498), unless the peer
+        // reserves it, which only the peer knows: this node takes it so for the tenant the caller acts for, and relays
+        // the target as named, which the peer's admission keeps or drops (#7676).
+        val target = request.targetScope
+        val named = target?.elsewhereFor(request.caller)
         val acting = request.caller.tenantId.takeIf { named?.tenantId == null && request.tenantId == null }
-        val relay = peers.relayOf(type.context, peer.name, acting) ?: return facts.refuse(
-            FrameworkCodes.COMMAND_UNHANDLED,
-            "$type is of context ${type.context}, which another service serves: its commands go through its command " +
-                "topic, and this node has no command transport.",
-        )
+        // A caller's request is marked as one, which the peer's intake reads (#7676); the service as itself is not.
+        val relay = peers.relayOf(type.context, peer.name, acting, target, requested = !request.caller.service)
+            ?: return facts.refuse(
+                FrameworkCodes.COMMAND_UNHANDLED,
+                "$type is of context ${type.context}, which another service serves: its commands go through its " +
+                    "command topic, and this node has no command transport.",
+            )
         // 2. The identity.
         val idProperty = peer.idProperty
         val owned = aggregate.idSource == AggregateIdSource.OWNER
@@ -101,7 +123,8 @@ internal class PeerAdmission(
                 "A synchronous call goes to the service of ${type.context}, which serves $type.",
             )
         }
-        val target = request.targetScope
+        // Both ends decide (#7676): this node admits the caller by its own policy, as before, and the peer's intake
+        // admits it again by its own, which decides.
         val answer = CallerAdmission.admit(type, request.caller, target, request.tenantId, tenants)
         val origin = when (answer) {
             is CallerAdmission.Refused -> return facts.refuse(answer.code, answer.message)
@@ -172,7 +195,8 @@ internal class PeerAdmission(
             headers = headersOf(request, origin),
             operator = origin.operator,
             wait = plan.within(minOf(plan.timeout, options.maxTimeout)),
-            caller = caller,
+            // As authenticated, the target apart: the peer moves it to where it acts once it admits it there.
+            caller = request.caller,
         )
         return Admission.Relayed(admitted, facts.function, relay)
     }

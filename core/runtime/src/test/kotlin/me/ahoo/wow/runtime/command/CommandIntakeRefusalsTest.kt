@@ -18,6 +18,8 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -34,6 +36,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -223,6 +226,49 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val later = reserve("c-later-garbled", 1, item = "i-garbled")
         eventually { later.id in stock.decided }
     }
+
+    /**
+     * #7676: a caller's request whose `relayed` is `null`, or whose `target` names a blank tenant, as a producer might
+     * write it, does not decode: it parks its aggregate as an undecodable message, as any other, and the aggregate's
+     * later command is held behind it once the checkpoint passes it. Neither is read as unmarked or as no target.
+     */
+    @Test
+    fun `a caller's request whose relayed is null, or whose target names a blank tenant, should park its aggregate, its later command held`(): Unit =
+        runBlocking {
+            val node = stockNode().also { it.start() }
+            val ledger = stockBackends.backends(STOCK).ledger
+            val clerk = Caller.of(TENANT, Scope("clerk"), "clerk")
+            mapOf<String, Pair<(ObjectNode) -> Unit, String>>(
+                "i-null-relayed" to Pair(
+                    { it.putNull("relayed") },
+                    "tools.jackson.databind.exc.MismatchedInputException: cannot read 'relayed' as boolean",
+                ),
+                "i-blank-target" to Pair(
+                    { it.putObject("target").put("tenantId", "").putNull("scope") },
+                    "tools.jackson.databind.exc.ValueInstantiationException: unreadable 'target'; caused by " +
+                        "java.lang.IllegalArgumentException",
+                ),
+            ).forEach { (item, case) ->
+                val (shape, cause) = case
+                val ref = ITEM.ref(TENANT, item)
+                val partition = Partitioner.partitionOf(ref, PARTITIONS)
+                val written = Command("c-$item", "r-c-$item", ref, Reserve(1), caller = clerk)
+                val message = CommandMessages.command(ClusterCodec.wire(stock.model, written), partition)
+                val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
+                shape(tree["payload"] as ObjectNode)
+                val value = ClusterCodec.mapper.writeValueAsBytes(tree)
+                topics.send(COMMANDS, TopicMessage.of(message.key, value, message.headers, partition))
+                val after = reserve("c-after-$item", 1, item = item)
+                eventually { ledger.isParked(INTAKE, ref) }
+                ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
+                    "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                        "caused by $cause",
+                )
+                // The checkpoint passes the later command only once it is settled: held behind the parked one.
+                eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
+                stock.decided.assert().doesNotContain(after.id)
+            }
+        }
 
     @Test
     fun `a message that names no aggregate and holds no command should be passed over, parking nothing`(): Unit =

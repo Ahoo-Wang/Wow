@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -159,6 +160,48 @@ class ClusterCodecTest {
         val older = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         (older["command"] as tools.jackson.databind.node.ObjectNode).remove("actingTenant")
         ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(older)).command.actingTenant.assert().isNull()
+    }
+
+    @Test
+    fun `a relayed request's target travels as named, and an older writer's command has none (#7676)`() {
+        val targets = listOf(
+            TargetScope.of("t2", Scope("bob")),
+            TargetScope.of("t2"),
+            TargetScope.of(scope = Scope.NONE),
+        )
+        for (target in targets) {
+            val wire = ClusterCodec.wire("bank.account.Deposit", command, target = target)
+            val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
+            read.command.target.assert().isEqualTo(target)
+            read.command.assert().isEqualTo(wire)
+        }
+        val wire = ClusterCodec.wire("bank.account.Deposit", command, target = TargetScope.of("t2"))
+        val older = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
+        (older["command"] as tools.jackson.databind.node.ObjectNode).remove("target")
+        ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(older)).command.target.assert().isNull()
+    }
+
+    /** #7676: [CommandWire.of] takes every member, the target and the relay's mark last, as the codec writes them. */
+    @Test
+    fun `a CommandWire of the given fields should take the target and the relay's mark`() {
+        val wire = ClusterCodec.wire("bank.account.Deposit", command, target = TargetScope.of("t2"), relayed = true)
+        CommandWire.of(
+            wire.type,
+            wire.id,
+            wire.requestId,
+            wire.ref,
+            wire.body,
+            wire.expectedVersion,
+            wire.scope,
+            wire.headers,
+            wire.causation,
+            wire.operator,
+            wire.replyTo,
+            wire.caller,
+            wire.actingTenant,
+            wire.target,
+            wire.relayed,
+        ).assert().isEqualTo(wire)
     }
 
     @Test

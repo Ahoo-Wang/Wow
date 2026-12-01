@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.AggregateManifest
@@ -82,21 +83,32 @@ class PeerCommands(
             },
             manifest.idProperty,
             builtIn = manifest.system && manifest.name in SYSTEM_COMMANDS && manifest.name !in RELAYED.commands,
+            internal = manifest.internal,
         )
     }
 
     /**
      * Where a command of the command type [name] (`ctx.agg.Command`, or a system command's system name) to an aggregate
-     * of [context], sent for the [actingTenant] ([me.ahoo.wow.runtime.cluster.CommandWire.actingTenant]), is written:
-     * that context's command topic; null without a transport.
+     * of [context], sent for the [actingTenant] ([me.ahoo.wow.runtime.cluster.CommandWire.actingTenant]) in the
+     * [target] its caller's request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked as a caller's
+     * request when [requested] ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), is written: that context's command
+     * topic; null without a transport.
      */
-    fun relayOf(context: String, name: String, actingTenant: String?): CommandRelay? {
+    fun relayOf(
+        context: String,
+        name: String,
+        actingTenant: String?,
+        target: TargetScope?,
+        requested: Boolean,
+    ): CommandRelay? {
         val commands = sender ?: return null
         return object : CommandRelay {
             override val topic: String = commands.topicOf(context)
 
-            override suspend fun send(command: Command<*>, wait: WaitContext?) =
-                commands.send(ClusterCodec.wire(name, command, actingTenant = actingTenant), wait)
+            override suspend fun send(command: Command<*>, wait: WaitContext?) = commands.send(
+                ClusterCodec.wire(name, command, actingTenant = actingTenant, target = target, relayed = requested),
+                wait,
+            )
         }
     }
 
@@ -142,6 +154,8 @@ class PeerCommand(
     val idProperty: String? = null,
     /** Whether it is a command of the peer's built-in aggregates (its rebuild, its jobs), which this node does not relay. */
     val builtIn: Boolean = false,
+    /** Whether the peer's contract marks it internal (`@InternalCommand`), which no caller's request sends (#7676). */
+    val internal: Boolean = false,
 ) {
     /** The command type, for authorization and validation; null when its class is not on the class path. */
     val commandType: CommandType? = type?.let { CommandType(name, it) }

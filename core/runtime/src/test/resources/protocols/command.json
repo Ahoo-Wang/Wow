@@ -48,7 +48,9 @@
       "committed": false
     },
     "caller": null,
-    "actingTenant": null
+    "actingTenant": null,
+    "target": null,
+    "relayed": false
   },
   "transport": {
     "wait": {

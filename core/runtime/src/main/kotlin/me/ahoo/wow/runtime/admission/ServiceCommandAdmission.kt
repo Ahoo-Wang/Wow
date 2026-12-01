@@ -14,11 +14,16 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.InternalCommand
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -28,8 +33,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * aggregate of its own context ([me.ahoo.wow.runtime.binding.DerivedCommands]), one a timer sends to one
  * ([me.ahoo.wow.runtime.timer.ContextTimerFirer]), and one its context's command topic delivered
  * ([me.ahoo.wow.runtime.command.CommandIntake]). Each is sent for an acting tenant, the tenant of what made it (the
- * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). Before the
- * command runs, in this order:
+ * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). A caller's request
+ * another service relayed through the topic is admitted as that caller's first ([callerRefusalOf], [asItsCallers],
+ * #7676). Before the command runs, in this order:
  *
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
@@ -84,6 +90,62 @@ internal class ServiceCommandAdmission(
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>, acting: String?): Command<C> {
         val ref = refOf(command, acting)
         return creations.assign(model, if (ref === command.ref) command else command.copyWith(ref = ref))
+    }
+
+    /**
+     * Why [command], a caller's request another service relayed through the command topic, is refused by this node's
+     * caller admission (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], as this node's port
+     * admits that caller, the caller acting in [target], the target its request named
+     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and its ref naming its tenant unless that is the [acting] one.
+     * So a target the caller may not name, a tenant its type does not take, the platform tenant from a caller of
+     * another, a ref naming another tenant and a subject the framework reserves are refused here, by this node's
+     * policy, whatever the relaying node's is. Its authorizer is not asked (#7739). A command with no target is
+     * admitted with its caller as written, an older relaying node's caller moved to where it acts or a producer's,
+     * whose reach is not checked again. A command with no caller (a saga's, a timer's, a producer's that names none) is
+     * not one: null.
+     */
+    fun callerRefusalOf(command: Command<*>, target: TargetScope?, acting: String?): ErrorInfo? =
+        when (val answer = callerAnswerOf(command, target, acting)) {
+            is CallerAdmission.Refused -> ErrorInfo(answer.code, answer.message)
+            else -> null
+        }
+
+    /**
+     * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
+     * recording the caller acting there ([AdmissionIdentity.actingCaller]). With a [target], its operator is the one
+     * that admission decides, acting elsewhere only when this node keeps the target (one of the caller's own tenant and
+     * scope is none unless this node reserves it, #7498). With none, its operator stays the one its sender recorded: a
+     * command this service routed through its own topic keeps the one its own admission decided alike. A relaying
+     * node's of an older version keeps the original caller's operator: acting elsewhere, beside a caller moved to where
+     * it acts, when that node kept a target, which this admission would not give it; for an untargeted request not
+     * acting elsewhere, as this admission gives it (in the original caller's tenant, which differs from the moved
+     * caller's only where that node's own policy fixed the type's tenant). Its request facts stay its sender's. A command with no
+     * caller is itself.
+     */
+    fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
+        val caller = command.caller ?: return command
+        val origin = callerAnswerOf(command, target, acting) as CallerAdmission
+        val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
+        return command.copyWith(
+            ref = ref,
+            scope = origin.scope,
+            operator = if (target != null) origin.operator else command.operator,
+            caller = actingCaller(caller, ref, origin.scope),
+        )
+    }
+
+    /**
+     * Whether the command type [name] (or a former name of it) of [model] is an internal command (`@InternalCommand`,
+     * its class's own mark), which this context answers as one it does not have to a caller's request a relaying node
+     * relayed (#7676); false for a name it does not know.
+     */
+    fun internal(model: AggregateModel<*>, name: String): Boolean =
+        model.findCommandType(name)?.type?.isAnnotationPresent(InternalCommand::class.java) == true
+
+    private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
+        val caller = command.caller ?: return null
+        val ref = command.ref
+        return CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
     }
 
     /**

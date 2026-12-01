@@ -17,16 +17,26 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalCommand
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.binding.aggregateManifest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -103,6 +113,66 @@ class TopicRouterTest {
             requestId = requestId,
             wait = wait,
         )
+
+    /** A recount of an item, which only the service's own code sends. */
+    @InternalCommand
+    data class Recount(val quantity: Int)
+
+    /**
+     * #7676: the service's own internal command on a topic-routed type, sent by its in-process client as the default
+     * caller (the anonymous one), goes through the service's own topic and runs at its own intake: the record is the
+     * service's own, which no relaying node marked, so the intake does not answer it as a relayed caller's request.
+     */
+    @Test
+    fun `the service's own internal command on a topic-routed type should run at its own intake`(): Unit =
+        runBlocking {
+            val counted = CopyOnWriteArrayList<String>()
+            val model = aggregate<ItemState>(STOCK, "item") {
+                initial { ItemState() }
+                decide<Recount>(Creation.ALLOWED) { _, body ->
+                    counted += command.id
+                    Decision.events(Reserved(body.quantity))
+                }
+                evolve<Reserved> { reserved += it.quantity }
+            }
+            val item = aggregateManifest("item", listOf("Recount" to Creation.ALLOWED), listOf("Reserved"), STOCK)
+            val manifest = Manifest(
+                service = ServiceInfo(STOCK_SERVICE),
+                contexts = listOf(
+                    ContextManifest(
+                        STOCK,
+                        aggregates = listOf(
+                            item.copyWith(
+                                commands = item.commands.map {
+                                    if (it.name == "Recount") it.copyWith(internal = true) else it
+                                },
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val node = stockNode(model = model, manifest = manifest).also { it.start() }
+            fun recount(item: String, wait: WaitPlan, caller: Caller = Caller.ANONYMOUS) = ServerCommandRequest(
+                STOCK,
+                "item",
+                "Recount",
+                CommandBody.of("""{"quantity":1}"""),
+                caller = caller,
+                aggregateId = item,
+                wait = wait,
+            )
+            val accepted = node.gateway.execute(recount("i-1", WaitPlan.ACCEPTED))
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually { accepted.commandId in counted }
+            val committed = node.gateway.execute(recount("i-2", WaitPlan.COMMITTED.within(10.seconds)))
+            committed.status.assert().describedAs(committed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            counted.assert().contains(committed.commandId)
+            // The same with a caller the service's own code authenticated: who wrote the record decides, not its caller.
+            val alice = Caller.of("acme", Scope("alice"), "alice")
+            val asAlice = node.gateway.execute(recount("i-3", WaitPlan.COMMITTED.within(10.seconds), alice))
+            asAlice.status.assert().describedAs(asAlice.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            counted.assert().contains(asAlice.commandId)
+        }
 
     @Test
     fun `an accepted command should be on the command topic before it is answered, then executed by the owner`(): Unit =

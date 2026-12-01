@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.subscribe.CommandReceipt
@@ -120,6 +121,9 @@ fun orderModel(
  */
 class StockItems {
     val decided: MutableList<String> = CopyOnWriteArrayList()
+
+    /** The reservations decided, as the intake handed them on: their ref, scope, operator and caller. */
+    val reservations: MutableList<Command<*>> = CopyOnWriteArrayList()
     val gates = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
     @Volatile
@@ -136,6 +140,7 @@ class StockItems {
                 )
             }
             decided += command.id
+            reservations += command
             if (body.quantity > AVAILABLE) {
                 Decision.reject(INSUFFICIENT, "Only $AVAILABLE left.")
             } else {

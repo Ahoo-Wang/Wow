@@ -92,10 +92,13 @@ import kotlin.time.Duration.Companion.seconds
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
  * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt as in 2
- * ([unhandled]). A command whose body is not of its command type, a property the type does not have among them, is
+ * ([unhandled]). So is a caller's request a relaying node marked as one ([CommandWire.relayed]) for an internal command
+ * (`@InternalCommand`), decided from its command type before its body is read (#7676). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. A command whose body the node's
+ * committed without what it gave. A command that carries a caller is then admitted by this node's tenant policy and
+ * reserved targets, as its port admits that caller ([ServiceCommandAdmission.callerRefusalOf]; its authorizer is not
+ * asked, #7739), and a refusal is answered the same way (#7676). A command whose body the node's
  * validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as
@@ -165,17 +168,20 @@ class CommandIntake internal constructor(
         }
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, "Context $context has no aggregate ${wire.ref.type}.")
-        val received = when (val read = ClusterCodec.command(model, wire)) {
+        val received = when (val read = readOf(wire, model)) {
             is WireCommand.Of -> read.command
             WireCommand.UnknownType ->
                 return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
             is WireCommand.Malformed -> return refuse(wire, wait, read.error)
         }
+        // A caller's request is admitted as this node's port admits it, by its own policy (#7676).
+        admission.callerRefusalOf(received, wire.target, wire.actingTenant)?.let { return refuse(wire, wait, it) }
+        val relayed = admission.asItsCallers(received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        admission.refusalOf(model, received, wire.actingTenant)?.let { return refuse(wire, wait, it) }
+        admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
-        val command = admission.assign(model, received, wire.actingTenant)
+        val command = admission.assign(model, relayed, wire.actingTenant)
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
         // A receipt carries the rest of the command's chain on, past its commit.
@@ -191,6 +197,19 @@ class CommandIntake internal constructor(
         }
         replyCommitted(wire, settlement.committed, next)
     }
+
+    /**
+     * [wire]'s command, of [model], as [ClusterCodec.command] reads it, but a caller's request a relaying node relayed
+     * (and marked so) for an internal command is one this context does not have (#7676): an unknown command type,
+     * decided from its command type before its body is read, so that no answer says what the command holds. Who wrote
+     * the record decides, not its caller's kind: the service's own records are not marked.
+     */
+    private fun readOf(wire: CommandWire, model: AggregateModel<*>): WireCommand =
+        if (wire.relayed && admission.internal(model, wire.type)) {
+            WireCommand.UnknownType
+        } else {
+            ClusterCodec.command(model, wire)
+        }
 
     /**
      * Refuses [wire], of an aggregate type or a command type this context does not know, as

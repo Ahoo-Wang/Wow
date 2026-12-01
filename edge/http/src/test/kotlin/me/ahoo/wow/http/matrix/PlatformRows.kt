@@ -50,5 +50,32 @@ object PlatformRows {
         expected = Admitted("(platform)", owner = null, space = null, "ops", "(platform)", actedElsewhere = false),
     )
 
-    val ALL: List<EntryCase> = listOf(FROM_ANOTHER_TENANT, RESERVED_FROM_ANOTHER_TENANT, FROM_PLATFORM)
+    /**
+     * `alice` of acme, naming nothing, to the cart fixed to the platform tenant: it would land there, so it is refused
+     * (#7676: a relaying node, which does not know the type's fixed tenant, admitted it, and the peer landed it).
+     */
+    val FIXED_FROM_ANOTHER_TENANT = EntryCase(
+        "platform-fixed-from-another-tenant",
+        caller = "alice",
+        scope = null,
+        fixedTenant = "(platform)",
+        expected = Refused(FrameworkCodes.AUTH_FORBIDDEN, BACKSTOP),
+    )
+
+    /** `ops` of the platform tenant to the cart fixed to it. */
+    val FIXED_FROM_PLATFORM = EntryCase(
+        "platform-fixed-from-platform",
+        caller = "ops",
+        scope = null,
+        fixedTenant = "(platform)",
+        expected = Admitted("(platform)", owner = null, space = null, "ops", "(platform)", actedElsewhere = false),
+    )
+
+    val ALL: List<EntryCase> = listOf(
+        FROM_ANOTHER_TENANT,
+        RESERVED_FROM_ANOTHER_TENANT,
+        FROM_PLATFORM,
+        FIXED_FROM_ANOTHER_TENANT,
+        FIXED_FROM_PLATFORM,
+    )
 }

@@ -286,6 +286,8 @@ class PeerCommandsTest {
         sales.gateway.execute(reserve(0)).error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         sales.gateway.execute(reserve(1, caller = Caller(TENANT, Scope("m"), subject = "mallory")))
             .error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // A target the caller may not name, and a ref of another tenant, are refused by this node's own policy before
+        // anything is written, and again by the peer's (#7676: both ends decide).
         sales.gateway.execute(
             ServerCommandRequest.of(
                 Reserve(1),
@@ -363,7 +365,8 @@ class PeerCommandsTest {
                 ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
                 CommandSender(ContractDirectory(stockManifest()), SourceTopics(topics, PREFIX, topics)),
             )
-            peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null)!!.topic.assert().isEqualTo(COMMANDS)
+            val relay = peers.relayOf(STOCK, Lifecycle.TRANSFER_OWNER, null, null, requested = true)
+            relay!!.topic.assert().isEqualTo(COMMANDS)
         }
 
     @Test
@@ -554,7 +557,7 @@ class PeerCommandsTest {
     }
 
     @Test
-    fun `a reserved target of the caller's own tenant and scope should stay a target, its tenant named (#7498)`(): Unit =
+    fun `a target of the caller's own tenant and scope should reach the peer as named, which drops one it does not reserve`(): Unit =
         runBlocking {
             stockNode().start()
             val team = TargetScope(TENANT, Scope("(team)"))
@@ -572,8 +575,16 @@ class PeerCommandsTest {
             accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.scope.assert().isEqualTo(Scope("(team)"))
-            // Not the caller's own request: the peer is told the tenant the target names, not the one acted for.
-            wire.actingTenant.assert().isNull()
+            // Whether a reserved target stays one is the peer's to decide, by its own reserved targets (#7498, #7676):
+            // the relaying node, whatever it reserves, takes a target of the caller's own tenant and scope as none for
+            // the tenant the caller acts for, and relays the target as named, which the peer's admission keeps or drops.
+            wire.target.assert().isEqualTo(team)
+            wire.actingTenant.assert().isEqualTo(TENANT)
+            wire.operator!!.actedElsewhere.assert().isTrue()
+            // The peer reserves none: the caller's own request there, its operator not acting elsewhere
+            // (RelayedCallerAdmissionTest holds a peer that reserves it).
+            eventually { stock.reservations.isNotEmpty() }
+            stock.reservations.single().operator!!.actedElsewhere.assert().isFalse()
         }
 
     @Test
@@ -593,26 +604,6 @@ class PeerCommandsTest {
             ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.headers.assert().isEqualTo(mapOf("X-Trace" to "t-1", RequestFacts.APP_ID to "app-a"))
-        }
-
-    @Test
-    fun `a target naming another tenant than the one fixed for a peer's aggregate type should be refused`(): Unit =
-        runBlocking {
-            stockNode().start()
-            val sales = salesNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null }).also { it.start() }
-            val refused = sales.gateway.execute(
-                ServerCommandRequest.of(
-                    Reserve(1),
-                    ITEM.ref(TENANT, "i"),
-                    caller = clerk.copyWith(crossScope = true),
-                    targetScope = TargetScope("other", Scope.NONE),
-                ),
-            )
-            refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            refused.error!!.message.assert().isEqualTo(
-                "The tenant of stock.item is fixed to $TENANT; the request names other."
-            )
-            topics.messages(COMMANDS).assert().isEmpty()
         }
 
     @Test
