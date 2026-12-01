@@ -369,7 +369,7 @@ class HttpQueryApiTest {
     data class BoxLabelled(val label: String)
 
     @Test
-    fun `a peer's events should decode as the classes its contract names, and as trees otherwise`(): Unit =
+    fun `a peer's events should decode as the classes its contract names, by the names a node answers, and as trees otherwise`(): Unit =
         runBlocking {
             val delivered = "mail.BoxDelivered"
             val labelled = BoxLabelled::class.java.name
@@ -384,8 +384,13 @@ class HttpQueryApiTest {
                                 events = listOf(
                                     // Its class by the schema's x-wow-class.
                                     EventManifest("delivered", schema = Manifest.schemaRef(delivered)),
-                                    // Its class by the schema's key, its binary name.
-                                    EventManifest("labelled", schema = Manifest.schemaRef(labelled)),
+                                    // Its class by the schema's key, its binary name; a former name, and one written
+                                    // in full.
+                                    EventManifest(
+                                        "labelled",
+                                        aliases = listOf("tagged", "mail.box.marked"),
+                                        schema = Manifest.schemaRef(labelled),
+                                    ),
                                     // A class this class path lacks.
                                     EventManifest("lost", schema = Manifest.schemaRef("mail.BoxLost")),
                                 ),
@@ -415,11 +420,14 @@ class HttpQueryApiTest {
                             "commandId" to "c-1",
                             "requestId" to "r-1",
                             "commandType" to "mail.deliver",
+                            // As a node names an event in its log and answers it: `context.aggregate.<name>`.
                             "events" to listOf(
-                                body("delivered", mapOf("items" to 2)),
-                                body("labelled", mapOf("label" to "a")),
-                                body("lost", mapOf("why" to "x")),
-                                body("unknown", mapOf("n" to 1)),
+                                body("mail.box.delivered", mapOf("items" to 2)),
+                                body("mail.box.labelled", mapOf("label" to "a")),
+                                body("mail.box.tagged", mapOf("label" to "b")),
+                                body("mail.box.marked", mapOf("label" to "c")),
+                                body("mail.box.lost", mapOf("why" to "x")),
+                                body("mail.box.unknown", mapOf("n" to 1)),
                             ),
                         ),
                     ),
@@ -428,17 +436,26 @@ class HttpQueryApiTest {
             val stream = events.list(ListQuery(MatchAllFilter)).toList().single()
             val bodies = stream.events.map { it.body }
             bodies[0].assert().isEqualTo(BoxDelivered(2))
-            bodies[1].assert().isEqualTo(BoxLabelled("a"))
-            (bodies[2] as ObjectNode)["why"].asString().assert().isEqualTo("x")
-            (bodies[3] as ObjectNode)["n"].asInt().assert().isEqualTo(1)
+            bodies.subList(1, 4).assert().containsExactly(BoxLabelled("a"), BoxLabelled("b"), BoxLabelled("c"))
+            (bodies[4] as ObjectNode)["why"].asString().assert().isEqualTo("x")
+            (bodies[5] as ObjectNode)["n"].asInt().assert().isEqualTo(1)
+            stream.events.map { it.name }.assert().containsExactly(
+                "mail.box.delivered",
+                "mail.box.labelled",
+                "mail.box.tagged",
+                "mail.box.marked",
+                "mail.box.lost",
+                "mail.box.unknown",
+            )
         }
 
     @Test
     fun `a peer's event class should be found without a context class loader, and only where the contract names one`() {
-        val models = PeerModels(emptyMap(), mapOf(BOX to mapOf("labelled" to BoxLabelled::class.java.name))) { null }
-        models.eventClassOf(BOX, "labelled").assert().isEqualTo(BoxLabelled::class.java)
-        models.eventClassOf(BOX, "unknown").assert().isNull()
-        models.eventClassOf(AggregateType("mail", "other"), "labelled").assert().isNull()
+        val labelled = mapOf("mail.box.labelled" to BoxLabelled::class.java.name)
+        val models = PeerModels(emptyMap(), mapOf(BOX to labelled)) { null }
+        models.eventClassOf(BOX, "mail.box.labelled").assert().isEqualTo(BoxLabelled::class.java)
+        models.eventClassOf(BOX, "mail.box.unknown").assert().isNull()
+        models.eventClassOf(AggregateType("mail", "other"), "mail.box.labelled").assert().isNull()
     }
 
     /** A peer's state as its api generates the view of it (decision D362). */
