@@ -209,7 +209,7 @@ internal class HttpCommandClient(
         val targeted = targetTenant != null || request.targetScope?.scope != null
         // The target as the client names it on either port: its tenant unless it is the caller's own.
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
-        val root = if (transport.mode is ClientMode.Service) rootOf(target) else null
+        val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
         val id = request.aggregateId
         val declared = declaredOf(command, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
@@ -273,7 +273,7 @@ internal class HttpCommandClient(
         val peers = described ?: throw Misuse.Argument(
             "$context is not described by its Manifest: list it in wow.peers with contract: manifest.",
         )
-        val call = if (transport.mode is ClientMode.Service) rootOf(target = null) else null
+        val call = (transport.mode as? ClientMode.Service)?.let { rootOf(target = null, it.service) }
         return peers.manifestOf(context, caller, call)
     }
 
@@ -339,11 +339,11 @@ internal class HttpCommandClient(
         )
 
     /**
-     * The root context a service-mode command asserts ([rootOf][me.ahoo.wow.client.rootOf]): the caller's request, or
-     * the service's own call for its own identity, in [target] when it names one, a command id its own root.
+     * The root context a command of this client, in service mode as [service], asserts
+     * ([rootOf][me.ahoo.wow.client.rootOf]): the caller's request, or the service's own call for its own identity, in
+     * [target] when it names one, a command id its own root.
      */
-    private fun rootOf(target: TargetScope?): CallWire =
-        caller.rootOf(ids.next(), target, (transport.mode as? ClientMode.Service)?.service)
+    private fun rootOf(target: TargetScope?, service: String?): CallWire = caller.rootOf(ids.next(), target, service)
 
     private companion object {
         /** The event a command's stream ends with once whole, after its last result; never a result. */

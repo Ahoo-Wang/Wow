@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.wire.CallWire
@@ -74,6 +75,17 @@ class ServiceRootKindsTest {
             root.request.assert().isNotNull()
             root.causation.assert().isNull()
         }
+    }
+
+    @Test
+    fun `the service's own call should act in the target it names, and a client naming no service send requests alone`() {
+        val own = Caller.ofService(SERVICE, "t1").rootOf("c-1", TargetScope.of("t2", Scope("bob")), SERVICE)
+        own.request.assert().isNull()
+        own.tenantId.assert().isEqualTo("t2")
+        Scope(own.ownerId, own.spaceId).assert().isEqualTo(Scope("bob"))
+        own.operator!!.actedElsewhere.assert().isTrue()
+        // A client that names no service has no identity of its own: every caller's call is a request.
+        Caller.ofService(SERVICE).rootOf("c-2", null, service = null).request.assert().isNotNull()
     }
 
     private companion object {
