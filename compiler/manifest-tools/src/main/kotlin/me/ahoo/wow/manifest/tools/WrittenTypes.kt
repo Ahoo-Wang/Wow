@@ -89,7 +89,9 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
                     walk(specialized, "$path<${subtype.simpleName}>", null)
                 }
                 if (unwalked) {
-                    type.bindings.typeParameters.forEach { walk(it, path, property) }
+                    // A reference's content is written in the property's format, an `Optional<Instant>`'s instant say.
+                    val content = format.takeIf { type.isReferenceType }
+                    type.bindings.typeParameters.forEach { walk(it, path, property, format = content) }
                 } else {
                     propertiesOf(type).forEach { (name, written) ->
                         walk(written.type, "$path.$name", "${written.declaring.name}#$name", written)
