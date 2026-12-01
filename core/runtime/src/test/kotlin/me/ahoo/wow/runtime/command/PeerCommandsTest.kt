@@ -557,7 +557,7 @@ class PeerCommandsTest {
     }
 
     @Test
-    fun `a target of the caller's own tenant and scope should reach the peer as named, the peer keeping a reserved one`(): Unit =
+    fun `a target of the caller's own tenant and scope should reach the peer as named, which drops one it does not reserve`(): Unit =
         runBlocking {
             stockNode().start()
             val team = TargetScope(TENANT, Scope("(team)"))
@@ -580,6 +580,11 @@ class PeerCommandsTest {
             // the tenant the caller acts for, and relays the target as named, which the peer's admission keeps or drops.
             wire.target.assert().isEqualTo(team)
             wire.actingTenant.assert().isEqualTo(TENANT)
+            wire.operator!!.actedElsewhere.assert().isTrue()
+            // The peer reserves none: the caller's own request there, its operator not acting elsewhere
+            // (RelayedCallerAdmissionTest holds a peer that reserves it).
+            eventually { stock.reservations.isNotEmpty() }
+            stock.reservations.single().operator!!.actedElsewhere.assert().isFalse()
         }
 
     @Test

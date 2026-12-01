@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -112,11 +113,14 @@ class RelayedCallerAdmissionTest {
 
     private val team = TargetScope(TENANT, Scope("(team)"))
 
-    /** [caller]'s reservation of item `i` in [tenant], acting in [target] when given, waiting for [wait]. */
+    /**
+     * [caller]'s reservation of item `i`, acting in [target] when given, waiting for [wait]: as the in-process client
+     * sends it, naming no [tenant] unless another than the caller's.
+     */
     private fun reserve(
         caller: Caller = clerk,
         target: TargetScope? = null,
-        tenant: String? = TENANT,
+        tenant: String? = null,
         wait: WaitPlan? = WaitPlan.ACCEPTED,
     ) = ServerCommandRequest.of(
         Reserve(1),
@@ -152,7 +156,7 @@ class RelayedCallerAdmissionTest {
                 "cross-scope target's or the one fixed for its type.",
         )
         sales.gateway.execute(
-            reserve(crossScope, TargetScope(Caller.PLATFORM_TENANT, Scope.NONE), tenant = null),
+            reserve(crossScope, TargetScope(Caller.PLATFORM_TENANT, Scope.NONE)),
         ).assertRefused(FrameworkCodes.AUTH_FORBIDDEN, backstop(TENANT))
         sales.gateway.execute(reserve(Caller(TENANT, Scope("clerk"), subject = "system:clerk"))).assertRefused(
             FrameworkCodes.AUTH_FORBIDDEN,
@@ -168,7 +172,7 @@ class RelayedCallerAdmissionTest {
         runBlocking {
             stockNode()
             val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to TENANT)))
-            sales.gateway.execute(reserve(clerk.copyWith(crossScope = true), TargetScope("other", Scope.NONE), null))
+            sales.gateway.execute(reserve(clerk.copyWith(crossScope = true), TargetScope("other", Scope.NONE)))
                 .assertRefused(
                     FrameworkCodes.COMMAND_MALFORMED,
                     "The tenant of stock.item is fixed to $TENANT; the request names other.",
@@ -182,7 +186,7 @@ class RelayedCallerAdmissionTest {
         runBlocking {
             stockNode()
             val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to Caller.PLATFORM_TENANT)))
-            sales.gateway.execute(reserve(tenant = null)).assertRefused(FrameworkCodes.AUTH_FORBIDDEN, backstop(TENANT))
+            sales.gateway.execute(reserve()).assertRefused(FrameworkCodes.AUTH_FORBIDDEN, backstop(TENANT))
             topics.messages(COMMANDS).assert().isEmpty()
         }
 
@@ -222,19 +226,84 @@ class RelayedCallerAdmissionTest {
             )
         }
 
-    /** A tenant only the serving node fixes is decided there, answered alike: through the wait, silent at ACCEPTED. */
+    /**
+     * A tenant only the serving node fixes stays decided there, as the release before decided it (`refOf`, with the
+     * same code and words): through the wait, silent at ACCEPTED.
+     */
     @Test
-    fun `a target naming another tenant than the one the peer fixes should be refused there, silently at ACCEPTED`(): Unit =
+    fun `a target naming another tenant than the one the peer fixes stays refused there, as before #7676, silently at ACCEPTED`(): Unit =
         runBlocking {
-            // The peer fixes its type's tenant; the relaying node, which does not know it, relays (#7676).
+            // The peer fixes its type's tenant; the relaying node, which does not know it, relays.
             stockNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null })
             val sales = salesNode()
             sales.assertRefusedOnlyThere(
-                { wait -> reserve(clerk.copyWith(crossScope = true), TargetScope("other", Scope.NONE), null, wait) },
+                { wait -> reserve(clerk.copyWith(crossScope = true), TargetScope("other", Scope.NONE), wait = wait) },
                 ITEM.ref("other", "i"),
                 FrameworkCodes.COMMAND_MALFORMED,
                 "The tenant of stock.item is fixed to $TENANT; the request names other.",
             )
+        }
+
+    /**
+     * A relaying node whose own policy fixes the peer's type (a host of its own: a Spring host fixes only the types it
+     * serves) writes the ref in that tenant, its own admission's, and the serving node decides it by its own: where it
+     * fixes the same tenant the command lands there; where it fixes another, or none, the ref names a tenant it does
+     * not send the command in, `wow.command.malformed`. The release before landed it in the relaying node's tenant
+     * when the serving node fixed none.
+     */
+    @Test
+    fun `a peer's type the relaying node fixes should land where the serving node fixes the same tenant`(): Unit =
+        runBlocking {
+            stockNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
+            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
+            val landed = sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
+            landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            stock.reservations.single().ref.assert().isEqualTo(ITEM.ref(FIXED, "i"))
+        }
+
+    @Test
+    fun `a peer's type the relaying node fixes otherwise than the serving node should be refused there`(): Unit =
+        runBlocking {
+            stockNode(tenants = TenantPolicy.fixed(mapOf(ITEM to "other")))
+            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
+            sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds))).assertRefused(
+                FrameworkCodes.COMMAND_MALFORMED,
+                "The command's ref names tenant $FIXED, but it is sent in tenant other: a ref's tenant is the " +
+                    "caller's, a cross-scope target's or the one fixed for its type.",
+            )
+            stock.decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `a peer's type the relaying node fixes and the serving node does not should be refused there`(): Unit =
+        runBlocking {
+            stockNode()
+            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
+            sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds))).assertRefused(
+                FrameworkCodes.COMMAND_MALFORMED,
+                "The command's ref names tenant $FIXED, but it is sent in tenant $TENANT: a ref's tenant is the " +
+                    "caller's, a cross-scope target's or the one fixed for its type.",
+            )
+            stock.decided.assert().isEmpty()
+        }
+
+    /**
+     * A target of the caller's own tenant and scope that both nodes reserve stays one at the serving node: the command
+     * acts there, its operator acting elsewhere, and the caller recorded moved there. [PeerCommandsTest] holds the
+     * serving node that reserves none, which drops it.
+     */
+    @Test
+    fun `a reserved target of the caller's own tenant and scope should stay one where the serving node reserves it`(): Unit =
+        runBlocking {
+            stockNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
+            val sales = salesNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
+            val inTeam = Caller(TENANT, Scope("(team)"), subject = "clerk")
+            val landed = sales.gateway.execute(reserve(inTeam, team, wait = WaitPlan.COMMITTED.within(10.seconds)))
+            landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            val reservation = stock.reservations.single()
+            reservation.scope.assert().isEqualTo(Scope("(team)"))
+            reservation.operator!!.actedElsewhere.assert().isTrue()
+            reservation.caller.assert().isEqualTo(inTeam)
         }
 
     /**
@@ -297,6 +366,46 @@ class RelayedCallerAdmissionTest {
             owned.relayed.assert().isFalse()
         }
 
+    /**
+     * #7676: a request by a former name of a peer's internal command is answered as one by a name the contract does
+     * not list, in every member: its function is the one the request names, not the command's current name.
+     */
+    @Test
+    fun `a caller's request for a peer's internal command by a former name should be answered as an unknown command`(): Unit =
+        runBlocking {
+            val contract = stockManifest().copyWith(
+                contexts = stockManifest().contexts.map { context ->
+                    context.copyWith(
+                        aggregates = context.aggregates.map { aggregate ->
+                            aggregate.copyWith(
+                                commands = aggregate.commands.map {
+                                    if (it.name != "Restock") it else it.copyWith(internal = true, aliases = listOf("Refill"))
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            val sales = salesNode(stockContract = contract)
+            suspend fun named(command: String) = sales.gateway.execute(
+                ServerCommandRequest.of(
+                    STOCK,
+                    "item",
+                    command,
+                    CommandBody.of("""{"item":"i-1","quantity":1}"""),
+                    caller = clerk,
+                    wait = WaitPlan.ACCEPTED,
+                ),
+            )
+            val former = named("Refill")
+            val unknown = named("Nothing")
+            former.assertRefused(FrameworkCodes.COMMAND_UNHANDLED, "$ITEM has no command Refill.")
+            unknown.assertRefused(FrameworkCodes.COMMAND_UNHANDLED, "$ITEM has no command Nothing.")
+            former.function.assert().isEqualTo(unknown.function.copyWith(name = "Refill"))
+            former.ref.assert().isEqualTo(unknown.ref)
+            topics.messages(COMMANDS).assert().isEmpty()
+        }
+
     /** #7676: what a relaying node relays for a caller's request carries the mark the peer's intake reads. */
     @Test
     fun `a caller's request should be relayed marked as one`(): Unit = runBlocking {
@@ -310,6 +419,7 @@ class RelayedCallerAdmissionTest {
     private companion object {
         const val PARTITIONS = 4
         const val COMMANDS = PREFIX + "wow.stock.commands"
+        const val FIXED = "fixed"
 
         /** The platform backstop's refusal of a caller of [tenant]. */
         fun backstop(tenant: String) =

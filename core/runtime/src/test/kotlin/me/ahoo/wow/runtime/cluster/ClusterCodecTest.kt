@@ -181,6 +181,29 @@ class ClusterCodecTest {
         ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(older)).command.target.assert().isNull()
     }
 
+    /** #7676: [CommandWire.of] takes every member, the target and the relay's mark last, as the codec writes them. */
+    @Test
+    fun `a CommandWire of the given fields should take the target and the relay's mark`() {
+        val wire = ClusterCodec.wire("bank.account.Deposit", command, target = TargetScope.of("t2"), relayed = true)
+        CommandWire.of(
+            wire.type,
+            wire.id,
+            wire.requestId,
+            wire.ref,
+            wire.body,
+            wire.expectedVersion,
+            wire.scope,
+            wire.headers,
+            wire.causation,
+            wire.operator,
+            wire.replyTo,
+            wire.caller,
+            wire.actingTenant,
+            wire.target,
+            wire.relayed,
+        ).assert().isEqualTo(wire)
+    }
+
     @Test
     fun `the codec registers the Kotlin module and Wow's time, transport, state event, strict read and enum modules only, whatever else is on the class path`() {
         ClusterCodec.mapper.registeredModules().map { it.moduleName }
