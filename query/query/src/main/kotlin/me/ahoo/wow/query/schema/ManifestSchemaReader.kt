@@ -38,10 +38,8 @@ private const val PREFIX_ITEMS = "prefixItems"
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
  * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
  * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property holds a value nothing reads back: it is left out of the queries,
- * and removed from every answer and every record a writer publishes, sensitive or not (#7691). A property whose name
- * is not a query path segment is left out of the queries too, unless it is sensitive, which fails rather than drop the
- * protection.
+ * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
+ * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -225,13 +223,11 @@ internal class ManifestSchemaReader(
         val properties = linkedMapOf<String, QueryFieldDeclaration>()
         // The names the schema declares that no query path names: a closed object holds them too.
         val unqueried = linkedSetOf<String>()
-        // The names it marks writeOnly: values nothing reads back, which no read answers and no writer publishes.
-        val writeOnly = linkedSetOf<String>()
         (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
             name as String
             val property = child.asSchema("$field.$name")
             if (property["writeOnly"] == true) {
-                writeOnly += name
+                unqueried += name
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
@@ -255,7 +251,6 @@ internal class ManifestSchemaReader(
             properties = DeclarationValue.Set(properties),
             additionalProperties = additional?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             closed = if (schema.closes()) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
-            writeOnly = if (writeOnly.isEmpty()) DeclarationValue.Unset else DeclarationValue.Set(writeOnly),
         )
     }
 

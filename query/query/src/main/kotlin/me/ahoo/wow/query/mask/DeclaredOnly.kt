@@ -27,18 +27,11 @@ import tools.jackson.databind.node.ObjectNode
  * unknown shape is left alone. A value of a union is walked by its alternatives together: an object keeps every name
  * one of them declares, and every property when one of them is open.
  *
- * It removes too, closed object or open, each property its schema marks `writeOnly`
- * ([QueryValueSchema.writeOnlyNames]): a value nothing reads back, never answered, sensitive or not, which a stored
- * payload holds when its class wrote it before it was made write-only, or when a declared schema marks write-only a
- * property the class writes (#7691). Of a union's alternatives, a name one of them declares as a property is kept.
- * A writer's walk ([of] without [trims]) removes these alone: what Wow publishes is masked, not trimmed, but a
- * write-only value is published by no one.
- *
- * Compiled once per schema ([of]): it descends only into what the schema says can hold a closed object or a
- * write-only property, so a value with nothing to remove is answered as the same nodes, nothing copied for it.
+ * Compiled once per schema ([of]): it descends only into what the schema says can hold a closed object, so a value
+ * with nothing undeclared is answered as the same nodes, nothing copied for it.
  */
 internal class DeclaredOnly private constructor(private val root: Shape) {
-    /** [node] with every property its schema does not declare or marks `writeOnly` removed, in place: the same node. */
+    /** [node] with every property its schema does not declare removed, in place: the same node. */
     fun prune(node: JsonNode): JsonNode {
         root.prune(node)
         return node
@@ -65,21 +58,18 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
     }
 
     /**
-     * What an object holds: [declared], every name it may hold when it is closed (null when it is open, or for a walk
-     * that trims nothing); the names it holds [writeOnly]; the shapes of its named [properties] that walk; and of its
-     * other properties' values ([values]), named or not in [named].
+     * What an object holds: [declared], every name it may hold when it is closed (null when it is open); the shapes
+     * of its named [properties] that walk; and of its other properties' values ([values]), named or not in [named].
      */
     private class Members(
         val declared: Set<String>?,
-        val writeOnly: Set<String>,
         val properties: Map<String, Shape>,
         val named: Set<String>,
         val values: Shape?,
     ) {
-        val walks: Boolean = declared != null || writeOnly.isNotEmpty() || properties.isNotEmpty() || values != null
+        val walks: Boolean = declared != null || properties.isNotEmpty() || values != null
 
         fun prune(node: ObjectNode) {
-            writeOnly.forEach { node.remove(it) }
             declared?.let { names ->
                 if (node.propertyNames().any { it !in names }) node.retain(names)
             }
@@ -93,7 +83,6 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
 
         fun merge(other: Members): Members = Members(
             declared = if (declared != null && other.declared != null) declared + other.declared else null,
-            writeOnly = writeOnly + other.writeOnly - named - other.named,
             properties = (properties.keys + other.properties.keys).associateWith { name ->
                 checkNotNull(merge(properties[name], other.properties[name], Shape::merge))
             },
@@ -103,38 +92,29 @@ internal class DeclaredOnly private constructor(private val root: Shape) {
     }
 
     companion object {
-        /**
-         * The walk of values of [schema], or `null` when no value of it can hold a closed object or a write-only
-         * property. Without [trims], a writer's: it removes the write-only properties alone.
-         */
-        fun of(schema: QueryValueSchema, trims: Boolean = true): DeclaredOnly? =
-            shapeOf(schema, trims)?.takeIf { it.walks }?.let(::DeclaredOnly)
+        /** The walk of values of [schema], or `null` when no value of it can hold a closed object. */
+        fun of(schema: QueryValueSchema): DeclaredOnly? = shapeOf(schema)?.takeIf { it.walks }?.let(::DeclaredOnly)
 
         /** A value that may be an object of any property, unknown or free: one that leaves an object open. */
-        private val OPEN = Shape(Members(null, emptySet(), emptyMap(), emptySet(), null), null)
+        private val OPEN = Shape(Members(null, emptyMap(), emptySet(), null), null)
 
-        private fun shapeOf(schema: QueryValueSchema, trims: Boolean): Shape? = when (schema.kind) {
+        private fun shapeOf(schema: QueryValueSchema): Shape? = when (schema.kind) {
             QueryValueKind.OBJECT -> Shape(
                 members = Members(
-                    declared = schema.declaredNames?.takeIf { trims },
-                    writeOnly = schema.writeOnlyNames,
+                    declared = schema.declaredNames,
                     properties = schema.properties.mapNotNull { (name, value) ->
-                        walking(value, trims)?.let { name to it }
+                        shapeOf(value)?.takeIf { it.walks }?.let { name to it }
                     }.toMap(),
                     named = schema.properties.keys,
-                    values = schema.additionalProperties?.let { walking(it, trims) },
+                    values = schema.additionalProperties?.let(::shapeOf)?.takeIf { it.walks },
                 ),
                 items = null,
             )
-            QueryValueKind.ARRAY -> schema.items?.let { walking(it, trims) }?.let { Shape(null, it) }
-            QueryValueKind.UNION -> schema.alternatives.mapNotNull { shapeOf(it, trims) }.reduceOrNull(Shape::merge)
+            QueryValueKind.ARRAY -> schema.items?.let(::shapeOf)?.takeIf { it.walks }?.let { Shape(null, it) }
+            QueryValueKind.UNION -> schema.alternatives.mapNotNull(::shapeOf).reduceOrNull(Shape::merge)
             QueryValueKind.UNKNOWN -> OPEN
             QueryValueKind.SCALAR, QueryValueKind.NULL -> null
         }
-
-        /** The shape of [schema] when a walk descends into it ([Shape.walks]); `null` when it holds nothing to remove. */
-        private fun walking(schema: QueryValueSchema, trims: Boolean): Shape? =
-            shapeOf(schema, trims)?.takeIf { it.walks }
 
         private fun <T> merge(left: T?, right: T?, both: (T, T) -> T): T? =
             if (left == null || right == null) left ?: right else both(left, right)

@@ -37,10 +37,8 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * ([unmasked]).
  *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
- * ([QueryField.PATTERN]). A `writeOnly` property is not looked into: the reader removes it from every answer and from
- * every record a writer publishes, sensitive or not (#7691), so nothing it holds is ever answered and no mask needs to
- * reach it. A property of a name no query path takes that holds nothing sensitive is left out of the queries and
- * answered as stored.
+ * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
+ * property of such a name that holds nothing sensitive is left out of the queries and answered as stored.
  */
 internal object UnmaskableSensitives {
     private const val REF = "\$ref"

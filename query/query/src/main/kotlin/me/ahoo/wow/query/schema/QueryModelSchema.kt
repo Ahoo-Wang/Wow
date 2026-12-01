@@ -259,15 +259,6 @@ class QueryModelSchema(
         if (profile?.masksResponses == true) DeclaredOnly.of(root) else null
     }
 
-    /**
-     * The walk a writer's mask applies ([DeclaredOnly] that trims nothing): it removes the properties the model's schema
-     * marks `writeOnly`, which no writer publishes, and keeps what the schema does not declare. `null` as [declaredOnly]
-     * is, or when the schema marks none. Compiled on first use.
-     */
-    internal val withoutWriteOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (profile?.masksResponses == true) DeclaredOnly.of(root, trims = false) else null
-    }
-
     /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
     internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         (profile as? EventsQueryModelProfile)?.let { EventBodyDeclarations.of(root, it) }

@@ -55,7 +55,6 @@ class QueryValueSchema @InternalWowApi constructor(
      */
     val text: Boolean = false,
     declaredNames: Set<String>? = null,
-    writeOnlyNames: Set<String> = emptySet(),
 ) {
     /**
      * The names of every property this object may hold when its schema closes it: its [properties]' and those the
@@ -63,12 +62,6 @@ class QueryValueSchema @InternalWowApi constructor(
      * object, a typed map's or a free one, and for any other value.
      */
     val declaredNames: Set<String>? = declaredNames?.let { java.util.Collections.unmodifiableSet(LinkedHashSet(it)) }
-
-    /**
-     * The names of this object's properties its schema marks `writeOnly`: values nothing reads back, which no read
-     * answers and no writer publishes, sensitive or not, closed object or open (`DeclaredOnly`, #7691).
-     */
-    val writeOnlyNames: Set<String> = java.util.Collections.unmodifiableSet(LinkedHashSet(writeOnlyNames))
 
     /** Other logical paths that name this value. */
     val aliases: Set<QueryField<*>> = java.util.Collections.unmodifiableSet(LinkedHashSet(aliases))
@@ -97,9 +90,6 @@ class QueryValueSchema @InternalWowApi constructor(
         }
         require(this.declaredNames == null || kind == QueryValueKind.OBJECT && additionalProperties == null) {
             "Only an object value without dynamic properties is closed."
-        }
-        require(this.writeOnlyNames.isEmpty() || kind == QueryValueKind.OBJECT) {
-            "Only an object value has write-only properties."
         }
         require((kind == QueryValueKind.UNION) == this.alternatives.isNotEmpty()) {
             "Only a union value must have alternatives."

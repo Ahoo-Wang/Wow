@@ -27,9 +27,9 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
 /**
- * A node's own reading of its log is no answer (#7691): an event whose class reads a value it no longer writes
- * (`@JsonProperty(access = WRITE_ONLY)`, which the Manifest describes as `writeOnly`, and which no read answers nor
- * any stream publishes) is sourced with the value an earlier version stored, so a command after it decides with it.
+ * A node's own reading of its log is no answer: an event whose class reads a value it no longer writes
+ * (`@JsonProperty(access = WRITE_ONLY)`, which the Manifest describes as `writeOnly`) is sourced with the value an
+ * earlier version stored, so a command after it decides with it, whatever a read or a stream answers of it (#7711).
  */
 class WriteOnlySourcingTest {
     /** The event as the current version holds it: the pin is read from the log, and never written again. */

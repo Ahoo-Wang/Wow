@@ -147,10 +147,6 @@ class ClosedObjectsTest {
         schemaOf(state).declaredOnly.assert().isNotNull()
         schemaOf(state, QueryModel.EVENTS).declaredOnly.assert().isNull()
         schemaOf(state, QueryModel("custom")).declaredOnly.assert().isNull()
-        // A writer's walk, which removes the write-only properties alone (#7691), is taken where a read's is.
-        val written = classOf("W", "a" to STRING, "pin" to mapOf("type" to "string", "writeOnly" to true))
-        schemaOf(written).withoutWriteOnly.assert().isNotNull()
-        schemaOf(written, QueryModel.EVENTS).withoutWriteOnly.assert().isNull()
     }
 
     @Test
@@ -166,10 +162,6 @@ class ClosedObjectsTest {
         assertThrownBy<IllegalArgumentException> {
             QueryValueSchema(QueryValueKind.OBJECT, additionalProperties = unknown, declaredNames = setOf("a"))
         }.hasMessage("Only an object value without dynamic properties is closed.")
-        val strings = setOf(QueryValueType.STRING)
-        assertThrownBy<IllegalArgumentException> {
-            QueryValueSchema(QueryValueKind.SCALAR, valueTypes = strings, writeOnlyNames = setOf("a"))
-        }.hasMessage("Only an object value has write-only properties.")
     }
 
     private companion object {
