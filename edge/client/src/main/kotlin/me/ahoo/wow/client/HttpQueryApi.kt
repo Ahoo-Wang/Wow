@@ -156,11 +156,16 @@ internal class HttpQueryApi(
         /** The root a service-mode read asserts ([rootOf]): [caller]'s request in [target]; none in user mode. */
         fun root(): CallWire? = if (transport.mode is ClientMode.Service) caller.rootOf(ids.next(), target) else null
 
-        /** The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`. */
+        /**
+         * The headers of each read: `Wow-Reveal` of a revealing one, and in user mode the [target] as `Wow-Scope`, its
+         * scope written only when it names one (the node keeps the caller's own otherwise, #7498); a target that names
+         * nothing is none.
+         */
         fun headers(): Map<String, String> = buildMap {
             if (revealing) putAll(REVEAL_HEADER)
-            if (target != null && transport.mode is ClientMode.User) {
-                put(WowHeaders.SCOPE, ScopeHeader.format(target, caller.scope))
+            val named = target?.takeIf { it.tenantId != null || it.scope != null }
+            if (named != null && transport.mode is ClientMode.User) {
+                put(WowHeaders.SCOPE, ScopeHeader.format(named))
             }
         }
     }

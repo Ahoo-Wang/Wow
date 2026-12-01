@@ -247,7 +247,7 @@ internal class HttpCommandClient(
         if (transport.mode is ClientMode.User) {
             // The default plan sends no wait: the service picks it, the snapshot or the commit where there is none.
             plan?.takeUnless { it.isDefault }?.let { put(WowHeaders.WAIT, WaitHeader.format(it)) }
-            target?.let { put(WowHeaders.SCOPE, ScopeHeader.format(it, caller.scope)) }
+            target?.let { put(WowHeaders.SCOPE, ScopeHeader.format(it)) }
         }
     }
 

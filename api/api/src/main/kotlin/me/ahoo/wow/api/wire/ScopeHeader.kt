@@ -17,11 +17,18 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.CrossTenant
+import java.io.ByteArrayOutputStream
 
 /**
  * The `Wow-Scope` header: an RFC 8941 dictionary whose members, all optional, are `tenant`, `owner` and
  * `space`, each a string or a token, and for `owner` and `space` also the Boolean `?0`:
  * `Wow-Scope: tenant="t1", owner="u1", space="s1"`.
+ *
+ * An id, in any member and in a tenant list, is a string (printable ASCII, `"` and `\` escaped), a token (ASCII: a
+ * letter or `*` first, then RFC 8941's token characters) or an RFC 9651 Display String, `%"…"`: its UTF-8, `%`, `"`
+ * and every byte outside printable ASCII written `%` and two lowercase hex digits, for an id no string holds
+ * (`owner=%"%e5%bc%a0%e4%b8%89"`, #7700). The three that spell one id mean the same. [format] writes an id a string
+ * holds as a string, and any other as a Display String; it writes no token.
  *
  * - `tenant` names the tenant to act in; without it, the sender's own.
  * - `owner` and `space` name the scope as a whole. A header that names neither keeps the sender's own owner and space
@@ -123,26 +130,52 @@ object ScopeHeader {
         val scope = target.scope
         require(target.tenantId != null || scope != null) { "A target that names nothing is no target." }
         val members = buildList {
-            target.tenantId?.let { add("$TENANT=${quote(it)}") }
+            target.tenantId?.let { add("$TENANT=${idOf(it)}") }
             if (scope == Scope.NONE) {
                 add("$OWNER=$NONE")
                 add("$SPACE=$NONE")
             } else if (scope != null) {
-                scope.ownerId?.let { add("$OWNER=${quote(it)}") }
-                scope.spaceId?.let { add("$SPACE=${quote(it)}") }
+                scope.ownerId?.let { add("$OWNER=${idOf(it)}") }
+                scope.spaceId?.let { add("$SPACE=${idOf(it)}") }
             }
         }
         return members.joinToString(", ")
     }
 
-    /**
-     * [target] for a sender whose own scope is [own], written as [format] writes it.
-     * Temporary: the HTTP command client's call until it writes [format]'s, #7498.
-     */
-    @InternalWowApi
-    fun format(target: TargetScope, own: Scope): String = format(TargetScope(target.tenantId, target.scopeFor(own)))
+    /** [value] as a string when a string holds it (printable ASCII), else as a Display String (#7700). */
+    private fun idOf(value: String): String =
+        if (value.all { it.code in PRINTABLE }) {
+            "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        } else {
+            displayString(value)
+        }
 
-    private fun quote(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    /**
+     * [value] as an RFC 9651 Display String: its UTF-8, `%`, `"` and every byte outside printable ASCII written `%` and
+     * two lowercase hex digits. UTF-16 that no UTF-8 encodes (an unpaired surrogate) is no id a header can name.
+     */
+    private fun displayString(value: String): String {
+        val bytes = try {
+            value.encodeToByteArray(throwOnInvalidSequence = true)
+        } catch (invalid: CharacterCodingException) {
+            throw IllegalArgumentException("A Wow-Scope id is well-formed UTF-16, which UTF-8 encodes.", invalid)
+        }
+        return buildString {
+            append("%\"")
+            bytes.forEach { byte ->
+                val code = byte.toUByte().toInt()
+                if (code in PRINTABLE && code != '%'.code && code != '"'.code) {
+                    append(code.toChar())
+                } else {
+                    append('%').append("%02x".format(code))
+                }
+            }
+            append('"')
+        }
+    }
+
+    /** The characters a string holds: printable ASCII. */
+    private val PRINTABLE = 0x20..0x7E
 
     /** A parser of the subset of RFC 8941 §4.2.2 dictionaries whose members are strings or tokens. */
     private class Dictionary(private val input: String) {
@@ -227,6 +260,7 @@ object ScopeHeader {
         private fun bareItem(): String {
             val value = when (val first = peek()) {
                 '"' -> string()
+                '%' -> displayString()
                 null -> throw IllegalArgumentException("A Wow-Scope member has no value.")
                 else -> {
                     require(first.isAsciiLetter() || first == '*') { "Not a string or a token at ${at + 1}." }
@@ -264,6 +298,44 @@ object ScopeHeader {
          * An RFC 8941 token: ASCII alone, as a string is printable ASCII, so a letter of another script ends it, and
          * the dictionary then refuses what follows.
          */
+        /**
+         * An RFC 9651 Display String, `%"…"`: printable ASCII, `%` and two lowercase hex digits an escaped byte, the
+         * bytes UTF-8 (#7700).
+         */
+        private fun displayString(): String {
+            at++
+            require(peek() == '"') { "A Wow-Scope Display String opens with %\", at ${at + 1}." }
+            at++
+            val bytes = ByteArrayOutputStream()
+            while (true) {
+                val char = requireNotNull(peek()) { "A Wow-Scope Display String is not closed." }
+                at++
+                when {
+                    char == '"' -> break
+                    char == '%' -> bytes.write(escaped())
+                    else -> {
+                        require(char.code in PRINTABLE) { "A Wow-Scope Display String holds printable ASCII only." }
+                        bytes.write(char.code)
+                    }
+                }
+            }
+            return try {
+                bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+            } catch (invalid: CharacterCodingException) {
+                throw IllegalArgumentException("A Wow-Scope Display String holds UTF-8 only.", invalid)
+            }
+        }
+
+        /** The byte of a Display String's escape: two lowercase hex digits after its `%`. */
+        private fun escaped(): Int {
+            val digits = input.substring(at, minOf(at + 2, input.length))
+            require(digits.length == 2 && digits.all { it in '0'..'9' || it in 'a'..'f' }) {
+                "A Wow-Scope Display String escapes a byte as % and two lowercase hex digits, at $at."
+            }
+            at += 2
+            return digits.toInt(HEX_RADIX)
+        }
+
         private fun token(): String {
             val start = at
             while (peek()?.let { it.isAsciiLetter() || it in '0'..'9' || it in TOKEN_CHARS } == true) {
@@ -284,7 +356,7 @@ object ScopeHeader {
 
         private companion object {
             const val TOKEN_CHARS = "!#$%&'*+-.^_`|~:/"
-            val PRINTABLE = 0x20..0x7E
+            const val HEX_RADIX = 16
         }
     }
 }

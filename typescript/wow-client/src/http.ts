@@ -90,24 +90,57 @@ export interface TargetScope {
   readonly spaceId?: string | null;
 }
 
-function quote(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+/**
+ * An id as `Wow-Scope` writes it: a string when a string holds it (printable
+ * ASCII), else an RFC 9651 Display String (#7700).
+ */
+function idOf(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value)
+    ? `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+    : displayString(value);
 }
 
-/** A member of the scope: an id as a string, none as RFC 8941's false. */
+/**
+ * An id as an RFC 9651 Display String, `%"…"`: its UTF-8, `%`, `"` and every
+ * byte outside printable ASCII written `%` and two lowercase hex digits.
+ * UTF-16 that no UTF-8 encodes (an unpaired surrogate) is no id a header can
+ * name.
+ */
+function displayString(value: string): string {
+  if (
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+      value,
+    )
+  ) {
+    throw new TypeError(
+      'A Wow-Scope id is well-formed UTF-16, which UTF-8 encodes.',
+    );
+  }
+  let spelt = '%"';
+  for (const byte of new TextEncoder().encode(value)) {
+    spelt +=
+      byte >= 0x20 && byte <= 0x7e && byte !== 0x25 && byte !== 0x22
+        ? String.fromCharCode(byte)
+        : `%${byte.toString(16).padStart(2, '0')}`;
+  }
+  return `${spelt}"`;
+}
+
+/** A member of the scope: an id ({@link idOf}), none as RFC 8941's false. */
 function scopeMember(
   key: 'owner' | 'space',
   value: string | null | undefined,
 ): string | undefined {
   if (value === undefined) return undefined;
-  return `${key}=${value === null ? '?0' : quote(value)}`;
+  return `${key}=${value === null ? '?0' : idOf(value)}`;
 }
 
 /**
  * A target scope as the `Wow-Scope` header spells it, an RFC 8941
  * dictionary: `tenant="t1", owner="u1", space="s1"`. A member that is `null`
  * is none, `?0` (`owner=?0, space=?0` for no owner and no space), and one
- * that is absent is left out.
+ * that is absent is left out. An id outside printable ASCII is an RFC 9651
+ * Display String: `owner=%"%e5%bc%a0%e4%b8%89"` for `张三`.
  *
  * @param scope - The scope; at least one of its members is set
  */
@@ -115,7 +148,7 @@ export function formatScope(scope: TargetScope): string {
   const members = [
     scope.tenantId === undefined
       ? undefined
-      : `tenant=${quote(scope.tenantId)}`,
+      : `tenant=${idOf(scope.tenantId)}`,
     scopeMember('owner', scope.ownerId),
     scopeMember('space', scope.spaceId),
   ].filter(member => member !== undefined);
