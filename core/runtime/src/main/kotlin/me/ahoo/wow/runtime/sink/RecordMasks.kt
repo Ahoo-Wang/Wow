@@ -29,12 +29,15 @@ internal class RecordMasks(
     private val type: AggregateType,
     private val revealsDisplay: Boolean,
 ) {
-    /** The mask of [type]'s states; null when its schema masks nothing. */
+    /** The mask of [type]'s states; null when its schema masks and removes nothing. */
     val state: ((JsonNode) -> JsonNode)? = masks.stateMaskOf(type, revealsDisplay)
 
     private val events = ConcurrentHashMap<String, Optional<(JsonNode) -> JsonNode>>()
 
-    /** The mask of the bodies of the event named [name], at its current name; null when its schema masks nothing. */
+    /**
+     * The mask of the bodies of the event named [name], at its current name; null when its schema masks and removes
+     * nothing.
+     */
     fun event(name: String): ((JsonNode) -> JsonNode)? =
         (events[name] ?: events.computeIfAbsent(name) { Optional.ofNullable(masks.eventMaskOf(type, it, revealsDisplay)) })
             .orElse(null)

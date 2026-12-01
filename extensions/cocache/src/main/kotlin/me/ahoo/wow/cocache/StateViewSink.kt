@@ -26,8 +26,8 @@ import tools.jackson.databind.JsonNode
  *
  * The cache holds what a read of the owner returns, as a miss loads it: each state is masked by [mask], the node's
  * mask of the type's states ([me.ahoo.wow.spi.read.StateMasks]), on a copy of the record's tree, which other
- * subscriptions of the record read too. A type whose schema masks nothing has none, and its states are written as they
- * are, with no copy.
+ * subscriptions of the record read too, a write-only property removed. A type whose schema masks and removes nothing
+ * has none, and its states are written as they are, with no copy.
  */
 internal class StateViewSink<V : Any>(
     viewType: Class<V>,
