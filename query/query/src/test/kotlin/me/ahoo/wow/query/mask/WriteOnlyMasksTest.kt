@@ -159,16 +159,49 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `alternatives that agree on the name leave it out, whichever is stored`() {
-        val written = classOf("A", "code" to pin, "a" to string)
-        val choices = ManifestFixtures.stateManifest(
-            mapOf(
-                "both" to mapOf("oneOf" to listOf(written, classOf("B", "code" to pin, "b" to string))),
-                "one" to mapOf("oneOf" to listOf(written, classOf("C", "c" to string))),
+    fun `a nullable reference is no union, its write-only name removed`() {
+        val card = classOf("Card", "number" to pin, "last4" to string)
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf("maybe" to mapOf("anyOf" to listOf(mapOf("type" to "null"), ref("Card")))),
+            extra = mapOf("Card" to card),
+        )
+        val masks = PayloadMasks(shapes)
+        val stored = """{"maybe":{"number":"1","last4":"x"}}"""
+        masks.state(type, json(stored)).toString().assert().isEqualTo("""{"maybe":{"last4":"x"}}""")
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+            .isEqualTo("""{"maybe":{"last4":"x"}}""")
+    }
+
+    @Test
+    fun `a scheduled command whose schema has a removal below a union is answered null, read and published`() {
+        val charge = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "payment" to mapOf("oneOf" to listOf(classOf("Card", "pin" to pin), classOf("Voucher", "code" to string))),
             ),
         )
-        PayloadMasks(choices).state(type, json("""{"both":{"code":"k","b":"x"},"one":{"code":"r","a":"x"}}"""))
-            .toString().assert().isEqualTo("""{"both":{"b":"x"},"one":{"a":"x"}}""")
+        val scheduling = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    type.context,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            type.name,
+                            state = StateManifest(Manifest.schemaRef("Wallet")),
+                            commands = listOf(CommandManifest("Charge", schema = Manifest.schemaRef("Charge"))),
+                        ),
+                    ),
+                ),
+            ),
+            defs = manifest.defs + ("Charge" to charge),
+        )
+        val masks = PayloadMasks(scheduling)
+        val schedule = json(
+            """{"commandType":"${type.context}.${type.name}.Charge","command":{"payment":{"pin":"1234"}}}""",
+        )
+        masks.event(type, Schedules.SCHEDULE_SET, 1, schedule)["command"].isNull.assert().isTrue()
+        checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(schedule)["command"]
+            .isNull.assert().isTrue()
     }
 
     /** The shapes whose removal by name no node could decide, each with the name its refusal names. */
@@ -219,6 +252,29 @@ class WriteOnlyMasksTest {
                 ),
             "a class of no type beside a removal" to
                 (mapOf("oneOf" to listOf(written, mapOf("x-wow-class" to "shop.X"))) to "code"),
+            "alternatives that agree" to
+                (mapOf("oneOf" to listOf(written, classOf("C", "code" to pin, "c" to string))) to "code"),
+            "one alternative removing" to (mapOf("oneOf" to listOf(written, classOf("D", "d" to string))) to "code"),
+            "a sealed type's data object beside one removing" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("Keyed", "key" to pin),
+                        mapOf("type" to "object", "x-wow-class" to "shop.Open"),
+                    ),
+                ) to "key"
+                ),
+            "a sibling held" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("Password", "secret" to pin),
+                        classOf("Mfa", "primary" to classOf("Primary", "secret" to pin)),
+                    ),
+                ) to "secret"
+                ),
+            "a removing object beside a list" to (
+                mapOf("oneOf" to listOf(classOf("Card", "number" to pin), mapOf("type" to "array", "items" to string))) to
+                    "number"
+                ),
             "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
             "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
             "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
@@ -274,19 +330,17 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `a mark resolved through a reference or a part removes the property, and a sibling held is no recursion`() {
-        val password = classOf("Password", "secret" to pin)
+    fun `a mark resolved through a reference or a part removes the property`() {
         val shapes = ManifestFixtures.stateManifest(
             mapOf(
                 "byRef" to ref("Secret"),
                 "byPart" to mapOf("allOf" to listOf(string, mapOf("writeOnly" to true))),
-                "auth" to mapOf("oneOf" to listOf(ref("Password"), classOf("Mfa", "primary" to ref("Password")))),
                 "note" to string,
             ),
-            extra = mapOf("Secret" to pin, "Password" to password),
+            extra = mapOf("Secret" to pin),
         )
-        val stored = """{"byRef":"r","byPart":"p","auth":{"primary":{"secret":"s"}},"note":"n"}"""
-        val answered = """{"auth":{"primary":{}},"note":"n"}"""
+        val stored = """{"byRef":"r","byPart":"p","note":"n"}"""
+        val answered = """{"note":"n"}"""
         val masks = PayloadMasks(shapes)
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
@@ -349,24 +403,17 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `parts or siblings that add the mark, and an empty class beside a removal, are read as one object, closed`() {
+    fun `parts or siblings that add the mark are read as one object, its name removed`() {
         val readable = classOf("B", "code" to string, "a" to string)
         val shapes = ManifestFixtures.stateManifest(
             mapOf(
                 "parts" to mapOf("allOf" to listOf(readable, mapOf("properties" to mapOf("code" to pin)))),
                 "siblings" to (ref("B") + ("properties" to mapOf("code" to pin))),
-                // A sealed type's `data object`, a class of no property, beside a subtype holding a write-only name.
-                "lock" to mapOf(
-                    "oneOf" to listOf(
-                        classOf("Keyed", "key" to pin),
-                        mapOf("type" to "object", "x-wow-class" to "shop.Open"),
-                    ),
-                ),
             ),
             extra = mapOf("B" to readable),
         )
-        val stored = """{"parts":{"code":"k","a":"x"},"siblings":{"code":"k","a":"x"},"lock":{"key":"k"}}"""
-        val answered = """{"parts":{"a":"x"},"siblings":{"a":"x"},"lock":{}}"""
+        val stored = """{"parts":{"code":"k","a":"x"},"siblings":{"code":"k","a":"x"}}"""
+        val answered = """{"parts":{"a":"x"},"siblings":{"a":"x"}}"""
         val masks = PayloadMasks(shapes)
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
@@ -396,19 +443,11 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `a stored container of a kind one alternative admits, or an empty one, is read and written as before`() {
-        val card = classOf("Card", "number" to pin)
-        val strings = mapOf("type" to "array", "items" to string)
-        val shapes = ManifestFixtures.stateManifest(
-            mapOf(
-                "tags" to mapOf("oneOf" to listOf(card, strings)),
-                "mixed" to mapOf("type" to "object", "additionalProperties" to mapOf("oneOf" to listOf(card, strings))),
-                "card" to card,
-            ),
-        )
+    fun `an empty container of another kind than a removing object's is read and written as before`() {
+        val shapes = ManifestFixtures.stateManifest(mapOf("card" to classOf("Card", "number" to pin)))
         val masks = PayloadMasks(shapes)
-        val stored = """{"tags":["a"],"mixed":{"k":["b"],"c":{"number":"1"}},"card":[]}"""
-        val answered = """{"tags":["a"],"mixed":{"k":["b"],"c":{}},"card":[]}"""
+        val stored = """{"card":[]}"""
+        val answered = """{"card":[]}"""
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
             .isEqualTo(answered)
@@ -429,7 +468,7 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `a code declaration that makes a removing object a scalar, or names a removed name through a union, is refused`() {
+    fun `a code declaration that makes a removing object a scalar, or names a removed name, is refused`() {
         val scalar = ManifestFixtures.stateManifest(mapOf("card" to classOf("Credentials", "password" to pin)))
         assertThrows<QuerySchemaConflictException> {
             withBean(scalar) {
@@ -439,15 +478,8 @@ class WriteOnlyMasksTest {
                 }
             }
         }.message.assert().isEqualTo("Query schema field that removes write-only names must be an object.")
-        val union = ManifestFixtures.stateManifest(
-            mapOf(
-                "x" to mapOf(
-                    "oneOf" to listOf(classOf("A", "secret" to pin, "a" to string), classOf("B", "other" to string)),
-                ),
-            ),
-        )
         assertThrows<QuerySchemaConflictException> {
-            withBean(union) { field("state.x.secret") { types(QueryValueType.STRING) } }
-        }
+            withBean(scalar) { field("state.card.password") { types(QueryValueType.STRING) } }
+        }.message.assert().contains("write-only", "state.card.password")
     }
 }

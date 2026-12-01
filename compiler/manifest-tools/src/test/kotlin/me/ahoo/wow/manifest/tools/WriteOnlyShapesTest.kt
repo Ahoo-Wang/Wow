@@ -18,6 +18,11 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
@@ -130,6 +135,22 @@ data class Safe(val lock: Lock)
  * subtypes disagree, the second in a class with an any-getter, the third in a tree.
  */
 class WriteOnlyShapesTest {
+    /** A fragment of [command] as a command of `shop.plan`, its state a plain class. */
+    private fun commandFragment(command: Class<*>): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "plan",
+                        state = StateManifest(Manifest.schemaRef(Purse::class.java.name)),
+                        commands = listOf(CommandManifest("Enter", schema = Manifest.schemaRef(command.name))),
+                    ),
+                ),
+            ),
+        ),
+    )
+
     private fun refusal(type: Class<*>, overrides: Map<String, String> = emptyMap()): String =
         assertThrows<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader, overrides).complete(stateFragment(type))
@@ -164,9 +185,17 @@ class WriteOnlyShapesTest {
     }
 
     @Test
-    fun `a subtype holding its sibling is no recursion, and is taken`() {
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Login::class.java)).defs
-        SensitiveSchemas.writeOnlyIn(defs.getValue(Login::class.java.name), defs).assert().isEqualTo("secret")
+    fun `a polymorphic value of a state holding a write-only name is refused, naming the way out, a sibling no recursion`() {
+        listOf(Login::class.java to "state.auth", Safe::class.java to "state.lock").forEach { (type, place) ->
+            refusal(type).assert().describedAs(type.name)
+                .contains("shop.plan state: $place", "write-only", "below a union", "outside the polymorphic value")
+                .doesNotContain("recursive")
+        }
+    }
+
+    @Test
+    fun `a command's polymorphic value holding a write-only name is taken`() {
+        SchemaIntrospector(javaClass.classLoader).complete(commandFragment(Login::class.java))
     }
 
     @Test
@@ -233,11 +262,5 @@ class WriteOnlyShapesTest {
         // A reference's siblings are the node's reader row's (WriteOnlyMasksTest): a declared schema here holds parts.
         val overrides = mapOf("${Purse::class.java.name}#cards" to """{"allOf":[$readable,$written]}""")
         SchemaIntrospector(javaClass.classLoader, overrides).complete(stateFragment(Purse::class.java))
-    }
-
-    @Test
-    fun `a sealed type's empty subtype is a closed class, taken beside one holding a write-only name`() {
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Safe::class.java)).defs
-        SensitiveSchemas.writeOnlyIn(defs.getValue(Safe::class.java.name), defs).assert().isEqualTo("key")
     }
 }
