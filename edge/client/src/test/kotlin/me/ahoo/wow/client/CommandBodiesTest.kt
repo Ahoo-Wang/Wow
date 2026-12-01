@@ -13,13 +13,29 @@
 
 package me.ahoo.wow.client
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.decide.Misuse
 import org.junit.jupiter.api.Test
 
 /** The JSON body of a command whose body names its aggregate, sent to its route without an id. */
 class CommandBodiesTest {
+    /** A body with a write-only property and a computed getter (#7534, #7574). */
+    data class Restock(
+        val boxId: String? = null,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "none",
+    ) {
+        val label: String get() = "box $boxId"
+    }
+
+    /** A body whose aggregate id is computed from its shelf and slot (`@AggregateId`). */
+    data class Relabel(val shelf: String, val slot: String) {
+        @AggregateId
+        val boxId: String get() = "$shelf-$slot"
+    }
+
     private fun json(body: ByteArray) = ClientJson.mapper.readTree(body).toString()
 
     private fun body(body: Any, idProperty: String?, id: String?) =
@@ -42,5 +58,19 @@ class CommandBodiesTest {
             .hasMessageContaining("The body of mail.box.Restock names no aggregate: The body's boxId")
         assertThrownBy<Misuse.Argument> { CommandBodies.of("mail.box.Restock", listOf("b"), "boxId", "b") }
             .hasMessageContaining("The body of mail.box.Restock is no JSON object.")
+    }
+
+    @Test
+    fun `a body is written with what its class reads, a write-only property and no computed getter`() {
+        body(Restock("b", "1234"), null, null).assert().isEqualTo("""{"boxId":"b","pin":"1234"}""")
+        body(Restock(pin = "1234"), "boxId", "b").assert().isEqualTo("""{"boxId":"b","pin":"1234"}""")
+    }
+
+    @Test
+    fun `a computed id is read from the body's object, and a request naming another is the caller's mistake`() {
+        assertThrownBy<Misuse.Argument> { CommandBodies.of("mail.box.Relabel", Relabel("a", "1"), "boxId", "b-2") }
+            .hasMessageContaining("The request names the aggregate b-2, but the body of mail.box.Relabel names a-1")
+        // The body names the same one: written as its class reads it, the computed id left out.
+        body(Relabel("a", "1"), "boxId", "a-1").assert().isEqualTo("""{"shelf":"a","slot":"1"}""")
     }
 }

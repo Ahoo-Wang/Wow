@@ -36,6 +36,25 @@ class EventStreamRecordTest {
     )
 
     @Test
+    fun `an event's text and its stream's name the event and its revision, and nothing of its body`() {
+        val event = EventRecord.of("wow.schedule.ScheduleSet", 1, """{"command":{"pin":"1234"}}""")
+        val stream = EventStreamRecord.of(
+            ref,
+            1,
+            "command-1",
+            "request-1",
+            "ctx.agg.Act",
+            0L,
+            listOf(event),
+            Scope.NONE
+        )
+
+        listOf(event.toString(), stream.toString()).forEach {
+            it.assert().contains("wow.schedule.ScheduleSet").doesNotContain("1234")
+        }
+    }
+
+    @Test
     fun `a stamped stream's attributes hold the built-in owner and space, null when it has none`() {
         stream(null).access.assert().isNull()
         stream(mapOf("owner" to null, "space" to null)).access.assert().containsKeys("owner", "space")

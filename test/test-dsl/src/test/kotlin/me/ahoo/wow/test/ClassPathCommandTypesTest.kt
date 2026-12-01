@@ -16,6 +16,7 @@ package me.ahoo.wow.test
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
@@ -47,6 +48,12 @@ class ClassPathCommandTypesTest {
     data class Place(val orderId: String)
     data class Restock(val productId: String)
 
+    /** A command whose aggregate id is computed from its other properties. */
+    data class Replenish(val warehouse: String, val sku: String) {
+        @AggregateId
+        val item: String get() = "$warehouse-$sku"
+    }
+
     private val stock = AggregateType("inventory", "stock")
     private val order = AggregateType("shop", "order")
 
@@ -76,6 +83,8 @@ class ClassPathCommandTypesTest {
         // A command whose contract reads its aggregate's id from its body.
         types.aggregateIdOf(stock, Restock("mug")).assert().isEqualTo("mug")
         types.aggregateIdOf(stock, Reserve("o-1")).assert().isNull()
+        // One whose contract names a computed id: read from the command, which a body a node writes leaves out.
+        types.aggregateIdOf(stock, Replenish("w-1", "mug")).assert().isEqualTo("w-1-mug")
     }
 
     @Test
@@ -166,6 +175,9 @@ class ClassPathCommandTypesTest {
         types.aggregatesOf(Count::class.java).assert().containsExactly(stock)
         types.aggregatesOf(Note::class.java).assert().containsExactly(stock, AggregateType("inventory", "warehouse"))
         types.aggregateIdOf(stock, Count("mug")).assert().isNull()
+        // The class a schedule of a schedule reads its command into: known of the models alone.
+        types.classOf(stock, "inventory.stock.Count").assert().isEqualTo(Count::class.java)
+        types.classOf(AggregateType("inventory", "warehouse"), "inventory.warehouse.Note").assert().isNull()
         classPath.withModels { emptyList() }.aggregateIdOf(stock, Restock("mug")).assert().isEqualTo("mug")
     }
 

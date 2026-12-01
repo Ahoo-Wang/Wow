@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.id.DerivedIds
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import java.util.ServiceLoader
@@ -82,12 +83,25 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
         return requestIdOf(ref.type, ref.tenantId, requestId, index)
     }
 
-    private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State = Misuse.State(
-        "$ref, decided again for request $requestId, sent ${describe(call)} as its call #${index + 1}, where an " +
-            "earlier attempt sent ${describe(first)}: a call decided again takes the same request id, and its target " +
-            "answers it with the first call's commit. Undo a call that may change in onAppendFailure and send it " +
-            "with requestId = attemptKey(), or give it a business request id.",
-    )
+    private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State {
+        // Classes of one simple name, which would read alike, are named in full.
+        val full = first.command.javaClass != call.command.javaClass &&
+            first.command.javaClass.simpleName == call.command.javaClass.simpleName
+        val sent = describe(call, full)
+        val earlier = describe(first, full)
+        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
+        val hidden = if (sent == earlier && treeOf(first.command) != treeOf(call.command)) {
+            " (the two differ in a write-only value, which is not shown)"
+        } else {
+            ""
+        }
+        return Misuse.State(
+            "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
+                "attempt sent $earlier$hidden: a call decided again takes the same request id, and its target " +
+                "answers it with the first call's commit. Undo a call that may change in onAppendFailure and send " +
+                "it with requestId = attemptKey(), or give it a business request id.",
+        )
+    }
 
     /**
      * This command, kept on whichever thread runs the coroutine it is added to, for a decide function that blocks its
@@ -139,13 +153,19 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
                 first.targetScope == call.targetScope &&
                 (first.command == call.command || treeOf(first.command) == treeOf(call.command))
 
-        private fun treeOf(body: Any): JsonNode = WowJson.mapper.valueToTree(body)
+        /** [body] as its target reads it ([CommandBodyJson]): a write-only value counts, a computed one does not. */
+        private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
 
-        private fun describe(call: CommandRequest<*>): String {
+        private fun describe(call: CommandRequest<*>, fullName: Boolean): String {
             val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }
                 ?: call.aggregateId
                 ?: "its aggregate"
-            return "${call.command.javaClass.simpleName} ${treeOf(call.command)} to $target"
+            // Wow's JSON, as every message writes a value: a write-only one, which a client sends and no read answers,
+            // stays out of it.
+            val body = WowJson.mapper.valueToTree<JsonNode>(call.command)
+            val scope = call.targetScope?.let { " in the target scope $it" }.orEmpty()
+            val name = if (fullName) call.command.javaClass.name else call.command.javaClass.simpleName
+            return "$name $body to $target$scope"
         }
     }
 }

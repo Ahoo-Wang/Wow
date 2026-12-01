@@ -272,7 +272,8 @@ class Expectations<S : Any> @InternalWowApi constructor(
 
     /**
      * The command scheduled [command] under [key], for [target] (the aggregate itself by default), due
-     * as [rule] says when it is given: it committed `wow.schedule.ScheduleSet`.
+     * as [rule] says when it is given: it committed `wow.schedule.ScheduleSet`. The command is compared as its target
+     * reads it: a mismatch lists each difference by its path, a write-only one without its value.
      */
     @Suppress("ThrowsCount")
     fun expectScheduled(key: String, command: Any, rule: ScheduleRule? = null, target: AggregateRef? = null) {
@@ -281,8 +282,10 @@ class Expectations<S : Any> @InternalWowApi constructor(
         val set = schedules.filterIsInstance<ScheduleSet>().firstOrNull { it.key == key }
             ?: throw AssertionError("Expected a schedule $key but got $schedules.")
         val scheduled = codec.decodeTree(set.command, command.javaClass)
-        if (scheduled != command) {
-            throw AssertionError("Expected $key to send $command but it sends $scheduled.")
+        // Compared as its target reads it, and named without its write-only values ([StructuralDiff.ofCommands]).
+        val differences = StructuralDiff.ofCommands(command, scheduled, "command")
+        if (differences.isNotEmpty()) {
+            throw AssertionError("The schedule $key differs:${StructuralDiff.lines(differences)}")
         }
         if (rule != null && set.rule != rule) {
             throw AssertionError("Expected $key due as $rule but it is due as ${set.rule}.")

@@ -151,7 +151,7 @@ class RecordValuesTest {
             "a.b.C",
             1,
             "{}"
-        ).toString().assert().isEqualTo("EventRecord(name=a.b.C, revision=1, body={})")
+        ).toString().assert().isEqualTo("EventRecord(name=a.b.C, revision=1)")
         valueSemantics({ stream() }, stream(2))
         stream().copyWith(version = 2).assert().isEqualTo(stream(2))
         valueSemantics(

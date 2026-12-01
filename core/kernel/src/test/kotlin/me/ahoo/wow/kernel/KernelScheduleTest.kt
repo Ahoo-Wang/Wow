@@ -187,14 +187,16 @@ class KernelScheduleTest {
         runTest {
             val stream = (send(Place()) as CommandOutcome.Committed).stream
             val charge = Charge(BigDecimal("2.50"), 0.1, 9_007_199_254_740_993, "été \"x\"")
-            val body = codec.commandBody(charge)
+            val body = codec.commandBody(ref.type, "test.order.Charge", charge) { _, _ -> null }
             body.get("amount").decimalValue().assert().isEqualTo(BigDecimal("2.50"))
             val set = ScheduleSet("charge", ScheduleRule.After(1), ref, "test.order.Charge", body)
             val stored = WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(set), ScheduleSet::class.java)
             stored.assert().isEqualTo(set)
             Timers.of(stream, stored, 4).body.assert().isEqualTo(WowJson.mapper.writeValueAsString(charge))
             // A command is written as an object; one written as anything else cannot be scheduled.
-            assertThrownBy<Misuse.Argument> { codec.commandBody("text") }
+            assertThrownBy<Misuse.Argument> {
+                codec.commandBody(ref.type, "test.order.Charge", "text") { _, _ -> null }
+            }
         }
 
     @Test
@@ -391,10 +393,15 @@ class KernelScheduleTest {
         send(SetSchedule("ping", ScheduleRule.At(NOW + 9), "test.shipment.Notify", commandOf()))
             .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         send(CancelSchedule("ping")).assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
-        // A former name, a lifecycle command and a schedule system command are the aggregate's own.
-        val types = listOf("test.order.Abort", Lifecycle.DELETE_AGGREGATE, Schedules.CANCEL_SCHEDULE)
-        types.forEachIndexed { index, type ->
-            send(SetSchedule("ok-$index", ScheduleRule.At(NOW + 9), type, commandOf()))
+        // A former name, a lifecycle command and a schedule system command are the aggregate's own, each command read
+        // as its class when the schedule is set, as its timer will read it.
+        val commands = listOf(
+            "test.order.Abort" to commandOf("reason" to "aborted"),
+            Lifecycle.DELETE_AGGREGATE to commandOf(),
+            Schedules.CANCEL_SCHEDULE to commandOf("key" to "pay-timeout"),
+        )
+        commands.forEachIndexed { index, (type, command) ->
+            send(SetSchedule("ok-$index", ScheduleRule.At(NOW + 9), type, command))
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
     }

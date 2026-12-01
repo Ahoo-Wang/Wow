@@ -38,6 +38,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.json.WowJson
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
@@ -204,8 +205,14 @@ class FakePeer internal constructor(
                 .respond()
         }
         val (tree, decoded) = read
-        val aggregateId = request.pathVariables()[ID] ?: command.manifest.idProperty?.let { property ->
-            (tree as? ObjectNode)?.get(property)?.takeIf { it.isString }?.asString()
+        val aggregateId = try {
+            aggregateIdOf(request, command, tree, decoded)
+        } catch (invalid: IllegalArgumentException) {
+            // An id that is no string: the peer refuses the body as one that names no aggregate it can read.
+            return statuses.problemOf(
+                FrameworkCodes.COMMAND_MALFORMED,
+                "The aggregate the body of ${command.typeName} names cannot be read: ${invalid.message}",
+            ).respond()
         }
         val root = CallHeaders.parse(callHeader)
         val call = PeerCall(
@@ -223,6 +230,17 @@ class FakePeer internal constructor(
         }
         return rule(call).respond(call, command, statuses)
     }
+
+    /**
+     * The aggregate [request] names: its path's id, else the one [command]'s contract reads from the body, from the
+     * command [decoded], stored or computed (a body a node writes leaves a computed one out), else from the body's
+     * JSON, [tree]. An [IllegalArgumentException] when the command's id is no string.
+     */
+    private fun aggregateIdOf(request: ServerRequest, command: PeerCommand, tree: JsonNode, decoded: Any?): String? =
+        request.pathVariables()[ID] ?: command.manifest.idProperty?.let { property ->
+            decoded?.let { BodyAggregateIds.ofCommand(it, property) }
+                ?: (tree as? ObjectNode)?.get(property)?.takeIf { it.isString }?.asString()
+        }
 
     /** A command of the peer's contract: its [manifest], its aggregate's [type] and its class, when it is on the class path. */
     internal class PeerCommand(val aggregate: AggregateType, val manifest: CommandManifest, val type: Class<*>?) {

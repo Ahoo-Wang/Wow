@@ -16,7 +16,7 @@ package me.ahoo.wow.client
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import tools.jackson.databind.JsonNode
+import me.ahoo.wow.spi.json.CommandBodyJson
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -26,17 +26,17 @@ import tools.jackson.databind.node.ObjectNode
 internal object CommandBodies {
     /**
      * [body] as JSON, the body of the command [name] to the aggregate [id] (null for none), whose contract reads its
-     * aggregate's id from [idProperty] when it names one: the body names [id] too, or [id] is written into a body that
-     * names none, so that the route without an id carries it. A body that names another aggregate is the caller's
-     * mistake, a [Misuse.Argument].
+     * aggregate's id from [idProperty] when it names one: the body names [id] too, stored or computed
+     * ([BodyAggregateIds.ofCommand]; a computed one is left out of the body, and the service computes it), or [id] is
+     * written into a body that names none, so that the route without an id carries it. A body that names another
+     * aggregate is the caller's mistake, a [Misuse.Argument].
      */
     fun of(name: String, body: Any, idProperty: String?, id: String?): ByteArray {
         if (idProperty == null || id == null) {
-            return ClientJson.write(body)
+            return CommandBodyJson.bytes(body)
         }
-        val tree = ClientJson.mapper.valueToTree<JsonNode>(body)
         val inBody = try {
-            BodyAggregateIds.of(tree, idProperty)
+            BodyAggregateIds.ofCommand(body, idProperty)
         } catch (invalid: IllegalArgumentException) {
             throw Misuse.Argument("The body of $name names no aggregate: ${invalid.message}")
         }
@@ -44,6 +44,7 @@ internal object CommandBodies {
             "The request names the aggregate $id, but the body of $name names $inBody: send it without an id, " +
                 "body.toCommandRequest()."
         }
+        val tree = CommandBodyJson.tree(body)
         if (inBody == null) {
             requireUse(tree is ObjectNode) { "The body of $name is no JSON object." }
             tree.put(idProperty, id)

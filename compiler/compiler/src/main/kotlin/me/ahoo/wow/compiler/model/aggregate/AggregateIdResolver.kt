@@ -96,8 +96,8 @@ internal object AggregateIdResolver {
         val ignored = command.jsonIgnoredProperties(problems)
         val wireName = property.wireName(problems, command.jsonNaming(problems))
         if (property.jsonIgnored(problems) || propertyName in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): it writes the " +
-                "property that holds the aggregate's id, so a sender's body holds it"
+            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): Wow reads the " +
+                "aggregate's id from the command as its JSON writes the property"
         }
         if (unaddressed) {
             problems += "command $name is @Unaddressed and has an @AggregateId property: a transformer finds an " +
@@ -153,8 +153,8 @@ internal object AggregateIdResolver {
         val ignored = command.jsonIgnoredProperties(problems)
         val wireName = wireNameAt(component.name, component.sites, problems, command.jsonNaming(problems))
         if (jsonIgnoredAt(component.sites, problems) || component.name in ignored || wireName in ignored) {
-            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): it writes the " +
-                "component that holds the aggregate's id, so a sender's body holds it"
+            problems += "$where is not written by Wow's JSON (@JsonIgnore, @JsonIgnoreProperties): Wow reads the " +
+                "aggregate's id from the command as its JSON writes the component"
         }
         // A Java String is a platform type: a creation may leave it out, any other command must name one.
         return AggregateIdBinding(component.name, wireName, nullable = creation != "NONE")

@@ -67,8 +67,8 @@ class ProcessorExpectations internal constructor(
     val calls: List<Command<*>> get() = done.calls
 
     /**
-     * The handlers called commands of exactly these [bodies] synchronously, in order, field by field as Wow writes
-     * them to JSON: a mismatch lists each difference by its path.
+     * The handlers called commands of exactly these [bodies] synchronously, in order, field by field as their target
+     * reads them ([StructuralDiff.ofCommands]): a mismatch lists each difference by its path.
      */
     fun expectCalls(vararg bodies: Any) {
         val differences = differences(bodies.map { null to it }, calls)
@@ -139,8 +139,9 @@ class ProcessorExpectations internal constructor(
     }
 
     /**
-     * The handlers derived commands of exactly these [bodies], in order, field by field as Wow writes them to JSON: a
-     * mismatch lists each difference by its path, `[0].quantity: expected 3, was 2`.
+     * The handlers derived commands of exactly these [bodies], in order, field by field as their target reads them: a
+     * write-only value counts, and a difference in it is named without it, and a computed value does not count
+     * ([StructuralDiff.ofCommands]). A mismatch lists each difference by its path, `[0].quantity: expected 3, was 2`.
      */
     fun expectCommands(vararg bodies: Any) = expectCommands(bodies.map { null to it })
 
@@ -217,7 +218,7 @@ class ProcessorExpectations internal constructor(
             ?: throw AssertionError("Expected a schedule $key but got ${describe(schedules)}.")
         val body = set.body as SetSchedule
         val scheduled = CODEC.decodeTree(body.command, command.javaClass)
-        val differences = StructuralDiff.of(command, scheduled, "command") +
+        val differences = StructuralDiff.ofCommands(command, scheduled, "command") +
             (rule?.let { StructuralDiff.of(it, body.rule, "rule") }.orEmpty())
         if (differences.isNotEmpty()) {
             throw AssertionError("The schedule $key differs:${StructuralDiff.lines(differences)}")
@@ -380,7 +381,7 @@ class ProcessorExpectations internal constructor(
             expected.indices.intersect(actual.indices).forEach { index ->
                 val (to, body) = expected[index]
                 if (to != null) addAll(StructuralDiff.of(to, actual[index].ref, "[$index].to"))
-                addAll(StructuralDiff.of(body, actual[index].body, "[$index]"))
+                addAll(StructuralDiff.ofCommands(body, actual[index].body, "[$index]"))
             }
             actual.indices.drop(expected.size).forEach { add("[$it]: unexpected ${describe(actual[it])}") }
             expected.indices.drop(actual.size).forEach { index ->

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.CustomDefinition
 import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
 import com.github.victools.jsonschema.generator.FieldScope
@@ -43,6 +44,7 @@ import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import tools.jackson.databind.introspect.POJOPropertyBuilder
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
@@ -340,6 +342,9 @@ internal class SchemaIntrospector(
             builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
             super.applyToConfigBuilder(builder)
             builder.forMethods().withIgnoreCheck { computed(it) == null }
+            // A write-only mark wherever Jackson reads it, a constructor's parameter or a setter among the places,
+            // not only on the field or the getter the module reads: no read answers such a property.
+            builder.forFields().withWriteOnlyCheck(::writeOnly)
             builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
                 if (attributes.has(SchemaShapes.PROPERTIES) && writesMore(scope.type)) {
                     attributes.put(SchemaShapes.ADDITIONAL_PROPERTIES, true)
@@ -408,6 +413,13 @@ internal class SchemaIntrospector(
                 },
             )
             return names
+        }
+
+        /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
+        private fun writeOnly(field: FieldScope): Boolean {
+            val property = getBeanDescriptionForClass(field.declaringType).findProperties()
+                .firstOrNull { it.internalName == field.declaredName }
+            return (property as? POJOPropertyBuilder)?.findAccess() == JsonProperty.Access.WRITE_ONLY
         }
 
         override fun getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member: MemberScope<*, *>): String? {
