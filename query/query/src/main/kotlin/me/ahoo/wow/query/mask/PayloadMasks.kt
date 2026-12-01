@@ -68,12 +68,14 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A schedule's event, `wow.schedule.ScheduleSet`, holds the body of the command it will send: that `command` is masked
  * as a body of its command type (`commandType`, `context.aggregate.Command`) is, by its schema in [manifest] or, for a
- * command of another context, in one of [peers], the contracts of the contexts the node sends commands to. A command
- * whose type none of them names, or that names no type, or that is not an object, is masked whole, `null`, as an event
- * the Manifest does not know is. A writer's mask answers only what that schema declares of the command, as a read
- * does: the command is the serialisation of whichever node scheduled it, of a type with no revision, so a node of an
- * older version publishes one a newer node scheduled without the properties its own schema does not declare, a
- * `@Sensitive` one among them.
+ * command of another context, in one of [peers], the contracts of the contexts the node sends commands to: the first
+ * that names the type and holds its schema in its `$defs`. A command whose type none of them names with its schema (a
+ * contract may list a command without its definition), or that names no type, or that is not an object, is masked
+ * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. A command
+ * whose schema masks nothing is answered as it is. A writer's mask answers only what that schema declares of the
+ * command, as a read does: the command is the serialisation of whichever node scheduled it, of a type with no
+ * revision, so a node of an older version publishes one a newer node scheduled without the properties its own schema
+ * does not declare, a `@Sensitive` one among them.
  *
  * [NONE] masks nothing, not even what it knows no schema for ([masksUnknown] false): it is for a read that is not
  * masked at all.
@@ -132,7 +134,8 @@ class PayloadMasks(
     /**
      * The masked fields of what [body], the body of an event named [name], holds beside the event's own properties, by
      * their paths within the body: a schedule's command (`command.<path>`), by its command type's schema, as [event]
-     * and [eventMaskOf] mask it. None for any other event, nor for a command no schema names, which is masked whole.
+     * and [eventMaskOf] mask it. None for any other event, nor for a command whose schema the node does not hold, which
+     * is masked whole.
      */
     internal fun heldFields(name: String, body: JsonNode): MaskedPaths {
         if (name != Schedules.SCHEDULE_SET) return MaskedPaths.NONE
@@ -211,7 +214,7 @@ class PayloadMasks(
 
     /**
      * The schema of the command type named [name] (`context.aggregate.Command`, or a former name), in the first
-     * Manifest that has its aggregate and names the command; null when none does.
+     * Manifest that has its aggregate, names the command and holds its schema; null when none does.
      */
     private fun commandSchema(name: String): CommandSchema? = commandSchemas.computeIfAbsent(name) {
         Optional.ofNullable(
@@ -222,12 +225,17 @@ class PayloadMasks(
                         aggregate.commands.firstOrNull { command ->
                             local != name && (command.name == local || local in command.aliases) ||
                                 name in command.aliases
-                        }?.let { CommandSchema(context.name, it.schema, source) }
+                        }?.takeIf { holds(candidate, it.schema) }
+                            ?.let { CommandSchema(context.name, it.schema, source) }
                     }
                 }
             },
         )
     }.orElse(null)
+
+    /** Whether [manifest] holds the schema [ref] names: a reference into its `$defs` whose key is there. */
+    private fun holds(manifest: Manifest, ref: String): Boolean =
+        Manifest.isSchemaRef(ref) && Manifest.schemaKey(ref) in manifest.defs
 
     /** The mask of [key]'s schema, its masker compiled now: null when it masks nothing. */
     private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode)? {
@@ -275,8 +283,9 @@ class PayloadMasks(
      * has none.
      */
     private fun declared(key: SchemaKey): QueryModelSchema? {
-        val defs = manifests[key.source].defs
-        if (!Manifest.isSchemaRef(key.schema) || Manifest.schemaKey(key.schema) !in defs) return null
+        val source = manifests[key.source]
+        if (!holds(source, key.schema)) return null
+        val defs = source.defs
         // A mask names nothing: it reads no alias nor deprecation, which only a query model's paths need.
         val declaration = ManifestSchemaReader(defs, key.context, strategies, queryFacts = false)
             .declaration(mapOf(REF to key.schema), PAYLOAD)
