@@ -79,6 +79,24 @@ class PublishedSensitiveCompatibilityTest {
     }
 
     @Test
+    fun `a sensitive value below a key no walk reads is one, its place marked so that no property name spells it`() {
+        // #7691: a property's name is a query path segment, which takes no `<`, so a key's place cannot be a property's.
+        val card = schema("number" to SENSITIVE)
+        mapOf(
+            "patternProperties" to mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to card)),
+            "x-vendor-cards" to mapOf("type" to "object", "x-vendor-cards" to card),
+            "allOf" to mapOf("allOf" to card),
+            "items" to mapOf("type" to "array", "items" to listOf(card)),
+        ).forEach { (key, cards) ->
+            sensitive(itemAddedWith("cards" to cards)).assert().describedAs(key)
+                .containsExactly("BREAKING $itemAdded.cards<$key>")
+        }
+        // A property of that name is another place.
+        val named = schema("patternProperties" to schema("number" to SENSITIVE))
+        sensitive(itemAddedWith("cards" to named)).assert().containsExactly("BREAKING $itemAdded.cards.patternProperties.number")
+    }
+
+    @Test
     fun `a sensitive value of a map's values is one`() {
         val meta = mapOf("type" to "object", "additionalProperties" to SENSITIVE)
         sensitive(itemAddedWith("meta" to meta)).assert().containsExactly("BREAKING $itemAdded.meta{}")
