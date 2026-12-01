@@ -54,7 +54,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.hours
 
 /** A recount of the stock item its write-only `@AggregateId` names, which Wow's JSON does not write (#7657). */
-data class Recount(
+data class RecountItem(
     @AggregateId
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     val item: String,
@@ -62,7 +62,7 @@ data class Recount(
 )
 
 /** The first count of a stock item, which creates it: its write-only id, null while it has none. */
-data class FirstCount(
+data class FirstCountItem(
     @AggregateId
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     val item: String?,
@@ -97,13 +97,13 @@ class WriteOnlyAggregateIdTest {
                         aggregate.copyWith(
                             commands = aggregate.commands + listOf(
                                 CommandManifest(
-                                    "Recount",
-                                    schema = Manifest.schemaRef(Recount::class.java.name),
+                                    "RecountItem",
+                                    schema = Manifest.schemaRef(RecountItem::class.java.name),
                                     idProperty = "item",
                                 ),
                                 CommandManifest(
-                                    "FirstCount",
-                                    schema = Manifest.schemaRef(FirstCount::class.java.name),
+                                    "FirstCountItem",
+                                    schema = Manifest.schemaRef(FirstCountItem::class.java.name),
                                     creation = Creation.ALLOWED,
                                     idProperty = "item",
                                 ),
@@ -147,7 +147,7 @@ class WriteOnlyAggregateIdTest {
             fun recount(item: String? = null) = ServerCommandRequest.of(
                 STOCK,
                 "item",
-                "Recount",
+                "RecountItem",
                 CommandBody.of("""{"item":"w-1-s-1","quantity":2}"""),
                 caller = clerk,
                 aggregateId = item,
@@ -163,7 +163,7 @@ class WriteOnlyAggregateIdTest {
             refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             refused.error!!.message.assert()
-                .isEqualTo("The request names the aggregate i-8, but the body of stock.item.Recount names w-1-s-1.")
+                .isEqualTo("The request names the aggregate i-8, but the body of stock.item.RecountItem names w-1-s-1.")
         }
 
     @Test
@@ -173,10 +173,13 @@ class WriteOnlyAggregateIdTest {
                 "StockSaga",
                 "onOrderPlaced",
                 OrderState::class.java,
-                derives = listOf(Recount::class.java, FirstCount::class.java),
+                derives = listOf(RecountItem::class.java, FirstCountItem::class.java),
             ) { event, _ ->
                 if (event.events.any { it is OrderPlaced }) {
-                    listOf(Recount("w-1-s-1", 2).toCommandRequest(), FirstCount("w-1-s-2", 1).toCommandRequest())
+                    listOf(
+                        RecountItem("w-1-s-1", 2).toCommandRequest(),
+                        FirstCountItem("w-1-s-2", 1).toCommandRequest(),
+                    )
                 } else {
                     emptyList()
                 }
@@ -206,7 +209,7 @@ class WriteOnlyAggregateIdTest {
                     schedule(
                         "recount",
                         ScheduleRule.after(1.hours),
-                        Recount(command.ref.id, body.quantity),
+                        RecountItem(command.ref.id, body.quantity),
                         ITEM.ref(command.ref.tenantId, command.ref.id),
                     )
                     Decision.events(OrderPlaced(body.quantity))
