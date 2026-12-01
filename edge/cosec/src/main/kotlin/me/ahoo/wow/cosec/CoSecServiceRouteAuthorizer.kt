@@ -34,9 +34,10 @@ class CoSecServiceRouteAuthorizer(
     override suspend fun authorize(caller: Caller, action: RouteAction): Authorization {
         val name = CoSecActions.route(action)
         val resource = CoSecActions.routeResource(action.name)
-        val security = when (val request = CoSecRequest.of(caller, defaultTenant)) {
+        // A service route is served on the public port alone, which refuses Wow-Call: no caller of it is vouched for.
+        val security = when (val request = CoSecRequest.of(caller, vouched = false, defaultTenant)) {
             CoSecRequest.RequestLess -> return Authorization.Allowed
-            CoSecRequest.Foreign -> return CoSecRequest.foreign(name, resource)
+            is CoSecRequest.Foreign -> return request.denied(name, resource)
             is CoSecRequest.Of -> request.security
         }
         return if (checker.check(security, name, resource)) {

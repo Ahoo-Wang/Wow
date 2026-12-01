@@ -126,7 +126,7 @@ internal class Transformations(
         }
         if (result.type != commandType || ref != facts.ref) {
             facts.ref = ref
-            val action = CommandAction(result.type, ref, scope, targetDecider.creation)
+            val action = CommandAction(result.type, ref, scope, targetDecider.creation, request.vouched)
             authorizer.refusalOf(caller, action)?.let { return facts.refuse(it) }
         }
         return Resolved(

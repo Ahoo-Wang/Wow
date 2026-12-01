@@ -527,7 +527,7 @@ class CommandGateway @InternalWowApi constructor(
         // A creation that names no aggregate is authorized as one: its id is chosen once it is admitted, at step 7.
         facts.ref = facts.type.ref(tenantId, namedId ?: UNADDRESSED)
         // 3. Action-level authorization.
-        authorizer.refusalOf(sender, CommandAction(commandType, facts.ref, scope, creation))
+        authorizer.refusalOf(sender, CommandAction(commandType, facts.ref, scope, creation, request.vouched))
             ?.let { return facts.refuse(it) }
         // 4. The body, unless it was read for its aggregate.
         val decoded = early ?: run {

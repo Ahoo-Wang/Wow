@@ -26,14 +26,16 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
  * HTTP route, so one policy guards both. CoSec's [checker] evaluates it for the principal and scope of the request
  * the caller comes from ([CoSecRequest]); a command it does not permit is denied.
  *
- * A request-less caller, such as a saga's, a timer's, a compensation's or a scheduled job's command, which carries
- * the scope and operator of the root command admission authorized, gets no objection: CoSec has no
- * request of its to evaluate, and the node's other authorizers still apply. A caller of a request that is not the
- * principal CoSec authenticated for it, which CoSec cannot evaluate, is denied, the operational commands included: one
- * an application's `CallerResolver` mapped to another subject or tenant, or the anonymous one. On the public port CoSec's pipeline has
- * already decided the command's route by the same action, so the host leaves this authorizer off unless
- * `wow.cosec.authorizer.enabled` asks for it. It decides Wow's operational commands ([decidesOperational]): a policy
- * grants their actions to the operators.
+ * A request-less caller gets no objection: a saga's, a timer's, a compensation's or a scheduled job's command, which
+ * carries the scope and operator of the root command its own service admitted, and the service's own call on the
+ * internal port, a saga's or one a service makes as itself. CoSec has no request of theirs to evaluate, and the
+ * node's other authorizers still apply. A caller CoSec cannot evaluate is denied, the operational commands included: a
+ * caller of a request that is not the principal CoSec authenticated for it (one an application's `CallerResolver`
+ * mapped to another subject or tenant, or the anonymous one), and a caller a calling service vouches for in a
+ * service-mode request ([CommandAction.vouched], #7692), whose credential this node never saw. On the public port
+ * CoSec's pipeline has already decided the command's route by the same action, so the host leaves this authorizer off
+ * unless `wow.cosec.authorizer.enabled` asks for it. It decides Wow's operational commands ([decidesOperational]): a
+ * policy grants their actions to the operators.
  */
 @ExperimentalWowApi
 class CoSecCommandAuthorizer(
@@ -46,9 +48,9 @@ class CoSecCommandAuthorizer(
     override suspend fun authorize(caller: Caller, action: CommandAction): Authorization {
         val name = CoSecActions.command(action)
         val resource = CoSecActions.resource(action)
-        val security = when (val request = CoSecRequest.of(caller, defaultTenant)) {
+        val security = when (val request = CoSecRequest.of(caller, action.vouched, defaultTenant)) {
             CoSecRequest.RequestLess -> return Authorization.Allowed
-            CoSecRequest.Foreign -> return CoSecRequest.foreign(name, resource)
+            is CoSecRequest.Foreign -> return request.denied(name, resource)
             is CoSecRequest.Of -> request.security
         }
         return if (checker.check(security, name, resource)) {

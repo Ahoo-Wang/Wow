@@ -390,6 +390,39 @@ class CommandTransformerTest {
             decided.single().ref.tenantId.assert().isEqualTo("ledgers")
         }
 
+    /**
+     * #7692: a transformed command of a call made for a caller's request is authorized again as that caller, vouched
+     * for by the calling service, as it was as it arrived; a saga's call, the service's own, as the service.
+     */
+    @Test
+    fun `a call made for a caller's request should be authorized again as that caller once transformed`(): Unit =
+        runBlocking {
+            val asked = CopyOnWriteArrayList<Pair<Caller, CommandAction>>()
+            val gateway = gateway(
+                transformers = listOf(byUsername, importer, callbacks, notes, toLedger(mutableListOf())),
+                models = listOf(account, ledger),
+                tenants = TenantPolicy { if (it == ledger.type) "ledgers" else null },
+                authorizer = CommandAuthorizer { caller, action ->
+                    asked += caller to action
+                    Authorization.Allowed
+                },
+            )
+            val result = gateway.execute(called("alice", actingTenant = null, request = CallRequest()))
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            asked.map { it.second.type.type }.assert().containsExactly(Register::class.java, OpenLedger::class.java)
+            asked.forEach { (caller, action) ->
+                caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+                action.vouched.assert().isTrue()
+            }
+            asked.clear()
+            gateway.execute(called("alice", actingTenant = TENANT, request = null))
+            asked.map { it.second.type.type }.assert().containsExactly(Register::class.java, OpenLedger::class.java)
+            asked.forEach { (caller, action) ->
+                caller.service.assert().isTrue()
+                action.vouched.assert().isFalse()
+            }
+        }
+
     @Test
     fun `a result no aggregate decides is unhandled`(): Unit = runBlocking {
         val result = gateway().execute(request("Note", "{}"))

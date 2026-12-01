@@ -36,12 +36,22 @@ import me.ahoo.wow.spi.SystemCommandSet
  * when the transformer changed its type or its aggregate. As it arrives, its ref names the aggregate id
  * [CommandGateway.UNADDRESSED] when the request names none, and a mounted command, which no aggregate decides, has
  * [Creation.NONE].
+ *
+ * [vouched] says whether the caller is one a calling service vouches for, whose credential this node never saw.
  */
 class CommandAction @InternalWowApi constructor(
     val type: CommandType,
     val ref: AggregateRef,
     val scope: Scope,
-    val creation: Creation
+    val creation: Creation,
+    /**
+     * Whether the caller is one a calling service vouches for (#7692): a caller's request made through a service's
+     * call on the internal port, which carries the caller's tenant, scope, subject, reach and application, and no
+     * roles, no other attribute and no credential. False for a request at this node's own port, for the service's own
+     * call, a saga's or one it makes as itself, and for the node's own code. An authorizer that decides by what a
+     * credential proves, such as CoSec's, denies such a caller.
+     */
+    val vouched: Boolean = false,
 ) {
     /**
      * Whether the command is one of Wow's system commands (`wow.*`), of any group: an aggregate's lifecycle commands
@@ -78,19 +88,22 @@ class CommandAction @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CommandAction(type=$type, ref=$ref, scope=$scope, creation=$creation)"
+    override fun toString(): String =
+        "CommandAction(type=$type, ref=$ref, scope=$scope, creation=$creation, vouched=$vouched)"
 
-    private fun valueFields(): List<Any?> = listOf(type, ref, scope, creation)
+    private fun valueFields(): List<Any?> = listOf(type, ref, scope, creation, vouched)
 
     companion object {
         /** A CommandAction of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(type: CommandType, ref: AggregateRef, scope: Scope, creation: Creation): CommandAction = CommandAction(
-            type,
-            ref,
-            scope,
-            creation
-        )
+        @JvmOverloads
+        fun of(
+            type: CommandType,
+            ref: AggregateRef,
+            scope: Scope,
+            creation: Creation,
+            vouched: Boolean = false,
+        ): CommandAction = CommandAction(type, ref, scope, creation, vouched)
     }
 }
 
@@ -220,6 +233,9 @@ fun interface CommandAuthorizer {
  */
 internal suspend fun CommandAuthorizer.refusalOf(caller: Caller, action: CommandAction): Authorization.Denied? =
     authorize(caller, action) as? Authorization.Denied
+
+/** Whether this request's caller is one a calling service vouches for ([CommandAction.vouched]). */
+internal val ServerCommandRequest.vouched: Boolean get() = call?.isOwn == false
 
 /**
  * Validates a command that is decoded and transformed and not yet decided ([CommandCandidate]): the violations it
