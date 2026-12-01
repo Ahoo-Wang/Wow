@@ -69,7 +69,8 @@ internal object UnsignedValueClasses {
      * type argument a supertype binds, a Java subclass's among them, which has no Kotlin type to read.
      */
     private fun signed(type: Class<*>): List<String> {
-        val described = descriptionsOf(type)
+        // A class Jackson cannot describe is another check's to refuse (a Jackson 2 tree, say), as it says.
+        val described = runCatching { descriptionsOf(type) }.getOrNull() ?: return emptyList()
         val names = described.mapTo(HashSet()) { it.internalName }
         val declared = kotlinPropertiesOf(type).filter { it.name in names }.mapNotNull { property ->
             unsignedIn(property.returnType)?.let { width ->
@@ -77,7 +78,8 @@ internal object UnsignedValueClasses {
             }
         }
         val resolved = described.mapNotNull { property ->
-            val resolvedType = property.primaryType ?: return@mapNotNull null
+            // A property Jackson cannot resolve (conflicting accessors) is another check's to refuse, as above.
+            val resolvedType = runCatching { property.primaryType }.getOrNull() ?: return@mapNotNull null
             unsignedIn(resolvedType, HashSet())?.let { width ->
                 Found(
                     property.internalName,
