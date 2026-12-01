@@ -199,6 +199,9 @@ class RecordValuesTest {
             { StateEventPayload.of("a.b.C", 1, json.objectNode()) },
             StateEventPayload.of("a.b.C", 2, json.objectNode()),
         )
+        // A payload printed in a log or an exception names its event, never a value of its body (#7529).
+        StateEventPayload.of("a.b.C", 1, json.objectNode().put("card", "4111")).toString().assert()
+            .isEqualTo("StateEventPayload(name=a.b.C, revision=1)")
         valueSemantics(
             { Origin.of("sales-service", "node-1", "10.0.0.1:8081") },
             Origin.of("sales-service", "node-2", "")
