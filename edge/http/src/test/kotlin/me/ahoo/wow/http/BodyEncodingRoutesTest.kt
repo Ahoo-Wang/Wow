@@ -52,6 +52,7 @@ class BodyEncodingRoutesTest {
     @Test
     fun `a query's body should be read in UTF-16, which nothing keeps`() {
         val query = """{"kind":"list","filter":{"op":"match-all"}}"""
-        post("/shop/cart/snapshot/query", query, Charsets.UTF_16LE, on = QueryNode().http).status.assert().isEqualTo(200)
+        val read = post("/shop/cart/snapshot/query", query, Charsets.UTF_16LE, on = QueryNode().http)
+        read.status.assert().isEqualTo(200)
     }
 }
