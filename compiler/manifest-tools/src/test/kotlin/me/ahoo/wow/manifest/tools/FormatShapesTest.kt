@@ -78,7 +78,12 @@ data class WrittenAsDescribed(
     @field:JsonFormat(shape = JsonFormat.Shape.NUMBER) val maybe: java.util.Optional<Int>,
     @field:JsonFormat(pattern = "x") val patterned: Item,
     val lenient: Lenient,
+    val texted: Texted,
 )
+
+/** A class whose format sets a pattern alone, which a bean's properties take nothing from. */
+@JsonFormat(pattern = "x")
+data class Texted(val note: String)
 
 /** A class whose format only reads leniently: it writes as its schema describes. */
 @JsonFormat(lenient = com.fasterxml.jackson.annotation.OptBoolean.TRUE)
