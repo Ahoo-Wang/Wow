@@ -17,6 +17,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.manifest.WriteOnlySchemas
 
 /**
  * The build's check of the `@Sensitive` values a masked read cannot reach, in the payloads Wow masks: each
@@ -37,8 +38,9 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * ([unmasked]).
  *
  * A path segment is a letter or `_`, then letters, digits, `_` and `-`, or digits alone, with a leading `@` allowed
- * ([QueryField.PATTERN]). A `writeOnly` property is never answered, so it is not looked into, as the reader does not; a
- * property of such a name that holds nothing sensitive is left out of the queries and answered as stored.
+ * ([QueryField.PATTERN]). A `writeOnly` property is not looked into: no node answers or publishes it, removing it by its
+ * name wherever [writeOnly] finds nothing undecided (#7711), so no mask needs to reach it. A property of a name no
+ * query path takes that holds nothing sensitive is left out of the queries and answered as stored.
  */
 internal object UnmaskableSensitives {
     private const val REF = "\$ref"
@@ -73,6 +75,23 @@ internal object UnmaskableSensitives {
             Cycles(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
         }
     }.distinct()
+
+    /**
+     * Where the payloads of [contexts] hold a write-only property no node could leave out by its name
+     * ([WriteOnlySchemas]): alternatives or parts that disagree on it, an open object beside it, a recursive type that
+     * holds it; each by its payload and path, with the way out (#7711).
+     */
+    fun writeOnly(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> =
+        ManifestPayload.of(contexts).flatMap { payload ->
+            WriteOnlySchemas.problems(mapOf(REF to payload.ref), defs, payload.root).map { "${payload.label}: $it" }
+        }.distinct()
+
+    /** The failure of [writeOnly]: each place, and what a write-only property is. */
+    fun writeOnlyProblem(problems: List<String>): String =
+        "Write-only properties no node could leave out of what it answers and publishes: ${problems.joinToString("; ")}. " +
+            "A property marked write-only (@JsonProperty(access = WRITE_ONLY), or writeOnly in a declared schema) is " +
+            "never answered nor published: a node removes it by its name, which must be write-only wherever its object " +
+            "can be."
 
     /** The failure of [recursions]: each place, and the two ways out. */
     fun recursionProblem(problems: List<String>): String =

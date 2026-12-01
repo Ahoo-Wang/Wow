@@ -303,6 +303,7 @@ internal class SchemaCompatibility(
                 val targetPath = "$path.$target"
                 if (target in newRequired && name !in oldRequired) narrowed(targetPath, "field made required")
                 if (target !in newRequired && name in oldRequired) widened(targetPath, "field made optional")
+                compareWriteOnly(targetPath, schema, newProperties[target])
                 compareAliases(targetPath, schema, newProperties[target])
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
@@ -316,6 +317,19 @@ internal class SchemaCompatibility(
             !required -> rollout(path, property)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             else -> narrowed(path, "required field added")
+        }
+
+        /**
+         * A property's write-only mark, to its readers ([SchemaDirection.OUTPUT]): no node answers or publishes a write-only
+         * property (#7711), so the mark added removes the property for them, and removed adds it. A client sends it either
+         * way, and the service reads its own records back with it, so an input and a stored record see no change.
+         */
+        private fun compareWriteOnly(path: String, old: Any?, new: Any?) {
+            if (direction != SchemaDirection.OUTPUT) return
+            val was = (old as? Map<*, *>)?.get(WRITE_ONLY) == true
+            val now = (new as? Map<*, *>)?.get(WRITE_ONLY) == true
+            if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
+            if (was && !now) additive(path, "field no longer write-only: its readers get it")
         }
 
         /**
@@ -619,6 +633,7 @@ internal class SchemaCompatibility(
     private companion object {
         const val STATE = "state"
         const val READ_ONLY = "readOnly"
+        const val WRITE_ONLY = "writeOnly"
 
         /** An optional property added to a command's body that a node always writes ([Comparison.rollout]). */
         const val DEFAULTED_ROLLOUT = "field added with a default that is not null: a node of the earlier release " +

@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SensitiveSchemas
+import me.ahoo.wow.manifest.WriteOnlySchemas
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.resolve.jsonValue
@@ -38,8 +39,10 @@ private const val PREFIX_ITEMS = "prefixItems"
  * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
  * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
  * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property is never in a response, so it is left out; a property whose name
- * is not a query path segment is left out too, unless it is sensitive, which fails rather than drop the protection.
+ * ([ManifestQueryKeywords]). A `writeOnly` property is never answered nor published, sensitive or not (#7711): it is
+ * left out of the queries and of the names a closed object keeps, so a read removes a stored value of it, and a shape
+ * where that would not be decided ([WriteOnlySchemas]) is refused. A property whose name is not a query path segment
+ * is left out of the queries, unless it is sensitive, which fails rather than drop the protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -61,6 +64,7 @@ internal class ManifestSchemaReader(
 ) {
     fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
         unfollowed(schema, field.path)
+        writeOnly(schema, field.path)
         return read(schema, field.path, emptySet()).settled(field.path)
     }
 
@@ -77,6 +81,18 @@ internal class ManifestSchemaReader(
     }
 
     /**
+     * Refuses [schema] when a write-only property in it could not be removed by its name ([WriteOnlySchemas.problems]):
+     * the build refuses the same schema, and a Manifest that holds it anyway fails here, closed (#7711).
+     */
+    private fun writeOnly(schema: Map<*, *>, field: String) {
+        WriteOnlySchemas.problems(schema, defs, field).firstOrNull()?.let { problem ->
+            throw QuerySchemaConflictException(
+                "Masked query schema holds a write-only property no read can leave out: $problem.",
+            )
+        }
+    }
+
+    /**
      * [field] as an array whose items are one of [variants], each read as [declaration] reads a schema and each masked
      * by its own rules: the events model's `events[]`, whose events the gateway masks each by its own event's schema
      * (`EventsQueryModelProfile.masksResponses` is false), so two variants may mask one path by different rules. A
@@ -84,6 +100,7 @@ internal class ManifestSchemaReader(
      */
     fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration {
         variants.forEach { unfollowed(it, field.path) }
+        variants.forEach { writeOnly(it, field.path) }
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.ARRAY),
             nullable = DeclarationValue.Set(false),
@@ -226,10 +243,8 @@ internal class ManifestSchemaReader(
         (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
             name as String
             val property = child.asSchema("$field.$name")
-            if (property["writeOnly"] == true) {
-                unqueried += name
-                return@forEach
-            }
+            // Never answered nor published (#7711): out of the queries, and out of the names a closed object keeps.
+            if (property["writeOnly"] == true) return@forEach
             if (!name.isValidQueryPathSegment()) {
                 if (SensitiveSchemas.holdsSensitive(property, defs)) {
                     throw QuerySchemaConflictException(

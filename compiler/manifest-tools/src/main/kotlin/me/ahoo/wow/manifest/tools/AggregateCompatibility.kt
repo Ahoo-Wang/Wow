@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.WriteOnlySchemas
 
 // The comparison of an aggregate with its baseline, as [ManifestCompatibility] states it: its state, commands,
 // events, access attributes, query models and published stream.
@@ -308,6 +309,7 @@ private fun Changes.compareEvent(path: String, baseline: EventManifest, current:
     readerBreaks("$path.schema", baseline.schema, current.schema, schemaChanges, exposure.events)
     if (current.revision == baseline.revision) {
         sensitiveAdded(path, baseline, current, exposure.topics)
+        writeOnlyRemoved(path, baseline, current, exposure.topics)
     }
 }
 
@@ -337,6 +339,29 @@ private fun Changes.sensitiveAdded(
                 "rolling upgrade a node of the older code publishes this event with the value raw, as it does not " +
                 "know to mask it. Raise the event's @Revision, with its @Upgrade from revision ${baseline.revision}: " +
                 "an older node does not publish an event of a revision it does not know",
+        )
+    }
+}
+
+/**
+ * A property of an event of a published stream that its baseline marked write-only and the current one does not, at
+ * the same revision ([WriteOnlySchemas.places]): breaking, each by its path (#7711). During a rolling upgrade a node of
+ * the baseline's code publishes the newer nodes' events too, and removes from each the property its schema still
+ * marks write-only: their subscribers never get it, for good. A raised revision is the way out, as for a
+ * `@Sensitive` value added ([sensitiveAdded]): a node does not publish an event of a revision it does not know.
+ */
+private fun Changes.writeOnlyRemoved(path: String, baseline: EventManifest, current: EventManifest, topics: List<String>) {
+    if (topics.isEmpty()) return
+    val before = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to baseline.schema), schemas.baselineDefs)
+    val after = WriteOnlySchemas.places(mapOf(SchemaShapes.REF to current.schema), schemas.currentDefs)
+    before.filter { (place, writeOnly) -> writeOnly && after[place] == false }.keys.forEach { place ->
+        breaking(
+            "$path.schema.$place",
+            "a write-only mark removed from the event ${current.name} ($place) at revision ${current.revision}, which " +
+                "the published stream ${topics.joinToString(", ")} carries: during a rolling upgrade a node of the " +
+                "older code removes the property from this event as it publishes it, for good. Raise the event's " +
+                "@Revision, with its @Upgrade from revision ${baseline.revision}: an older node does not publish an " +
+                "event of a revision it does not know",
         )
     }
 }

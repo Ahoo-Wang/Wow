@@ -21,6 +21,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.WriteOnlySchemas
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -97,6 +98,9 @@ class PayloadMasks(
 
     private val maskers = ConcurrentHashMap<MaskKey, Optional<SchemaMasker>>()
 
+    /** What a writer removes of each schema of the node's Manifest, by its reference; empty for nothing (#7711). */
+    private val removers = ConcurrentHashMap<String, Optional<WriteOnlyRemover>>()
+
     /** Each schema compiled as a snapshot's `state` is ([declared]), by where it is; empty when its Manifest has none. */
     private val schemas = ConcurrentHashMap<SchemaKey, Optional<QueryModelSchema>>()
 
@@ -118,7 +122,7 @@ class PayloadMasks(
 
     override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
         val aggregate = aggregate(type) ?: return null
-        return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))
+        return writerMaskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))
     }
 
     /** The masked fields of a state of [type], by their paths within the state: those [state] masks it at. */
@@ -195,7 +199,7 @@ class PayloadMasks(
             return null
         }
         val schema = eventSchema(type, event) ?: return if (masksUnknown) WHOLE else null
-        return maskOf(MaskKey(type.context, schema.ref, revealsDisplay, prunes = false))
+        return writerMaskOf(MaskKey(type.context, schema.ref, revealsDisplay, prunes = false))
     }
 
     /**
@@ -247,6 +251,26 @@ class PayloadMasks(
         val masker = masker(key) ?: return null
         return { payload -> mask(masker, payload) }
     }
+
+    /**
+     * A writer's mask of [key]'s schema: its write-only properties removed ([removerOf]), then masked as a read masks
+     * it, without trimming; null when it removes and masks nothing (#7711).
+     */
+    private fun writerMaskOf(key: MaskKey): ((JsonNode) -> JsonNode)? {
+        val masker = masker(key)
+        val remover = removerOf(key.schema)
+        if (masker == null && remover == null) return null
+        return { payload ->
+            remover?.remove(payload)
+            if (masker == null) payload else mask(masker, payload)
+        }
+    }
+
+    /** What a writer removes of a payload of the schema [ref] of the node's Manifest: its write-only properties. */
+    private fun removerOf(ref: String): WriteOnlyRemover? = removers.computeIfAbsent(ref) {
+        val removal = if (holds(manifest, it)) WriteOnlySchemas.removal(mapOf(REF to it), manifest.defs) else null
+        Optional.ofNullable(removal?.let(::WriteOnlyRemover))
+    }.orElse(null)
 
     private fun eventSchema(type: AggregateType, name: String): EventSchema? =
         eventSchemas.computeIfAbsent(EventKey(type, name)) { key ->
