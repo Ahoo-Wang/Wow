@@ -368,42 +368,45 @@ class HttpQueryApiTest {
 
     data class BoxLabelled(val label: String)
 
-    @Test
-    fun `a peer's events should decode as the classes its contract names, by the names a node answers, and as trees otherwise`(): Unit =
-        runBlocking {
-            val delivered = "mail.BoxDelivered"
-            val labelled = BoxLabelled::class.java.name
-            val contract = Manifest(
-                contexts = listOf(
-                    ContextManifest(
-                        "mail",
-                        aggregates = listOf(
-                            AggregateManifest(
-                                "box",
-                                state = StateManifest(Manifest.schemaRef("mail.BoxState")),
-                                events = listOf(
-                                    // Its class by the schema's x-wow-class.
-                                    EventManifest("delivered", schema = Manifest.schemaRef(delivered)),
-                                    // Its class by the schema's key, its binary name; a former name, and one written
-                                    // in full.
-                                    EventManifest(
-                                        "labelled",
-                                        aliases = listOf("tagged", "mail.box.marked"),
-                                        schema = Manifest.schemaRef(labelled),
-                                    ),
-                                    // A class this class path lacks.
-                                    EventManifest("lost", schema = Manifest.schemaRef("mail.BoxLost")),
+    /** A contract of `mail.box` whose events name their classes in each way a contract may, and one it lacks. */
+    private fun boxEvents(): Manifest {
+        val delivered = "mail.BoxDelivered"
+        return Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "mail",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "box",
+                            state = StateManifest(Manifest.schemaRef("mail.BoxState")),
+                            events = listOf(
+                                // Its class by the schema's x-wow-class.
+                                EventManifest("delivered", schema = Manifest.schemaRef(delivered)),
+                                // Its class by the schema's key, its binary name; a former name, and one written in
+                                // full.
+                                EventManifest(
+                                    "labelled",
+                                    aliases = listOf("tagged", "mail.box.marked"),
+                                    schema = Manifest.schemaRef(BoxLabelled::class.java.name),
                                 ),
+                                // A class this class path lacks.
+                                EventManifest("lost", schema = Manifest.schemaRef("mail.BoxLost")),
                             ),
                         ),
                     ),
                 ),
-                defs = mapOf(delivered to mapOf(CLASS_KEYWORD to BoxDelivered::class.java.name)),
-            )
+            ),
+            defs = mapOf(delivered to mapOf(CLASS_KEYWORD to BoxDelivered::class.java.name)),
+        )
+    }
+
+    @Test
+    fun `a peer's events should decode as the classes its contract names, by the names a node answers, and as trees otherwise`(): Unit =
+        runBlocking {
             val events = WowClient.builder()
                 .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
                 .service("reader-service")
-                .contracts(listOf(ManifestFragment("test", contract)))
+                .contracts(listOf(ManifestFragment("test", boxEvents())))
                 .build()
                 .queries
                 .of(Caller.of(tenantId = "t1"))
