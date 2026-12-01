@@ -42,6 +42,7 @@ import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclarationBuilder
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySchemaSourcePriority
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -197,6 +198,27 @@ class WriteOnlyMasksTest {
                     ),
                 ) to "number"
                 ),
+            "a map beside a removal below a union" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("A", "card" to mapOf("type" to "object", "additionalProperties" to string)),
+                        mapOf("type" to "object", "additionalProperties" to classOf("Wallet", "secret" to pin)),
+                    ),
+                ) to "secret"
+                ),
+            "the reverse" to (
+                mapOf(
+                    "oneOf" to listOf(
+                        classOf("A", "card" to classOf("Wallet", "secret" to pin)),
+                        mapOf(
+                            "type" to "object",
+                            "additionalProperties" to mapOf("type" to "object", "additionalProperties" to string),
+                        ),
+                    ),
+                ) to "secret"
+                ),
+            "a class of no type beside a removal" to
+                (mapOf("oneOf" to listOf(written, mapOf("x-wow-class" to "shop.X"))) to "code"),
             "a type id's tuple" to (mapOf("oneOf" to listOf(tuple("a", written), tuple("b", readable))) to "code"),
             "an array's items" to (mapOf("type" to "array", "items" to pin) to "value"),
             "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
@@ -363,5 +385,52 @@ class WriteOnlyMasksTest {
         }
         // Of another kind with no removal below it, as before.
         masks.state(type, json("""{"note":[1]}""")).toString().assert().isEqualTo("""{"note":[1]}""")
+    }
+
+    @Test
+    fun `a stored container of a kind one alternative admits, or an empty one, is read and written as before`() {
+        val card = classOf("Card", "number" to pin)
+        val strings = mapOf("type" to "array", "items" to string)
+        val shapes = ManifestFixtures.stateManifest(
+            mapOf(
+                "tags" to mapOf("oneOf" to listOf(card, strings)),
+                "mixed" to mapOf("type" to "object", "additionalProperties" to mapOf("oneOf" to listOf(card, strings))),
+                "card" to card,
+            ),
+        )
+        val masks = PayloadMasks(shapes)
+        val stored = """{"tags":["a"],"mixed":{"k":["b"],"c":{"number":"1"}},"card":[]}"""
+        val answered = """{"tags":["a"],"mixed":{"k":["b"],"c":{}},"card":[]}"""
+        masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+            .isEqualTo(answered)
+    }
+
+    /** The snapshot schema of [manifest] under a bean's declaration [declare], of higher priority. */
+    private fun withBean(manifest: Manifest, declare: QuerySchemaDeclarationBuilder.() -> Unit) = runBlocking {
+        val bean = object : QuerySchemaSource {
+            override val priority: Int = QuerySchemaSourcePriority.BEAN
+            override suspend fun load(context: QuerySchemaContext) =
+                BeanQuerySchemaSource(listOf(querySchemaRegistration(type, QueryModel.SNAPSHOT, declare))).load(context)
+        }
+        DefaultQueryModelSchemaProvider(
+            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            listOf(ManifestQuerySchemaSource(manifest), bean),
+            InMemoryQueryStorageAdapter,
+        ).schema()
+    }
+
+    @Test
+    fun `a code declaration that makes a removing object a scalar, or names a removed name through a union, is refused`() {
+        val scalar = ManifestFixtures.stateManifest(mapOf("card" to classOf("Credentials", "password" to pin)))
+        assertThrows<QuerySchemaConflictException> {
+            withBean(scalar) { field("state.card") { types(QueryValueType.STRING) } }
+        }
+        val union = ManifestFixtures.stateManifest(
+            mapOf("x" to mapOf("oneOf" to listOf(classOf("A", "secret" to pin, "a" to string), classOf("B", "other" to string)))),
+        )
+        assertThrows<QuerySchemaConflictException> {
+            withBean(union) { field("state.x.secret") { types(QueryValueType.STRING) } }
+        }
     }
 }

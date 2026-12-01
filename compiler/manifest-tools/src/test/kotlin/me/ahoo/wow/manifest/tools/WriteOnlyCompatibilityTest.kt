@@ -153,4 +153,19 @@ class WriteOnlyCompatibilityTest {
         val current = BASELINE.def("shop.AddItem", schema("productId" to STRING, "pin" to hidden))
         ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }.assert().isEmpty()
     }
+
+    @Test
+    fun `a published event's existing property made write-only through another allOf member breaks`() {
+        val baseline = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, "pin" to STRING))
+        val marked = mapOf(
+            "allOf" to listOf(
+                schema("productId" to STRING, "pin" to STRING),
+                mapOf("properties" to mapOf("pin" to mapOf("writeOnly" to true))),
+            ),
+        )
+        val current = BASELINE.def("shop.ItemAdded", marked)
+        ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }.assert().anyMatch {
+            it.startsWith("BREAKING $CART.events[ItemAdded].schema.pin: a write-only mark added")
+        }
+    }
 }

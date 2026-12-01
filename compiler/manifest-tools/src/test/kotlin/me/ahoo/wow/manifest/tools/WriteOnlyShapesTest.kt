@@ -215,6 +215,11 @@ class WriteOnlyShapesTest {
             "an open object one level down" to
                 """{"oneOf":[{"type":"object","properties":{"card":$written}},""" +
                 """{"type":"object","properties":{"card":$map}}]}""",
+            // An open object anywhere below a union that holds a removal anywhere below it.
+            "a map of the removal beside an object's map" to
+                """{"oneOf":[{"type":"object","properties":{"card":$map}},""" +
+                """{"type":"object","additionalProperties":$written}]}""",
+            "a class of no type beside a removal" to """{"oneOf":[$written,{"x-wow-class":"shop.X"}]}""",
         ).forEach { (shape, schema) ->
             refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert().describedAs(shape)
                 .contains("shop.plan state: state.cards", "write-only", "code")

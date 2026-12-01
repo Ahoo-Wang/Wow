@@ -37,6 +37,7 @@ class CatalogWriteOnlyMarksTest {
                     "x-wow-sensitive" to mapOf("level" to "display"),
                 ),
                 "referred" to mapOf("\$ref" to "#/\$defs/Shown", "writeOnly" to true),
+                "later" to mapOf("\$ref" to "#/\$defs/Later", "writeOnly" to true),
                 "kept" to mapOf(
                     "type" to "string",
                     "writeOnly" to true,
@@ -53,6 +54,12 @@ class CatalogWriteOnlyMarksTest {
             ),
         ),
         "Secret" to mapOf("type" to "string", "writeOnly" to true),
+        // Its reference write-only, the definition at a level this version does not know with a mask that keeps an end.
+        "Later" to mapOf(
+            "type" to "string",
+            "x-wow-sensitive" to mapOf("level" to "later"),
+            "x-wow-mask" to mapOf("keepPrefix" to 0, "keepSuffix" to 4),
+        ),
         // Its reference write-only, the definition sensitive at the same level with a mask that keeps an end.
         "Shown" to mapOf(
             "type" to "string",
@@ -71,6 +78,8 @@ class CatalogWriteOnlyMarksTest {
             CatalogSensitive("state.shown", "confidential", ""),
             CatalogSensitive("state.kept", "confidential", ""),
             CatalogSensitive("state.referred", "confidential", ""),
+            // The unknown level ranks first, as readers read it; the write-only mark keeps the whole mask.
+            CatalogSensitive("state.later", "later", ""),
         )
     }
 }
