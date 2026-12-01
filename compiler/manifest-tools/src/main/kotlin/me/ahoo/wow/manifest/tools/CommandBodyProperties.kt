@@ -16,10 +16,6 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.databind.BeanProperty
-import tools.jackson.databind.JavaType
-import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
-import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 
 /**
  * The properties of a command's body Wow reads its aggregate's id and the time it records from (#7672). The Manifest
@@ -31,6 +27,11 @@ import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
  *   peer reads back holds a stored or write-only time;
  * - Wow's JSON ([WowJson], which writes a computed property too): a node that sends a command reads a computed id from
  *   it, and the command's ref carries it; a computed time the command computes on each node.
+ *
+ * Each writer is asked by its own serializer ([CommandBodyJson.properties], with `WowJson`'s mapper for Wow's JSON),
+ * which a test holds to what it writes of an instance. Where a writer cannot say a class's properties from the class
+ * (a class-level serializer of its own, `@JsonValue`, `@JsonAnyGetter`, a value class), the generation does not
+ * refuse: unknown passes. A delegating creator's class is written whole, and both writers still say its properties.
  *
  * A property neither writes has no value a node or a peer can read: an ignored one (a `@JsonIgnore` on any of its
  * accessors, its setter's included, one inside an annotation that bundles Jackson's, or its name in the class's
@@ -51,7 +52,11 @@ internal object CommandBodyProperties {
                         command.idProperty?.let { "@AggregateId" to it },
                         command.occurredAtProperty?.let { "@OccurredAt" to it },
                     )
-                    val written = CommandBodyJson.properties(type) + written(type)
+                    // A writer that cannot say the class's properties from the class (a class-level serializer of its
+                    // own, @JsonValue, @JsonAnyGetter, a value class) leaves it unknown, and unknown passes.
+                    val body = CommandBodyJson.properties(type) ?: return@forEach
+                    val wow = CommandBodyJson.properties(type, WowJson.mapper) ?: return@forEach
+                    val written = body + wow
                     named.filterNot { (_, property) -> property in written }.forEach { (mark, property) ->
                         val what = "its $mark property $property"
                         add("$label: $what is written neither by a node's body nor by Wow's JSON")
@@ -68,25 +73,4 @@ internal object CommandBodyProperties {
             "reads a value of it: remove what leaves it out (a @JsonIgnore on any of its accessors, its setter's " +
             "included, or in an annotation that bundles one, or its name in @JsonIgnoreProperties), or mark a " +
             "property Wow's JSON writes."
-
-    /** The names of the properties Wow's JSON writes of [type], as its serializer has them. */
-    private fun written(type: Class<*>): Set<String> {
-        val names = HashSet<String>()
-        WowJson.mapper.acceptJsonFormatVisitor(
-            WowJson.mapper.constructType(type),
-            object : JsonFormatVisitorWrapper.Base() {
-                override fun expectObjectFormat(type: JavaType): JsonObjectFormatVisitor =
-                    object : JsonObjectFormatVisitor.Base(context) {
-                        override fun property(prop: BeanProperty) {
-                            names += prop.name
-                        }
-
-                        override fun optionalProperty(prop: BeanProperty) {
-                            names += prop.name
-                        }
-                    }
-            },
-        )
-        return names
-    }
 }

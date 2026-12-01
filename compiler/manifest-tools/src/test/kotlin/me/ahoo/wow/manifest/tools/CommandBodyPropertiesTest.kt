@@ -29,6 +29,36 @@ import org.junit.jupiter.api.assertThrows
 
 data class BodyStock(val quantity: Int)
 
+/** A command a serializer of its own writes: no writer can say its properties from the class. */
+@tools.jackson.databind.annotation.JsonSerialize(using = OwnBodySerializer::class)
+data class OwnBody(val productId: String)
+
+class OwnBodySerializer : tools.jackson.databind.ValueSerializer<OwnBody>() {
+    override fun serialize(
+        value: OwnBody,
+        gen: tools.jackson.core.JsonGenerator,
+        ctxt: tools.jackson.databind.SerializationContext,
+    ) {
+        gen.writeStartObject()
+        gen.writeStringProperty("productId", value.productId)
+        gen.writeEndObject()
+    }
+}
+
+/** A command that writes entries of its own beside its properties. */
+data class EntriesBody(val quantity: Int) {
+    @get:com.fasterxml.jackson.annotation.JsonAnyGetter
+    val entries: Map<String, String> get() = mapOf("productId" to "p-1")
+}
+
+/** A command written as one of its values. */
+data class ValueBody(@get:com.fasterxml.jackson.annotation.JsonValue val productId: String)
+
+/** A command read through a delegating creator, which the body a node writes writes whole: still asked. */
+class DelegatedBody
+@com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING)
+constructor(val productId: String)
+
 /** An id Wow's JSON leaves out and the body a node writes holds (#7657): every node reads it from the body. */
 data class WriteOnlyId(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val productId: String, val quantity: Int)
 
@@ -136,6 +166,20 @@ class CommandBodyPropertiesTest {
             "(${IdReadOnly::class.java.name}): its @AggregateId property productId is written neither by a node's body " +
                 "nor by Wow's JSON",
         )
+    }
+
+    @Test
+    fun `a command a writer cannot say the properties of from its class should pass, unknown`() {
+        val asObject = """{"type":"object","properties":{"productId":{"type":"string"}}}"""
+        listOf(OwnBody::class.java, EntriesBody::class.java, ValueBody::class.java).forEach { type ->
+            val overrides = mapOf(type.name to asObject).takeIf { type != EntriesBody::class.java }.orEmpty()
+            SchemaIntrospector(javaClass.classLoader, overrides).complete(fragment(type, idProperty = "productId"))
+                .defs.assert().describedAs(type.name).isNotEmpty()
+        }
+        // A delegating creator's class is written whole, and asked as any other: a property neither writes is refused.
+        complete(fragment(DelegatedBody::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
+        refusal(fragment(DelegatedBody::class.java, idProperty = "missing")).assert()
+            .contains("its @AggregateId property missing is written neither by a node's body nor by Wow's JSON")
     }
 
     @Test
