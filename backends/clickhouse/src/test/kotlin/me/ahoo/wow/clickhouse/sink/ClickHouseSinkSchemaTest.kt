@@ -236,6 +236,56 @@ class ClickHouseSinkSchemaTest {
     }
 
     @Test
+    fun `a Java state's references, nullable since #7706, change their flat columns, which the Sink refuses`() {
+        // A Java state's properties as the Manifest's generator describes them before #7706 and since: a reference
+        // (a String, a boxed Long, a BigDecimal) is nullable whatever marks it; a primitive is as it was.
+        fun state(nullable: Boolean): Map<String, Any?> {
+            fun type(name: String): Any = if (nullable) listOf(name, "null") else name
+            return mapOf(
+                "type" to "object",
+                "properties" to linkedMapOf(
+                    "owner" to mapOf("type" to type("string")),
+                    "limit" to mapOf("type" to type("integer"), "format" to "int64"),
+                    "balance" to mapOf(
+                        "type" to type("number"),
+                        "format" to "decimal",
+                        "x-wow-decimal" to mapOf("scale" to 2),
+                    ),
+                    "count" to mapOf("type" to "integer", "format" to "int32"),
+                ),
+            )
+        }
+        val before = FlatColumns.of(state(nullable = false), emptySet())
+        val since = FlatColumns.of(state(nullable = true), emptySet())
+        before.assert().containsExactly(
+            FlatColumn("owner", "String", "JSONExtractString(state, 'owner')"),
+            FlatColumn("limit", "Int64", "JSONExtract(state, 'limit', 'Int64')"),
+            FlatColumn("balance", "Decimal(38, 2)", "toDecimal128OrZero(state_numbers['balance'], 2)"),
+            FlatColumn("count", "Int64", "JSONExtract(state, 'count', 'Int64')"),
+        )
+        since.assert().containsExactly(
+            FlatColumn("owner", "Nullable(String)", "JSONExtract(state, 'owner', 'Nullable(String)')"),
+            FlatColumn("limit", "Nullable(Int64)", "JSONExtract(state, 'limit', 'Nullable(Int64)')"),
+            FlatColumn("balance", "Nullable(Decimal(38, 2))", "toDecimal128OrNull(state_numbers['balance'], 2)"),
+            FlatColumn("count", "Int64", "JSONExtract(state, 'count', 'Int64')"),
+        )
+        // A table an earlier release created holds the earlier columns: this release refuses it until an operator
+        // drops the tables and raises the Sink's generation.
+        val created = ClickHouseSinkSchema(ORDER, "default", AggregateSinkOptions(), before).computed
+            .map { ClickHouseColumn(it.name, it.type, it.comment) }
+        val state = ClickHouseSinkSchema(ORDER, "default", AggregateSinkOptions(), since).expected
+            .single { it.name == "shop_order_state" }
+        val problem = state.mismatch(ClickHouseSinkSchema.STATE_COLUMNS + created)
+        problem.assert().contains(
+            "owner String (${created[0].computed}), which this version computes as Nullable(String)",
+            "limit Int64 (${created[1].computed}), which this version computes as Nullable(Int64)",
+            "balance Decimal(38, 2) (${created[2].computed}), which this version computes as Nullable(Decimal(38, 2))",
+            "cannot change a column's definition without rewriting every row",
+        )
+        problem.assert().doesNotContain("count")
+    }
+
+    @Test
     fun `a table should hold at least the Sink's columns, each of its type, in any order, others no reason`() {
         val schema = ClickHouseSinkSchema(ORDER, "default", AggregateSinkOptions(), emptyList())
         val events = schema.expected.single { it.name == "shop_order_events" }

@@ -232,7 +232,7 @@ class SchemaIntrospectorTest {
     }
 
     @Test
-    fun `a Java class should have no required or nullable property`() {
+    fun `a Java class's references should take null, and a property no creator takes should not be required`() {
         val java = fragment().let { fragment ->
             val aggregate = fragment.contexts.single().aggregates.single()
             val commands = listOf(CommandManifest("Ship", schema = schemaRef(JavaShipment::class.java.name)))
@@ -245,11 +245,12 @@ class SchemaIntrospectorTest {
         val shipment = defOf(introspector.complete(java), JavaShipment::class.java)
         shipment.containsKey("required").assert().isFalse()
         val properties = shipment["properties"] as Map<*, *>
-        properties["carrier"].assert().isEqualTo(mapOf("type" to "string"))
+        // A Java reference takes null whatever marks it (#7706); a Java list's items are described as never null.
+        properties["carrier"].assert().isEqualTo(mapOf("type" to listOf("string", "null")))
         properties["parcels"].assert().isEqualTo(
-            mapOf("type" to "array", "items" to mapOf("type" to "integer", "format" to "int32")),
+            mapOf("type" to listOf("array", "null"), "items" to mapOf("type" to "integer", "format" to "int32")),
         )
-        (properties["address"] as Map<*, *>)["type"].assert().isEqualTo("object")
+        (properties["address"] as Map<*, *>)["type"].assert().isEqualTo(listOf("object", "null"))
     }
 
     @Test

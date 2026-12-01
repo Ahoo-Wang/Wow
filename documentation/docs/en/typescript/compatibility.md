@@ -166,6 +166,6 @@ node .github/scripts/fetcher-floor.mjs pin 6.1.1 && pnpm install --no-frozen-loc
 
 ## Exact numbers and projected results
 
-A Manifest field of a Kotlin `Long`, `BigInteger` or `BigDecimal` (schema format `int64`, `bigint` or `decimal`) is a `string` in the generated types, with its digits exactly as the service wrote them; the wire still carries JSON numbers ([Generate a Client](./generate#exact-numbers)). 9.x generated `number`.
+A Manifest field of a Kotlin `Long`, `UInt`, `BigInteger`, `ULong`, `BigDecimal` or `Number` (schema format `int64`, `bigint` or `decimal`) is a `string` in the generated types, with its digits exactly as the service wrote them; the wire still carries JSON numbers ([Generate a Client](./generate#exact-numbers)). 9.x generated `number`.
 
 A query written with literal `projection.include` paths answers records narrowed to those paths; one built with `listQuery` or `pagedQuery`, or with only an exclusion, answers whole records. A calendar filter without a `timeZone` reads its days in UTC ([Read and Query](./queries#relative-time-and-time-zones)).

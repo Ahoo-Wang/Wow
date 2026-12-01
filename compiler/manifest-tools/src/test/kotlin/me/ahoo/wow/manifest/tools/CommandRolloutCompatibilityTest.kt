@@ -154,6 +154,41 @@ class CommandRolloutCompatibilityTest {
             form("a computed property", Computed::class.java, "ADDITIVE $DEPOSIT.doubled: optional field added"),
         )
 
+        private fun javaForm(name: String, before: Class<*>, after: Class<*>, expected: String) =
+            Arguments.of(name, before, after, expected)
+
+        /**
+         * A Java command's body: a reference added is taken, as nullable whatever marks it; a primitive added is
+         * refused, required when a record's creator takes it, a rollout break when a bean's setter does.
+         */
+        @JvmStatic
+        fun javaForms(): List<Arguments> = listOf(
+            javaForm(
+                "a record's reference",
+                JavaDeposits.Deposit::class.java,
+                JavaDeposits.Noted::class.java,
+                "ADDITIVE $DEPOSIT.note: optional field added",
+            ),
+            javaForm(
+                "a record's primitive",
+                JavaDeposits.Deposit::class.java,
+                JavaDeposits.Prioritized::class.java,
+                "BREAKING $DEPOSIT.priority: $REQUIRED",
+            ),
+            javaForm(
+                "a bean's reference",
+                JavaDeposits.Bean::class.java,
+                JavaDeposits.NotedBean::class.java,
+                "ADDITIVE $DEPOSIT.note: optional field added",
+            ),
+            javaForm(
+                "a bean's primitive",
+                JavaDeposits.Bean::class.java,
+                JavaDeposits.PrioritizedBean::class.java,
+                "BREAKING $DEPOSIT.priority: $DEFAULTED",
+            ),
+        )
+
         private fun shape(name: String, property: Any?, expected: String) = Arguments.of(name, property, expected)
 
         /** Schemas of a property added to a command, as the generator writes them and as a hand-written one may. */
@@ -265,6 +300,18 @@ class CommandRolloutCompatibilityTest {
         expected: String,
     ) {
         changes(manifest(mapOf("Deposit" to Deposit::class.java)), manifest(mapOf("Deposit" to type)))
+            .assert().describedAs(name).containsExactly(expected)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("javaForms")
+    fun `a property added to a Java command's body should be taken when a reference, refused when a primitive`(
+        name: String,
+        before: Class<*>,
+        after: Class<*>,
+        expected: String,
+    ) {
+        changes(manifest(mapOf("Deposit" to before)), manifest(mapOf("Deposit" to after)))
             .assert().describedAs(name).containsExactly(expected)
     }
 
