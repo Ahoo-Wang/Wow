@@ -17,14 +17,17 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.NullUnmarked;
 import org.jspecify.annotations.Nullable;
 
-/** A record in a JSpecify null-marked scope: a reference is never null unless {@code @Nullable} marks it (#7706). */
+/**
+ * A record in a JSpecify null-marked scope, which says its references are never null: Wow's JSON reads one a body leaves
+ * out as null all the same, so its schema takes null for each, the mark not read (#7706).
+ */
 @NullMarked
 public record JavaNullMarked(String plain, @Nullable String marked, int count, Nested nested, Loose loose) {
-    /** A class nested in the scope, which it reaches. */
+    /** A class nested in the scope, which it reaches: its reference takes null as well. */
     public record Nested(String code) {
     }
 
-    /** A class nested in the scope that leaves it: its references take null again. */
+    /** A class nested in the scope that leaves it: its reference takes null, as every one does. */
     @NullUnmarked
     public record Loose(String code) {
     }

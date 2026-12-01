@@ -245,7 +245,7 @@ class SchemaIntrospectorTest {
         val shipment = defOf(introspector.complete(java), JavaShipment::class.java)
         shipment.containsKey("required").assert().isFalse()
         val properties = shipment["properties"] as Map<*, *>
-        // A Java reference takes null unless a mark names it never null (#7706); an array's items are as written.
+        // A Java reference takes null whatever marks it (#7706); a Java list's items are described as never null.
         properties["carrier"].assert().isEqualTo(mapOf("type" to listOf("string", "null")))
         properties["parcels"].assert().isEqualTo(
             mapOf("type" to listOf("array", "null"), "items" to mapOf("type" to "integer", "format" to "int32")),
