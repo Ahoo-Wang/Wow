@@ -1,0 +1,242 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
+
+/**
+ * A payload's class reads only what its writer writes (#7684, #7702): the body a node writes for a command, which Wow
+ * writes again on every hop, and Wow's JSON for an event, which the log holds. A value the class reads and its writer
+ * leaves out is lost there, so the Manifest's generation refuses it, asking Jackson's description of the class and the
+ * writer itself. One rule, two writers: a write-only property travels on a command and is refused on an event.
+ */
+class UnwrittenReadsTest {
+    data class Account(val balance: Int)
+
+    /** A: a constructor parameter no property holds, write-only (#7684's `Knock`). */
+    class Knock(val note: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) pin: String?) {
+        val hasPin: Boolean = pin != null
+    }
+
+    /** B: a constructor parameter no property holds, required. */
+    class Plain(val note: String, pin: String) {
+        init {
+            require(pin.isNotEmpty())
+        }
+    }
+
+    /** C: a `private val` that is not write-only. */
+    class Hidden(val note: String, private val pin: String) {
+        fun pinLength(): Int = pin.length
+    }
+
+    /** D: a setter with no getter. */
+    class SetOnly {
+        var note: String = ""
+        private var secret: String = ""
+
+        fun setPin(value: String) {
+            secret = value
+        }
+
+        fun pinLength(): Int = secret.length
+    }
+
+    /** E: a builder that reads a property the built class keeps no getter of. */
+    @JsonDeserialize(builder = Built.Builder::class)
+    class Built private constructor(val note: String, private val pin: String) {
+        fun pinLength(): Int = pin.length
+
+        @JsonPOJOBuilder(withPrefix = "with")
+        class Builder {
+            private var note: String = ""
+            private var pin: String = ""
+
+            fun withNote(value: String): Builder = apply { note = value }
+
+            fun withPin(value: String): Builder = apply { pin = value }
+
+            fun build(): Built = Built(note, pin)
+        }
+    }
+
+    /** F: an any-setter with no any-getter, its entries kept in a map the class writes as a property. */
+    class Bag(val note: String) {
+        val extra: MutableMap<String, Any?> = mutableMapOf()
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            extra[key] = value
+        }
+    }
+
+    /** G: values that hold A. */
+    data class Holder(val knock: Knock, val knocks: List<Knock> = emptyList())
+
+    /** A write-only property: the body a node writes holds it, and Wow's JSON leaves it out. */
+    data class Pinned(val note: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
+
+    /** Entries an any-getter gives and an any-setter reads. */
+    class Entries(val note: String) {
+        private val entries: MutableMap<String, Any?> = mutableMapOf()
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            entries[key] = value
+        }
+
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = entries
+    }
+
+    /** Read by a deserializer of its own, which no writer can see into. */
+    @JsonDeserialize(using = CodedReader::class)
+    class Coded(val note: String, code: String?) {
+        val coded: Boolean = code != null
+    }
+
+    class CodedReader : ValueDeserializer<Coded>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Coded {
+            val tree = ctxt.readTree(p)
+            return Coded(tree.get("note").asString(), tree.get("code")?.asString())
+        }
+    }
+
+    /** Neither read nor written: ignored, with the default its class gives. */
+    data class Ignored(val note: String, @JsonIgnore val trace: String = "")
+
+    /** A computed property: written, and read into nothing. */
+    data class Computed(val note: String) {
+        val length: Int get() = note.length
+    }
+
+    companion object {
+        private const val COMMANDS = "Commands whose classes read a value the body a node writes leaves out"
+        private const val EVENTS = "Events whose classes read a value Wow's JSON leaves out"
+
+        private fun row(type: Class<*>, vararg lines: String) = Arguments.of(type.simpleName, type, lines.toList())
+
+        private fun name(type: Class<*>) = type.name
+
+        /** Each shape the probe of #7684 found, refused alike on a command and on an event, each line as named. */
+        @JvmStatic
+        fun shapes(): List<Arguments> = listOf(
+            row(Knock::class.java, "pin, a constructor parameter of ${name(Knock::class.java)}"),
+            row(Plain::class.java, "pin, a constructor parameter of ${name(Plain::class.java)}"),
+            row(Hidden::class.java, "pin, a constructor parameter of ${name(Hidden::class.java)}"),
+            row(SetOnly::class.java, "pin, a setter of ${name(SetOnly::class.java)}"),
+            row(Built::class.java, "pin, a property of its builder ${name(Built.Builder::class.java)}"),
+            row(Bag::class.java, "the entries the @JsonAnySetter of ${name(Bag::class.java)} reads"),
+            row(
+                Holder::class.java,
+                "knock.pin, a constructor parameter of ${name(Knock::class.java)}",
+                "knocks[].pin, a constructor parameter of ${name(Knock::class.java)}",
+            ),
+        )
+    }
+
+    private fun reserve(type: Class<*>) = CommandManifest("Reserve", schema = schemaRef(type.name))
+
+    private fun reserved(type: Class<*>) = EventManifest("Reserved", schema = schemaRef(type.name))
+
+    private fun fragment(command: Class<*>? = null, event: Class<*>? = null) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "stock",
+                        state = StateManifest(schemaRef(Account::class.java.name)),
+                        commands = listOfNotNull(command).map(::reserve),
+                        events = listOfNotNull(event).map(::reserved),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun complete(fragment: Manifest): Manifest = SchemaIntrospector(javaClass.classLoader).complete(fragment)
+
+    private fun refusal(fragment: Manifest): String =
+        assertThrows<IllegalStateException> { complete(fragment) }.message.orEmpty()
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("shapes")
+    fun `a command whose class reads a value the body a node writes leaves out should fail the generation`(
+        name: String,
+        type: Class<*>,
+        lines: List<String>,
+    ) {
+        val label = "shop.stock command Reserve (${type.name})"
+        refusal(fragment(command = type)).assert().describedAs(name)
+            .contains(COMMANDS)
+            .contains(lines.map { "$label: $it" })
+            .contains(
+                "Wow writes a command again from its object on every hop it makes",
+                "a val, write-only if it is a secret",
+            )
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("shapes")
+    fun `an event whose class reads a value Wow's JSON leaves out should fail the generation`(
+        name: String,
+        type: Class<*>,
+        lines: List<String>,
+    ) {
+        val label = "shop.stock event Reserved (${type.name})"
+        refusal(fragment(event = type)).assert().describedAs(name)
+            .contains(EVENTS)
+            .contains(lines.map { "$label: $it" })
+            .contains("The log holds what Wow's JSON writes of an event, and a write-only value is in none of it")
+    }
+
+    @Test
+    fun `a write-only property should travel on a command and be refused on an event, by the same rule`() {
+        complete(fragment(command = Pinned::class.java)).defs.assert().containsKey(Pinned::class.java.name)
+        refusal(fragment(event = Pinned::class.java)).assert().contains(
+            "shop.stock event Reserved (${Pinned::class.java.name}): pin, a constructor parameter of " +
+                Pinned::class.java.name,
+        )
+    }
+
+    @Test
+    fun `what a writer writes whole, what is ignored and what is computed should pass, on a command and an event`() {
+        listOf(Entries::class.java, Coded::class.java, Ignored::class.java, Computed::class.java).forEach { type ->
+            complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name)
+                .containsKey(type.name)
+        }
+    }
+}
