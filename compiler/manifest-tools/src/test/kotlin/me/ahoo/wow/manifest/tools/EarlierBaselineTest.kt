@@ -95,7 +95,7 @@ class EarlierBaselineTest {
                     "a ULong cannot hold every Long: $stateRead",
                 "ADDITIVE $state.total: maximum 18446744073709551615 imposed",
                 "ADDITIVE $state.total: minimum 0 imposed",
-                "BREAKING $state.rate: range changed from no format (a Double) to decimal (a BigDecimal): " +
+                "BREAKING $state.rate: range changed from no format (a Double) to decimal (a Number): " +
                     "Wow's JSON writes a Double's NaN and infinities as strings, which no BigDecimal reads: $stateRead",
                 // A Java reference, now nullable: more an input takes, more an output's readers meet.
                 "ADDITIVE $command.owner: type widened from [string] to [null, string]",

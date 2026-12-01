@@ -338,7 +338,9 @@ internal object WireTypes {
         val range = rangeOf(schema)
         val format = (schema[FORMAT] as? String)?.takeIf(::isNumeric)
         val written = format ?: if (range == null) "no type" else "no format"
-        return "$written (${named(range)})"
+        // A Number holds a decimal's range, and reads an integer as the narrowest class that holds it: named as itself.
+        val name = if (schema[CLASS_KEYWORD] == Number::class.java.name) "a Number" else named(range)
+        return "$written ($name)"
     }
 
     /** Whether every value of the numeric range [narrower] is one of [wider], exactly ([WITHIN]); null is any value. */
