@@ -19,12 +19,20 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
+import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.hostProperties
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
+import org.springframework.core.io.ByteArrayResource
 
 /**
  * `wow.cosec.authorizer.enabled` true where no CoSec authorizer can be wired refuses the start and says why (decision
@@ -82,5 +90,34 @@ class CoSecAuthorizerSwitchTest {
         }
         // Off, nothing is asked of CoSec, and the node starts without it.
         startHost(withCoSec, "wow.cosec.mode" to "gateway").close()
+    }
+
+    /**
+     * The condition that wires CoSec's authorizer reads the switch before the properties bean is bound
+     * ([WowProperties.of]), and reads it as the bean does (#7663): a file's `wow:` with nothing after it hides no
+     * variable from it.
+     */
+    @Test
+    fun `an empty wow in a file beside the switch's variable wires CoSec's authorizer as the bean reads it`() {
+        val environment = StandardEnvironment().apply {
+            propertySources.replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                SystemEnvironmentPropertySource(
+                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    mapOf<String, Any>("WOW_COSEC_AUTHORIZER_ENABLED" to "true"),
+                ),
+            )
+            YamlPropertySourceLoader().load("application.yaml", ByteArrayResource("wow:\n".toByteArray()))
+                .forEach(propertySources::addLast)
+        }
+        val context = SpringApplicationBuilder(HostTestApp::class.java, CoSecDecides::class.java)
+            .environment(environment)
+            .properties(hostProperties + withCoSec)
+            .run()
+        Host(context).use {
+            it.context.getBean(WowProperties::class.java).cosec.authorizer.enabled.assert().isTrue()
+            it.context.getBeansOfType(CommandAuthorizer::class.java).values.single()
+                .assert().isInstanceOf(CoSecCommandAuthorizer::class.java)
+        }
     }
 }
