@@ -154,14 +154,16 @@ class NumberFormatCompatibilityTest {
                 .compare("s", "#/\$defs/t", "#/\$defs/t", direction = direction)
                 .map { it.toString() }
         // A stored 2^31 no longer reads back as an Int; a reader generated as an Int cannot hold a Long.
-        compared(long, int, SchemaDirection.STORED).assert()
-            .containsExactly("BREAKING s: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long")
+        compared(long, int, SchemaDirection.STORED).assert().containsExactly(
+            "BREAKING s: range changed from int64 (a Long) to int32 (an Int): an Int cannot hold every Long",
+        )
         compared(long, int, SchemaDirection.OUTPUT).assert()
             .containsExactly("ADDITIVE s: range changed from int64 (a Long) to int32 (an Int)")
         compared(int, long, SchemaDirection.STORED).assert()
             .containsExactly("ADDITIVE s: range changed from int32 (an Int) to int64 (a Long)")
-        compared(int, long, SchemaDirection.OUTPUT).assert()
-            .containsExactly("BREAKING s: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold every Long")
+        compared(int, long, SchemaDirection.OUTPUT).assert().containsExactly(
+            "BREAKING s: range changed from int32 (an Int) to int64 (a Long): an Int cannot hold every Long",
+        )
         // A format of no number keeps the general rule: a format imposed breaks an input.
         compared(STRING, STRING + ("format" to "uuid"), SchemaDirection.INPUT).assert()
             .containsExactly("BREAKING s: format uuid imposed")

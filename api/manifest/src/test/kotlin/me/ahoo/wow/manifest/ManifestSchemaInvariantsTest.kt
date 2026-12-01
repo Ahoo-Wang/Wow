@@ -108,7 +108,10 @@ class ManifestSchemaInvariantsTest {
         fun unstated(): List<Arguments> = listOf(
             Arguments.of("two contexts of one name", repeated(manifest(), aggregate = false)),
             Arguments.of("two aggregates of one name", repeated(manifest(), aggregate = true)),
-            Arguments.of("a requires marker the reader does not know", manifest() + ("requires" to listOf("x-unknown"))),
+            Arguments.of(
+                "a requires marker the reader does not know",
+                manifest() + ("requires" to listOf("x-unknown")),
+            ),
         )
 
         private fun access(name: String) = listOf(mapOf("name" to name, "type" to "string"))
