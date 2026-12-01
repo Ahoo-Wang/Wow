@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import java.util.concurrent.ConcurrentHashMap
@@ -81,7 +82,10 @@ class EventsQuerySchemas(
     fun adapter(type: AggregateType, storage: QueryStorageAdapter): QueryStorageAdapter =
         RevisionStableAdapter(storage, profile(type))
 
-    /** The declaration of [type]'s `events` and of its declared access attributes ([accessDeclaration]), compiled once. */
+    /**
+     * The declaration of [type]'s `events` and of its declared access attributes ([accessDeclaration]), compiled once,
+     * with the indexes the host plans on its log: each access attribute's, the built-in owner and space among them.
+     */
     fun declare(type: AggregateType): List<QuerySchemaDeclaration> {
         val aggregate = manifest.aggregate(type)
         val reader = ManifestSchemaReader(manifest.defs, type.context, strategies)
@@ -102,8 +106,10 @@ class EventsQuerySchemas(
             required = DeclarationValue.Unset,
             items = DeclarationValue.Set(events.items.valueOr(null)?.withVariants(names)),
         )
+        val indexes = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
+            QueryIndexDeclaration.BUILT_IN_ACCESS
         return listOfNotNull(
-            QuerySchemaDeclaration(mapOf(field to structure)),
+            QuerySchemaDeclaration(mapOf(field to structure), indexes),
             aggregate?.let { accessDeclaration(it.access, EventStreamFields.ACCESS) },
         )
     }

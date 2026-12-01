@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.mask.DeclaredOnly
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -56,9 +57,13 @@ class QueryStorageType @InternalWowApi constructor(val value: String) {
  * addresses the field through it; `null` when there is none.
  *
  * [indexed] is the storage's fact that an index backs the field for this capability (a sort or a cursor read in index
- * order): `true` when one does, `false` when the storage runs it without one, `null` when the storage does not say.
- * It never gates a capability: a storage grants what it can run correctly, indexed or not. The descriptor publishes
- * it, and a budget may treat an unindexed sort as expensive ([me.ahoo.wow.query.admission.QueryBudget.unindexedSortExpensive]).
+ * order): `true` when the field leads, after the tenant, an index the model declares ([LogicalQuerySchema.indexes]) or
+ * one the storage creates of its own, `false` when it leads none, `null` when the storage does not say (Elasticsearch,
+ * whose doc values sort every field, and the in-memory reference). A declared index counts whether or not the store
+ * holds it yet: `ddl: validate` refuses a start while one is missing, `auto` creates it, and under `none` nothing
+ * checks it. It never gates a capability: a storage grants what it can run correctly, indexed or not. The descriptor
+ * publishes it, and a budget may treat an unindexed sort as expensive
+ * ([me.ahoo.wow.query.admission.QueryBudget.unindexedSortExpensive]).
  */
 @InternalWowApi
 class QueryFieldBinding(
@@ -85,12 +90,16 @@ class QueryFieldBinding(
 /**
  * The logical definition of a model: the merged value tree of every source, shared unchanged with every
  * native binding snapshot, with the [sensitivity] policy its masked values are protected under. The core builds it; a
- * storage adapter reads its [values], each logical path template with its value, to report its facts.
+ * storage adapter reads its [values], each logical path template with its value, to report its facts, and its
+ * [indexes], the indexes the model declares, each by its logical keys in order (a state's `x-wow-index`, an access
+ * attribute's), whether or not the storage holds them yet: a storage that sorts by its indexes alone says a sort is
+ * indexed ([QueryFieldBindingTemplate.indexed]) where its field leads one of them, after the tenant, or one of its own.
  */
 @WowSpi
 class LogicalQuerySchema @InternalWowApi constructor(
     val root: QueryValueSchema,
     val sensitivity: QuerySensitivityPolicy = QuerySensitivityPolicy.DEFAULT,
+    val indexes: List<QueryIndexDeclaration> = emptyList(),
 ) {
     val values: Map<QueryPathTemplate, QueryValueSchema>
 

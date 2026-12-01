@@ -64,9 +64,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [unindexedSortExpensive] treats a sort the storage runs without an index
  * ([QueryFieldBinding.indexed][me.ahoo.wow.query.schema.QueryFieldBinding.indexed] `false`) as an expensive operator,
- * so an entry that refuses expensive operators refuses it too. It is checked once the schema is known, after the
- * query is resolved; the tie-breakers a cursor appends never count. Off by default: a storage grants a sort it can run
- * correctly, indexed or not.
+ * so an entry that refuses expensive operators refuses it too. A sort is judged by the leading field the caller
+ * wrote; the default order and the tie-breakers admission appends never count, and a storage that does not say
+ * (`null`: Elasticsearch, the in-memory reference) is never refused. PostgreSQL and MongoDB say, from the indexes the
+ * model declares and their own. It is checked once the schema is known, after the query is resolved. Off by default:
+ * a storage grants a sort it can run correctly, indexed or not.
  */
 @WowSpi
 class QueryBudget(

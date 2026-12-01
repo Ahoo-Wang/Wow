@@ -118,13 +118,13 @@ var status: ProductStatus = ProductStatus.DRAFT
     private set
 ```
 
-注解写在字段上（`@field:`），因为编译器从编译后的状态读取它们。
+注解写在字段上（`@field:`），因为编译器从编译后的状态读取它们。键是快照查询模型的字段：系统字段（`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`firstEventTime`、`lastEventTime`，以及操作者的 `operator.id`、`operator.tenantId`、`operator.actedElsewhere` 和 `firstOperator` 的同名字段），聚合声明的访问属性（`access.<name>`），或者 `state.` 路径。构建会拒绝其他的键，并指明索引和键。
 
 ### 排序方向 {#index-sort-direction}
 
 索引在两个方向上都能服务按其键的排序：存储可以正向读，也可以反向读。所以 `@QueryIndex` 没有方向，“最新在前”的列表也不需要方向：
 
-- **全部按最新在前：** 只给时间建索引。按快照最后变更的时间排，就在状态类上写 `@QueryIndex(on = "lastEventTime")`；按状态里的时间字段排（例如 `createdAt`），就在该字段上写 `@field:QueryIndex`。
+- **全部按最新在前：** 只给时间建索引。按快照最后变更的时间排，就在状态类上写 `@QueryIndex(on = "lastEventTime")`；按状态里以纪元毫秒（`Long`）保存的时间字段排（例如 `createdAt`），就在该字段上写 `@field:QueryIndex`。以日期字符串保存的时间（`Instant`，`format: date-time`）在 PostgreSQL 和 MongoDB 上会在启动时被拒绝，它们把它存为既不能比较范围也不能排序的文本；Elasticsearch 会为它建索引。
 - **某个状态内按最新在前：** 在 `status` 上写 `@field:QueryIndex(with = ["lastEventTime"])`。查询对领头键是等值条件时，下一个键按顺序读，两个方向都行。
 
 ```kotlin
