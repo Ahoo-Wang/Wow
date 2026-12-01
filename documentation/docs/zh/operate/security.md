@@ -68,7 +68,7 @@ CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成�
 授权在准入时、命令运行之前进行：
 
 - **按路由。** 在 CoSec 决定请求的地方，它的管道在路由运行之前，按一个资源上的动作为请求授权。
-- **按动作。** 设置 `wow.cosec.authorizer.enabled: true` 后，CoSec 还会以调用方的身份为请求的每条命令和每次服务路由调用授权（[CoSec 在哪里决定](#where-cosec-decides)）。你自己的 `CommandAuthorizer` 也做同样的事。开关关闭时（默认），动作的检查是公开边缘上 CoSec 的流水线，服务在内部端口上的调用不经过它：节点只按内核的守卫和访问策略决定服务模式请求的调用方（[调用其他服务](../guide/calling-services#configure-a-peer-over-http)）。
+- **按动作。** 设置 `wow.cosec.authorizer.enabled: true` 后，CoSec 还会以调用方的身份为请求的每条命令和每次服务路由调用授权（[CoSec 在哪里决定](#where-cosec-decides)）。你自己的 `CommandAuthorizer` 也做同样的事。开关关闭时（默认），动作的检查是公开边缘上 CoSec 的流水线，服务在内部端口上的调用不经过它：节点按它的准入、它的调用方列表、它自己的命令授权器、内核的守卫和访问策略决定服务模式请求的调用方，没有 CoSec 的逐动作检查（[调用其他服务](../guide/calling-services#configure-a-peer-over-http)）。
 - **按作用域。** 无论授权器怎么说，内核都会拒绝作用于调用方作用域之外的聚合的命令，如同聚合不存在（`404 wow.aggregate.not-found`），查询也只返回调用方可以看的东西（[授权读取](#authorize-reads)）。
 - **按访问策略。** 有自己访问策略（其状态的 `AccessPolicy` Bean）的聚合，只在策略的 `write` 允许调用方修改它时才接受命令，取代作用域。被拒绝的调用方，若策略的 `read` 也对它隐藏该聚合，内核答 `404 wow.aggregate.not-found`，若它能读，答 `403 wow.aggregate.forbidden`；创建，以及改变聚合访问属性的命令，会在它留下的聚合上再检查一次。服务派生的命令和以服务自身身份发送的命令受信任；进程内客户端的默认调用方是匿名的，会被拒绝（[策略在哪里生效](../guide/ownership#where-a-policy-applies)、[哪些是受信的](../guide/ownership#what-is-trusted)）。
 
@@ -125,7 +125,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 
 设置 `wow.cosec.authorizer.enabled: true` 后，`CoSecCommandAuthorizer` 和 `CoSecServiceRouteAuthorizer` 在进程内为每条命令和每次服务路由调用授权，无论它经哪条路径到达命令网关：按上面的动作，以它所来自的请求的主体、在那个请求的作用域中授权。只有 CoSec 自己做决定的地方才装配它们，这需要 CoSec 的 `AuthorizationChecker`：网关模式或关闭了 CoSec 的服务没有它，在那里打开这个开关会让节点拒绝启动并说明原因，而不是静默不起作用。开关默认关闭：没有它、也没有你自己的授权器时，通过了路由的命令就被允许，上面内置聚合的系统命令除外。你自己的 `CommandAuthorizer` 与 CoSec 的授权器一同询问，命令需要两者都允许（[组合规则](../guide/spring-boot#beans-the-application-gives)）；只应在没有 CoSec 时才决定的、按你自己的角色授权的授权器，注入 `ObjectProvider<CoSecCommandAuthorizer>`，在存在它时不提出异议，平台服务就是这样做的。
 
-不由请求携带的命令，CoSec 的授权器不提出异议：Saga、定时器或补偿发出的命令，定时任务的命令，以及服务在内部端口上自己的调用，即 saga 的调用或服务以自己身份发出的调用。CoSec 没有属于它们的请求可以决定。Saga、定时器或补偿的命令带着它自己的服务所准入的根命令的作用域和操作人；节点的其他授权器仍然作用于每一条，服务在内部端口上的调用由它的调用方列表决定（[关上内部端口](#close-the-internal-port)）。服务模式的请求不属于它们：它的调用方就是它的主体，没有任何凭证向本节点证明过这个主体，所以 CoSec 的授权器按下文拒绝它，运维命令也一样。内部端口不运行 CoSec 的流水线：开关关闭时，节点只按内核的守卫和访问策略决定这样的调用方的命令。
+不由请求携带的命令，CoSec 的授权器不提出异议：Saga、定时器或补偿发出的命令，定时任务的命令，以及服务在内部端口上自己的调用，即 saga 的调用或服务以自己身份发出的调用。CoSec 没有属于它们的请求可以决定。Saga、定时器或补偿的命令带着它自己的服务所准入的根命令的作用域和操作人；节点的其他授权器仍然作用于每一条，服务在内部端口上的调用由它的调用方列表决定（[关上内部端口](#close-the-internal-port)）。服务模式的请求不属于它们：它的调用方就是它的主体，没有任何凭证向本节点证明过这个主体，所以 CoSec 的授权器按下文拒绝它，运维命令也一样。内部端口不运行 CoSec 的流水线：开关关闭时，节点按它的准入、它的调用方列表、它自己的命令授权器、内核的守卫和访问策略决定这样的调用方的命令。
 
 请求的调用方若不是 CoSec 为该请求认证的主体，CoSec 无法评估它，授权器拒绝它，Wow 的运维命令也一样（403 `wow.auth.forbidden`）。这样的调用方包括：你自己的 `CallerResolver` 映射成另一个主体或租户的调用方，它为没有凭据的请求给出的匿名调用方，你的代码在处理请求时以另一个调用方发出命令（`CommandClient.of(caller)`），以及服务在服务模式请求中为之担保的调用方。请以请求的调用方发出这样的命令，或者不用这个开关，改用你自己的授权器决定这类调用方。服务身份只在内部端口上接受，CoSec 不在那里运行，也不询问它。
 

@@ -183,7 +183,8 @@ class CommandGateway @InternalWowApi constructor(
      * Whether one of the node's authorizers decides Wow's operational commands
      * ([CommandAuthorizer.decidesOperational]): without one, the public port refuses the system commands of Wow's
      * built-in aggregates, the jobs' and the snapshot rebuild's, never allowing them by default, whatever the node's
-     * other authorizers allow. Their senders in the process and on the internal port are not refused.
+     * other authorizers allow. The node's own code in the process and a service's own call on the internal port are
+     * not refused; a caller's request made through a call is, as at the public port (#7692).
      */
     @InternalWowApi
     val decidesOperational: Boolean = authorizer?.decidesOperational == true
