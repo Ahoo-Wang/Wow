@@ -17,7 +17,7 @@ import me.ahoo.wow.runtime.matrix.KnownDifference
 
 /** Every row of the shape matrix, by the fixes that pinned its shape (#7613). */
 object ShapeRows {
-    val ALL: List<ShapeCase> = UnreadKeyRows.ALL + DottedNameRows.ALL
+    val ALL: List<ShapeCase> = UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
@@ -36,5 +36,13 @@ object ShapeKnownDifferences {
     val ALL: List<KnownDifference<ShapeAnswer>> =
         (UnreadKeyRows.FAILING_CLOSED + DottedNameRows.FAILING_CLOSED).flatMap { (row, says) ->
             startsThenFailsClosed(row, says)
-        }
+        } +
+            // A `$defs` value that is no object: the build's merge passes it too, since it holds the fragment to the
+            // start's predicate, which counts the key as held; the reader takes it as no definition.
+            KnownDifference(
+                FragmentRows.NON_OBJECT_DEFINITION.key,
+                ShapeColumn.BUILD.key,
+                START_PASSES,
+                ShapeAnswer.Accepted,
+            ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE)
 }
