@@ -343,8 +343,10 @@ object SensitiveSchemas {
      * The rule a removal is decided by, said where it fails ([belowUnion]): a removal is decided only where no union
      * lies above it, on the way from the payload's root to the write-only property. A union is two or more alternatives
      * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written), a tuple of two or
-     * more positions (its `prefixItems` and its `items` together), or a value of several kinds (by its `type`, or,
-     * without one, by its keywords), each of which the reader reads as one; a nullable reference is none. Below one, a node cannot tell which alternative a stored value is, so it removes the name from none.
+     * more positions (its `prefixItems` and what follows them: `items`, or any value where `items` is `true` or absent),
+     * or a value of several kinds (by its `type`, or, without one, by its keywords); a nullable reference is none, its
+     * null told by its `type` ([isNullAlternative]). The reader reads each such union as one, and folds a null reached
+     * by a `$ref` or an `allOf` too, which this walk counts as an alternative: it refuses earlier. Below one, a node cannot tell which alternative a stored value is, so it removes the name from none.
      * Null when the payload holds none.
      *
      * This is the build's early refusal. The read side decides it again by its own reading, where it joins a union's

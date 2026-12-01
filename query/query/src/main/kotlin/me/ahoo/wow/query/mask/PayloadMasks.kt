@@ -54,7 +54,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Manifest lists.
  *
  * Each schema is compiled once, on first use; [strategies] resolves the custom mask strategies, and one it does not
- * know fails the read rather than return the raw value. A read that reveals `DISPLAY` values
+ * know fails the read of a state or an event rather than return the raw value; a scheduled command's schema that does
+ * not compile, for this or any reason, masks the command whole instead (below). A read that reveals `DISPLAY` values
  * ([me.ahoo.wow.query.QueryCaller.revealsDisplay]) is masked by the schema's `CONFIDENTIAL` masks alone, compiled on
  * its first such read.
  *
@@ -74,7 +75,9 @@ import java.util.concurrent.ConcurrentHashMap
  * command of another context, in one of [peers], the contracts of the contexts the node sends commands to: the first
  * that names the type and holds its schema in its `$defs`. A command whose type none of them names with its schema (a
  * contract may list a command without its definition), or that names no type, or that is not an object, is masked
- * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. So is a
+ * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. So is one
+ * whose schema the first of them that names the type holds and the node cannot compile (a removal below a union, a
+ * recursive type that holds a write-only value; one WARN line names the type), whatever a later one names it by. So is a
  * command of Wow's own types (`wow.schedule.SetSchedule`, `wow.lifecycle.*`), which no Manifest names as a
  * `context.aggregate.Command`, and a command it holds with it: matched, such a type's free `command` would answer the
  * command inside it as stored. A command is answered with what its schema declares, whether or not the schema masks
@@ -259,8 +262,9 @@ class PayloadMasks(
      * other reason (a recursive type that holds a write-only value, a name no query path takes, a mask it cannot
      * resolve). A scheduled command of one it does not compile is answered null where it is read and published, as one
      * the node has no schema of, rather than its read failing at its schema (#7711): the schedule keeps it in the log
-     * and fires it, and a schedule holds no write-only value but null (#7596). One WARN line says so, once for the
-     * command type [name] (the answer is kept), naming it, its schema and why, and no value.
+     * and fires it, and a schedule holds no write-only value but null (#7596). A stored command of a schema it compiles
+     * whose mask cannot walk it (a container of another kind than the schema's) still fails the read. One WARN line
+     * says so, once for the command type [name] (the answer is kept), naming it, its schema and why, and no value.
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to compile it is the same answer: the command masked whole.
     private fun compiles(name: String, schema: CommandSchema): Boolean = try {

@@ -70,7 +70,7 @@ class WriteOnlyWaysOutTest {
     @Test
     fun `a command's write-only refusal other than the union's names what to change`() {
         refusal(Settle::class.java).assert()
-            .contains("below a name no query path takes", "@JsonTypeName", "include = PROPERTY")
+            .contains("below a name no query path takes", "@JsonTypeName", "schedules answer the command null")
         refusal(Prune::class.java).assert().contains("Branch", "hold the tree flat", "out of the recursive type")
         val items = """{"type":"array","items":{"type":"string","writeOnly":true}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to items)).assert()
@@ -79,5 +79,13 @@ class WriteOnlyWaysOutTest {
             """{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unread)).assert()
             .contains("patternProperties, which no walk reads", "declare it under properties")
+        // `properties` of a schema whose `type` names no object: its type is what to change.
+        val unnamed = """{"type":"array","properties":{"p":{"type":"string","writeOnly":true}}}"""
+        refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unnamed)).assert()
+            .contains("below properties, which no walk reads", "its type names no object: name object in it")
+        // A mark on the payload itself: its properties are what to mark.
+        val root = """{"type":"object","writeOnly":true,"properties":{"items":{"type":"string"}}}"""
+        refusal(Stock::class.java, mapOf(Stock::class.java.name to root)).assert()
+            .contains("a write-only mark on no property", "a payload is never removed whole")
     }
 }

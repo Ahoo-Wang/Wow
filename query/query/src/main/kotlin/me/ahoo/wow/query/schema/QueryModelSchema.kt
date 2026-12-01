@@ -252,8 +252,9 @@ class QueryModelSchema(
     /**
      * Whether some field's raw value must not be compared: a masked value its sensitivity keeps from a comparison, or
      * a write-only one, which a model removes by its name ([QueryValueSchema.removedNames], #7711). Model-wide search
-     * then cannot be admitted: it matches every searchable field, and storage decides which fields those are, a
-     * text index over a stored write-only value among them.
+     * then cannot be admitted: it matches the fields the store's own search covers, which no field of the model names
+     * (MongoDB's text index, whatever fields its operator indexed, a stored write-only value among them; Elasticsearch's
+     * search of the record's prose fields).
      */
     val hasIncomparableFields: Boolean = maskedValues.any {
         !definition.sensitivity.comparable(it.second.maskRule?.level)
