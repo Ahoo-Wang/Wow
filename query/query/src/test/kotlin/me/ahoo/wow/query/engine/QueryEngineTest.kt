@@ -68,6 +68,8 @@ class QueryEngineTest {
                 aggregates = listOf(aggregate("order"), aggregate("cart")),
             ),
         ),
+        // The cart's state schema, open: its state is answered as stored. The order's is not held.
+        defs = mapOf("cart" to mapOf("type" to "object")),
     )
 
     private fun aggregate(name: String) = AggregateManifest(

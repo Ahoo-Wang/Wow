@@ -65,7 +65,10 @@ class AggregateIdRoutesTest {
                 Lifecycle.COMMANDS.keys.sorted().map { SystemCommands.lifecycle(CONTEXT, "shelf", it) },
         )
         val context = manifest.contexts.single()
-        manifest.copyWith(contexts = listOf(context.copyWith(aggregates = context.aggregates + shelf)))
+        manifest.copyWith(
+            contexts = listOf(context.copyWith(aggregates = context.aggregates + shelf)),
+            defs = manifest.defs + ("Shelf" to mapOf("type" to "object")),
+        )
     }
 
     private val node = HttpNode(manifest = manifest, aggregates = listOf(shelfModel))

@@ -226,6 +226,9 @@ fun cartManifest(
             ),
         ),
         errors = FrameworkErrors.ALL,
+        // The state's and the events' schemas, open: nothing in them is masked, and a payload is answered as stored.
+        // A schema the Manifest names and does not hold is masked whole.
+        defs = (listOf("Cart") + CART_EVENTS).associateWith { mapOf("type" to "object") },
     )
 }
 

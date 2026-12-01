@@ -73,7 +73,10 @@ class OwnerIdRoutesTest {
             idSource = AggregateIdSource.OWNER,
         )
         val context = manifest.contexts.single()
-        manifest.copyWith(contexts = listOf(context.copyWith(aggregates = context.aggregates + basket)))
+        manifest.copyWith(
+            contexts = listOf(context.copyWith(aggregates = context.aggregates + basket)),
+            defs = manifest.defs + ("Basket" to mapOf("type" to "object")),
+        )
     }
 
     /** The test headers' callers, and a caller of the tenant with no credential without `X-User`. */

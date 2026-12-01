@@ -46,9 +46,9 @@ import java.util.concurrent.ConcurrentHashMap
  * **What the node finds no schema for is masked whole**: an event the Manifest does not know, by
  * its name or by a revision newer than the Manifest's ([EventManifest.revision][me.ahoo.wow.manifest.EventManifest]),
  * such as one a newer node wrote during a rolling upgrade, is answered with the body JSON `null`, never as it is: the
- * node cannot tell what in it is sensitive. An event the Manifest lists without carrying its schema declares nothing
- * sensitive, and is returned as it is. Wow's own events
- * (`wow.lifecycle.*`, `wow.schedule.*`) are known to every node, whatever the Manifest lists.
+ * node cannot tell what in it is sensitive. So is an event, and a state, whose schema the Manifest names without
+ * holding it in its `$defs`: the build never writes such a Manifest, but a node starts on a fragment it did not write.
+ * Wow's own events (`wow.lifecycle.*`, `wow.schedule.*`) are known to every node, whatever the Manifest lists.
  *
  * Each schema is compiled once, on first use; [strategies] resolves the custom mask strategies, and one it does not
  * know fails the read rather than return the raw value. A read that reveals `DISPLAY` values
@@ -108,11 +108,13 @@ class PayloadMasks(
     @JvmOverloads
     fun state(type: AggregateType, state: JsonNode, revealsDisplay: Boolean = false): JsonNode {
         val aggregate = aggregate(type) ?: return state
+        if (!holds(manifest, aggregate.state.schema)) return unknown(state)
         return mask(MaskKey(type.context, aggregate.state.schema, revealsDisplay), state)
     }
 
     override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
         val aggregate = aggregate(type) ?: return null
+        if (!holds(manifest, aggregate.state.schema)) return if (masksUnknown) WHOLE else null
         return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))
     }
 
@@ -249,7 +251,8 @@ class PayloadMasks(
             val event = aggregate(type)?.events?.firstOrNull { event ->
                 event.name == local || key.name in event.aliases || local in event.aliases
             }
-            Optional.ofNullable(event?.let { EventSchema(it.schema, it.revision) })
+            val held = event?.takeIf { holds(manifest, it.schema) }
+            Optional.ofNullable(held?.let { EventSchema(it.schema, it.revision) })
         }.orElse(null)
 
     private fun aggregate(type: AggregateType): AggregateManifest? =
