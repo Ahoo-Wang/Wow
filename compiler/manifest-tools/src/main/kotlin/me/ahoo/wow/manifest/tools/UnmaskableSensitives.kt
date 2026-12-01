@@ -50,6 +50,10 @@ internal object UnmaskableSensitives {
     private const val STATE = "state"
     private const val BODY = "body"
 
+    /** The way out of a recursive type that holds a write-only value, which no read reaches below its recursion. */
+    private const val FLAT_TREE = "hold the tree flat (its nodes in a list or a map keyed by id, each naming its " +
+        "parent), or keep the write-only value out of the recursive type"
+
     /** Where the payloads of [contexts] hold a sensitive value no query path names, each by its payload and path. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
         ManifestPayload.of(contexts).forEach { payload ->
@@ -87,7 +91,7 @@ internal object UnmaskableSensitives {
             val unions = payload.kind != ManifestPayload.Kind.COMMAND
             SensitiveSchemas.removals(root, defs, payload.root, unions) { QueryField.isSegment(it) }
                 .forEach { add("${payload.label}: $it") }
-            Cycles(defs, "the write-only", { writeOnlyIn(defs, it) }) { add("${payload.label}: $it") }
+            Cycles(defs, "the write-only", { writeOnlyIn(defs, it) }) { add("${payload.label}: $it: $FLAT_TREE") }
                 .walk(root, payload.root)
         }
     }.distinct()
@@ -103,7 +107,7 @@ internal object UnmaskableSensitives {
         "Write-only properties no node could leave out of what it answers and publishes: ${problems.joinToString("; ")}. " +
             "A property marked write-only (@JsonProperty(access = WRITE_ONLY), or writeOnly in a declared schema) is " +
             "never answered nor published: a node removes it by its name, which must be write-only wherever its object " +
-            "can be."
+            "can be. Each place says what to change."
 
     /** The failure of [recursions]: each place, and the two ways out. */
     fun recursionProblem(problems: List<String>): String =

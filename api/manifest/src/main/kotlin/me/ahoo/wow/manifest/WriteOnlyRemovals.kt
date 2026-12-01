@@ -123,7 +123,10 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
                 "$name" in removed -> Unit
                 // A reader reads nothing below a name no query path takes, so it would answer what is there.
                 !isSegment("$name") -> writeOnlyIn(child, defs, resolving)?.let { found ->
-                    problems += "$at: the write-only $found below a name no query path takes, which no read reaches"
+                    problems += "$at: the write-only $found below a name no query path takes, which no read " +
+                        "reaches: give the property a name a query path takes (@JsonProperty), or, for a type id of " +
+                        "include = WRAPPER_OBJECT, give each subtype one (@JsonTypeName) or write the type id as a " +
+                        "property (include = PROPERTY)"
                 }
                 else -> collect(child, at, resolving, atProperty = true)
             }
@@ -135,10 +138,12 @@ internal class Removals(private val defs: Map<String, Any?>, private val isSegme
     /** What [schema] itself marks at [path] that no node removes by a name; [atProperty] when it is a property's. */
     private fun marks(schema: Map<*, *>, path: String, atProperty: Boolean) {
         if (!atProperty && schema[WRITE_ONLY] == true) {
-            problems += "${place(path)}: a write-only mark on no property, which no node removes by a name"
+            problems += "${place(path)}: a write-only mark on no property, which no node removes by a name: mark " +
+                "the property that holds the value write-only, on itself or on every one of its alternatives"
         }
         unread(schema) { holdsWriteOnly(it, defs) }.forEach { key ->
-            problems += "${place(path)}: a write-only property below $key, which no walk reads"
+            problems += "${place(path)}: a write-only property below $key, which no walk reads: declare it under " +
+                "properties, items, prefixItems, additionalProperties, allOf, anyOf or oneOf"
         }
     }
 
