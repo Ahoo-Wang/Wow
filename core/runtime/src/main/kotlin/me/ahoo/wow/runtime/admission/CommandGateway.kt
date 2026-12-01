@@ -199,7 +199,7 @@ class CommandGateway @InternalWowApi constructor(
 
     /** The admission of a peer context's command, sent to its command topic. */
     private val peerAdmission =
-        PeerAdmission(peers, tenants, validators, this.authorizer, bodies, this.coordinators)
+        PeerAdmission(peers, validators, this.authorizer, bodies, this.coordinators)
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
     private val transformations = Transformations(registry, transformers, tenants, this.authorizer)

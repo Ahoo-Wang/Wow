@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.AggregateManifest
@@ -87,16 +88,17 @@ class PeerCommands(
 
     /**
      * Where a command of the command type [name] (`ctx.agg.Command`, or a system command's system name) to an aggregate
-     * of [context], sent for the [actingTenant] ([me.ahoo.wow.runtime.cluster.CommandWire.actingTenant]), is written:
-     * that context's command topic; null without a transport.
+     * of [context], sent for the [actingTenant] ([me.ahoo.wow.runtime.cluster.CommandWire.actingTenant]) in the
+     * [target] its caller's request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), is written: that
+     * context's command topic; null without a transport.
      */
-    fun relayOf(context: String, name: String, actingTenant: String?): CommandRelay? {
+    fun relayOf(context: String, name: String, actingTenant: String?, target: TargetScope?): CommandRelay? {
         val commands = sender ?: return null
         return object : CommandRelay {
             override val topic: String = commands.topicOf(context)
 
             override suspend fun send(command: Command<*>, wait: WaitContext?) =
-                commands.send(ClusterCodec.wire(name, command, actingTenant = actingTenant), wait)
+                commands.send(ClusterCodec.wire(name, command, actingTenant = actingTenant, target = target), wait)
         }
     }
 

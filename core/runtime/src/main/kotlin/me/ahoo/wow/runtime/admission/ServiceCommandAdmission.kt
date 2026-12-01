@@ -14,11 +14,15 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -28,8 +32,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * aggregate of its own context ([me.ahoo.wow.runtime.binding.DerivedCommands]), one a timer sends to one
  * ([me.ahoo.wow.runtime.timer.ContextTimerFirer]), and one its context's command topic delivered
  * ([me.ahoo.wow.runtime.command.CommandIntake]). Each is sent for an acting tenant, the tenant of what made it (the
- * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). Before the
- * command runs, in this order:
+ * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). A caller's request
+ * another service relayed through the topic is admitted as that caller's first ([callerRefusalOf], [asItsCallers],
+ * #7676). Before the command runs, in this order:
  *
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
@@ -84,6 +89,45 @@ internal class ServiceCommandAdmission(
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>, acting: String?): Command<C> {
         val ref = refOf(command, acting)
         return creations.assign(model, if (ref === command.ref) command else command.copyWith(ref = ref))
+    }
+
+    /**
+     * Why [command], a caller's request another service relayed through the command topic, is refused as this node's
+     * own port refuses that caller's request (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], the
+     * caller acting in [target], the target its request named ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and
+     * its ref naming its tenant unless that is the [acting] one. So a target the caller may not name, a tenant its type
+     * does not take, the platform tenant from a caller of another and a subject the framework reserves are refused
+     * here, by this node's policy, whatever the relaying node's is. A command with no caller (a saga's, a timer's, a
+     * producer's that names none) is not one: null.
+     */
+    fun callerRefusalOf(command: Command<*>, target: TargetScope?, acting: String?): ErrorInfo? =
+        when (val answer = callerAnswerOf(command, target, acting)) {
+            is CallerAdmission.Refused -> ErrorInfo(answer.code, answer.message)
+            else -> null
+        }
+
+    /**
+     * [command], a relayed caller's request [callerRefusalOf] admits, as that admission decides it: in its tenant and
+     * scope, sent by the caller's operator there with the caller's request facts, recording the caller acting there
+     * ([AdmissionIdentity.actingCaller]). A command with no caller is itself.
+     */
+    fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
+        val caller = command.caller ?: return command
+        val origin = callerAnswerOf(command, target, acting) as CallerAdmission
+        val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
+        return command.copyWith(
+            ref = ref,
+            scope = origin.scope,
+            headers = origin.headersOf(command.headers),
+            operator = origin.operator,
+            caller = actingCaller(caller, ref, origin.scope),
+        )
+    }
+
+    private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
+        val caller = command.caller ?: return null
+        val ref = command.ref
+        return CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
     }
 
     /**

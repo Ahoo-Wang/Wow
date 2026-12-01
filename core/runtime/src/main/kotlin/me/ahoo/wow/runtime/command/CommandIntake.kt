@@ -172,10 +172,13 @@ class CommandIntake internal constructor(
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
             is WireCommand.Malformed -> return refuse(wire, wait, read.error)
         }
+        // A caller's request another service relayed: admitted as this node's port admits it, by its own policy (#7676).
+        admission.callerRefusalOf(received, wire.target, wire.actingTenant)?.let { return refuse(wire, wait, it) }
+        val relayed = admission.asItsCallers(received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        admission.refusalOf(model, received, wire.actingTenant)?.let { return refuse(wire, wait, it) }
+        admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
-        val command = admission.assign(model, received, wire.actingTenant)
+        val command = admission.assign(model, relayed, wire.actingTenant)
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
         // A receipt carries the rest of the command's chain on, past its commit.
