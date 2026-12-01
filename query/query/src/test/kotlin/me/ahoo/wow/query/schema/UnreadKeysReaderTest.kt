@@ -153,6 +153,16 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `below a key no walk reads, a value-holding key is no schema and a recursive reference ends`() {
+        val values = mapOf("^.+$" to mapOf("type" to "string", "default" to card, "examples" to listOf(card)))
+        read(emptyMap(), mapOf("type" to "object", "patternProperties" to values)).assert().isNotNull()
+        val node = mapOf("type" to "object", "properties" to mapOf("next" to mapOf("\$ref" to "#/\$defs/a.Node")))
+        val reference = mapOf("\$ref" to "#/\$defs/a.Node")
+        val recursive = mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to reference))
+        read(mapOf("a.Node" to node), recursive).assert().isNotNull()
+    }
+
+    @Test
     fun `a key that holds values and no schema should be read as before, whatever it holds`() {
         val values = mapOf(
             "type" to "object",
