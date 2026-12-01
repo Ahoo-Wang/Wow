@@ -14,12 +14,18 @@
 package me.ahoo.wow.manifest.tools;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.NullUnmarked;
 import org.jspecify.annotations.Nullable;
 
 /** A record in a JSpecify null-marked scope: a reference is never null unless {@code @Nullable} marks it (#7706). */
 @NullMarked
-public record JavaNullMarked(String plain, @Nullable String marked, int count, Nested nested) {
+public record JavaNullMarked(String plain, @Nullable String marked, int count, Nested nested, Loose loose) {
     /** A class nested in the scope, which it reaches. */
     public record Nested(String code) {
+    }
+
+    /** A class nested in the scope that leaves it: its references take null again. */
+    @NullUnmarked
+    public record Loose(String code) {
     }
 }

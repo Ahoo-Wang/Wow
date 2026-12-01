@@ -74,7 +74,8 @@ class JavaNullabilityTest {
 
     @Test
     fun `a mark counts on any member Jackson takes the property from, the field, the getter or the creator's parameter`() {
-        schemaOf(JavaNullsBean::class.java).nullables().assert().containsExactly("none")
+        // A computed property, a getter with no field, is a reference like any other.
+        schemaOf(JavaNullsBean::class.java).nullables().assert().containsExactly("none", "summary")
     }
 
     @Test
@@ -91,10 +92,12 @@ class JavaNullabilityTest {
         val record = defs.getValue(JavaNullMarked::class.java.name) as Map<*, *>
         record.nullables().assert().containsExactly("marked")
         record.required().assert().containsExactly("count")
-        val nested = record.property("nested").let { node ->
+        fun resolved(name: String) = record.property(name).let { node ->
             (node[SchemaShapes.REF] as? String)?.let { defs.getValue(Manifest.schemaKey(it)) as Map<*, *> } ?: node
         }
-        nested.nullables().assert().isEmpty()
+        resolved("nested").nullables().assert().isEmpty()
+        // A class marked @NullUnmarked within the scope leaves it.
+        resolved("loose").nullables().assert().containsExactly("code")
     }
 
     @Test

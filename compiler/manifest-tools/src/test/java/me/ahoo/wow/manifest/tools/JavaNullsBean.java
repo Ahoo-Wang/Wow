@@ -21,7 +21,7 @@ import org.jspecify.annotations.NonNull;
 /**
  * A Java bean whose properties are each marked on one of their members alone (#7706): the field, the getter, the
  * creator's parameter; a primitive the creator takes, which Wow's JSON refuses a body without, and one a setter
- * takes, which a body may leave out.
+ * takes, which a body may leave out; and a computed property, of a getter alone.
  */
 public class JavaNullsBean {
     @NotNull
@@ -65,6 +65,11 @@ public class JavaNullsBean {
 
     public long getCount() {
         return count;
+    }
+
+    /** A computed property, a getter with no field behind it: a reference, which takes null. */
+    public String getSummary() {
+        return none;
     }
 
     public int getTally() {

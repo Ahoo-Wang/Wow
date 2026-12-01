@@ -449,11 +449,11 @@ internal class SchemaIntrospector(
         }
 
         /** The property Jackson takes [member] as: a field's, by its name, or a computed getter's ([computed]). */
-        private fun propertyOf(member: MemberScope<*, *>): BeanPropertyDefinition? = when (member) {
-            is FieldScope -> getBeanDescriptionForClass(member.declaringType).findProperties()
+        private fun propertyOf(member: MemberScope<*, *>): BeanPropertyDefinition? = if (member is FieldScope) {
+            getBeanDescriptionForClass(member.declaringType).findProperties()
                 .firstOrNull { it.internalName == member.declaredName }
-            is MethodScope -> computed(member)
-            else -> null
+        } else {
+            computed(member as MethodScope)
         }
 
         /**

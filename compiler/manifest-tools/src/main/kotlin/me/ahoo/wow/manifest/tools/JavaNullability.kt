@@ -19,7 +19,6 @@ import java.lang.reflect.AnnotatedType
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.lang.reflect.Parameter
 
 /**
  * Whether a Java property's value takes `null`, as Wow's JSON reads and writes it (#7706): a primitive never does; a
@@ -69,26 +68,24 @@ internal object JavaNullability {
 
     /** The names of the marks on the members Jackson takes [property] from, or on [own], declared and on their types. */
     private fun marksOf(property: BeanPropertyDefinition?, own: AnnotatedElement): Set<String> {
+        // Each member with the type it holds the value as: a field's, a getter's return, a setter's or a creator's
+        // parameter.
         val members = listOfNotNull(
-            own,
-            property?.field?.annotated,
-            property?.getter?.annotated,
-            property?.setter?.annotated,
-            property?.constructorParameter?.let { parameter ->
-                (parameter.owner.annotated as? Executable)?.parameters?.getOrNull(parameter.index)
+            own to typeOf(own),
+            property?.field?.annotated?.let { it to it.annotatedType },
+            property?.getter?.annotated?.let { it to it.annotatedReturnType },
+            property?.setter?.annotated?.let { it to it.parameters.single().annotatedType },
+            property?.constructorParameter?.let { creator ->
+                (creator.owner.annotated as Executable).parameters[creator.index].let { it to it.annotatedType }
             },
         )
-        return members.flatMap { member -> member.annotations.toList() + typeOf(member)?.annotations.orEmpty() }
+        return members.flatMap { (member, type) -> member.annotations.toList() + type.annotations }
             .mapTo(HashSet()) { it.annotationClass.java.name }
     }
 
-    /** The type a member holds its value as: a field's, a getter's return, a setter's or a creator's parameter. */
-    private fun typeOf(member: AnnotatedElement): AnnotatedType? = when (member) {
-        is Field -> member.annotatedType
-        is Method -> if (member.parameterCount == 1) member.parameters.single().annotatedType else member.annotatedReturnType
-        is Parameter -> member.annotatedType
-        else -> null
-    }
+    /** The type [member], the field or the getter the generator offers a property by, holds its value as. */
+    private fun typeOf(member: AnnotatedElement): AnnotatedType =
+        if (member is Field) member.annotatedType else (member as Method).annotatedReturnType
 
     /** Whether [type] is within a JSpecify `@NullMarked` scope: the nearest of it, its enclosing classes, its package, its module. */
     private fun nullMarked(type: Class<*>): Boolean {
