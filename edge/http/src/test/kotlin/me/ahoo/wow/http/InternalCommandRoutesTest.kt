@@ -22,6 +22,7 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 
@@ -36,22 +37,25 @@ class InternalCommandRoutesTest {
     private val calls = callRoutes(manifest, node.gateway, DeclaredServices.resolver(TENANT))
     private val internal: WebTestClient = WebTestClient.bindToRouterFunction(calls).build()
 
-    private fun call(path: String, body: String, headers: Map<String, String> = emptyMap()): Answer = internal.post()
+    /** The service's own call, a saga's. */
+    private val ownCall = CallContext(
+        "call-1",
+        TENANT,
+        Scope("alice"),
+        Causation("root-1", "basket/acme/alice@2"),
+        Operator("alice", TENANT),
+    )
+
+    private fun call(
+        path: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        root: CallContext = ownCall,
+    ): Answer = internal.post()
         .uri(path)
         .headers { http -> headers.forEach { (name, value) -> http.set(name, value) } }
         .header(WowHeaders.SERVICE, SERVICE)
-        .header(
-            WowHeaders.CALL,
-            CallHeaders.format(
-                CallContext(
-                    "call-1",
-                    TENANT,
-                    Scope("alice"),
-                    Causation("root-1", "basket/acme/alice@2"),
-                    Operator("alice", TENANT),
-                ),
-            ),
-        )
+        .header(WowHeaders.CALL, CallHeaders.format(root))
         .header("Content-Type", "application/json")
         .bodyValue(body)
         .answer()
@@ -73,6 +77,27 @@ class InternalCommandRoutesTest {
         node.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
         call("/shop/cart/cart-1/checkout", "{}").status.assert().isEqualTo(200)
         node.commands.map { it.body }.assert().containsExactly(AddItem("mug"), Checkout())
+    }
+
+    /** #7692: a call made for a caller's request is answered as the public port answers that caller. */
+    @Test
+    fun `the internal port should answer a caller's request for an internal command as the public port does`() {
+        node.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
+        val request = CallContext(
+            "call-2",
+            TENANT,
+            Scope("alice"),
+            causation = null,
+            operator = Operator("alice", TENANT),
+            request = CallRequest(),
+        )
+        val refused = call("/shop/cart/cart-1/checkout", "{}", root = request)
+        val public = node.post("/shop/cart/cart-1/checkout", "{}")
+        refused.status.assert().isEqualTo(404)
+        refused.contentType.assert().isEqualTo(public.contentType)
+        refused.body!!.propertyNames().assert().isEqualTo(public.body!!.propertyNames())
+        refused.body["detail"].asString().assert().isEqualTo(public.body["detail"].asString())
+        node.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
     }
 
     /**

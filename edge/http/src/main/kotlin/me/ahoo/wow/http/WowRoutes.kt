@@ -422,6 +422,7 @@ private fun CoRouterFunctionDsl.commandRoutes(
                     command.name,
                     route.path.contains(CommandRoutes.ID),
                     creates = command.creation == Creation.REQUIRED,
+                    internal = command.internal,
                 )
             }
             route(route, target, handler, problems, parameters)

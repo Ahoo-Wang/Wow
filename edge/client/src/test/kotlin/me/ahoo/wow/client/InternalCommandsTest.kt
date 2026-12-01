@@ -67,13 +67,16 @@ class InternalCommandsTest {
         ),
     )
 
-    private fun client(mode: WowClient.Builder.() -> WowClient.Builder) = WowClient.builder()
+    private fun client(
+        caller: Caller = Caller.of(subject = "alice"),
+        mode: WowClient.Builder.() -> WowClient.Builder,
+    ) = WowClient.builder()
         .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
         .mode()
         .contracts(listOf(contract))
         .build()
         .commands
-        .of(Caller.of(subject = "alice"))
+        .of(caller)
 
     @Test
     fun `a user-mode client should refuse an internal command, naming it, before it is sent`() {
@@ -84,12 +87,28 @@ class InternalCommandsTest {
     }
 
     @Test
-    fun `a service should send an internal command to the peer's internal port`() {
+    fun `a service should send an internal command as itself to the peer's internal port`() {
         peer.reply(Reply.json(resultOf(BOX.ref("t1", "b-1"))))
-        runBlocking { client { service("audit-service") }.wait(CommandRequest.of(Seal("audit"), "b-1")) }
+        runBlocking {
+            client(Caller.ofService("audit-service")) { service("audit-service") }
+                .wait(CommandRequest.of(Seal("audit"), "b-1"))
+        }
         peer.taken.single().let {
             it.path.assert().isEqualTo("/mail/box/b-1/seal")
             it.headers[WowHeaders.SERVICE].assert().isEqualTo("audit-service")
         }
+    }
+
+    @Test
+    fun `a service should refuse an internal command for a caller's request, naming it, before it is sent`() {
+        // A caller's request, which the peer answers as its public port does (#7692): a user, and another service.
+        listOf(Caller.of(subject = "alice"), Caller.ofService("billing-service")).forEach { caller ->
+            assertThrownBy<Misuse.Argument> {
+                runBlocking {
+                    client(caller) { service("audit-service") }.send(CommandRequest.of(Seal("audit"), "b-1"))
+                }
+            }.hasMessageContaining("mail.box.Seal").hasMessageContaining("Caller.ofService")
+        }
+        peer.taken.assert().isEmpty()
     }
 }

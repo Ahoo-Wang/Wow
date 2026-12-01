@@ -297,7 +297,7 @@ internal class HttpCommandClient(
             }
             val declared = described.commandOf(command, type, caller, call)
             val name = "$type.${declared.name}"
-            requireSendable(name, declared.internal)
+            requireSendable(name, declared.internal, call)
             return Declared(name, declared.idProperty) { CommandRoutes.routeOf(declared.routes, it) }
         }
         checkUse(!manifestPeer) {
@@ -313,18 +313,23 @@ internal class HttpCommandClient(
                     "${type.context}, whose jar carries its contract, or send a NamedCommand of the full type " +
                     "name to a peer described by its Manifest.",
             )
-        requireSendable(name, names.isInternal(name))
+        requireSendable(name, names.isInternal(name), call)
         return Declared(name, names.idPropertyOf(name)) { names.routeOf(name, it) }
     }
 
     /**
-     * Refuses an [internal] command [name] in user mode, before it is sent: the peer takes it on its internal port
-     * alone, from a service, and its public routes do not serve it.
+     * Refuses an [internal] command [name] before it is sent, in user mode and for a caller's request in service mode
+     * (a [call] that names its request): the peer takes it on its internal port alone, as a service's own call, and
+     * answers a caller's request for it as its public routes do, which do not serve it (#7692).
      */
-    private fun requireSendable(name: String, internal: Boolean) {
+    private fun requireSendable(name: String, internal: Boolean, call: CallWire?) {
         requireUse(!internal || transport.mode !is ClientMode.User) {
             "$name is an internal command, which its service takes on its internal port alone: a user-mode client " +
-                "does not send it; a service sends it in service mode."
+                "does not send it; a service sends it in service mode, as itself."
+        }
+        requireUse(!internal || call?.request == null) {
+            "$name is an internal command, which its service takes from another service's own call alone, never as " +
+                "a caller's request: send it as this service, commands.of(Caller.ofService(<its wow.service>))."
         }
     }
 

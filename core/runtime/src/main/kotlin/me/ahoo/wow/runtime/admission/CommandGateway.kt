@@ -470,8 +470,8 @@ class CommandGateway @InternalWowApi constructor(
         // tenant and scope. A call made for a caller's request is that caller's request, in the target it names (#7509,
         // #7692).
         val asked = call?.request
-        val derived = call != null && asked == null
-        val sender = if (call != null && asked != null) call.callerOf(request.caller) else request.caller
+        val derived = call?.isOwn == true
+        val sender = if (call != null && !call.isOwn) call.callerOf(request.caller) else request.caller
         val target = when {
             asked != null -> asked.target
             call != null -> TargetScope(call.tenantId, call.scope)

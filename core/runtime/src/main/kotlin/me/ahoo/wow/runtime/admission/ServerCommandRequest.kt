@@ -294,6 +294,14 @@ class CallContext @InternalWowApi constructor(
     val facts: Map<String, String> = RequestFacts.propagatedOf(facts)
 
     /**
+     * Whether this call is the service's own (#7692): a saga's, or the calling service's as itself, naming its
+     * [causation] and no [request]. Only such a call is exempt from the public port's refusals: a caller's [request]
+     * made through a call meets them as at the public port, as a request with no call does.
+     */
+    @InternalWowApi
+    val isOwn: Boolean get() = request == null
+
+    /**
      * The caller this call's root is, as [service], the identity of the calling service, asserts it: of [tenantId] and
      * [scope], its subject [operator]'s id, its application the `app_id` of [facts], acting across scopes as [request]
      * says; a [service][Caller.service] identity only when its subject is [service]'s own, since a service asserts no
