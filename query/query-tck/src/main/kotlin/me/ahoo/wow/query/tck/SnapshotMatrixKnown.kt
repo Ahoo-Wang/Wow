@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.query.tck
 
 import me.ahoo.wow.api.query.QueryErrorCodes
@@ -76,43 +75,43 @@ internal object SnapshotMatrixKnown {
 
     private val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
 
+    private val STORAGE_UNSUPPORTED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
+
     /** The columns whose stores say whether an index leads a sort (#7588): PostgreSQL and MongoDB. */
     private val INDEXED_FACTS = setOf("postgres", "mongo")
 
     /** The answer the cell of [row] expects in [column]. */
-    fun expected(row: String, column: String): QueryAnswer = when (row) {
-        ELEMENT_EXPANSION.key -> rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "count {n:2}")
-        DECIMAL_HISTOGRAM.key -> rows(
-            "0.07 {bucket:0.28,n:1}",
-            "0.07 {bucket:10.5,n:1}",
-            "0.1 {bucket:0.3,n:1}",
-            "0.1 {bucket:10.5,n:1}",
-        )
+    fun expected(row: String, column: String): QueryAnswer = EXPECTED.getValue(row)(column)
+
+    private val EXPECTED: Map<String, (String) -> QueryAnswer> = mapOf(
+        ELEMENT_EXPANSION.key to { _ -> rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "count {n:2}") },
+        DECIMAL_HISTOGRAM.key to { _ ->
+            rows("0.07 {bucket:0.28,n:1}", "0.07 {bucket:10.5,n:1}", "0.1 {bucket:0.3,n:1}", "0.1 {bucket:10.5,n:1}")
+        },
         // The reference compares a HAVING operand in doubles: a sum of 2^53 + 1 is not past 2^53, an average of 1/3
         // equals its double.
-        HAVING_EXACTNESS.key -> rows("third THIRD")
-        SEARCH_TERMS.key -> rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]")
-        SEARCH_UNDER_OR.key -> if (column == "mongo") {
-            QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
-        } else {
-            rows("beta", "delta")
-        }
+        HAVING_EXACTNESS.key to { _ -> rows("third THIRD") },
+        SEARCH_TERMS.key to { _ -> rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]") },
+        // MongoDB cannot plan a search under OR: decided, a refusal at admission there.
+        SEARCH_UNDER_OR.key to { column -> if (column == "mongo") STORAGE_UNSUPPORTED else rows("beta", "delta") },
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
-        LITERAL_CONTROLS.key -> QueryAnswer.Rows(
-            LITERALS.flatMap { (label, _) ->
-                val outcome = if (label == "surrogate") "refused ${QueryErrorCodes.VALUE_MISMATCH}" else "[]"
-                StringComparison.entries.flatMap { comparison ->
-                    listOf("contains", "starts-with", "ends-with").map { "$it $label $comparison $outcome" }
-                }
-            },
-        )
+        LITERAL_CONTROLS.key to { _ -> literals("[]") },
         // Nulls last, their ties by id in the sort's direction.
-        KEYSET_NULLS.key -> rows("k1", "k3", "k5", "k4", "k2")
-        UNINDEXED_SORT.key -> if (column in INDEXED_FACTS) EXPENSIVE else rows("alpha", "beta")
-        EQ_NULL.key -> EXPENSIVE
-        OFFSET_PAST_CLOCK.key -> QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH)
-        else -> error("No row $row")
-    }
+        KEYSET_NULLS.key to { _ -> rows("k1", "k3", "k5", "k4", "k2") },
+        UNINDEXED_SORT.key to { column -> if (column in INDEXED_FACTS) EXPENSIVE else rows("alpha", "beta") },
+        EQ_NULL.key to { _ -> EXPENSIVE },
+        OFFSET_PAST_CLOCK.key to { _ -> QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH) },
+    )
+
+    /** The answers of [LITERAL_CONTROLS]: [nul] for each NUL operand, a refusal at admission for each surrogate. */
+    private fun literals(nul: String) = QueryAnswer.Rows(
+        LITERALS.flatMap { (label, _) ->
+            val outcome = if (label == "surrogate") "refused ${QueryErrorCodes.VALUE_MISMATCH}" else nul
+            StringComparison.entries.flatMap { comparison ->
+                listOf("contains", "starts-with", "ends-with").map { "$it $label $comparison $outcome" }
+            }
+        },
+    )
 
     /** The literal operands of [LITERAL_CONTROLS], each with its label. */
     val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
@@ -126,7 +125,28 @@ internal object SnapshotMatrixKnown {
             DECIMAL_HISTOGRAM.key,
             "memory",
             7586,
-            rows("0.07 {bucket:0.28,n:1}", "0.07 {bucket:10.430000000000001,n:1}", "0.1 {bucket:0.2,n:1}", "0.1 {bucket:10.5,n:1}"),
+            rows(
+                "0.07 {bucket:0.28,n:1}",
+                "0.07 {bucket:10.430000000000001,n:1}",
+                "0.1 {bucket:0.2,n:1}",
+                "0.1 {bucket:10.5,n:1}",
+            ),
+        ),
+        // PostgreSQL compares HAVING exactly: 2^53 + 1 is past 2^53, an average of 1/3 is not its double.
+        KnownDifference(HAVING_EXACTNESS.key, "postgres", 7590, rows("past BIG")),
+        // A NUL in a literal match fails the store: a 500.
+        KnownDifference(LITERAL_CONTROLS.key, "postgres", 7594, literals("failed wow.query.failed")),
+        KnownDifference(LITERAL_CONTROLS.key, "mongo", 7594, literals("failed wow.query.failed")),
+        // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
+        KnownDifference(SEARCH_TERMS.key, "mongo", 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
+        // MongoDB admits a search under OR, which its server cannot plan: a 500.
+        KnownDifference(SEARCH_UNDER_OR.key, "mongo", 7592, QueryAnswer.Failed("wow.query.failed")),
+        // MongoDB's bare $unwind groups a null and a scalar element as a sku of null.
+        KnownDifference(
+            ELEMENT_EXPANSION.key,
+            "mongo",
+            7585,
+            rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "terms {n:2,sku:null}", "count {n:4}"),
         ),
     )
 }

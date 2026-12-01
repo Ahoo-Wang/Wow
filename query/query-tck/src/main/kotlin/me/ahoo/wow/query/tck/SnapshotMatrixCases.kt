@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.query.tck
 
 import kotlinx.coroutines.flow.toList
@@ -47,7 +46,7 @@ import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
-import me.ahoo.wow.test.matrix.KnownDifference
+import me.ahoo.wow.spi.StorageRefusedException
 import org.junit.jupiter.api.Test
 
 /**
@@ -59,10 +58,14 @@ import org.junit.jupiter.api.Test
  */
 @WowSpi
 abstract class SnapshotMatrixCases internal constructor() : SnapshotValueComparisonCases() {
-    private fun cell(row: QueryMatrixRow, expected: QueryAnswer, outOfContract: String? = null, answer: suspend () -> List<String>) =
-        matrixCell(row, matrixColumn, SnapshotMatrixKnown.ENTRIES, expected, outOfContract) {
-            blocking { answerOf(answer) }
-        }
+    private fun cell(
+        row: QueryMatrixRow,
+        expected: QueryAnswer = SnapshotMatrixKnown.expected(row.key, matrixColumn),
+        outOfContract: String? = null,
+        answer: suspend () -> List<String>,
+    ) = matrixCell(row, matrixColumn, SnapshotMatrixKnown.ENTRIES, expected, outOfContract) {
+        blocking { answerOf(answer) }
+    }
 
     @Test
     fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
@@ -73,23 +76,31 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
 
     @Test
     fun `matrix - element expansion over a null and a scalar element`() = blocking {
-        val fixture = given(
-            listOf(
-                snapshot("a", """{"name":"A","lines":[{"sku":"A","price":1,"quantity":1}]}"""),
-                snapshot("b", """{"name":"B","lines":[null]}"""),
-                snapshot("f", """{"name":"F","lines":[7,{"sku":"F","price":2,"quantity":1}]}"""),
-            ),
-        )
+        val stored = runCatching {
+            given(
+                listOf(
+                    snapshot("a", """{"name":"A","lines":[{"sku":"A","price":1,"quantity":1}]}"""),
+                    snapshot("b", """{"name":"B","lines":[null]}"""),
+                    snapshot("f", """{"name":"F","lines":[7,{"sku":"F","price":2,"quantity":1}]}"""),
+                ),
+            )
+        }
+        // A store that refuses such a document at write (Elasticsearch: an object field given a scalar) never holds it.
+        val refused = (stored.exceptionOrNull() as? StorageRefusedException)?.let {
+            "the store refuses an array of objects holding a scalar at write"
+        }
         val lines = listOf(AggregationElement(QueryField("state.lines")))
         val count = AggregationMetric.Count("n")
-        cell(SnapshotMatrixKnown.ELEMENT_EXPANSION, SnapshotMatrixKnown.expected(SnapshotMatrixKnown.ELEMENT_EXPANSION.key, matrixColumn)) {
+        cell(SnapshotMatrixKnown.ELEMENT_EXPANSION, outOfContract = refused) {
+            val fixture = stored.getOrThrow()
             val terms = AggregationQuery(
                 elements = lines,
                 groupBy = listOf(AggregationGroup.Terms(QueryField("sku"), "sku")),
                 metrics = listOf(count),
             )
             fixture.aggregate(terms).map { "terms " + canonical(it) }.sorted() +
-                fixture.aggregate(AggregationQuery(elements = lines, metrics = listOf(count))).map { "count " + canonical(it) }
+                fixture.aggregate(AggregationQuery(elements = lines, metrics = listOf(count)))
+                    .map { "count " + canonical(it) }
         }
     }
 
@@ -100,8 +111,9 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         )
         val row = SnapshotMatrixKnown.DECIMAL_HISTOGRAM
         // Elasticsearch maps a state number as a double, so it buckets in doubles by design (#7586).
-        val doubles = "a state number is a double to the store (#7586)".takeIf { EXACT_PLAIN_AGGREGATE in semanticDivergences }
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn), doubles) {
+        val doubles = "a state number is a double to the store (#7586)"
+            .takeIf { EXACT_PLAIN_AGGREGATE in semanticDivergences }
+        cell(row, outOfContract = doubles) {
             listOf(0.07, 0.1).flatMap { interval ->
                 fixture.aggregate(
                     AggregationQuery(
@@ -125,10 +137,12 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         )
         val row = SnapshotMatrixKnown.HAVING_EXACTNESS
         val status = listOf(AggregationGroup.Terms(QueryField("state.status"), "status"))
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
+        cell(row) {
             val pastDouble = AggregationQuery(
                 groupBy = status,
-                metrics = listOf(AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(QUANTITY), "total")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(QUANTITY), "total"),
+                ),
                 having = HavingExpression.Condition("total", ComparisonOperator.GT, TWO_POW_53),
             )
             val third = AggregationQuery(
@@ -174,7 +188,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - a NUL and an unpaired surrogate in a literal match`() = blocking {
         val fixture = given(names("aXb", "Beta"))
         val row = SnapshotMatrixKnown.LITERAL_CONTROLS
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
+        cell(row) {
             // Each query on its own: one input refused does not hide what another answers.
             SnapshotMatrixKnown.LITERALS.flatMap { (label, text) ->
                 StringComparison.entries.flatMap { comparison ->
@@ -202,11 +216,12 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
             ),
         )
         val row = SnapshotMatrixKnown.KEYSET_NULLS
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
+        cell(row) {
             val walked = mutableListOf<String>()
             var cursor: String? = null
             do {
-                val query = CursorQuery(MatchAllFilter, sort = listOf(Sort(AMOUNT, Sort.Direction.DESC)), size = 2, cursor = cursor)
+                val sort = listOf(Sort(AMOUNT, Sort.Direction.DESC))
+                val query = CursorQuery(MatchAllFilter, sort = sort, size = 2, cursor = cursor)
                 val page = fixture.backend.cursor(QueryAdmission.Trusted.cursor(query, fixture.schema))
                 walked += page.list.map { it.id() }
                 cursor = page.nextCursor
@@ -218,10 +233,12 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     @Test
     fun `matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators`() = blocking {
         val fixture = given(names("Beta", "Alpha"))
-        val gateway = gateway(fixture, QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false, unindexedSortExpensive = true))
+        val budget = QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false, unindexedSortExpensive = true)
+        val gateway = gateway(fixture, budget)
         val row = SnapshotMatrixKnown.UNINDEXED_SORT
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
-            gateway.list(ListQuery(MatchAllFilter, sort = listOf(Sort(NAME, Sort.Direction.ASC)), limit = LIMIT), HTTP).toList().map { it.id() }
+        cell(row) {
+            val query = ListQuery(MatchAllFilter, sort = listOf(Sort(NAME, Sort.Direction.ASC)), limit = LIMIT)
+            gateway.list(query, HTTP).toList().map { it.id() }
         }
     }
 
@@ -230,8 +247,9 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta"))
         val gateway = gateway(fixture, QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false))
         val row = SnapshotMatrixKnown.EQ_NULL
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
-            gateway.list(ListQuery(EqualFilter(QueryField("state.status"), null), limit = LIMIT), HTTP).toList().map { it.id() }
+        cell(row) {
+            val query = ListQuery(EqualFilter(QueryField("state.status"), null), limit = LIMIT)
+            gateway.list(query, HTTP).toList().map { it.id() }
         }
     }
 
@@ -240,8 +258,9 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val fixture = given(names("Beta"))
         val gateway = gateway(fixture, QueryBudget(QueryBudget.HTTP_LABEL))
         val row = SnapshotMatrixKnown.OFFSET_PAST_CLOCK
-        cell(row, SnapshotMatrixKnown.expected(row.key, matrixColumn)) {
-            gateway.list(ListQuery(AfterNowFilter(QueryField("state.createdAt"), "P400000000000D"), limit = LIMIT), HTTP).toList().map { it.id() }
+        cell(row) {
+            val query = ListQuery(AfterNowFilter(QueryField("state.createdAt"), "P400000000000D"), limit = LIMIT)
+            gateway.list(query, HTTP).toList().map { it.id() }
         }
     }
 

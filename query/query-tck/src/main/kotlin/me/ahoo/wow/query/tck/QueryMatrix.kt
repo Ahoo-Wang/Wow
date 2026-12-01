@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.query.tck
 
 import me.ahoo.wow.query.error.QueryError
@@ -85,8 +84,8 @@ internal class QueryMatrixRow(override val key: String) : MatrixKey
 internal class QueryMatrixColumn(override val key: String) : MatrixKey
 
 /**
- * Runs the cell of [row] in [column]: [answer] judged against [expected], unless [known] lists the cell, which then must
- * still answer as listed; a cell [outOfContract] names is not judged. A store failure passes no rule.
+ * Runs the cell of [row] in [column]: [answer] judged against [expected], unless [known] lists the cell, which then
+ * must still answer as listed; a cell [outOfContract] names is not judged. A store failure passes no rule.
  */
 internal fun matrixCell(
     row: QueryMatrixRow,
