@@ -41,6 +41,13 @@ class UnreadKeysTest {
         // One the specification knows.
         "patternProperties" to """{"type":"object","patternProperties":{"^.+$":$card}}""",
         "contentSchema" to """{"type":"string","contentMediaType":"application/json","contentSchema":$card}""",
+        "if" to """{"type":"object","if":$card}""",
+        "then" to """{"type":"object","if":{"required":["label"]},"then":$card}""",
+        "dependentSchemas" to """{"type":"object","dependentSchemas":{"label":$card}}""",
+        "unevaluatedProperties" to """{"type":"object","unevaluatedProperties":$card}""",
+        "contains" to """{"type":"array","contains":$card}""",
+        "propertyNames" to """{"type":"object","propertyNames":$card}""",
+        "${'$'}defs" to """{"type":"object","${'$'}defs":{"inner":$card}}""",
         // One it does not.
         "x-vendor-cards" to """{"type":"object","x-vendor-cards":$card}""",
         // A walked key in another shape.

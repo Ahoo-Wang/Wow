@@ -67,6 +67,59 @@ class UnreadKeysMasksTest {
     }
 
     @Test
+    fun `a state or an event that holds one fails every masked path of the node's own Manifest`() {
+        refused.forEach { (refusal, schema) ->
+            val state = own(state = schema)
+            val event = own(state = plain, event = schema)
+            val states = PayloadMasks(state)
+            val events = PayloadMasks(event)
+            listOf(
+                { states.state(ManifestFixtures.ORDER, tree("{}")) },
+                { states.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false) },
+                { ManifestQuerySchemaSource(state).declare(ManifestFixtures.ORDER) },
+                { events.event(ManifestFixtures.ORDER, "Noted", 1, tree("{}")) },
+                { events.eventMaskOf(ManifestFixtures.ORDER, "Noted", revealsDisplay = false) },
+                { EventsQuerySchemas(event).declare(ManifestFixtures.ORDER) },
+            ).forEachIndexed { index, path ->
+                assertThrows<QuerySchemaConflictException> { path() }.message.assert()
+                    .describedAs("$refusal, path $index").contains(refusal)
+            }
+        }
+    }
+
+    @Test
+    fun `a peer's scheduled command of one fails the schedules that hold it, never the node`() {
+        refused.forEach { (refusal, schema) ->
+            val peer = Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        "peer",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                "card",
+                                state = StateManifest(Manifest.schemaRef("Plain")),
+                                commands = listOf(CommandManifest("Pay", schema = Manifest.schemaRef("Pay"))),
+                            ),
+                        ),
+                    ),
+                ),
+                defs = mapOf("Plain" to plain, "Pay" to schema),
+            )
+            // The node's own types build their masks, as its sinks and reads do when it starts.
+            val masks = PayloadMasks(own(plain), peers = listOf(peer))
+            masks.state(ManifestFixtures.ORDER, tree("""{"note":"n"}""")).assert().isEqualTo(tree("""{"note":"n"}"""))
+            val publish = checkNotNull(
+                masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
+            )
+            val scheduled = tree("""{"key":"k","commandType":"peer.card.Pay","command":{}}""")
+            assertThrows<QuerySchemaConflictException> {
+                masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, scheduled)
+            }.message.assert().describedAs(refusal).contains(refusal)
+            assertThrows<QuerySchemaConflictException> { publish(scheduled) }.message.assert().contains(refusal)
+        }
+    }
+
+    @Test
     fun `a schema without type that holds an array's keywords and an object's is read as both, each masked`() {
         // As a type that names both: JSON Schema applies each keyword to a value of its kind, and a value is either.
         val both = PayloadMasks(own(mapOf("items" to mapOf("type" to "string"), "properties" to mapOf("pan" to pan))))

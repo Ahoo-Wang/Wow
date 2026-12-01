@@ -106,6 +106,19 @@ class PublishedSensitiveCompatibilityTest {
     }
 
     @Test
+    fun `a sensitive value the baseline holds below a key no walk reads is compared by its place too`() {
+        val below = mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to schema("number" to SENSITIVE)))
+        val baseline = itemAddedWith("cards" to below)
+        // Held there still, or gone: no value an older node does not know of.
+        sensitive(baseline, baseline).assert().isEmpty()
+        sensitive(itemAddedWith("cards" to STRING), baseline).assert().isEmpty()
+        // Moved where a walk reads it: a place the baseline does not hold, which a node of a build that let the
+        // baseline pass, before #7691, answers and publishes raw.
+        sensitive(itemAddedWith("cards" to schema("number" to SENSITIVE)), baseline).assert()
+            .containsExactly("BREAKING $itemAdded.cards.number")
+    }
+
+    @Test
     fun `a sensitive value of a map's values is one`() {
         val meta = mapOf("type" to "object", "additionalProperties" to SENSITIVE)
         sensitive(itemAddedWith("meta" to meta)).assert().containsExactly("BREAKING $itemAdded.meta{}")

@@ -39,6 +39,13 @@ class UnreadKeysReaderTest {
     private val kinds: Map<String, Map<String, Any?>> = mapOf(
         "patternProperties" to mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to card)),
         "contentSchema" to mapOf("type" to "string", "contentSchema" to card),
+        "if" to mapOf("type" to "object", "if" to card),
+        "then" to mapOf("type" to "object", "if" to mapOf("required" to listOf("label")), "then" to card),
+        "dependentSchemas" to mapOf("type" to "object", "dependentSchemas" to mapOf("label" to card)),
+        "unevaluatedProperties" to mapOf("type" to "object", "unevaluatedProperties" to card),
+        "contains" to mapOf("type" to "array", "contains" to card),
+        "propertyNames" to mapOf("type" to "object", "propertyNames" to card),
+        "\$defs" to mapOf("type" to "object", "\$defs" to mapOf("inner" to card)),
         "x-vendor-cards" to mapOf("type" to "object", "x-vendor-cards" to card),
         "allOf" to mapOf("allOf" to card),
         "items" to mapOf("type" to "array", "items" to listOf(card)),
@@ -226,6 +233,20 @@ class UnreadKeysReaderTest {
         ).forEach { schema ->
             assertThrows<QuerySchemaConflictException> { read(defs, schema) }.message.assert().describedAs("$schema")
                 .contains("refers where no walk follows", "a.Card/properties/number", "which names no definition")
+        }
+    }
+
+    @Test
+    fun `an event among the variants that refers where no walk follows, or holds one below such a key, is refused`() {
+        val reader = ManifestSchemaReader(emptyMap(), "shop", ManifestFixtures.STRATEGIES)
+        val plain = mapOf("type" to "object", "properties" to mapOf("note" to mapOf("type" to "string")))
+        mapOf(
+            "refers where no walk follows" to
+                mapOf("type" to "object", "additionalProperties" to mapOf("\$dynamicRef" to "#")),
+            "below patternProperties" to kinds.getValue("patternProperties"),
+        ).forEach { (refusal, event) ->
+            assertThrows<QuerySchemaConflictException> { reader.variants(listOf(plain, event), QueryField("events")) }
+                .message.assert().describedAs(refusal).contains(refusal)
         }
     }
 
