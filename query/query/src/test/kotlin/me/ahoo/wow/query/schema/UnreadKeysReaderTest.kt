@@ -193,6 +193,25 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `a keyword of the kind a type does not name is read by no walk, below which a sensitive value is refused`() {
+        // The reader reads a typed schema by its type alone: an array's `properties`, an object's `items`.
+        val pan = mapOf("type" to "string", SensitiveSchemas.SENSITIVE to mapOf("level" to "confidential"))
+        mapOf(
+            "properties" to mapOf(
+                "type" to "array",
+                "items" to mapOf("type" to "string"),
+                "properties" to mapOf("pan" to pan),
+            ),
+            "additionalProperties" to mapOf("type" to "array", "additionalProperties" to pan),
+            "items" to mapOf("type" to "object", "properties" to mapOf("a" to pan), "items" to pan),
+            "prefixItems" to mapOf("type" to "object", "prefixItems" to listOf(pan)),
+        ).forEach { (key, schema) ->
+            assertThrows<QuerySchemaConflictException> { read(emptyMap(), schema) }.message.assert()
+                .describedAs(key).contains("below $key at [state]")
+        }
+    }
+
+    @Test
     fun `a reference into the definitions that names none is one no walk follows, wherever it sits`() {
         val dangling = mapOf("\$ref" to "#/\$defs/a.Card/properties/number")
         val defs = mapOf(

@@ -98,9 +98,11 @@ class PublishedSensitiveCompatibilityTest {
     }
 
     @Test
-    fun `a property named as a value-holding keyword is a name, a sensitive one below it is below the key`() {
+    fun `a property named as a value-holding keyword, or a keyword of a kind no type names, is below a key`() {
         val named = mapOf("type" to "object", "if" to schema("default" to SENSITIVE))
         sensitive(itemAddedWith("cards" to named)).assert().containsExactly("BREAKING $itemAdded.cards<if>")
+        val typed = mapOf("type" to "array", "items" to STRING, "properties" to mapOf("number" to SENSITIVE))
+        sensitive(itemAddedWith("cards" to typed)).assert().contains("BREAKING $itemAdded.cards<properties>")
     }
 
     @Test

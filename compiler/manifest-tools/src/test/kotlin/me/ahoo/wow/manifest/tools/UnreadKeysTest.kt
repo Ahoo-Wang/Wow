@@ -101,6 +101,18 @@ class UnreadKeysTest {
     }
 
     @Test
+    fun `a keyword of the kind the type does not name fails the generation, and a schema without type is either`() {
+        val pan = """{"type":"string","x-wow-sensitive":{"level":"confidential"}}"""
+        val typed = """{"type":"array","items":{"type":"string"},"properties":{"number":$pan}}"""
+        refusal(mapOf("${UnreadWallet::class.java.name}#cards" to typed), UnreadWallet::class.java).assert()
+            .contains("shop.plan state: state.cards holds a @Sensitive value below properties")
+        // Without type, a schema that holds an array's keywords and an object's is read as both, each masked.
+        val both = """{"items":{"type":"string"},"properties":{"number":$pan}}"""
+        SchemaIntrospector(javaClass.classLoader, mapOf("${UnreadWallet::class.java.name}#cards" to both))
+            .complete(stateFragment(UnreadWallet::class.java)).defs.assert().isNotEmpty()
+    }
+
+    @Test
     fun `a key that holds values and no schema should pass whatever it holds`() {
         val values = """{"type":"object","default":$card,"examples":[$card],"const":$card,"enum":[$card],""" +
             """"x-wow-note":$card}"""
