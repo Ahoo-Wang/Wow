@@ -173,8 +173,7 @@ internal class SchemaIntrospector(
         val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
         check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
         // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
-        val unfollowed = defs.flatMap { (key, schema) -> SensitiveSchemas.unfollowed(schema).map { "$key: $it" } }
-        check(unfollowed.isEmpty()) { unfollowedProblem(unfollowed) }
+        requireFollowed(defs)
         // A write-only property is removed by its name: where that would not be decided, refused (#7711).
         UnmaskableSensitives.requireRemovable(fragment.contexts, defs)
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
@@ -351,6 +350,12 @@ internal class SchemaIntrospector(
         // A type id found where Jackson finds it, an interface's superinterfaces among the places ([TypeIdContext]).
         val config = builder.build()
         return SchemaGenerator(config, TypeIdContext(config))
+    }
+
+    /** Fails where a schema of [defs] holds a reference no walk follows ([SensitiveSchemas.unfollowed]). */
+    private fun requireFollowed(defs: Map<String, Any?>) {
+        val unfollowed = defs.flatMap { (key, schema) -> SensitiveSchemas.unfollowed(schema).map { "$key: $it" } }
+        check(unfollowed.isEmpty()) { unfollowedProblem(unfollowed) }
     }
 
     /** The failure of the references no walk follows, each by its definition and place ([SensitiveSchemas.unfollowed]). */

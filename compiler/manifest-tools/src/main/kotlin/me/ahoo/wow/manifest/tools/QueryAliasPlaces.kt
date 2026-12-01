@@ -14,9 +14,9 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields

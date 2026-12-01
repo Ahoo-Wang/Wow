@@ -385,7 +385,7 @@ object SensitiveSchemas {
             schema.list("allOf").forEach { member ->
                 (member as? Map<*, *>)?.let { part(it, path, resolving, atProperty, merged) }
             }
-            ALTERNATIVES.forEach { keyword -> schema.list(keyword).forEach { collect(it, path, resolving, atProperty) } }
+            ALTERNATIVES.flatMap { schema.list(it) }.forEach { collect(it, path, resolving, atProperty) }
             (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
                 property("$name", child, path, resolving, merged)
             }

@@ -347,7 +347,8 @@ private fun Changes.sensitiveAdded(
 
 /**
  * A property of an event of a published stream that its baseline marked write-only and the current one holds without
- * the mark, at the same revision ([SensitiveLeaves.writeOnly]): breaking, each by its path (#7711). During a rolling upgrade a node of
+ * the mark, or that the current one adds write-only, at the same revision ([SensitiveLeaves.writeOnly]): breaking,
+ * each by its path (#7711). During a rolling upgrade a node of
  * the baseline's code publishes the newer nodes' events too, and removes from each the property its schema still
  * marks write-only: their subscribers never get it, for good. A raised revision is the way out, as for a
  * `@Sensitive` value added ([sensitiveAdded]): a node does not publish an event of a revision it does not know.
@@ -361,6 +362,17 @@ private fun Changes.writeOnlyRemoved(
     if (topics.isEmpty()) return
     val before = SensitiveLeaves(schemas.baselineDefs).writeOnly(baseline.schema)
     val after = SensitiveLeaves(schemas.currentDefs).writeOnly(current.schema)
+    // Added, write-only, to an event an older node publishes: it publishes the value as the newer events hold it.
+    after.filter { (place, writeOnly) -> writeOnly && place !in before }.keys.forEach { place ->
+        breaking(
+            "$path.schema.$place",
+            "a write-only property added to the event ${current.name} ($place) at revision ${current.revision}, which " +
+                "the published stream ${topics.joinToString(", ")} carries: during a rolling upgrade a node of the " +
+                "older code publishes it as the newer nodes' events hold it. Raise the event's @Revision, with its " +
+                "@Upgrade from revision ${baseline.revision}: an older node does not publish an event of a revision " +
+                "it does not know",
+        )
+    }
     before.filter { (place, writeOnly) -> writeOnly && after[place] == false }.keys.forEach { place ->
         breaking(
             "$path.schema.$place",
