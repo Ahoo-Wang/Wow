@@ -37,6 +37,19 @@ internal object SchemaShapes {
     val NULL_SCHEMA: Map<String, Any?> = mapOf(TYPE to NULL)
 
     const val ONE_OF = "oneOf"
+    const val PREFIX_ITEMS = "prefixItems"
+
+    /**
+     * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
+     * a place under it is named by (`lines[]`, `meta{}`).
+     */
+    val CONTAINED: Map<String, String> = mapOf(ITEMS to "[]", ADDITIONAL_PROPERTIES to "{}")
+
+    /**
+     * The keywords of a list of schemas a value holds or matches: the members of `allOf`, the alternatives, a tuple's
+     * positions. A walk of what a payload holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED].
+     */
+    val BRANCHES = listOf(ALL_OF, ANY_OF, ONE_OF, PREFIX_ITEMS)
 
     /** The bounds a larger value of narrows: a raised one accepts fewer values. */
     val LOWER_BOUNDS = setOf("minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum")

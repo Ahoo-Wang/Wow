@@ -13,12 +13,12 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.tools.SchemaShapes.ADDITIONAL_PROPERTIES
-import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANY_OF
-import me.ahoo.wow.manifest.tools.SchemaShapes.ITEMS
+import me.ahoo.wow.manifest.tools.SchemaShapes.BRANCHES
+import me.ahoo.wow.manifest.tools.SchemaShapes.CONTAINED
 import me.ahoo.wow.manifest.tools.SchemaShapes.NULL_SCHEMA
 import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
+import me.ahoo.wow.manifest.tools.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
@@ -27,9 +27,11 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
  * The places of a schema that hold a `@Sensitive` value (`x-wow-sensitive`), each by its path in the value the schema
  * describes, followed through every `$ref` into [defs]: a property by its name (`card`, `payment.card`), an array's
  * items by `[]` (`lines[].card`), a map's values by `{}` (`meta{}.card`), an alternative of `anyOf` or `oneOf` by the
- * definition it refers to, else by its position (`payment.oneOf[shop.CardPayment].card`), and a member of `allOf` in
- * place. A nullable value (`anyOf` of `null` and one schema) is its value. A marked schema is one place, whatever it
- * holds; a definition already on the path is not entered again, so a recursive type ends.
+ * definition it refers to, else by its position (`payment.oneOf[shop.CardPayment].card`), a tuple's position
+ * (`prefixItems`, a `WRAPPER_ARRAY` subtype's `[type id, value]`) by its index (`shape[1].code`), and a member of
+ * `allOf` in place. It takes every keyword [UnmaskableSensitives] walks, one list for both ([SchemaShapes.CONTAINED],
+ * [SchemaShapes.BRANCHES]). A nullable value (`anyOf` of `null` and one schema) is its value. A marked schema is one
+ * place, whatever it holds; a definition already on the path is not entered again, so a recursive type ends.
  *
  * Two schemas' places compare as what a reader of each would mask: a place the current schema holds and the baseline's
  * does not is a sensitive value an older reader does not know of, whether the property is new and marked, new and
@@ -47,10 +49,23 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
         }
         refKey(schema)?.let { key -> if (key !in entered) walk(defs[key], path, entered + key) }
         (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) -> walk(property, join(path, "$name"), entered) }
-        walk(schema[ITEMS], "$path[]", entered)
-        walk(schema[ADDITIONAL_PROPERTIES], "$path{}", entered)
-        (schema[ALL_OF] as? List<*>)?.forEach { walk(it, path, entered) }
-        listOf(ANY_OF, ONE_OF).forEach { keyword -> alternatives(schema, keyword, path, entered) }
+        CONTAINED.forEach { (keyword, mark) -> walk(schema[keyword], "$path$mark", entered) }
+        BRANCHES.forEach { keyword -> branches(schema, keyword, path, entered) }
+    }
+
+    /**
+     * The places of the schemas [schema] lists under [keyword] ([BRANCHES]): an alternative's by its own name, a
+     * tuple's position by its index, and any other list's in place, as `allOf`'s members are.
+     */
+    private fun MutableSet<String>.branches(schema: Map<*, *>, keyword: String, path: String, entered: Set<String>) {
+        val members = schema[keyword] as? List<*> ?: return
+        if (keyword in ALTERNATIVES) {
+            alternatives(schema, keyword, path, entered)
+        } else {
+            members.forEachIndexed { index, member ->
+                walk(member, if (keyword == PREFIX_ITEMS) "$path[$index]" else path, entered)
+            }
+        }
     }
 
     private fun MutableSet<String>.alternatives(
@@ -71,4 +86,8 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     }
 
     private fun join(path: String, name: String) = if (path.isEmpty()) name else "$path.$name"
+
+    private companion object {
+        val ALTERNATIVES = setOf(ANY_OF, ONE_OF)
+    }
 }

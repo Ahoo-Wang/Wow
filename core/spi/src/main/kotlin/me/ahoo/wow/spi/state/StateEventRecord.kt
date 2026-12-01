@@ -59,7 +59,8 @@ class StateEventPayload private constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision, body=$body)"
+    /** The event, never its body: a payload printed in a log or an exception holds no value of it. */
+    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)
 

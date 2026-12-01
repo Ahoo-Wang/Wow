@@ -1805,6 +1805,7 @@ public abstract interface class me/ahoo/wow/api/query/QueryField {
 	public fun append (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/QueryField;
 	public abstract fun getPath ()Ljava/lang/String;
 	public static fun isPath (Ljava/lang/String;)Z
+	public static fun isSegment (Ljava/lang/String;)Z
 	public static fun of (Ljava/lang/String;)Lme/ahoo/wow/api/query/QueryField;
 	public fun relativeTo (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/QueryField;
 }
@@ -1812,6 +1813,7 @@ public abstract interface class me/ahoo/wow/api/query/QueryField {
 public final class me/ahoo/wow/api/query/QueryField$Companion {
 	public static final field PATTERN Ljava/lang/String;
 	public final fun isPath (Ljava/lang/String;)Z
+	public final fun isSegment (Ljava/lang/String;)Z
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/query/QueryField;
 }
 

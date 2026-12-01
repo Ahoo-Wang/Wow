@@ -49,9 +49,9 @@ internal class OtelObservation(
             return
         }
         outcome = ObservedOutcome.ERROR
+        // The class alone: a message may hold a value the failure was about, and a span leaves the node.
         span.setAttribute(WowAttributes.ERROR_TYPE, error.javaClass.name)
-        span.recordException(error)
-        span.setStatus(StatusCode.ERROR, error.message.orEmpty())
+        span.setStatus(StatusCode.ERROR, error.javaClass.name)
     }
 
     override fun end() {

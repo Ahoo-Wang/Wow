@@ -91,7 +91,7 @@ The analytics catalog server reports two gauges of its own, in seconds, while it
 
 ## Spans
 
-The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from what arrived, a request's trace or a message's propagation fields, is the child of the span they name; any other is the child of the current span. The admission's parent is the current span when there is one, the request's server span. Every span ends with its `wow.outcome`, and a failure is recorded on it, its full class name as `error.type`. A subscription is one by its group and its name, `wow.group` and `wow.subscription`: each context has its own `wow.snapshot`.
+The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from what arrived, a request's trace or a message's propagation fields, is the child of the span they name; any other is the child of the current span. The admission's parent is the current span when there is one, the request's server span. Every span ends with its `wow.outcome`. A failure is recorded on it by its full class name alone, as `error.type` and as the span's status description: never its message or its stack trace, and no exception event, since a message may hold a value the failure was about and a span leaves the node for the tracing backend. The message and the stack trace go where the failure is logged, in the node's log, and to the caller a failure is answered to, as its problem. A subscription is one by its group and its name, `wow.group` and `wow.subscription`: each context has its own `wow.snapshot`.
 
 | Span | Kind | Attributes |
 | --- | --- | --- |
