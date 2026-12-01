@@ -137,6 +137,9 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val rewritten = NestedUnwrapping.problems(states + events + commands + responses)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
+        // A Jackson annotation on a value class's constructor parameter alone is one Jackson does not read (#7681).
+        val unread = ParameterMarks.problems(states + events + commands + responses)
+        check(unread.isEmpty()) { ParameterMarks.problem(unread) }
         // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
