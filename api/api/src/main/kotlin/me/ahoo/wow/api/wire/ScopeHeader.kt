@@ -229,7 +229,7 @@ object ScopeHeader {
                 '"' -> string()
                 null -> throw IllegalArgumentException("A Wow-Scope member has no value.")
                 else -> {
-                    require(first.isLetter() || first == '*') { "Not a string or a token at ${at + 1}." }
+                    require(first.isAsciiLetter() || first == '*') { "Not a string or a token at ${at + 1}." }
                     token()
                 }
             }
@@ -260,13 +260,19 @@ object ScopeHeader {
             }
         }
 
+        /**
+         * An RFC 8941 token: ASCII alone, as a string is printable ASCII, so a letter of another script ends it, and
+         * the dictionary then refuses what follows.
+         */
         private fun token(): String {
             val start = at
-            while (peek()?.let { it.isLetterOrDigit() || it in TOKEN_CHARS } == true) {
+            while (peek()?.let { it.isAsciiLetter() || it in '0'..'9' || it in TOKEN_CHARS } == true) {
                 at++
             }
             return input.substring(start, at)
         }
+
+        private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
         private fun peek(): Char? = input.getOrNull(at)
 
