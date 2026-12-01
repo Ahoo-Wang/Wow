@@ -383,7 +383,7 @@ object SensitiveSchemas {
         private fun openBeside(branches: List<*>, path: String, resolving: Set<String>) {
             val objects = branches.map { objectOf(it, resolving) }
             objects.forEachIndexed { index, removing ->
-                objects.filterIndexed { other, it -> other != index && it.open }.forEach { open ->
+                objects.filterIndexed { other, branch -> other != index && branch.open }.forEach { open ->
                     val taken = removing.writeOnly - open.declared
                     if (taken.isNotEmpty()) {
                         problems += "${place(path)}: the write-only ${taken.joinToString(", ")} beside an " +
@@ -403,7 +403,8 @@ object SensitiveSchemas {
             val properties = (schema[PROPERTIES] as? Map<*, *>).orEmpty()
             val own = Branch(
                 declared = properties.keys.mapTo(HashSet()) { "$it" },
-                writeOnly = properties.filter { (_, property) -> writeOnly(property, defs) }.keys.mapTo(HashSet()) { "$it" },
+                writeOnly = properties.filter { (_, property) -> writeOnly(property, defs) }
+                    .keys.mapTo(HashSet()) { "$it" },
                 open = ADDITIONAL in schema && schema[ADDITIONAL] != false ||
                     OBJECT in structures(schema) && properties.isEmpty() && parts.isEmpty() ||
                     SHAPES.none { it in schema },

@@ -174,6 +174,7 @@ class WriteOnlyMasksTest {
             "a map's values" to (mapOf("type" to "object", "additionalProperties" to pin) to "value"),
             "a tuple's position" to (mapOf("type" to "array", "prefixItems" to listOf(string, pin)) to "value"),
             "an alternative" to (mapOf("oneOf" to listOf(pin, mapOf("type" to "integer"))) to "value"),
+            "below a name no query path takes" to (classOf("Odd", "a b" to classOf("P", "p" to pin)) to "a b"),
             "below a key no walk reads" to
                 ((written + ("patternProperties" to mapOf("^x" to classOf("X", "p" to pin)))) to "patternProperties"),
         ).forEach { (shape, case) ->
@@ -184,7 +185,9 @@ class WriteOnlyMasksTest {
                 .assert().describedAs(shape).contains("write-only", name)
         }
         val root = ManifestFixtures.manifest(
-            defs = mapOf("State" to mapOf("type" to "object", "writeOnly" to true, "properties" to mapOf("a" to string))),
+            defs = mapOf(
+                "State" to mapOf("type" to "object", "writeOnly" to true, "properties" to mapOf("a" to string)),
+            ),
             state = "State",
         )
         assertThrows<QuerySchemaConflictException> { PayloadMasks(root).state(type, json("{}")) }.message

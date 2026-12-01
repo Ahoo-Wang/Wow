@@ -178,6 +178,11 @@ class WriteOnlyShapesTest {
             """"patternProperties":{"^x":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
         refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert()
             .contains("shop.plan state", "patternProperties", "write-only")
+        // Nor below a name no query path takes, which no read reads below.
+        val unnamed = """{"type":"object","properties":{"a b":""" +
+            """{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
+        refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to unnamed)).assert()
+            .contains("shop.plan state", "a b", "write-only p")
     }
 
     @Test
