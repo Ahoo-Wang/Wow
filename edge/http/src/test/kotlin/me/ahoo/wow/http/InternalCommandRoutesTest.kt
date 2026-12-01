@@ -15,6 +15,7 @@ package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -22,9 +23,13 @@ import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.runtime.admission.CommandInput
+import me.ahoo.wow.runtime.admission.CommandTarget
+import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -103,34 +108,91 @@ class InternalCommandRoutesTest {
         node.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
     }
 
+    /** A call [SERVICE] makes for the request of [subject], naming no causation. */
+    private fun requestOf(subject: String) = CallContext(
+        "call-r",
+        TENANT,
+        Scope("alice"),
+        causation = null,
+        operator = Operator(subject, TENANT),
+        request = CallRequest(),
+    )
+
     /**
-     * #7692: the internal port's catch-all routes take a service's own call of a command its contract names and this
-     * service does not decide. A caller's request there is answered as the public port answers a path it has no route
-     * for, the 404 an internal command's Manifest route gives it: an internal command named by its name, its full name
-     * or a former name, and any other command named so, does not run.
+     * #7692: the internal port's catch-all routes take a service's own call by a name no route of the Manifest carries.
+     * A caller's request there is answered as the public port answers a path it has no route for, the 404 an internal
+     * command's Manifest route gives it, and nothing runs: an internal command named by its name, its full name or a
+     * former name, any other command named so, by id and with none, a system command the Manifest does not route, a
+     * mounted command, and an aggregate the context does not have.
      */
     @Test
     fun `a caller's request through the catch-all routes should be the 404 of a path the public port has no route for`() {
-        node.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
-        val request = CallContext(
-            "call-3",
-            TENANT,
-            Scope("alice"),
-            causation = null,
-            operator = Operator("alice", TENANT),
-            request = CallRequest(),
-        )
-        val manifestRoute = call("/shop/cart/cart-1/checkout", "{}", root = request)
-        val named = listOf("Checkout", "shop.cart.Checkout", "CloseCart").map { it to "{}" } +
-            ("AddItem" to """{"sku":"cup"}""")
-        for ((command, body) in named) {
-            val path = "/shop/cart/cart-1/$command"
-            val refused = call(path, body, root = request)
-            refused.status.assert().describedAs(command).isEqualTo(404)
-            refused.body!!.propertyNames().assert().isEqualTo(manifestRoute.body!!.propertyNames())
-            refused.body["detail"].asString().assert().isEqualTo("No route POST $path.")
+        val mountedManifest = cartManifest(internal = setOf("Checkout"), mounted = true)
+        // The mounted import, which becomes an OpenCart, as the transformed routes' own fixture has it.
+        val importer = object : CommandTransformer {
+            override val input = CommandType("$CONTEXT.cart.ImportCart", ImportCart::class.java)
+
+            override suspend fun transform(input: CommandInput) = CommandTarget(
+                CommandType("$CONTEXT.cart.OpenCart", OpenCart::class.java),
+                OpenCart((input.body as ImportCart).legacyNote),
+                input.aggregateId,
+                input.headers,
+            )
         }
+        val mountedNode = HttpNode(manifest = mountedManifest, transformers = listOf(importer), mounted = true)
+        val routes = WebTestClient
+            .bindToRouterFunction(callRoutes(mountedManifest, mountedNode.gateway, DeclaredServices.resolver(TENANT)))
+            .build()
+        mountedNode.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
+        val paths = mapOf(
+            "/shop/cart/cart-1/Checkout" to "{}",
+            "/shop/cart/cart-1/shop.cart.Checkout" to "{}",
+            "/shop/cart/cart-1/CloseCart" to "{}",
+            "/shop/cart/cart-1/AddItem" to """{"sku":"cup"}""",
+            "/shop/cart/OpenCart" to "{}",
+            "/shop/cart/cart-1/wow.schedule.SetSchedule" to "{}",
+            "/shop/cart/ImportCart" to "{}",
+            "/shop/nothing/n-1/AddItem" to """{"sku":"cup"}""",
+        )
+        val answers = paths.mapValues { (path, body) ->
+            routes.post().uri(path)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, CallHeaders.format(requestOf("alice")))
+                .header("Content-Type", "application/json")
+                .bodyValue(body)
+                .answer()
+        }
+        answers.mapValues { it.value.status }.assert().isEqualTo(paths.mapValues { 404 })
+        answers.forEach { (path, answer) ->
+            answer.body!!["detail"].asString().assert().isEqualTo("No route POST $path.")
+        }
+        mountedNode.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
+    }
+
+    /**
+     * #7692: a request root naming the calling service's own subject is a caller's request, not the service's own
+     * call ([CallContext.isOwn]), so it meets the public port's refusals: an internal command is its 404.
+     */
+    @Test
+    fun `a request root naming the calling service's own subject should meet the public port's refusals`() {
+        node.post("/shop/cart/cart-1/add-item", """{"sku":"mug"}""").status.assert().isEqualTo(200)
+        val itself = requestOf(Caller.SERVICE_SUBJECT_PREFIX + SERVICE)
+        val refused = call("/shop/cart/cart-1/checkout", "{}", root = itself)
+        refused.status.assert().isEqualTo(404)
+        refused.body!!["detail"].asString().assert().isEqualTo("No route POST /shop/cart/cart-1/checkout.")
         node.commands.map { it.body }.assert().containsExactly(AddItem("mug"))
+    }
+
+    /**
+     * #7692: the public port has no route for an internal command, so it answers the 404 before it reads a query
+     * parameter, and so does the internal port for a caller's request.
+     */
+    @Test
+    fun `a caller's request with a query parameter to an internal command should be the 404, not malformed`() {
+        val refused = call("/shop/cart/cart-1/checkout?x=1", "{}", root = requestOf("alice"))
+        refused.status.assert().isEqualTo(404)
+        refused.body!!["detail"].asString().assert().isEqualTo("No route POST /shop/cart/cart-1/checkout.")
+        node.commands.assert().isEmpty()
     }
 
     /**
