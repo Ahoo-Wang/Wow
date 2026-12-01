@@ -28,6 +28,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.json.QueryJson
+import me.ahoo.wow.query.mask.SchemaMasker
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
@@ -35,7 +36,9 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * The events model reads `events[].body` as the union of its aggregate's event bodies (#7711, D503 ⑫): a name one
@@ -115,6 +118,19 @@ class EventsWriteOnlyFieldsTest {
                 "a keyset cursor" to QueryErrorCodes.UNSUPPORTED_CAPABILITY,
             ),
         )
+    }
+
+    @Test
+    fun `the model's own walk of a record removes a name any event removes, failing closed`() {
+        // The gateway masks each body by its own event's schema; the model's walk over the events' union, which no
+        // gateway runs, cannot tell the events apart, so it removes a name any of them removes.
+        val record = WowJson.mapper.readTree(
+            """{"events":[{"name":"shop.card.Issued","body":{"pin":"1234","holder":"a"}},""" +
+                """{"name":"shop.card.PinShown","body":{"pin":"5678","holder":"b"}}]}""",
+        ) as ObjectNode
+        val events = checkNotNull(SchemaMasker.create(schema, prunes = false)).mask(record)["events"]
+        val bodies: List<String> = events.values().map { it["body"].toString() }
+        bodies.assert().containsExactly("""{"holder":"a"}""", """{"holder":"b"}""")
     }
 
     private companion object {
