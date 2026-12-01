@@ -137,7 +137,8 @@ class StateQueryFieldsTest {
             JacksonDraftedState::class.java to listOf("state.id", "state.seen"),
             JacksonShownState::class.java to listOf("state.id", "state.shown"),
         ).forEach { (state, paths) ->
-            val completed = SchemaIntrospector(javaClass.classLoader).complete(SchemaIntrospectorFixtures.stateFragment(state))
+            val introspector = SchemaIntrospector(javaClass.classLoader)
+            val completed = introspector.complete(SchemaIntrospectorFixtures.stateFragment(state))
             StateFields.of(completed.contexts.single().aggregates.single().state.schema, completed.defs).map { it.path }
                 .assert().describedAs(state.name).containsExactlyInAnyOrderElementsOf(paths)
         }

@@ -156,10 +156,12 @@ private fun KSPropertyDeclaration.marks(accessor: String): Pair<KSAnnotated?, Li
     val targeted = annotations.filter { annotation ->
         when (accessor) {
             GETTER -> annotation.useSiteTarget == AnnotationUseSiteTarget.GET
-            SETTER -> annotation.useSiteTarget == AnnotationUseSiteTarget.SET ||
-                annotation.useSiteTarget == AnnotationUseSiteTarget.SETPARAM
-            else -> annotation.useSiteTarget == null || annotation.useSiteTarget == AnnotationUseSiteTarget.FIELD ||
-                annotation.useSiteTarget == AnnotationUseSiteTarget.PROPERTY
+            SETTER ->
+                annotation.useSiteTarget == AnnotationUseSiteTarget.SET ||
+                    annotation.useSiteTarget == AnnotationUseSiteTarget.SETPARAM
+            else ->
+                annotation.useSiteTarget == null || annotation.useSiteTarget == AnnotationUseSiteTarget.FIELD ||
+                    annotation.useSiteTarget == AnnotationUseSiteTarget.PROPERTY
         }
     }.toList()
     val own: KSAnnotated? = when (accessor) {
@@ -175,7 +177,10 @@ private fun KSPropertyDeclaration.marks(accessor: String): Pair<KSAnnotated?, Li
  * The value of the nearest mark among [sites], each the declaration that carries its annotations: a `@JsonIgnore`'s, or
  * that of the one an annotation bundles; null when none carries one.
  */
-private fun nearestIgnore(sites: List<Pair<KSAnnotated?, List<KSAnnotation>>>, problems: MutableList<String>): Boolean? =
+private fun nearestIgnore(
+    sites: List<Pair<KSAnnotated?, List<KSAnnotation>>>,
+    problems: MutableList<String>,
+): Boolean? =
     sites.firstNotNullOfOrNull { (owner, annotations) ->
         annotations.firstNotNullOfOrNull { it.ignoreValue(owner, problems, emptySet()) }
     }
