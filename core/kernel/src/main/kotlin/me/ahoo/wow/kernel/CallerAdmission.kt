@@ -45,6 +45,12 @@ class CallerAdmission private constructor(
     val operator: Operator?,
     /** The caller's request facts: its application as [RequestFacts.APP_ID] when it has one. */
     val facts: Map<String, String>,
+    /**
+     * The target the command acts in, as admission kept it: the request's, none when it acts in the caller's own
+     * tenant and scope ([TargetScope.elsewhereFor], #7498); a call's root as it stands. What else decides the command's
+     * tenant (a transformation's result) reads this one.
+     */
+    val target: TargetScope?,
 ) : CallerAnswer {
     /** The refusal [admit] answers, with its [code] ([FrameworkCodes]) and its [message], as the gateway gives it. */
     @InternalWowApi
@@ -62,12 +68,12 @@ class CallerAdmission private constructor(
 
     override fun equals(other: Any?): Boolean =
         this === other || other is CallerAdmission && tenantId == other.tenantId && scope == other.scope &&
-            operator == other.operator && facts == other.facts
+            operator == other.operator && facts == other.facts && target == other.target
 
-    override fun hashCode(): Int = listOf(tenantId, scope, operator, facts).hashCode()
+    override fun hashCode(): Int = listOf(tenantId, scope, operator, facts, target).hashCode()
 
     override fun toString(): String =
-        "CallerAdmission(tenantId=$tenantId, scope=$scope, operator=$operator, facts=$facts)"
+        "CallerAdmission(tenantId=$tenantId, scope=$scope, operator=$operator, facts=$facts, target=$target)"
 
     @InternalWowApi
     companion object {
@@ -87,12 +93,15 @@ class CallerAdmission private constructor(
             scope = target?.scope ?: caller.scope,
             operator = caller.toOperator(actedElsewhere = target != null),
             facts = factsOf(caller),
+            target = target,
         )
 
         /**
          * The admission of a command of [type] that [caller] sends, acting in [target] when it names one, to an
          * aggregate whose ref names the tenant [named] (null for none), or why it is refused:
          *
+         * - a target that acts in exactly the caller's own tenant and scope is no target ([TargetScope.elsewhereFor],
+         *   #7498): the request is the caller's own, which any caller sends. A [called] one's root stands as it is;
          * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]) or the service
          *   reserves it ([TenantPolicy.reservedTargets], which any caller names and which reaches nothing else):
          *   [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous call ([called]) names its root's scope, which
@@ -127,13 +136,15 @@ class CallerAdmission private constructor(
             acting: String? = null,
         ): CallerAnswer {
             Caller.reservedSubjectRefusal(caller)?.let { return Refused(FrameworkCodes.AUTH_FORBIDDEN, it) }
+            // A request's target of the caller's own tenant and scope is none; a call's root is checked apart.
+            val kept = if (called) target else target?.elsewhereFor(caller)
             // A target only a cross-scope caller names: one the service does not reserve.
-            val elsewhere = target != null && !caller.crossScope && target !in tenants.reservedTargets
+            val elsewhere = kept != null && !caller.crossScope && kept !in tenants.reservedTargets
             if (!called && elsewhere) {
                 return Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
             }
             val tenantId = try {
-                tenantOf(type, caller, target, tenants, called, acting)
+                tenantOf(type, caller, kept, tenants, called, acting)
             } catch (conflict: TenantConflictException) {
                 return Refused(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
             }
@@ -152,7 +163,7 @@ class CallerAdmission private constructor(
                         "the caller's, a cross-scope target's or the one fixed for its type.",
                 )
             }
-            return of(caller, target, tenantId)
+            return of(caller, kept, tenantId)
         }
 
         /**
