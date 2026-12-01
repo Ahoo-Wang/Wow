@@ -61,13 +61,43 @@ Any other request under a context's path is a `404` problem.
 | `If-None-Match` | State reads, descriptors | The last `ETag`; `304` when it still holds. One that does not parse is ignored: a cache condition fails open ([Entity tags](./protocols#entity-tags)) |
 | `Accept: text/event-stream` | Commands, `list` queries | Server-sent events (below) |
 | `Last-Event-ID` | Streamed `list` queries | The position to resume after |
-| `Wow-Scope` | Every route | For a caller allowed to act across scopes: the tenant, owner and space to act in, an RFC 8941 dictionary, `tenant="t1", owner="u1", space="s1"`. It always names a scope: an owner or a space it leaves out is none, so `tenant="t1"` alone acts in `t1` with no owner or space checked; Wow's clients write the caller's own scope for a request that names only a tenant, which keeps it. On a query route, `tenant=*` or `tenant=("t1" "t2")` reads across tenants when `wow.query.allow-cross-tenant` is on. Its lines are one dictionary, joined by commas. One that does not parse, a member given twice included, or that names several tenants on a route other than a query's, is `400 wow.request.malformed` on every route |
+| `Wow-Scope` | Every route | For a caller allowed to act across scopes: the tenant, owner and space to act in, an RFC 8941 dictionary, `tenant="t1", owner="u1", space="s1"`. A tenant alone keeps the caller's own owner and space, and `?0` names no owner or no space ([below](#wow-scope)). One that does not parse is `400 wow.request.malformed` on every route |
 | `Wow-Space` | Every route | The space, among the caller's own, to act in |
 | `traceparent`, `tracestate`, `baggage` | Commands | The W3C trace context, kept as the command's trace; without `traceparent`, the other two are not read |
 
 The headers `wow.http.request-facts` lists are copied into the command and written into its event stream.
 
 The prefix `Wow-` is Wow's. Besides the headers above, the public port takes `Wow-Service`, which it does not read, and the development identity headers (`Wow-User`, `Wow-Owner`, `Wow-Roles`, `Wow-Tenant`, `Wow-App`), which it reads in a development profile alone. Nodes are upgraded before the clients: a client that sends a `Wow-` header of a newer Wow is refused by an older node. A service that calls another through its public port, in user mode, is a client of it, so the called service's nodes are upgraded first. The internal port keeps reading what a peer of the next minor version sends.
+
+### Wow-Scope {#wow-scope}
+
+`Wow-Scope` is an RFC 8941 dictionary whose members, each optional, are `tenant`, `owner` and `space`; `owner` and `space` also take the Boolean `?0`, which names none. Its lines are one dictionary, joined by commas. An id, in any member and in a tenant list, is one of:
+
+| Writing | Holds | Example |
+| --- | --- | --- |
+| String | Printable ASCII, a quote and a backslash escaped with `\` | `owner="o\"neil x"` |
+| Token | ASCII: a letter or `*` first, then letters, digits and RFC 8941's token characters, `:` and `/` among them | `owner=u1` |
+| Display String (RFC 9651) | Any id: its UTF-8, a quote, a `%` and every byte outside printable ASCII as `%` and two lowercase hex digits; a backslash is itself | `owner=%"%e5%bc%a0%e4%b8%89"` (`张三`) |
+
+Wow's clients write an id a string holds as a string, and any other id (outside printable ASCII) as a Display String; they write no token, but for the TypeScript client's every tenant (below). The three that spell one id mean the same. No id holds a control character (C0, DEL or C1) or a line or paragraph separator (U+2028, U+2029), which break a line in most viewers as a line feed does: a Display String that decodes to one is refused, and the clients refuse to write one. A format character, such as a zero-width joiner or a direction mark, is kept, since an id in some scripts holds one.
+
+- `tenant` names the tenant to act in; without it, the caller's own. On a query route it may instead be the bare token `*`, every tenant, or an inner list, `("t1" "t2")`, which read across tenants when `wow.query.allow-cross-tenant` is on. Only the bare token means every tenant: a string or a Display String that spells `*` (`tenant="*"`), and a `*` in a list, name no tenant and are refused; a token that only starts with one (`tenant=*t1`) is the tenant so named. The TypeScript client writes a tenant of `'*'` as the token, and a TypeScript client of the release before, which writes it `tenant="*"`, is answered `400` by a node of this release. The Kotlin clients refuse a tenant `*` in user mode; in service mode a client asserts its target in the call's root (`Wow-Call`), whose tenant is the id as it is.
+- `owner` and `space` name the scope to act in, as a whole:
+
+| `owner` | `space` | Acts in |
+| --- | --- | --- |
+| Left out | Left out | The caller's own owner and space: `tenant="t1"` alone acts in `t1` as the caller's own owner and space, and `tenant=*` reads every tenant in them. A node of the release before reads them as no owner and no space |
+| Named | Left out | That owner, and no space |
+| Left out | Named | No owner, and that space |
+| Named | Named | That owner and that space |
+
+A named member may be `?0`, none. No owner and no space is written `owner=?0, space=?0`, as Wow's clients write it (Kotlin's `Scope.NONE`, TypeScript's `ownerId: null, spaceId: null`); `owner=?0` alone reads the same, its `space` left out. A Boolean is no id, so no owner or space a host gives is ever read as none.
+
+The Kotlin clients write the scope a request acts in, by the `Caller` the client was given: a target's own scope, else each member that caller has beside the tenant (`tenant="t2", owner="u1"`), and the tenant alone only for a caller with no owner and no space. A target of that caller's own tenant alone names nothing and sends no header; beside a scope the query client keeps the tenant named, as admission reads it, and the command client drops it. In user mode that caller only chooses the credential the client forwards, and the node resolves its own caller from the credential: where the two are one, a node of this release and one of the release before read the same scope. A client given no caller writes the tenant alone, which the two read apart, as they read the TypeScript client's. An id outside printable ASCII is written as a Display String, which a node of the release before refuses. The TypeScript client writes what the application names: a tenant alone keeps the caller's own owner and space on a node of this release, and a node of the release before reads it as no owner and no space, so name the owner and the space where such a node may answer.
+
+A `Wow-Scope` that acts in exactly the caller's own tenant and scope (`tenant="t1"` alone from a caller of `t1`) is no target: the request is the caller's own, which any caller may send. Any other is a target, which only a caller allowed to act across scopes names, else `403 wow.auth.forbidden`, but for a target the service reserves ([Platform roles](../operate/security#platform-roles)).
+
+`400 wow.request.malformed`, on every route: a member other than these three; one without a value (`owner`, RFC 8941's true), `?1`, or `?0` on `tenant` or in a list; a value that is none of the three writings, such as a string or a token holding a character outside ASCII (`owner=ü`), a Display String with an escape other than `%` and two lowercase hex digits, bytes that are not UTF-8, or a blank id; a Display String that decodes to an id holding a control character or a line or paragraph separator; a tenant `*` that is not the bare token (`tenant="*"`, `tenant=%"*"`), or a `*` in a list; a member with parameters; a member given twice, which a proxy that appends a line would otherwise choose; no member at all; and several tenants on a route other than a query's. A node older than `?0` and the Display String refuses either the same way, so nodes are upgraded before their clients.
 
 ### What the public port refuses {#refused}
 

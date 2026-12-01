@@ -89,13 +89,14 @@ class QueryRoutesTest {
             .assert().containsExactly("c-2")
         node.query("""{"kind":"list","filter":{"op":"match-all"}}""", headers = scope)
             .assertQueryProblem(403, FrameworkCodes.AUTH_FORBIDDEN)
-        // A tenant alone reads every owner of it.
-        ids(
-            node.query(
-                """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"aggregateId","direction":"asc"}]}""",
-                headers = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes"),
-            ),
-        ).assert().containsExactly("c-1", "c-2")
+        val sorted = """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"aggregateId","direction":"asc"}]}"""
+        // A tenant with no owner and no space reads every owner of it.
+        val none = "tenant=\"acme\", owner=?0, space=?0"
+        ids(node.query(sorted, headers = mapOf(WowHeaders.SCOPE to none, "X-Admin" to "yes")))
+            .assert().containsExactly("c-1", "c-2")
+        // A tenant alone keeps the caller's own owner (#7498): alice's cart alone.
+        ids(node.query(sorted, headers = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes")))
+            .assert().containsExactly("c-1")
         node.query("""{"kind":"list","filter":{"op":"match-all"}}""", headers = mapOf(WowHeaders.SCOPE to "owner"))
             .assertQueryProblem(400, FrameworkCodes.REQUEST_MALFORMED)
     }
@@ -108,8 +109,15 @@ class QueryRoutesTest {
         ids(fixed.query("""{"kind":"list","filter":{"op":"match-all"}}""")).assert().containsExactly("c-1")
         fixed.query(
             """{"kind":"list","filter":{"op":"match-all"}}""",
-            headers = mapOf(WowHeaders.SCOPE to "tenant=\"acme\"", "X-Admin" to "yes"),
+            headers = mapOf(WowHeaders.SCOPE to "tenant=\"other\"", "X-Admin" to "yes"),
         ).assertQueryProblem(400, FrameworkCodes.QUERY_MALFORMED)
+        // The caller's own tenant alone is its own tenant and scope: no target, so the fixed tenant (#7498).
+        ids(
+            fixed.query(
+                """{"kind":"list","filter":{"op":"match-all"}}""",
+                headers = mapOf(WowHeaders.SCOPE to "tenant=\"acme\""),
+            ),
+        ).assert().containsExactly("c-1")
     }
 
     @Test
@@ -123,10 +131,16 @@ class QueryRoutesTest {
         across.save("c-3", tenant = "t3", owner = "bob")
         across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=*"))
             .assertQueryProblem(403, FrameworkCodes.AUTH_FORBIDDEN)
-        ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=*", "X-Admin" to "yes")))
-            .assert().containsExactly("c-1", "c-2", "c-3")
-        ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=(t2 t3)", "X-Admin" to "yes")))
+        // Every owner of every tenant: an operator's console lists with no owner and no space.
+        val everyOwner = mapOf(WowHeaders.SCOPE to "tenant=*, owner=?0, space=?0", "X-Admin" to "yes")
+        ids(across.query(list, headers = everyOwner)).assert().containsExactly("c-1", "c-2", "c-3")
+        ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=(t2 t3), owner=?0", "X-Admin" to "yes")))
             .assert().containsExactly("c-2", "c-3")
+        // An operator with an owner id naming the tenants alone reads its own owner's across them (#7498).
+        ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=*", "X-Admin" to "yes")))
+            .assert().containsExactly("c-1", "c-2")
+        ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=(t2 t3)", "X-Admin" to "yes")))
+            .assert().containsExactly("c-2")
         ids(across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=*, owner=bob", "X-Admin" to "yes")))
             .assert().containsExactly("c-3")
         across.query(list, headers = mapOf(WowHeaders.SCOPE to "tenant=()", "X-Admin" to "yes"))

@@ -67,9 +67,11 @@ private class TestRouteCall(
     private val givenCommands: CommandClient?,
     override val requestId: String,
 ) : RouteCall {
-    /** Where the call acts, as a `Wow-Scope` naming it would put it, when that is not where its caller is. */
-    private val target: TargetScope? = TargetScope.of(tenantId, scope)
-        .takeUnless { tenantId == caller.tenantId && scope == caller.scope }
+    /**
+     * Where the call acts, as a `Wow-Scope` naming it would put it, when that is not where its caller is: a target of
+     * the caller's own tenant and scope is none ([TargetScope.elsewhereFor]).
+     */
+    private val target: TargetScope? = TargetScope.of(tenantId, scope).elsewhereFor(caller)
 
     override val queries: Queries
         get() = RouteCallQueries.of(
