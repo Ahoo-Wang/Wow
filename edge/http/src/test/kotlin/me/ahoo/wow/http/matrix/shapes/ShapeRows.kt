@@ -17,7 +17,7 @@ import me.ahoo.wow.runtime.matrix.KnownDifference
 
 /** Every row of the shape matrix, by the fixes that pinned its shape (#7613). */
 object ShapeRows {
-    val ALL: List<ShapeCase> = UnreadKeyRows.ALL
+    val ALL: List<ShapeCase> = UnreadKeyRows.ALL + DottedNameRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
@@ -34,5 +34,7 @@ object ShapeKnownDifferences {
     private const val START_PASSES = 7725
 
     val ALL: List<KnownDifference<ShapeAnswer>> =
-        startsThenFailsClosed(UnreadKeyRows.KNOWN_KEY, ShapePhrases.UNREAD_KEY)
+        (UnreadKeyRows.FAILING_CLOSED + DottedNameRows.FAILING_CLOSED).flatMap { (row, says) ->
+            startsThenFailsClosed(row, says)
+        }
 }
