@@ -87,7 +87,7 @@ class QueryTargetsTest {
                 .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
         }
         // The service route's call reads and sends: refused as admission refuses a command's caller.
-        refusal { QueryTargets().acting(user, elsewhere) }.let { (it.errorCode to it.message) }.assert()
+        refusal { QueryTargets().acting(user, elsewhere) }.let { it.errorCode to it.message }.assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not act in another scope.")
     }
 

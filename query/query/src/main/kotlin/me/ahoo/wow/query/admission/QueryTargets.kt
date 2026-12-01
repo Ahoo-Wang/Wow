@@ -109,8 +109,8 @@ class QueryTargets(
     /**
      * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
      * and [recheck]'s, whose identity already acts in the target, which would take every target for that identity's
-     * own. A target the caller may not name is refused with [elsewhere]: a read's sentence, unless the caller acts
-     * there.
+     * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
+     * entry acts there ([acting]).
      */
     private fun check(
         caller: Caller,
