@@ -15,6 +15,7 @@ package me.ahoo.wow.query.mask
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -33,10 +34,16 @@ import org.junit.jupiter.api.Test
  * (`SensitiveSchemas.removals`, which `manifest-tools` asks) refuses early, and the read side decides where it joins a
  * union's alternatives, refusing when the schema is read. This table holds the two together, one row a shape: the
  * generated shapes, every shape a review named, and the probes'. Where they differ, the row says which way and why it
- * is closed. No row reads "the build accepts, the read answers the value", nor loses a readable value.
+ * is closed. No row reads "the build accepts, the read answers the value", and none the build accepts loses a readable
+ * value; the one row that does is one the build refuses (`items: true`).
  *
  * A stored value holds write-only values `W…` and readable ones `R…`: a read decides a removal when it answers no `W`
  * and every `R`, through the read's mask and the writer's.
+ *
+ * The build's verdict is `SensitiveSchemas.removals` for a state, with the build's own segment rule
+ * (`QueryField.isSegment`), as `manifest-tools`' `UnmaskableSensitives.writeOnly` asks it. That entry is not on this
+ * module's class path (`:query` does not depend on `:manifest-tools`), and what it adds is left out here: its cycle
+ * walk, which refuses a recursive type that holds a write-only value. No row here is recursive.
  */
 class WriteOnlyUnionTableTest {
     private enum class Build { ACCEPTS, REFUSES }
@@ -187,6 +194,31 @@ class WriteOnlyUnionTableTest {
         )
     }
 
+    /** A null alternative or a tuple's `items` in the spellings the reader folds: no union to it. */
+    private fun spellings(): Map<String, Row> {
+        val stored = listOf("""{"number":"W1","last4":"R1"}""", "null")
+        val tuple = listOf("""[{"number":"W1","last4":"R1"}]""")
+        return mapOf(
+            "a null alternative written as a type list" to
+                Row(oneOf(card, mapOf("type" to listOf("null"))), stored, Build.ACCEPTS, Read.DECIDES),
+            // The walk reads no reference nor part to tell a null alternative: it counts one, and refuses earlier.
+            "a null alternative by a reference" to
+                Row(oneOf(card, ref("Null")), stored, Build.REFUSES, Read.DECIDES, mapOf("Null" to mapOf("type" to "null"))),
+            "a null alternative as a part" to
+                Row(oneOf(card, mapOf("allOf" to listOf(mapOf("type" to "null")))), stored, Build.REFUSES, Read.DECIDES),
+            "a tuple whose items are false" to
+                Row(mapOf("type" to "array", "prefixItems" to listOf(card), "items" to false), tuple, Build.ACCEPTS, Read.DECIDES),
+            // The reader reads `items: true` as no items, so a later position is pruned by the first one's schema: the
+            // build refuses it, and a read of a Manifest that holds it anyway removes a readable value (reported).
+            "a tuple whose items are true" to Row(
+                mapOf("type" to "array", "prefixItems" to listOf(card), "items" to true),
+                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
+                Build.REFUSES,
+                Read.OVER_REMOVES,
+            ),
+        )
+    }
+
     /** The shapes the four review rounds named. */
     private fun reviewed(): Map<String, Row> {
         fun refused(schema: Map<String, Any?>, stored: String) =
@@ -196,7 +228,7 @@ class WriteOnlyUnionTableTest {
             "alternatives that disagree" to refused(oneOf(card, note), """{"number":"R1"}"""),
             "a disagreement one level down" to
                 refused(oneOf(cls("ByCard", "card" to card), cls("ByNote", "card" to note)), """{"card":{"number":"R1"}}"""),
-            "an open alternative" to refused(oneOf(card, map(string)), """{"number":"R1"}"""),
+            "a map beside a removing object" to refused(oneOf(card, map(string)), """{"number":"R1"}"""),
             "an open map one level down" to
                 refused(oneOf(cls("ByCard", "card" to card), cls("ByMap", "card" to map(string))), """{"card":{"number":"R1"}}"""),
             "a map of the removing class beside an object's map" to
@@ -276,7 +308,8 @@ class WriteOnlyUnionTableTest {
 
     private fun buildOf(row: Row): Build {
         val manifest = manifestOf(row)
-        val problems = SensitiveSchemas.removals(ref("State"), manifest.defs, "state", unions = true) { true }
+        val problems =
+            SensitiveSchemas.removals(ref("State"), manifest.defs, "state", unions = true) { QueryField.isSegment(it) }
         return if (problems.isEmpty()) Build.ACCEPTS else Build.REFUSES
     }
 
@@ -313,10 +346,11 @@ class WriteOnlyUnionTableTest {
 
     @Test
     fun `the build and the read side decide each shape as the table says`() {
-        val rows = generated() + generatedForms() + severalKinds() + reviewed() + probed()
+        val rows = generated() + generatedForms() + severalKinds() + spellings() + reviewed() + probed()
         val verdicts = rows.mapValues { (_, row) -> buildOf(row) to readOf(row) }
         verdicts.assert().isEqualTo(rows.mapValues { (_, row) -> row.build to row.read })
         verdicts.values.assert().noneMatch { (build, read) -> build == Build.ACCEPTS && read == Read.ANSWERS }
+            .noneMatch { (build, read) -> build == Build.ACCEPTS && read == Read.OVER_REMOVES }
     }
 
     /** The body a schedule of a command of schema [schema] answers for [command], read and published. */
