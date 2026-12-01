@@ -61,6 +61,25 @@ class UnreadKeysReaderTest {
     }
 
     @Test
+    fun `a sensitive value behind a reference below a key no walk reads should be refused, the reference followed`() {
+        val reference = mapOf("\$ref" to "#/\$defs/a.Card")
+        val schema = mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to reference))
+        assertThrows<QuerySchemaConflictException> { read(mapOf("a.Card" to card), schema) }.message.assert()
+            .contains("below patternProperties at [state]")
+    }
+
+    @Test
+    fun `a reference no walk follows should be refused in a definition the schema reaches, and a name is no keyword`() {
+        val holder = mapOf("type" to "object", "additionalProperties" to mapOf("\$dynamicRef" to "#"))
+        assertThrows<QuerySchemaConflictException> {
+            read(mapOf("a.Holder" to holder), mapOf("\$ref" to "#/\$defs/a.Holder"))
+        }.message.assert().contains("refers where no walk follows", "in a.Holder")
+        // A property named as a keyword is a name: its schema is read, and no reference.
+        val named = mapOf("type" to "object", "properties" to mapOf("\$ref" to mapOf("type" to "string")))
+        read(emptyMap(), named).assert().isNotNull()
+    }
+
+    @Test
     fun `a reference no walk follows should be refused wherever it sits in the schema`() {
         mapOf(
             "\$dynamicRef" to mapOf("\$dynamicRef" to "#/\$defs/a.Cards"),
