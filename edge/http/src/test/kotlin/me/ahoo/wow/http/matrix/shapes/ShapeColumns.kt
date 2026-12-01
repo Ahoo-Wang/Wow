@@ -26,7 +26,9 @@ import me.ahoo.wow.http.matrix.shapes.Shapes.TYPE
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -34,6 +36,7 @@ import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.ManifestJson
 import me.ahoo.wow.manifest.tools.ManifestTools
 import me.ahoo.wow.query.engine.CommittedStates
@@ -58,7 +61,7 @@ import java.nio.file.Files
 /** What [column] answers for [case]: the column's own entry, on what the columns before it gave. */
 fun answerOf(case: ShapeCase, column: ShapeColumn): ShapeAnswer = when (column) {
     ShapeColumn.BUILD -> refusing { built(case) }
-    ShapeColumn.START -> refusing { started(case).let { ShapeAnswer.Accepted } }
+    ShapeColumn.START -> refusing { if (started(case) == null) ShapeAnswer.NotStarted else ShapeAnswer.Accepted }
     else -> {
         val manifest = try {
             started(case)
@@ -101,11 +104,27 @@ private fun completed(declaration: Declaration): Manifest {
 }
 
 /** The fragment the compiler writes for [declaration]: its members, each naming its class's schema, no `$defs`. */
-private fun compilerFragment(declaration: Declaration): Manifest = fragmentOf(
-    state = declaration.state.name,
-    event = declaration.event.name,
-    defs = emptyMap(),
-)
+private fun compilerFragment(declaration: Declaration): Manifest {
+    val fragment = fragmentOf(state = declaration.state.name, event = declaration.event.name, defs = emptyMap())
+    val command = declaration.command ?: return fragment
+    return fragment.copyWith(
+        contexts = fragment.contexts.map { context ->
+            context.copyWith(
+                aggregates = context.aggregates.map {
+                    it.copyWith(
+                        commands = listOf(
+                            CommandManifest(
+                                command.simpleName,
+                                schema = Manifest.schemaRef(command.name),
+                                occurredAtProperty = declaration.occurredAt,
+                            ),
+                        ),
+                    )
+                },
+            )
+        },
+    )
+}
 
 /** A fragment of the one aggregate, its [state] and its event named by their `$defs` keys, holding [defs]. */
 fun fragmentOf(state: String, event: String, defs: Map<String, Any?>): Manifest = Manifest(
@@ -127,10 +146,15 @@ fun fragmentOf(state: String, event: String, defs: Map<String, Any?>): Manifest 
 
 /**
  * The node's start: `ManifestLoader` over the fragment its class path holds, the row's own when it has one (one the
- * build did not write), else the one the build completed.
+ * build did not write), else the one the build completed; null when there is none, the build having refused the
+ * declaration and no other fragment holding it.
  */
-private fun started(case: ShapeCase): Manifest {
-    val fragment = case.fragment ?: completed(checkNotNull(case.declaration))
+private fun started(case: ShapeCase): Manifest? {
+    val fragment = case.fragment ?: try {
+        completed(checkNotNull(case.declaration))
+    } catch (_: IllegalStateException) {
+        return null
+    }
     val loader = URLClassLoader(arrayOf(classPathOf(fragment).toURI().toURL()), ShapeCase::class.java.classLoader)
     return ManifestLoader(loader).load(ServiceInfo(SERVICE), listOf(PROVIDER))
 }
@@ -165,6 +189,10 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
     private val state: JsonNode = tree(case.stored.state)
     private val event: JsonNode = tree(case.stored.event)
     private val masks = PayloadMasks(manifest)
+
+    /** The event's name in the log, and as its masks name it: the aggregate's own, or the schedule's. */
+    private val eventRecord = if (case.stored.schedule) Schedules.SCHEDULE_SET else "${Shapes.CONTEXT}.${Shapes.AGGREGATE}.${Shapes.EVENT}"
+    private val eventName = if (case.stored.schedule) Schedules.SCHEDULE_SET else Shapes.EVENT
     private val engine = QueryEngine.Builder(manifest)
         .snapshots(
             InMemoryQueryStorage().also {
@@ -181,7 +209,7 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
                         requestId = "r-1",
                         commandType = "${Shapes.CONTEXT}.${Shapes.AGGREGATE}.Note",
                         commitTime = 1,
-                        events = listOf(EventRecord("${Shapes.CONTEXT}.${Shapes.AGGREGATE}.${Shapes.EVENT}", 1, case.stored.event)),
+                        events = listOf(EventRecord(eventRecord, 1, case.stored.event)),
                         scope = Scope.NONE,
                     ),
                 )
@@ -210,7 +238,7 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
         ShapeColumn.PUBLISHED_STREAM -> {
             // The state's mask as the node's sinks take it when it assembles them, an event's at its first record.
             val stateMask = masks.stateMaskOf(TYPE, revealsDisplay = false)
-            val eventMask = masks.eventMaskOf(TYPE, Shapes.EVENT, revealsDisplay = false)
+            val eventMask = masks.eventMaskOf(TYPE, eventName, revealsDisplay = false)
             readOf(
                 STATE to (stateMask?.invoke(state.deepCopy()) ?: state),
                 EVENT to (eventMask?.invoke(event.deepCopy()) ?: event),
@@ -238,7 +266,8 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
         var plainKept = true
         var leaked = false
         payloads.forEach { (payload, read) ->
-            plainKept = plainKept && read.at("/note").let { it.isString && it.asString() == Shapes.PLAIN }
+            val plain = if (payload == EVENT) case.stored.eventPlain else "/note"
+            plainKept = plainKept && read.at(plain).let { it.isString && it.asString() == Shapes.PLAIN }
             val rest = read.deepCopy()
             case.stored.leaves.forEach { (pointer, raw) ->
                 val leaf = leafOf(read.at(pointer), raw)

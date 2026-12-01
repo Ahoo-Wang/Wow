@@ -106,7 +106,7 @@ object ShapePhrases {
         NO_SCHEMA_REFERENCE to listOf("is not a schema reference"),
         NO_QUERY_PATH to listOf("no query path", "not a valid QueryField"),
         QUERY_CONSTANT to listOf("Query fields of states that name paths"),
-        UNWRITTEN_READ to listOf("reads a value its writer"),
+        UNWRITTEN_READ to listOf("such a value is lost", "A stored @OccurredAt must be one the class reads"),
         UNKNOWN_FIELD to listOf("Unknown logical field"),
     )
 
@@ -146,15 +146,30 @@ class ShapeCase(
 
 /**
  * The classes of one aggregate's fragment, as the compiler names them for the build to complete: its [state], the one
- * event [event] its stream holds, and the schemas the module declares ([overrides], `wow { schemaOverrides }`).
+ * event [event] its stream holds, the one [command] it decides, if any, with the property its `@OccurredAt` marks
+ * ([occurredAt], which the compiler writes into the fragment), and the schemas the module declares ([overrides],
+ * `wow { schemaOverrides }`).
  */
-class Declaration(val state: Class<*>, val event: Class<*>, val overrides: Map<String, String> = emptyMap())
+class Declaration(
+    val state: Class<*>,
+    val event: Class<*>,
+    val overrides: Map<String, String> = emptyMap(),
+    val command: Class<*>? = null,
+    val occurredAt: String? = null,
+)
 
 /**
  * The stored [state] and [event] body (JSON), each holding the row's sensitive values at [leaves] (a pointer of the
- * payload and its raw value) and the plain value `plain` at `/note`.
+ * payload and its raw value) and the plain value `plain` at `/note` of the state and at [eventPlain] of the event. The
+ * event is the aggregate's own [Shapes.EVENT] unless [schedule], a `ScheduleSet` that holds a command.
  */
-class Stored(val state: String, val event: String, val leaves: Map<String, String>)
+class Stored(
+    val state: String,
+    val event: String,
+    val leaves: Map<String, String>,
+    val schedule: Boolean = false,
+    val eventPlain: String = "/note",
+)
 
 /** The aggregate of every row: one context, one aggregate, its one event [EVENT]. */
 object Shapes {
