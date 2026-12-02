@@ -13,11 +13,13 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -45,8 +47,8 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
     /**
      * The broker as the stock node's producer and admin see it, over [topics]: it does not create a topic a send names
      * ([missing] ones are left out of what it describes, as Kafka with `auto.create.topics.enable=false`), refuses the
-     * node's writes to the [refused] ones, and answers nothing while [down]. Each send it does not take is counted in
-     * [failed], refused as Kafka's are, unavailable.
+     * node's writes to the [refused] ones, and answers nothing while [down]; its admin's describe never returns while
+     * [describeHangs]. Each send it does not take is counted in [failed], refused as Kafka's are, unavailable.
      */
     private inner class Broker : TopicProducer, TopicAdmin {
         val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -54,6 +56,9 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
 
         @Volatile
         var down = false
+
+        @Volatile
+        var describeHangs = false
 
         val failed = AtomicInteger()
 
@@ -67,6 +72,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
 
         override suspend fun partitions(topics: Set<String>): Map<String, Int> {
             if (down) throw TransportUnavailableException("Kafka is unavailable; retry later.")
+            if (describeHangs) awaitCancellation()
             return this@UndeliverableReceiptsTest.topics.partitions(topics - missing)
         }
 
@@ -183,6 +189,27 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         eventually { checkpoint(node, item) == 1L }
         rejections.size.assert().isEqualTo(1)
         ledger.isParked(INTAKE, item).assert().isFalse()
+    }
+
+    @Test
+    fun `a describe that hangs past the attempt's timeout should time the attempt out, as a send that hangs does`():
+        Unit = runBlocking {
+        broker.missing += RECEIPTS
+        broker.describeHangs = true
+        val base = fastNodeOptions()
+        val retry = base.subscription.retry.copyWith(timeout = 200.milliseconds)
+        val options = base.copyWith(subscription = base.subscription.copyWith(retry = retry))
+        val node = stockNode(producer = broker, admin = broker, options = options).also { it.start() }
+        val sales = salesNode().also { it.start() }
+        val item = ITEM.ref(TENANT, "o-5")
+        sales.place("o-5", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        // The attempt's own timeout cancels the describe: retried and parked as a timeout, never taken for the
+        // broker's outage, which would pause the partition and park nothing.
+        eventually { ledger.isParked(INTAKE, item) }
+        ledger.parked(INTAKE, item)!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
+        broker.failed.get().assert().isGreaterThanOrEqualTo(MAX_ATTEMPTS)
+        val end = end(item)
+        eventually { checkpoint(node, item) == end }
     }
 
     private companion object {
