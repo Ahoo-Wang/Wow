@@ -81,6 +81,9 @@ class IntakeRelayedAuthorizationTest {
 
     data class Packed(val label: String)
 
+    /** A parcel's shipping, mounted under it: no decide function of the parcel takes it. */
+    data class Ship(val carrier: String)
+
     /** A box's seal, which only the service's own code sends. */
     @InternalCommand
     data class Seal(val reason: String)
@@ -95,6 +98,7 @@ class IntakeRelayedAuthorizationTest {
     private val parcelModel = aggregate<ParcelState>(SHOP, "parcel") {
         initial { ParcelState() }
         decide<Pack>(Creation.ALLOWED) { _, body -> Decision.events(Packed(body.label)) }
+        mount<Ship>()
         evolve<Packed> { }
     }
 
@@ -331,6 +335,19 @@ class IntakeRelayedAuthorizationTest {
         intake().execute(wire("shop.parcel.Pack", Pack("x"), parcel.ref("acme", "p-1"), clerk), null)
         asked.single().let { (caller, action) -> caller.roles to action.vouched }.assert()
             .isEqualTo(listOf("clerk") to true)
+    }
+
+    /**
+     * A mounted command is none of the intake's command types: no decide function takes it, so a record naming it is
+     * answered as a command type the context does not have, before the authorizer is asked. Every type the intake
+     * resolves has a decide function, so the authorizer is told the creation of one.
+     */
+    @Test
+    fun `a mounted command is unhandled before the authorizer is asked`(): Unit = runBlocking {
+        intake().execute(wire("shop.parcel.Ship", Ship("post"), parcel.ref("acme", "p-1"), alice), null)
+        refusals().single().let { it.code to it.message }.assert()
+            .isEqualTo(FrameworkCodes.COMMAND_UNHANDLED to "shop.parcel has no command type shop.parcel.Ship.")
+        asked.assert().isEmpty()
     }
 
     /**
