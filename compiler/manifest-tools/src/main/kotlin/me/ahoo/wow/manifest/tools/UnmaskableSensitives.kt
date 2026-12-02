@@ -250,9 +250,9 @@ internal object UnmaskableSensitives {
 
     /**
      * The first place the definition [key] of [defs], or one it refers to, marks `x-wow-sensitive`, by the definition
-     * and the property path in it (`a.Tree.secret`); null for none.
+     * and the property path in it (`a.Tree.secret`); null for none. [AnyGetterValues] asks it of an any-getter's values.
      */
-    private fun sensitiveIn(defs: Map<String, Any?>, key: String): String? {
+    fun sensitiveIn(defs: Map<String, Any?>, key: String): String? {
         val seen = HashSet<String>()
         fun find(node: Any?, place: String): String? = when (node) {
             is Map<*, *> -> place.takeIf { QueryKeywords.SENSITIVE_KEYWORD in node }

@@ -114,6 +114,16 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
 
     fun propertyIndexes(state: Class<*>): List<PropertyIndex> = propertyIndexes[state].orEmpty().values.flatten()
 
+    /** The class of the values [type] holds, through its containers, as a property's ([valuesOf]). */
+    fun valueClassOf(type: ResolvedType): Class<*> = valuesOf(type).type
+
+    /**
+     * The sensitive value type the values [type] holds are, or a map among them is keyed by, as a property of [type]
+     * would hold one ([writeSensitive]); null when none is.
+     */
+    fun sensitiveTypeIn(type: ResolvedType): Class<*>? =
+        valuesOf(type).let { values -> (values.keys + values.type).firstOrNull { it.sensitiveValueType() != null } }
+
     override fun overrideTypeAttributes(attributes: ObjectNode, scope: TypeScope, context: SchemaGenerationContext) {
         val type = scope.type.erasedType
         check(type in states || type.getAnnotationsByType(QueryIndex::class.java).isEmpty()) {

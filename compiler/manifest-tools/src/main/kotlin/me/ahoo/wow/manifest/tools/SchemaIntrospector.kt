@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
+import java.lang.reflect.Type
 
 /**
  * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the
@@ -143,14 +144,11 @@ internal class SchemaIntrospector(
         val reshaped = FormatShapes.problems(types.values + states, schemaOverrides.keys)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
         val queryKeywords = QueryFieldKeywords(states.toSet())
-        val builder = generator(queryKeywords).buildMultipleSchemaDefinitions()
-        val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
-        val definitions = builder.collectDefinitions(DEFS)
-        // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
-        val defined = definitions.properties().associate { it.key to it.value }
-        val inlined = references.filterKeys { !definitions.has(it) }
-        val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
-        val generated = NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
+        val anyGetters = AnyGetterValues(queryKeywords)
+        val generator = generator(queryKeywords, anyGetters)
+        val generated = generated(generator, types)
+        // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
+        anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
         val defs = fragment.defs + described(generated, aggregates)
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
@@ -252,6 +250,18 @@ internal class SchemaIntrospector(
     }
 
     @Suppress("UNCHECKED_CAST")
+    /** The schemas of [types] under their keys, and of the types they refer to under theirs, as [generator] writes them. */
+    private fun generated(generator: SchemaGenerator, types: Map<String, Type>): Map<String, Map<String, Any?>> {
+        val builder = generator.buildMultipleSchemaDefinitions()
+        val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
+        val definitions = builder.collectDefinitions(DEFS)
+        // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
+        val defined = definitions.properties().associate { it.key to it.value }
+        val inlined = references.filterKeys { !definitions.has(it) }
+        val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
+        return NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
+    }
+
     private fun schemaMap(schema: Any): Map<String, Any?> =
         mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
 
@@ -260,7 +270,7 @@ internal class SchemaIntrospector(
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)
 
-    private fun generator(queryKeywords: QueryFieldKeywords): SchemaGenerator {
+    private fun generator(queryKeywords: QueryFieldKeywords, anyGetters: AnyGetterValues): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
         val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
         val polymorphic = Polymorphic(schemaOverrides.keys)
@@ -278,6 +288,7 @@ internal class SchemaIntrospector(
         SchemaWords.applyTo(builder)
         // No RESPECT_JSONPROPERTY_REQUIRED: Jackson holds `required` for a creator's property alone ([Requiredness]).
         val names = JacksonNames(
+            anyGetters,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )

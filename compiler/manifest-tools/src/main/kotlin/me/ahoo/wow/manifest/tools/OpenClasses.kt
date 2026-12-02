@@ -26,14 +26,17 @@ import java.lang.reflect.Method
  * A class Jackson writes more of than its properties: the entries of an any-getter's map (`@JsonAnyGetter`, on a
  * method, a property's getter or its field) beside them, or the attributes and virtual properties of `@JsonAppend`,
  * which a writer supplies. Its schema allows additional properties of any value (`additionalProperties: true`),
- * whether or not it declares properties ([describe]): Wow reads a class's schema without it as closed
- * (`ManifestSchemaReader` of `wow-query`), which a masked read answers only the properties of, while JSON Schema reads
- * it as it reads their absence, so the compatibility gate sees no change.
+ * whether or not it declares properties, where it says nothing yet of them: a value schema a map subclass's schema or a
+ * declared one holds stays ([describe]). Wow reads a class's schema without it as closed (`ManifestSchemaReader` of
+ * `wow-query`), which a masked read answers only the properties of, while JSON Schema reads it as it reads their
+ * absence, so the compatibility gate sees no change.
  *
  * The property whose place the any-getter's entries take in what Wow's JSON writes ([WrittenProperties.anyGetterPlace]),
  * a key it never writes, is no property of the schema ([isAnyGetterPlace], #7761), and a query mark on it or on the
  * any-getter fails the generation ([marked]): the entries are under keys the schema does not declare, so no read would
- * mask them and no query would name them by the mark.
+ * mask them and no query would name them by the mark. For the same reason a sensitive value among the values of the
+ * any-getter's map, at any depth, fails the generation ([AnyGetterValues], #7771): a read takes an entry as a value of
+ * unknown kind and leaves it as stored.
  */
 internal object OpenClasses {
     private const val TYPE = "type"
@@ -56,9 +59,9 @@ internal object OpenClasses {
     /**
      * Opens the object schema [attributes] of [type], which [description] describes, when Jackson writes more of it than
      * its properties and the schema says nothing yet of other properties: a value schema already there (a map's, a
-     * declared one) stays. Fails on a query mark on the any-getter ([marked]). Wow's writer is asked where the
-     * any-getter's entries go ([anyGetterPlace]) only of a class that has one, so a class that has none is never
-     * handed to it.
+     * declared one) stays. Fails on a query mark on the any-getter ([marked]). Wow's writer is asked here where the
+     * any-getter's entries go ([anyGetterPlace]) only of a class that has one; the generator's check of the computed
+     * properties asks it of every class that has a getter ([WrittenProperties.names]).
      */
     fun describe(attributes: ObjectNode, type: Class<*>, description: BeanDescription, anyGetterPlace: () -> String?) {
         val anyGetter = description.findAnyGetter()

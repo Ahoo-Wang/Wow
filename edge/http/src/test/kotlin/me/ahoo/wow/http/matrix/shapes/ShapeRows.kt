@@ -19,7 +19,7 @@ import me.ahoo.wow.test.matrix.KnownDifference
 object ShapeRows {
     val ALL: List<ShapeCase> =
         UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL + QueryConstantRows.ALL + WrittenValueRows.ALL +
-            UnionRows.ALL
+            UnionRows.ALL + AnyGetterRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */

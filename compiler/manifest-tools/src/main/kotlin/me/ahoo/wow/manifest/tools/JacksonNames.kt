@@ -27,10 +27,13 @@ import java.lang.reflect.Modifier
 
 /**
  * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
- * methods, the getters of the computed properties ([computed]), and naming an unwrapped member's properties as
- * Jackson writes them ([UnwrappedMembers]).
+ * methods, the getters of the computed properties ([computed]), naming an unwrapped member's properties as
+ * Jackson writes them ([UnwrappedMembers]), and noting each class's any-getter, whose values [anyGetters] reads.
  */
-internal class JacksonNames(vararg options: JacksonOption) : JacksonSchemaModule(*options) {
+internal class JacksonNames(
+    private val anyGetters: AnyGetterValues,
+    vararg options: JacksonOption,
+) : JacksonSchemaModule(*options) {
     override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
         // A class's unwrapped members with their names as Jackson writes them, ahead of the module's own.
         builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
@@ -42,11 +45,13 @@ internal class JacksonNames(vararg options: JacksonOption) : JacksonSchemaModule
         // not only on the field or the getter the module reads: no read answers such a property.
         builder.forFields().withWriteOnlyCheck(::writeOnly)
         // A class Jackson writes more of than its properties is open ([OpenClasses]).
-        builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
+        builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, context ->
             if (OpenClasses.isObject(attributes)) {
                 val type = scope.type.erasedType
                 val description = getBeanDescriptionForClass(scope.type)
                 OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
+                // Its any-getter's values, which the build reads for sensitive ones ([AnyGetterValues]).
+                anyGetters.note(type, description, context.typeContext)
             }
         }
     }
