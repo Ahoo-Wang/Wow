@@ -59,7 +59,7 @@ import java.util.function.Supplier
 class OpsConfigurationTest {
     private val retry = CommandAction(
         CommandType("ops.parked.Retry", Retry::class.java),
-        AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, "p-1"),
+        AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "p-1"),
         Scope.NONE,
         Creation.NONE,
     )
@@ -69,7 +69,7 @@ class OpsConfigurationTest {
 
     private val record = CommandAction(
         CommandType("ops.parked.RecordParked", RecordParked::class.java),
-        AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, "p-1"),
+        AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "p-1"),
         Scope.NONE,
         Creation.NONE,
     )

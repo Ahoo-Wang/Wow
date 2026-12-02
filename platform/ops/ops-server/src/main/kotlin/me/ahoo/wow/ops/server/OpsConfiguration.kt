@@ -14,6 +14,7 @@
 package me.ahoo.wow.ops.server
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -43,7 +44,11 @@ import org.springframework.context.annotation.Configuration
  *
  * What each caller may read, decided alike: CoSec's policies of the query routes' paths where CoSec decides and its
  * authorizer is on, else a reader's role among its CoSec roles ([ReaderRole]); a caller with neither role reads
- * nothing. The entries are their tenant's, so a caller's owner keeps none of them from it.
+ * nothing. The entries are the platform tenant's, so a caller's owner keeps none of them from it.
+ *
+ * Where the callers are: the ops roles are platform roles ([OpsRoles.PLATFORM], [opsPlatformRoles]), so only a caller
+ * of the platform's tenant, `(platform)`, where the services' ledgers publish every tenant's entries, holds one; the
+ * edge refuses a caller of another tenant that does (#7510).
  */
 @Configuration(proxyBeanMethods = false)
 class OpsConfiguration {
@@ -67,6 +72,11 @@ class OpsConfiguration {
     @Bean
     fun opsReaderRole(cosec: ObjectProvider<CoSecCommandAuthorizer>): ReadAuthorizer =
         if (cosec.ifAvailable == null) ReaderRole() else ReadAuthorizer.ALLOW_ALL
+
+    /** The service's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
+    @Bean
+    @OptIn(ExperimentalWowApi::class)
+    fun opsPlatformRoles(): PlatformRoles = OpsRoles.PLATFORM
 
     companion object {
         /**

@@ -22,7 +22,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - 数据库和消息代理的密码是密钥。
 - 事件里没有你可能不得不删除的个人数据。
 - 公共端口前的 CORS 策略只允许你自己页面的来源，用于认证的 cookie 只在必须时才跨站发送（`SameSite=None`）（[跨站请求](#cross-site-requests)）。
-- 只有平台租户 `(platform)` 的主体持有平台角色：分析目录的角色、`view-store.system-writer` 和 `wow.cosec.cross-scope` 中的角色。只有一个租户的部署把它的运维人员移到那里（[平台角色](#platform-roles)）。
+- 只有平台租户 `(platform)` 的主体持有平台角色：分析目录的角色、`view-store.system-writer`、ops 服务的 `ops.operator` 与 `ops.viewer`，以及 `wow.cosec.cross-scope` 中的角色。只有一个租户的部署把它的运维人员移到那里（[平台角色](#platform-roles)）。
 
 ## 认证调用方 {#authenticate-callers}
 
@@ -466,7 +466,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 ## 平台角色 {#platform-roles}
 
-平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
+平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），ops 服务的 `ops.operator` 与 `ops.viewer`（它们对每个服务、每个租户的停放条目执行操作和读取，见[运维控制台](./ops-console)），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
 
 - **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
 - **在代码中声明。** 服务以 `PlatformRoles` bean（`@ExperimentalWowApi`）声明它的平台角色，宿主把所有这样的 bean 合在一起；没有配置键指明它们。CoSec 的集成加上它配置的跨作用域角色：配置的名称只会增加拒绝。租户自己的角色仍属于租户，`view-store.shared-writer` 也是。

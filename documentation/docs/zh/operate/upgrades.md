@@ -394,6 +394,8 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 请声明租户列，声明 `"lineage": "source"`（默认值），并以 `"id": "aggregate_id"` 绑定该表的聚合，由承载该聚合的节点提供。只有当数据集后端从 Manifest 读取 sink 的表时，节点才会检查：没有 Manifest，或使用应用自己的数据集绑定时，节点会记录一次日志，说明这样的数据集按声明提供而未经检查。基于其他表的数据集不受影响。
 
+**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的条目不会被带过来：每个服务的台账在下一次扫描时重新发布它的停放条目。
+
 ### HTTP 与 problem {#http-and-problems}
 
 服务路由的请求体是 JSON，按命令请求体的读法读取（[JSON 值](../reference/json-values)），路由在其处理函数运行之前检查请求的类型（[服务路由](../guide/service-routes#bodies)）。以 `application/json` 或 `application/<name>+json` 之外的类型发送的请求体，例如 `text/plain`，答以 `415`，不指明 `Content-Type` 的请求体同样如此。请求体中某个属性给了两次，或给了路由请求类型没有的属性，答以 `400 wow.route.malformed`，以前保留最后一个值或忽略该属性。`Accept` 不接受 JSON 的请求，例如只有 `text/html`，答以 `406`；通配符照旧以 JSON 答复。请检查各路由的客户端：最可能受影响的是把整个表单对象连同请求类型没有的字段一起提交的前端。让它只发送请求的属性，或者给请求类型加上它发送的属性。

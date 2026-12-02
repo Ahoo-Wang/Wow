@@ -62,8 +62,9 @@ wow:
     mode: gateway
     # The operators and viewers, tenant-level callers (their scope has no owner): an operator acts on the entries, a
     # viewer reads them, and a principal with neither role reads nothing (403 wow.auth.forbidden). An entry is its
-    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish to Wow's
-    # default tenant, (0), which a principal of CoSec's default tenant is in.
+    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish every tenant's
+    # entries to the platform's tenant, (platform), CoSec's too: the two roles are platform roles, which the edge
+    # refuses to a principal of any other tenant.
     tenant-level:
       roles: ops.operator, ops.viewer
 ```
@@ -72,7 +73,7 @@ wow:
 - `ops.viewer` only reads them.
 - A principal with neither reads nothing: its queries of the entries and its state reads are refused with 403 `wow.auth.forbidden`. A request without a valid token is answered 401, and the console signs out.
 
-The services' ledgers publish to Wow's default tenant, `(0)`. Where CoSec decides the ops service's requests itself, with `wow.cosec.authorizer.enabled: true` (not behind the gateway, where the service has no CoSec decision), CoSec's documents decide who reads the entries and who is an operator instead of the roles, a read by its query route's path and each action by its command's action: `ops:Retry`, `ops:Skip`, `ops:MarkRecoverable` and `ops:ApplyRetrySpec` on `parked/<id>` ([Action names](./security#action-names)). A service that serves its own operator routes (`/wow/ops/parked`, below) judges them as its `wow.ledger.*` commands. Write a policy for each route you expose. Whoever decides, no caller may send the records (`ops.parked.RecordParked`, `RecordResolved`, `RecordActionRefused`): only the services' ledgers and the ops saga produce them. They are internal commands ([Keep a command internal](../guide/aggregates#keep-a-command-internal)): the public port answers their routes `404`, as any unknown path, and on the internal port the ops service refuses them to every caller, another service too.
+The services' ledgers publish every tenant's entries to the platform's tenant, `(platform)` ([Platform roles](./security#platform-roles)), whatever the tenant of the aggregate that parked. The two roles are platform roles: they count only for a principal of `(platform)`, and a principal of another tenant that holds one is refused 403 `wow.auth.forbidden` on every route, so a tenant's role administrator cannot open every tenant's entries by giving one. Where CoSec decides the ops service's requests itself, with `wow.cosec.authorizer.enabled: true` (not behind the gateway, where the service has no CoSec decision), CoSec's documents decide who reads the entries and who is an operator instead of the roles, a read by its query route's path and each action by its command's action: `ops:Retry`, `ops:Skip`, `ops:MarkRecoverable` and `ops:ApplyRetrySpec` on `parked/<id>` ([Action names](./security#action-names)). A service that serves its own operator routes (`/wow/ops/parked`, below) judges them as its `wow.ledger.*` commands. Write a policy for each route you expose. Whoever decides, no caller may send the records (`ops.parked.RecordParked`, `RecordResolved`, `RecordActionRefused`): only the services' ledgers and the ops saga produce them. They are internal commands ([Keep a command internal](../guide/aggregates#keep-a-command-internal)): the public port answers their routes `404`, as any unknown path, and on the internal port the ops service refuses them to every caller, another service too.
 
 ## Work with the console
 

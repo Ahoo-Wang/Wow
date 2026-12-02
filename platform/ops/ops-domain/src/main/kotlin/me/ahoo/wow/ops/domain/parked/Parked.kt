@@ -51,8 +51,9 @@ import java.time.Instant
  *   service's next record, or, when the service refuses the request, as the saga's [RecordActionRefused]
  *   ([ActionRefused]). A resolved entry takes no action: there is nothing parked to act on.
  *
- * An entry is a resource of its tenant ([Ownership.TENANT]): the ledger records it without an owner,
- * and every operator of the tenant, a tenant-level caller, reads it; each action is authorized as the ledger's system
+ * An entry is a resource of its tenant ([Ownership.TENANT]), the platform's, `(platform)`, where every service's ledger
+ * publishes it whatever the tenant of the aggregate that parked (#7510): the ledger records it without an owner,
+ * and every operator of that tenant, a tenant-level caller, reads it; each action is authorized as the ledger's system
  * command of its name. It has no lifecycle command: it mirrors the owning service's ledger, which alone
  * resolves it.
  */

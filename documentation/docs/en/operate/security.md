@@ -22,7 +22,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
 - The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
-- Only principals of the platform's tenant, `(platform)`, hold a platform role: the analytics catalog's roles, `view-store.system-writer` and the roles of `wow.cosec.cross-scope`. A deployment with one tenant moves its operators there ([Platform roles](#platform-roles)).
+- Only principals of the platform's tenant, `(platform)`, hold a platform role: the analytics catalog's roles, `view-store.system-writer`, the ops service's `ops.operator` and `ops.viewer`, and the roles of `wow.cosec.cross-scope`. A deployment with one tenant moves its operators there ([Platform roles](#platform-roles)).
 
 ## Authenticate callers
 
@@ -466,7 +466,7 @@ Events are facts. The log keeps them for good, and Wow offers neither erasing ev
 
 ## Platform roles {#platform-roles}
 
-A platform role is a role by whose name a service grants platform-wide power: the analytics catalog's four roles (`analytics.catalog.admin`, `analytics.catalog.approver`, `analytics.catalog.editor`, `analytics.catalog.viewer`), the view store's `view-store.system-writer`, which writes the system views every tenant reads, and CoSec's cross-scope roles (`wow.cosec.cross-scope.roles`). An identity service may let a tenant's administrator give a role of any name, so a role's name proves nothing by itself: a platform role counts only for a caller of the platform's tenant, `(platform)` (`Caller.PLATFORM_TENANT`).
+A platform role is a role by whose name a service grants platform-wide power: the analytics catalog's four roles (`analytics.catalog.admin`, `analytics.catalog.approver`, `analytics.catalog.editor`, `analytics.catalog.viewer`), the view store's `view-store.system-writer`, which writes the system views every tenant reads, the ops service's `ops.operator` and `ops.viewer`, which act on and read the parked entries of every service and every tenant ([Ops console](./ops-console)), and CoSec's cross-scope roles (`wow.cosec.cross-scope.roles`). An identity service may let a tenant's administrator give a role of any name, so a role's name proves nothing by itself: a platform role counts only for a caller of the platform's tenant, `(platform)` (`Caller.PLATFORM_TENANT`).
 
 - **Refused at the edge.** A request of a caller of another tenant that holds a platform role is answered 403 `wow.auth.forbidden` on every route, whichever caller resolver gave the caller, before the route reads it. The detail names the rule ("The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."). The role is refused rather than dropped, so its holder learns why.
 - **Declared in code.** A service declares its platform roles as a `PlatformRoles` bean (`@ExperimentalWowApi`), and the host unites every such bean; no configuration key names them. CoSec's integration adds its configured cross-scope roles: a configured name only adds a refusal. A tenant's own roles stay its own, `view-store.shared-writer` among them.

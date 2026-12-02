@@ -130,9 +130,12 @@ abstract class OpsContract {
         detail["aggregate"]["id"].asString().assert().isEqualTo("p-1")
         detail["reason"].asString().assert().contains("unreachable")
         detail["retrySpec"]["maxRetries"].asInt().assert().isEqualTo(3)
-        // A viewer of the tenant reads the entries too; one of another tenant sees none of them.
+        // A viewer reads the entries too. A caller of another tenant holding an ops role, a platform role, reads none
+        // and acts on none: the edge refuses it before anything is read (#7510).
         query(eq("state.context", context), Who.VIEWER).assertOk().ids.assert().hasSize(3)
-        query(eq("state.context", context), Who.OUTSIDER).assertOk().ids.assert().isEmpty()
+        query(eq("state.context", context), Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.get("/ops/parked/$exhausted/state", Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.post("/ops/parked/$exhausted/retry", "{}", Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
     }
 
     @Test
@@ -345,11 +348,18 @@ abstract class OpsContract {
             answer.json["detail"].asString().assert().isEqualTo("No route POST $path.")
         }
         // The internal port takes them from a service's own call alone, which the ops authorizer refuses a record as
-        // any other caller. A caller's request is refused one, by the client before it is sent (#7692).
-        val itself = ops.peerCommands(Caller.ofService(OpsNode.PEER_SERVICE))
+        // any other caller: a service of the platform's tenant, where the entries are. A caller's request is refused
+        // one, by the client before it is sent (#7692).
+        val itself = ops.peerCommands(Caller.ofService(OpsNode.PEER_SERVICE, Caller.PLATFORM_TENANT))
         val refused = assertThrows<CommandRejectedException> {
             runBlocking { itself.wait(RecordResolved(resolution), id) }
         }
+        // A service of another tenant names a tenant the type, fixed to the platform's (#7510), does not take.
+        assertThrows<CommandRejectedException> {
+            runBlocking {
+                ops.peerCommands(Caller.ofService(OpsNode.PEER_SERVICE)).wait(RecordResolved(resolution), id)
+            }
+        }.code.assert().isEqualTo("wow.command.malformed")
         assertThrows<IllegalArgumentException> {
             runBlocking { ops.peerCommands(Caller.of(subject = "alice")).wait(RecordResolved(resolution), id) }
         }.message.assert().contains("Caller.ofService")

@@ -62,8 +62,9 @@ wow:
     mode: gateway
     # The operators and viewers, tenant-level callers (their scope has no owner): an operator acts on the entries, a
     # viewer reads them, and a principal with neither role reads nothing (403 wow.auth.forbidden). An entry is its
-    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish to Wow's
-    # default tenant, (0), which a principal of CoSec's default tenant is in.
+    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish every tenant's
+    # entries to the platform's tenant, (platform), CoSec's too: the two roles are platform roles, which the edge
+    # refuses to a principal of any other tenant.
     tenant-level:
       roles: ops.operator, ops.viewer
 ```
@@ -72,7 +73,7 @@ wow:
 - `ops.viewer` 只读取条目。
 - 两个角色都没有的主体什么都读不到：它对条目的查询和状态读取都返回 403 `wow.auth.forbidden`。没有有效令牌的请求返回 401，控制台随即退出登录。
 
-各服务的台账发布到 Wow 的默认租户 `(0)`。CoSec 自己决定 ops 服务的请求、并设置 `wow.cosec.authorizer.enabled: true` 时（不是在网关之后，那里服务没有 CoSec 的决定），改由 CoSec 的文档而不是角色来决定谁能读取条目、谁是运维人员，读取按查询路由的路径判定，每个操作按它命令的动作判定：`parked/<id>` 上的 `ops:Retry`、`ops:Skip`、`ops:MarkRecoverable` 与 `ops:ApplyRetrySpec`（[动作名称](./security#action-names)）。自己提供运维路由的服务（`/wow/ops/parked`，见下文）按它的 `wow.ledger.*` 命令判定这些路由。为你暴露的每条路由编写策略。无论由谁决定，任何调用方都不能发送记录命令（`ops.parked.RecordParked`、`RecordResolved`、`RecordActionRefused`）：只有各服务的台账和 ops 的 Saga 会产生它们。它们是内部命令（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：公开端口对它们的路由答 `404`，与任何未知路径相同；在内部端口上，ops 服务对每个调用方都拒绝它们，其他服务也不例外。
+各服务的台账把每个租户的条目都发布到平台租户 `(platform)`（[平台角色](./security#platform-roles)），不论停放的聚合属于哪个租户。这两个角色是平台角色：只对 `(platform)` 的主体有效，别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝，所以租户的角色管理员不能靠授予这个角色打开所有租户的条目。CoSec 自己决定 ops 服务的请求、并设置 `wow.cosec.authorizer.enabled: true` 时（不是在网关之后，那里服务没有 CoSec 的决定），改由 CoSec 的文档而不是角色来决定谁能读取条目、谁是运维人员，读取按查询路由的路径判定，每个操作按它命令的动作判定：`parked/<id>` 上的 `ops:Retry`、`ops:Skip`、`ops:MarkRecoverable` 与 `ops:ApplyRetrySpec`（[动作名称](./security#action-names)）。自己提供运维路由的服务（`/wow/ops/parked`，见下文）按它的 `wow.ledger.*` 命令判定这些路由。为你暴露的每条路由编写策略。无论由谁决定，任何调用方都不能发送记录命令（`ops.parked.RecordParked`、`RecordResolved`、`RecordActionRefused`）：只有各服务的台账和 ops 的 Saga 会产生它们。它们是内部命令（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：公开端口对它们的路由答 `404`，与任何未知路径相同；在内部端口上，ops 服务对每个调用方都拒绝它们，其他服务也不例外。
 
 ## 使用控制台 {#work-with-the-console}
 
