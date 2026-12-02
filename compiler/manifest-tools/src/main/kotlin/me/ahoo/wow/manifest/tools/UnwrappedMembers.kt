@@ -28,6 +28,7 @@ import com.github.victools.jsonschema.module.jackson.JsonUnwrappedDefinitionProv
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import kotlin.reflect.KClass
 
 /**
  * A class with `@JsonUnwrapped` members as Wow's JSON writes it: its own definition, and for each enabled unwrapped
@@ -38,6 +39,10 @@ import tools.jackson.databind.node.ObjectNode
  *
  * The class's own definition is created past that provider ([general]'s, the providers up to it skipped), as the
  * provider creates it, so it is not asked for the class again.
+ *
+ * A reference unwrapped stops the generation ([ReferenceTypes]), and so does a value type ([ValueMember]: a value class,
+ * generic or not, a class with a `@JsonValue` member): Jackson unwraps an object of properties alone, and writes a value
+ * type whole under the property's name, where the definition would put its member's properties, or none (#7819).
  */
 internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfigPart) : CustomDefinitionProviderV2 {
     /** The Jackson module's provider of unwrapped members, which the class's own definition is created past. */
@@ -64,6 +69,15 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
                     context.typeContext.resolve(it)
                 }
             }
+            // A value type is written whole, under the property's name: Jackson unwraps an object of properties alone.
+            valueTypeOf(member)?.let { value ->
+                error(
+                    "Jackson does not unwrap ${type.erasedType.name}#${propertyOf(member)}, a $value: it writes a value " +
+                        "type, a value class or a class with a @JsonValue member, as its member's value under the " +
+                        "property's own name, which the build would describe unwrapped: drop @JsonUnwrapped, or unwrap " +
+                        "the class its member writes."
+                )
+            }
             val part = context.createStandardDefinition(member.type, null)
             if (annotation.prefix.isNotEmpty() || annotation.suffix.isNotEmpty()) {
                 rename(part, annotation.prefix, annotation.suffix, context)
@@ -82,6 +96,19 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
         ).firstOrNull { name.startsWith(it) && name.getOrNull(it.length)?.isUpperCase() == true }
         if (member is ResolvedField || prefix == null) return name
         return name.removePrefix(prefix).replaceFirstChar { it.lowercase() }
+    }
+
+    /**
+     * The value type [member] holds as its author declares it, when it is one ([ValueMember]: a value class, a class
+     * or an enumeration with a `@JsonValue` member): its Kotlin type where Kotlin declares the member, which keeps a
+     * value class the JVM unboxes, else its JVM type. Null for any other.
+     */
+    private fun valueTypeOf(member: ResolvedMember<*>): String? {
+        // A member of a type parameter is its argument, as the class is used.
+        val kotlinType = KotlinMembers.propertyOf(member.rawMember)?.returnType?.takeIf { it.classifier is KClass<*> }
+        val declared = (kotlinType?.classifier as? KClass<*>)?.java ?: member.type.erasedType
+        ValueMember.of(declared) ?: return null
+        return kotlinType?.toString() ?: declared.name
     }
 
     /** The member's enabled `@JsonUnwrapped`, declared on it or on an annotation it carries; null for none. */

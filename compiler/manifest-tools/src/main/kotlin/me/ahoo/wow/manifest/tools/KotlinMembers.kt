@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
+import java.lang.reflect.Field
+import java.lang.reflect.Member
 import java.lang.reflect.Method
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
@@ -32,11 +34,14 @@ internal object KotlinMembers {
     fun typeOf(member: MemberScope<*, *>): KType? = propertyOf(member)?.returnType
 
     /** The property behind [member], a field or a getter: the generator offers no other member. */
-    fun propertyOf(member: MemberScope<*, *>): KProperty<*>? = runCatching {
-        if (member is FieldScope) {
-            member.rawMember.takeIf { it.declaringClass.isKotlin() }?.kotlinProperty
+    fun propertyOf(member: MemberScope<*, *>): KProperty<*>? = propertyOf(member.rawMember)
+
+    /** The property behind [member], a field or a getter of a Kotlin class, as a schema's or an unwrapped member's. */
+    fun propertyOf(member: Member): KProperty<*>? = runCatching {
+        if (member is Field) {
+            member.takeIf { it.declaringClass.isKotlin() }?.kotlinProperty
         } else {
-            val getter = (member as MethodScope).rawMember
+            val getter = member as Method
             getter.declaringClass.takeIf { it.isKotlin() }?.kotlin?.memberProperties?.firstOrNull { it.javaGetter == getter }
         }
     }.getOrNull()

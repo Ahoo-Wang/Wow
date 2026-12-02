@@ -43,7 +43,6 @@ import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
-import kotlin.reflect.KTypeParameter
 import kotlin.reflect.full.primaryConstructor
 
 /**
@@ -67,19 +66,23 @@ import kotlin.reflect.full.primaryConstructor
  *   `converter`, `contentUsing` or `contentConverter`, or `@JsonRawValue`). Each stop prints the line that declares
  *   it. A property's key serializer (`keyUsing`) is no stop: a JSON object's keys are strings, which the schema
  *   does not constrain.
- * - A value type, a class Jackson writes as the value of one member ([ValueMember]: a Kotlin value class's property,
- *   a `@JsonValue` member, its own, a superclass's or an interface's getter), is declared wherever the generator
- *   meets it as a type of its own, whatever that member's value is: no object (a string, a list), as before, or an
- *   object of another class or a map, which the generator would describe by the class's own properties, where nothing
- *   is written (#7819). The stop names the class, its member and the member's type. The generator meets a class with a
+ * - A value type, a class Jackson writes as the value of one member ([ValueMember]: a `@JsonValue` member, its own, a
+ *   superclass's or an interface's getter, a Kotlin value class's `@JsonValue` function, else a value class's
+ *   property; a `@JsonValue(false)` makes none), is declared wherever the generator meets it as a type of its own,
+ *   whatever that member's value is: no object (a string, a list), as before, or an object of another class or a map,
+ *   which the generator would describe by the class's own properties, where nothing is written (#7819). So is an
+ *   enumeration whose `@JsonValue` member writes no scalar, asked ahead of the Jackson module ([enums]), which would
+ *   describe its constants as strings. The stop names the class, its member and the member's type, and says that a
+ *   declared schema describes what the member writes, its sensitive values marked. The generator meets a class with a
  *   `@JsonValue` member, an interface or an abstract class among them, wherever it is held, and a value class wherever
  *   the JVM holds it as itself: an element, a map's value, a type argument, a reference's referent, an any-getter's
- *   value. One place decides for every position, since what it sees is the class, never the use. A non-generic value
- *   class held as a property, nullable or computed, is its member's type on the JVM, which the generator describes as
- *   written. A generic value class whose value is of its type parameter ([erasedValueOf]) is held as a property as
- *   that parameter's erasure, which the generator describes as any value: the generation stops where its type argument
- *   names a class of the application, which may hold a sensitive value no read masks below any value, and a declared
- *   schema of the class stands for the property.
+ *   value. One place decides for every position, since what it sees is the class, never the use. A value class held as
+ *   a property, nullable or computed, is its member's type on the JVM, which the generator describes, as written, but
+ *   in the two shapes [ValueClassProperties] finds, on which the generation stops, the property's or the class's
+ *   declared schema standing: a generic value class held as `Object` whose type argument can hold an object of the
+ *   application's, which no read masks below any value, and a value class Jackson writes by a `@JsonValue` function of
+ *   another type than the one the JVM holds. A value type unwrapped stops the generation too ([UnwrappedMembers]):
+ *   Jackson writes it under the property's name.
  * - A Jackson tree (`tools.jackson.databind`'s, which Wow's JSON writes as the JSON it holds) is described as Jackson
  *   writes it, with no declaration: an `ObjectNode` is an object, an `ArrayNode` an array, any other `JsonNode` any
  *   value ([treeSchemaOf]). A declared schema of one wins, as of any class. A Jackson 2 tree
@@ -99,6 +102,20 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
 
     /** The definition of a declared class, of a Wow enumeration, or none: the generator's own. */
     val types: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, _ -> definitionOf(type) }
+
+    /**
+     * The definition of an enumeration whose `@JsonValue` member writes no scalar ([writtenByMember]): its declared
+     * schema, or the stop. Asked ahead of the Jackson module, which would describe its constants by their values as
+     * strings; any other type is left to the providers after it.
+     */
+    val enums: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, _ ->
+        val rawClass = type.erasedType
+        val member = if (rawClass.isEnum) writtenByMember(rawClass) else null
+        member?.let {
+            classes[rawClass.name]?.let { declared -> CustomDefinition(declared.deepCopy()) }
+                ?: error(valueTypeStop(rawClass, member))
+        }
+    }
 
     /** The definition of a declared property, or none: its type's. */
     fun <M : MemberScope<*, *>> members(): CustomPropertyDefinitionProvider<M> =
@@ -131,13 +148,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         }
         // Else written as its member's value, another class's object or a map, an interface's or an abstract class's
         // whatever it is: not as an object of its own properties (#7819).
-        writtenByMember(rawClass)?.let { member ->
-            error(
-                "Jackson writes ${rawClass.name} as the value of its member $member, a ${member.typeName}, not as an " +
-                    "object of its own properties, so its schema would not be what is written: " +
-                    "${declaration(rawClass.name)}, or hold ${member.typeName} itself."
-            )
-        }
+        writtenByMember(rawClass)?.let { member -> error(valueTypeStop(rawClass, member)) }
         check(!isOwnClass(rawClass) || !hasOwnSerializer(rawClass)) {
             "Jackson writes ${rawClass.name} with a serializer of its own (@JsonSerialize using or converter), " +
                 "so its schema cannot be introspected: ${declaration(rawClass.name)}."
@@ -174,15 +185,27 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                     "kotlin.time.Duration.",
             )
         }
-        erasedValueOf(KotlinMembers.typeOf(member))?.let { erased ->
+        val kotlinType = KotlinMembers.typeOf(member)
+        val held = member.type.erasedType
+        ValueClassProperties.erasedOf(kotlinType, held)?.let { erased ->
             // The class's declared schema stands for it held as a property too, as it does met as a type.
             classes[erased.wrapper.java.name]?.let { return CustomPropertyDefinition(it.deepCopy()) }
+            val written = ValueMember.of(erased.wrapper.java)
             error(
-                "Wow's JSON writes $key, a ${KotlinMembers.typeOf(member)}, as the value of " +
-                    "${ValueMember.of(erased.wrapper.java)}, of its type argument ${erased.argument}, which the JVM " +
-                    "holds as ${member.type.erasedType.name} here, so its schema would be any value, below which no " +
-                    "read masks a sensitive value the argument holds: ${declaration(key)} or " +
-                    "${declaration(erased.wrapper.java.name)}, or hold ${erased.argument} itself.",
+                "Wow's JSON writes $key, a $kotlinType, as the value of $written, of its type argument " +
+                    "${erased.argument}, which the JVM holds as ${held.name} here, so its schema would be any value, " +
+                    "below which no read masks a sensitive value the argument holds: ${declaration(key)} or " +
+                    "${declaration(erased.wrapper.java.name)}, ${marked("$written")}, or hold ${erased.argument} itself.",
+            )
+        }
+        ValueClassProperties.jsonValueOf(kotlinType, held)?.let { valued ->
+            classes[valued.wrapper.java.name]?.let { return CustomPropertyDefinition(it.deepCopy()) }
+            error(
+                "Wow's JSON writes $key, a $kotlinType, as the value of its @JsonValue member ${valued.member}, a " +
+                    "${valued.member.typeName}, where the JVM holds the value class's property, a ${held.name}, so " +
+                    "its schema would not be what is written: ${declaration(key)} or " +
+                    "${declaration(valued.wrapper.java.name)}, ${marked("${valued.member}")}, or hold " +
+                    "${valued.member.typeName} itself.",
             )
         }
         unwritten(member.type)?.let { type ->
@@ -210,51 +233,26 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         return null
     }
 
-    /** A generic value class held as a property, [wrapper], whose value is of its type argument [argument]. */
-    private class ErasedValue(val wrapper: KClass<*>, val argument: KType)
-
-    /**
-     * The generic value class [type] is, itself or through value classes, whose value is of a type parameter of its own
-     * (`value class Box<T>(val value: T)`), with the argument it is held with, when that argument names a class of the
-     * application at any depth (`Box<Card>`, `Box<List<Card>>`): the JVM holds such a property as the parameter's
-     * erasure, `Object` or its bound, and the generator describes it as any value, below which no read masks a
-     * sensitive value such a class can hold. Null for any other: an argument of the platform's classes alone
-     * (`Box<String>`, `Box<List<Long>>`) or none (`Box<*>`), which holds no sensitive value any value hides; a value of a
-     * type the parameter is an argument of, which Kotlin holds with the argument (`value class Ids<T>(val ids: List<T>)`
-     * as `List<Item>`); and a parameter that types nothing written (`value class Tagged<T>(val raw: String)`).
-     */
-    private fun erasedValueOf(type: KType?): ErasedValue? {
-        var held: KType = type ?: return null
-        while (true) {
-            val current = held.classifier as? KClass<*> ?: return null
-            if (!current.isValue) return null
-            val value = current.primaryConstructor?.parameters?.singleOrNull()?.type ?: return null
-            val parameter = value.classifier as? KTypeParameter
-            if (parameter != null) {
-                val argument = held.arguments.getOrNull(current.typeParameters.indexOf(parameter))?.type ?: return null
-                return ErasedValue(current, argument).takeIf { namesOwnClass(argument) }
-            }
-            held = value
-        }
-    }
-
-    /**
-     * Whether [type] names a class of the application other than an enumeration, itself or among its type arguments; a
-     * type parameter, of a class that holds the value class, may be one.
-     */
-    private fun namesOwnClass(type: KType): Boolean = when (val classifier = type.classifier) {
-        is KClass<*> -> !WireTypes.isPlatform(classifier.java) && !classifier.java.isEnum ||
-            type.arguments.any { argument -> argument.type?.let(::namesOwnClass) == true }
-        else -> true
-    }
-
     /**
      * The member Jackson writes [rawClass] by, its value in place of an object of its own properties ([ValueMember]: a
-     * Kotlin value class's property, a `@JsonValue` member): for a class of the application of any kind but an
-     * enumeration, whose constants the generator describes by their `@JsonValue`. Null for any other.
+     * `@JsonValue` member, a Kotlin value class's property), for a class of the application of any kind. Null for any
+     * other, and for an enumeration whose `@JsonValue` member writes a scalar: the generator describes its constants by
+     * their values, as written.
      */
-    private fun writtenByMember(rawClass: Class<*>): ValueMember? =
-        if (isOwnClass(rawClass) && !rawClass.isEnum) ValueMember.of(rawClass) else null
+    private fun writtenByMember(rawClass: Class<*>): ValueMember? {
+        if (!isOwnClass(rawClass)) return null
+        val member = ValueMember.of(rawClass) ?: return null
+        return member.takeUnless { rawClass.isEnum && isScalar(member.rawType) }
+    }
+
+    /** The stop on [rawClass], a value type Jackson writes as the value of its [member], met as a type of its own. */
+    private fun valueTypeStop(rawClass: Class<*>, member: ValueMember): String =
+        "Jackson writes ${rawClass.name} as the value of its member $member, a ${member.typeName}, not as its own " +
+            "properties or constants, so its schema would not be what is written: ${declaration(rawClass.name)}, " +
+            "${marked("$member")}, or hold ${member.typeName} itself."
+
+    /** A class Wow's JSON writes as a scalar: a primitive, a platform scalar ([WireTypes.SCALARS]), an enumeration. */
+    private fun isScalar(type: Class<*>): Boolean = type.isPrimitive || type in WireTypes.SCALARS || type.isEnum
 
     /**
      * Why a value declared as [type] that is no property of a class, an any-getter's map ([AnyGetterValues]), stops the
@@ -405,5 +403,9 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val GENERATOR_TYPES = setOf(Any::class.java, Number::class.java, CharSequence::class.java, Void::class.java)
 
         fun declaration(key: String): String = "declare it in wow { schemaOverrides.put(\"$key\", \"<JSON Schema>\") }"
+
+        /** What a declared schema of a value type describes: what its [member] writes, its sensitive values marked. */
+        fun marked(member: String): String =
+            "the schema of what $member writes, each @Sensitive value it holds marked (x-wow-sensitive)"
     }
 }

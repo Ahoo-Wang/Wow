@@ -16,6 +16,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import tools.jackson.databind.JsonNode
 import java.util.Optional
 
 // The shapes of ValueShapesTest (#7819): each value type, then each value type held at each position, one class each
@@ -333,6 +334,13 @@ class VsBoxPlatformProperty(
     val any: VsBox<*>,
     val kinds: VsBox<List<*>>,
     val kind: VsBox<ExtraKind>,
+    val boxes: VsBox<VsBox<String>>,
+    val texts2: VsBox<Array<String>>,
+    val tree: VsBox<JsonNode>,
+    val stars: VsBox<VsBox<*>>,
+    val phantom: VsBox<JavaHolders.Phantom<String>>,
+    val anything: Any?,
+    val page: Page<Any>,
 )
 
 /** The generic value class held with a list of cards: a class of the application among the argument's arguments. */

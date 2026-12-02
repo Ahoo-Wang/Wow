@@ -29,6 +29,7 @@ import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import java.util.Optional
+import kotlin.reflect.KClass
 import kotlin.reflect.full.primaryConstructor
 
 /**
@@ -48,13 +49,21 @@ class ValueShapesTest {
     /** How a shape is used: a state's property, an event's or a command's. */
     private enum class Payload { STATE, EVENT, COMMAND }
 
-    /** A value type: its class, a value of it, whether the JVM holds a property of it as its member's type. */
+    /**
+     * A value type: its class, a value of it, whether the JVM holds a property of it as its member's type, the schemas
+     * the module declares, whether it is described wherever it is held ([described]: a bean, a scalar), whether its value
+     * holds a sensitive one, and the prefix of its fixtures' classes.
+     */
     private class Shape(
         val name: String,
         val type: Class<*>,
         val sample: () -> Any,
         val unboxed: Boolean,
         val declared: Map<String, String> = emptyMap(),
+        val described: Boolean = false,
+        val sensitive: Boolean = true,
+        val fixture: String = type.name,
+        val stopsOn: Class<*> = type,
     )
 
     /** Where a value type is held: the suffix of the fixture's class (`Vs<Shape><suffix>`), and its payload. */
@@ -148,6 +157,104 @@ class ValueShapesTest {
             unboxed = true,
             declared = mapOf(VsHolder::class.java.name to CARD_SCHEMA),
         ),
+        // What the rule does not stop: a bean, and value types the JVM holds as what is written.
+        Shape(
+            "@JsonValue(false), a bean",
+            VsDisabled::class.java,
+            { VsDisabled(vsCard(), "n") },
+            unboxed = false,
+            described = true,
+        ),
+        Shape(
+            "a subclass disabling the @JsonValue it inherits, a bean",
+            VsDisabledSub::class.java,
+            { VsDisabledSub(vsCard(), "n") },
+            unboxed = false,
+            described = true,
+        ),
+        Shape(
+            "a bounded generic value class, VsBound<Card>",
+            VsBound::class.java,
+            { VsBound(vsCard()) },
+            unboxed = true,
+        ),
+        Shape("a sensitive value class over a string", VsCode::class.java, { VsCode(SENSITIVE) }, unboxed = true),
+        Shape(
+            "a sensitive value class over a string, its schema declared",
+            VsCode::class.java,
+            { VsCode(SENSITIVE) },
+            unboxed = true,
+            declared = mapOf(VsCode::class.java.name to """{"type":"string"}"""),
+        ),
+        Shape(
+            "a value class over a sealed type",
+            VsMediumHolder::class.java,
+            { VsMediumHolder(ExtraMedium.Wired(vsCard())) },
+            unboxed = true,
+        ),
+        Shape(
+            "a value class as a sealed type's subtype",
+            VsSealedValue::class.java,
+            { VsSealedCard(vsCard()) },
+            unboxed = false,
+            stopsOn = VsSealedCard::class.java,
+        ),
+        Shape("a generic value class over List<T>", VsIds::class.java, { VsIds(listOf(vsCard())) }, unboxed = true),
+        Shape(
+            "a generic value class of two parameters, VsPair<String, Card>",
+            VsPair::class.java,
+            { VsPair<String, ExtraCard>(vsCard()) },
+            unboxed = false,
+        ),
+        Shape("a generic value class of an out parameter", VsOut::class.java, { VsOut(vsCard()) }, unboxed = false),
+        Shape(
+            "a generic value class nested, VsBox<VsBox<Card>>",
+            VsBox::class.java,
+            { VsBox(VsBox(vsCard())) },
+            unboxed = false,
+            fixture = "${VsBox::class.java.packageName}.VsNestedBox",
+        ),
+        // What the rule reaches beyond the issue.
+        Shape("a value class with a @JsonValue function", VsRawValued::class.java, { VsRawValued("h") }, false),
+        Shape(
+            "a value class with a @JsonValue function, its schema declared",
+            VsRawValued::class.java,
+            { VsRawValued("h") },
+            unboxed = false,
+            declared = mapOf(VsRawValued::class.java.name to CARD_SCHEMA),
+        ),
+        Shape("an enumeration whose @JsonValue returns a class", VsCardKind::class.java, { VsCardKind.ONE }, false),
+        Shape(
+            "an enumeration whose @JsonValue returns a class, its schema declared",
+            VsCardKind::class.java,
+            { VsCardKind.ONE },
+            unboxed = false,
+            declared = mapOf(VsCardKind::class.java.name to CARD_SCHEMA),
+        ),
+        Shape(
+            "an enumeration whose @JsonValue returns a string",
+            VsWordKind::class.java,
+            { VsWordKind.ONE },
+            unboxed = false,
+            described = true,
+            sensitive = false,
+        ),
+        Shape(
+            "@JsonValue beside another property",
+            VsValuedBeside::class.java,
+            { VsValuedBeside(vsCard(), "n") },
+            unboxed = false,
+        ),
+        Shape("@JsonValue inherited", VsValuedSub::class.java, { VsValuedSub(vsCard(), "n") }, unboxed = false),
+        Shape("@JsonValue on a Java record", JavaCardRecord::class.java, { JavaCardRecord(vsCard()) }, unboxed = false),
+        Shape("@JsonValue returning Any", VsValuedAny::class.java, { VsValuedAny(vsCard()) }, unboxed = false),
+        Shape(
+            "@JsonValue returning an interface",
+            VsValuedMedium::class.java,
+            { VsValuedMedium(ExtraMedium.Wired(vsCard())) },
+            unboxed = false,
+        ),
+        Shape("@JsonValue returning its type parameter", VsValuedT::class.java, { VsValuedT(vsCard()) }, false),
     )
 
     @TestFactory
@@ -160,19 +267,24 @@ class ValueShapesTest {
 
     @Test
     fun `a value type met as a type of its own stops the generation, naming its member and what to declare`() {
+        val holder = VsHolder::class.java.name
         refusal(VsHolderList::class.java).assert().isEqualTo(
-            "Jackson writes ${VsHolder::class.java.name} as the value of its member ${VsHolder::class.java.name}.card, " +
-                "a ${ExtraCard::class.java.name}, not as an object of its own properties, so its schema would not be " +
-                "what is written: declare it in wow { schemaOverrides.put(\"${VsHolder::class.java.name}\", " +
-                "\"<JSON Schema>\") }, or hold ${ExtraCard::class.java.name} itself.",
+            "Jackson writes $holder as the value of its member $holder.card, a ${ExtraCard::class.java.name}, not as " +
+                "its own properties or constants, so its schema would not be what is written: declare it in wow { " +
+                "schemaOverrides.put(\"$holder\", \"<JSON Schema>\") }, the schema of what $holder.card writes, each " +
+                "@Sensitive value it holds marked (x-wow-sensitive), or hold ${ExtraCard::class.java.name} itself.",
         )
+        // An enumeration whose @JsonValue writes a class, ahead of the description of its constants as strings.
+        val kind = VsCardKind::class.java.name
+        refusal(VsCardKindProperty::class.java).assert()
+            .contains("Jackson writes $kind as the value of its member $kind.card")
         val valued = VsValued::class.java.name
         refusal(VsValuedProperty::class.java).assert()
             .contains("Jackson writes $valued as the value of its member $valued.card")
         // A Java class, its member's type named by its JVM type, no Kotlin property typing it.
         refusal(VsJavaValuedProperty::class.java).assert().contains(
             "Jackson writes ${JavaCardValue::class.java.name} as the value of its member ${JavaCardValue::class.java.name}" +
-                ".card(), a ${ExtraCard::class.java.name}, not as an object",
+                ".card(), a ${ExtraCard::class.java.name}, not as its own properties",
         )
         // An interface held as itself, which the check of a class written as no object does not ask, whatever it returns.
         listOf(
@@ -191,8 +303,9 @@ class ValueShapesTest {
                 "of $box.value, of its type argument ${ExtraCard::class.java.name}, which the JVM holds as " +
                 "java.lang.Object here, so its schema would be any value, below which no read masks a sensitive value " +
                 "the argument holds: declare it in wow { schemaOverrides.put(\"${VsBoxProperty::class.java.name}#v\", " +
-                "\"<JSON Schema>\") } or declare it in wow { schemaOverrides.put(\"$box\", \"<JSON Schema>\") }, or " +
-                "hold ${ExtraCard::class.java.name} itself.",
+                "\"<JSON Schema>\") } or declare it in wow { schemaOverrides.put(\"$box\", \"<JSON Schema>\") }, the " +
+                "schema of what $box.value writes, each @Sensitive value it holds marked (x-wow-sensitive), or hold " +
+                "${ExtraCard::class.java.name} itself.",
         )
         // Through a value class, and with a type parameter of the class that holds it, which may be one.
         refusal(VsBoxedProperty::class.java).assert().contains("${VsBoxedProperty::class.java.name}#v", "$box.value")
@@ -202,12 +315,30 @@ class ValueShapesTest {
     }
 
     @Test
+    fun `a value class held as a property that Jackson writes by its @JsonValue function stops the generation`() {
+        val raw = VsRawValued::class.java.name
+        refusal(VsRawValuedProperty::class.java).assert().isEqualTo(
+            "Wow's JSON writes ${VsRawValuedProperty::class.java.name}#v, a $raw, as the value of its @JsonValue " +
+                "member $raw.card(), a ${ExtraCard::class.java.name}, where the JVM holds the value class's property, " +
+                "a java.lang.String, so its schema would not be what is written: declare it in wow { " +
+                "schemaOverrides.put(\"${VsRawValuedProperty::class.java.name}#v\", \"<JSON Schema>\") } or declare " +
+                "it in wow { schemaOverrides.put(\"$raw\", \"<JSON Schema>\") }, the schema of what $raw.card() " +
+                "writes, each @Sensitive value it holds marked (x-wow-sensitive), or hold " +
+                "${ExtraCard::class.java.name} itself.",
+        )
+    }
+
+    @Test
     fun `a generic value class of platform classes alone is any value, and a declared one stands as a property`() {
         @Suppress("UNCHECKED_CAST")
         val platform = complete(VsBoxPlatformProperty::class.java, Payload.STATE, emptyMap())
             .defs[VsBoxPlatformProperty::class.java.name] as Map<String, Map<String, Any?>>
         val properties = platform["properties"] as Map<*, *>
-        listOf("texts", "any", "kinds", "kind").map { properties[it] }.assert().containsOnly(emptyMap<String, Any?>())
+        listOf("texts", "any", "kinds", "kind", "boxes", "texts2", "tree", "stars", "phantom").map { properties[it] }.assert()
+            .containsOnly(emptyMap<String, Any?>())
+        // A generic value class over a Java value type that writes a card stops.
+        refusal(VsBoxJavaProperty::class.java).assert()
+            .contains("${VsBoxJavaProperty::class.java.name}#v", JavaCardValue::class.java.name)
         val declared = mapOf(VsBox::class.java.name to CARD_SCHEMA)
 
         @Suppress("UNCHECKED_CAST")
@@ -216,47 +347,98 @@ class ValueShapesTest {
         ((boxed["properties"] as Map<*, *>)["v"] as Map<*, *>)["properties"].assert().isNotNull()
     }
 
+    /** A value type unwrapped: a state, the value type, the class that unwraps it, and where the state writes it. */
+    private class Unwrapped(
+        val sample: Any,
+        val value: Class<*>,
+        val owner: Class<*> = sample.javaClass,
+        val at: String = "/v",
+    )
+
+    @TestFactory
+    fun `a value type unwrapped stops the generation, Jackson writing it under the property's name`() = listOf(
+        Unwrapped(VsUnwrappedHolder("s", VsHolder(vsCard())), VsHolder::class.java),
+        Unwrapped(VsUnwrappedBox("s", VsBox(vsCard())), VsBox::class.java),
+        Unwrapped(VsUnwrappedValued("s", VsValued(vsCard())), VsValued::class.java),
+        Unwrapped(VsUnwrappedGetter("s", VsValued(vsCard())), VsValued::class.java),
+        Unwrapped(JavaUnwrappedValued("s", JavaCardValue(vsCard())), JavaCardValue::class.java),
+        Unwrapped(
+            VsUnwrappedPageProperty("s", VsUnwrappedPage("p", VsValued(vsCard()))),
+            VsValued::class.java,
+            owner = VsUnwrappedPage::class.java,
+            at = "/page/v",
+        ),
+    ).map { row ->
+        DynamicTest.dynamicTest(row.sample.javaClass.simpleName) {
+            // What Jackson writes: the value type whole, under the property's name.
+            val written = StateJson.mapper.valueToTree<JsonNode>(row.sample)
+            written.at("${row.at}/number").asString().assert().isEqualTo(SENSITIVE)
+            val outcome = outcomeOf(row.sample.javaClass, Payload.STATE, emptyMap())
+            val found = (outcome as? Manifest)?.let { problemsOf(it, row.sample) }
+            (outcome as? String).assert().describedAs("generated, not stopped: $found").isNotNull()
+                .contains("${row.owner.name}#v", row.value.name, "@JsonUnwrapped")
+        }
+    }
+
+    @Test
+    fun `enumerations of scalar values, a value class's @JsonValue of its own type and disabled @JsonValue are described`() {
+        // Not stopped: an enumeration of numbers is a scalar, which the Jackson module describes (as a string).
+        complete(VsCountKindProperty::class.java, Payload.STATE, emptyMap()).defs.assert()
+            .containsKey(VsCountKindProperty::class.java.name)
+        val sample = VsScalarsProperty(
+            "s",
+            VsKindKind.ONE,
+            VsTextValued("t"),
+            VsFieldDisabled(vsCard(), "n"),
+            VsModelDisabled(vsCard(), "n"),
+        )
+        problemsOf(complete(VsScalarsProperty::class.java, Payload.STATE, emptyMap()), sample).assert().isEmpty()
+    }
+
     private fun refusal(type: Class<*>): String =
         assertThrows<IllegalStateException> { complete(type, Payload.STATE, emptyMap()) }.message.orEmpty()
 
     /**
      * Whether the generation stops on [shape] at [position]: an any-getter's sensitive values always; a declared
-     * schema never; else wherever the JVM does not hold a property of it as its member's type.
+     * schema, a bean or a scalar never; else wherever the JVM does not hold a property of it as its member's type.
      */
     private fun stops(shape: Shape, position: Position): Boolean = when {
-        position == Position.ANY_GETTER -> true
-        shape.declared.isNotEmpty() -> false
+        position == Position.ANY_GETTER -> shape.sensitive
+        shape.described || shape.declared.isNotEmpty() -> false
         else -> !(shape.unboxed && position.unboxes)
     }
 
     private fun check(shape: Shape, position: Position) {
-        val type = Class.forName("${shape.type.name}${position.suffix}", false, javaClass.classLoader)
-        val outcome = try {
-            complete(type, position.payload, shape.declared)
-        } catch (stopped: IllegalStateException) {
-            stopped.message.orEmpty()
-        }
+        val type = Class.forName("${shape.fixture}${position.suffix}", false, javaClass.classLoader)
+        val outcome = outcomeOf(type, position.payload, shape.declared)
         if (stops(shape, position)) {
             // Generated where it should stop: what is written against what that schema says, for the failure.
-            val found = (outcome as? Manifest)?.let { problemsOf(it, type, position, shape) }
+            val found = (outcome as? Manifest)?.let { problemsOf(it, sampleOf(type, position, shape.sample())) }
             val stopped = (outcome as? String).assert().describedAs("generated, not stopped: $found").isNotNull()
             if (position == Position.ANY_GETTER) {
                 stopped.contains("${type.name}'s any-getter extras")
             } else {
-                stopped.contains(shape.type.name, "schemaOverrides.put(")
+                stopped.contains(shape.stopsOn.name, "schemaOverrides.put(")
             }
             return
         }
         val manifest = outcome as? Manifest ?: throw AssertionError("stopped: $outcome")
-        problemsOf(manifest, type, position, shape).assert().isEmpty()
+        problemsOf(manifest, sampleOf(type, position, shape.sample())).assert().isEmpty()
     }
 
-    /** What the sample of [shape] at [position], written by Wow's JSON, meets against [manifest]'s schema of [type]. */
-    private fun problemsOf(manifest: Manifest, type: Class<*>, position: Position, shape: Shape): List<String> {
-        val written = StateJson.mapper.valueToTree<JsonNode>(sampleOf(type, position, shape.sample()))
+    /** The Manifest of [type] as [payload], with the schemas [declared], or the message the generation stops with. */
+    private fun outcomeOf(type: Class<*>, payload: Payload, declared: Map<String, String>): Any = try {
+        complete(type, payload, declared)
+    } catch (stopped: IllegalStateException) {
+        stopped.message.orEmpty()
+    }
+
+    /** What [sample], written by Wow's JSON, meets against [manifest]'s schema of its class. */
+    private fun problemsOf(manifest: Manifest, sample: Any): List<String> {
+        val written = StateJson.mapper.valueToTree<JsonNode>(sample)
         val walk = WrittenWalk(manifest, SENSITIVE)
         @Suppress("UNCHECKED_CAST")
-        walk.walk(written, manifest.defs[type.name] as Map<String, Any?>, "", marked = false)
+        walk.walk(written, manifest.defs[sample.javaClass.name] as Map<String, Any?>, "", marked = false)
         return walk.problems
     }
 
@@ -267,8 +449,11 @@ class ValueShapesTest {
             "Computed", "Extras" -> return constructor.call("s")
             "List" -> listOf(value)
             "Set" -> setOf(value)
-            "Array" -> java.lang.reflect.Array.newInstance(value.javaClass, 1)
-                .also { java.lang.reflect.Array.set(it, 0, value) }
+            "Array" -> {
+                // The array's own component class, which a subtype's value is not.
+                val element = constructor.parameters[1].type.arguments.single().type!!.classifier as KClass<*>
+                java.lang.reflect.Array.newInstance(element.java, 1).also { java.lang.reflect.Array.set(it, 0, value) }
+            }
             "MapValue" -> mapOf("a" to value)
             "NullableElement" -> listOf(value, null)
             "TypeArgument" -> Page(value, listOf(value), mapOf("a" to value))
