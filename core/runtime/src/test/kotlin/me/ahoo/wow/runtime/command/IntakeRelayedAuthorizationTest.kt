@@ -13,8 +13,14 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -25,7 +31,10 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -47,17 +56,19 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import java.util.concurrent.CopyOnWriteArrayList
@@ -125,11 +136,24 @@ class IntakeRelayedAuthorizationTest {
     @Volatile
     private var allows = false
 
+    /** What the authorizer throws instead of answering, if anything. */
+    @Volatile
+    private var failure: Throwable? = null
+
+    /** What the authorizer waits for before it answers, if anything. */
+    @Volatile
+    private var gate: CompletableDeferred<Unit>? = null
+
     private val authorizer = CommandAuthorizer { caller, action ->
         asked += caller to action
         steps += "authorized"
+        gate?.await()
+        failure?.let { throw it }
         if (allows) Authorization.Allowed else DENIAL
     }
+
+    /** The wait signals the intake sent, in order. */
+    private val signalled = CopyOnWriteArrayList<WaitSignal>()
 
     /** The store a creation that names no aggregate looks its request up in: each lookup is a step. */
     private val committed = object : CommittedRequests {
@@ -163,7 +187,7 @@ class IntakeRelayedAuthorizationTest {
             Executor(Kernel(log)),
             registry,
             SubscriptionDirectory.NONE,
-            LocalSignalSender("node-1", registry),
+            SignalSender { _, signal, _ -> signalled += signal },
             Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
             WaitOptions(),
         )
@@ -246,6 +270,84 @@ class IntakeRelayedAuthorizationTest {
             allows = true
             intake.execute(request, null)
             log.read(CART.ref("acme", "alice")).toList().single().requestId.assert().isEqualTo(request.requestId)
+        }
+
+    /** A live wait of the relaying node's, for the command's COMMITTED. */
+    private val waiting = WaitContext(
+        "w-1",
+        Origin("desk-service", "desk-1", "desk-1:9090"),
+        listOf(Hop.committed(SHOP)),
+        System.currentTimeMillis() + 60_000,
+    )
+
+    /** A denial with a live wait is signalled to it, REJECTED at the command's COMMITTED hop, as the port answers it. */
+    @Test
+    fun `a denial is signalled to a live wait, REJECTED at the command's COMMITTED hop`(): Unit = runBlocking {
+        intake().execute(addItems(alice), waiting)
+        val result = signalled.single().result
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.hop.assert().isEqualTo(Hop.committed(SHOP))
+        result.error!!.let { it.code to it.message }.assert().isEqualTo(DENIAL.code to DENIAL.message)
+    }
+
+    /**
+     * An authorizer that fails fails that request, never its aggregate, as it fails one request at the port: the
+     * intake settles the entry (nothing is retried or parked), signals FAILED `wow.command.failed` to the wait, naming
+     * the cause by its class alone, appends nothing and sends no receipt; the aggregate's next command runs.
+     */
+    @Test
+    fun `an authorizer that throws fails the request, not its aggregate, whose next command runs`(): Unit =
+        runBlocking {
+            val intake = intake()
+            failure = IllegalStateException("The policy service at secret-host:8443 is down.")
+            intake.execute(addItems(alice), waiting)
+            val result = signalled.single().result
+            result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            result.hop.assert().isEqualTo(Hop.committed(SHOP))
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
+            result.error!!.message.assert().contains("java.lang.IllegalStateException").doesNotContain("secret-host")
+            refusals().assert().isEmpty()
+            log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
+            failure = null
+            allows = true
+            intake.execute(addItems(alice).copyWith(id = "c-next", requestId = "r-next"), null)
+            log.read(CART.ref("acme", "alice")).toList().single().commandId.assert().isEqualTo("c-next")
+        }
+
+    /** An authorizer that fails for a store's outage fails the request as the port does, `wow.storage.unavailable`. */
+    @Test
+    fun `an authorizer that fails for a store's outage fails the request as unavailable`(): Unit = runBlocking {
+        failure = StorageUnavailableException("The policy store is unavailable.")
+        intake().execute(addItems(alice), waiting)
+        val result = signalled.single().result
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.error!!.let { it.code to it.message }.assert()
+            .isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE to "The policy store is unavailable.")
+    }
+
+    /**
+     * The lane's own cancellation, while the authorizer is asked, propagates: nothing is signalled, sent or appended.
+     * A cancellation of the authorizer's own, the lane still active (a timeout of its own), fails the request.
+     */
+    @Test
+    fun `the lane's cancellation propagates, and the authorizer's own cancellation fails the request`(): Unit =
+        runBlocking {
+            val intake = intake()
+            gate = CompletableDeferred()
+            val lane = launch(Dispatchers.Default) { intake.execute(addItems(alice), waiting) }
+            while (asked.isEmpty()) {
+                yield()
+            }
+            lane.cancelAndJoin()
+            lane.isCancelled.assert().isTrue()
+            signalled.assert().isEmpty()
+            refusals().assert().isEmpty()
+            log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
+            gate = null
+            failure = CancellationException("The policy check timed out.")
+            intake.execute(addItems(alice), waiting)
+            signalled.single().result.let { it.status to it.error!!.code }.assert()
+                .isEqualTo(CommandResult.Status.FAILED to FrameworkCodes.COMMAND_FAILED)
         }
 
     /**

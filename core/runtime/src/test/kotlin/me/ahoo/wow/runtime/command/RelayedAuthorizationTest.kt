@@ -13,14 +13,32 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -77,13 +95,15 @@ class RelayedAuthorizationTest {
 
     private suspend fun stockNode(
         authorizer: CommandAuthorizer,
+        models: List<AggregateModel<*>> = listOf(stock.model),
+        manifest: Manifest = stockManifest(),
         options: (ServiceNodeOptions) -> ServiceNodeOptions = { it },
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         "stock-1",
         "stock-1.internal:9090",
-        listOf(stock.model),
-        stockManifest(),
+        models,
+        manifest,
         InMemoryBackends(PARTITIONS),
         channel,
         remoteSignals = signals,
@@ -96,7 +116,10 @@ class RelayedAuthorizationTest {
         it.start()
     }
 
-    private suspend fun salesNode(authorizer: CommandAuthorizer? = null): ServiceNode = ServiceNode(
+    private suspend fun salesNode(
+        authorizer: CommandAuthorizer? = null,
+        stockContract: Manifest = stockManifest(),
+    ): ServiceNode = ServiceNode(
         SALES_SERVICE,
         "sales-1",
         "sales-1.internal:9090",
@@ -107,7 +130,7 @@ class RelayedAuthorizationTest {
         remoteSignals = signals,
         options = fastNodeOptions(),
         admission = AdmissionPlugins(authorizer = authorizer),
-        contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
+        contracts = ContractDirectory(salesManifest(), listOf(peer(stockContract))),
         topics = SourceTopics(topics, PREFIX, topics),
     ).also {
         nodes += it
@@ -211,14 +234,75 @@ class RelayedAuthorizationTest {
     fun `the service's own topic-routed command is not asked about at its intake`(): Unit = runBlocking {
         val node = stockNode(
             authorizer("stock") { _, action -> if (action.vouched) VOUCHED else Authorization.Allowed },
-        ) { it.copyWith(topicRouted = setOf(ITEM)) }
+            options = { it.copyWith(topicRouted = setOf(ITEM)) },
+        )
         val routed = node.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
         routed.status.assert().describedAs(routed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
         topics.messages(COMMANDS).assert().hasSize(1)
         asked.map { it.third.vouched }.assert().containsExactly(false)
     }
 
+    data class Fill(val amount: Int)
+    data class Filled(val amount: Int)
+
+    /** A stock wallet, whose id is its owner's. */
+    private val walletModel = aggregate<Any>(STOCK, "wallet") {
+        id(AggregateIdSource.OWNER)
+        initial { Any() }
+        decide<Fill>(Creation.ALLOWED) { _, body -> Decision.events(Filled(body.amount)) }
+        evolve<Filled> { }
+    }
+
+    /** The stock's Manifest with [walletModel], whose id is its owner's. */
+    private val withWallet: Manifest = stockManifest().let { manifest ->
+        val wallet = AggregateManifest(
+            "wallet",
+            state = StateManifest(Manifest.schemaRef("walletState")),
+            commands = listOf(
+                CommandManifest("Fill", schema = Manifest.schemaRef(Fill::class.java.name), creation = Creation.ALLOWED),
+            ) + Lifecycle.COMMANDS.keys.filterNot { it.endsWith("TransferOwner") } // its owner is its id
+                .map { SystemCommands.lifecycle(STOCK, "wallet", it) },
+            events = listOf(EventManifest("Filled", schema = Manifest.schemaRef(Filled::class.java.name))),
+            idSource = AggregateIdSource.OWNER,
+        )
+        manifest.copyWith(
+            contexts = manifest.contexts.map { it.copyWith(aggregates = it.aggregates + wallet) },
+        )
+    }
+
+    /**
+     * The ref the serving node's authorizer is asked about is the one the relaying node decided and wrote: for a type
+     * whose body names its aggregate (`Restock`, `@AggregateId`), the body's id; for a type whose id is its owner's, the
+     * caller's owner; a relayed lifecycle command is asked about as the system command it is. The streaming form of a
+     * denial ends with it, REJECTED at the serving context's COMMITTED.
+     */
+    @Test
+    fun `the authorizer is asked about the ref the relaying node decided, and a streamed denial ends with it`(): Unit =
+        runBlocking {
+            stockNode(authorizer("stock") { _, _ -> DENIAL }, listOf(stock.model, walletModel), withWallet)
+            val sales = salesNode(stockContract = withWallet)
+            val unaddressed = AggregateRef.UNASSIGNED
+            listOf(
+                ServerCommandRequest.of(Restock("i-1", 1), ITEM.ref(TENANT, unaddressed), caller = clerk),
+                ServerCommandRequest.of(Fill(1), WALLET.ref(TENANT, unaddressed), caller = clerk),
+                ServerCommandRequest.of(DeleteAggregate(), ITEM.ref(TENANT, "i"), caller = clerk),
+            ).forEach { sales.gateway.execute(it).assertRefused(DENIAL.code, DENIAL.message) }
+            val streamed = sales.gateway.send(reserve()).toList()
+            streamed.last().assertRefused(DENIAL.code, DENIAL.message)
+            streamed.last().hop.assert().isEqualTo(Hop.committed(STOCK))
+            asked.filter { it.first == "stock" }.map { (_, _, action) -> action.ref to action.type.name }
+                .assert().containsExactly(
+                    ITEM.ref(TENANT, "i-1") to "stock.item.Restock",
+                    WALLET.ref(TENANT, "clerk") to "stock.wallet.Fill",
+                    ITEM.ref(TENANT, "i") to "wow.lifecycle.DeleteAggregate",
+                    ITEM.ref(TENANT, "i") to "stock.item.Reserve",
+                )
+            stock.decided.assert().isEmpty()
+        }
+
     private companion object {
+        val WALLET = AggregateType(STOCK, "wallet")
+
         const val PARTITIONS = 4
         const val COMMANDS = PREFIX + "wow.stock.commands"
 
