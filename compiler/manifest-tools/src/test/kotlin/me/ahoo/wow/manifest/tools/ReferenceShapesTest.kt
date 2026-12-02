@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -61,6 +62,51 @@ class Both<A, B>(value: B?) : AtomicReference<B>(value)
 
 /** A class of one generic property, whose argument may be null. */
 data class NBox<T>(val value: T)
+
+/** An enumeration, a referent of no sensitive value. */
+enum class ExtraKind { PLAIN, RICH }
+
+/** A sealed type of a type id, one subtype of which holds a card. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+sealed interface ExtraMedium {
+    /** A medium of paper: nothing sensitive. */
+    data class Paper(val pages: Int) : ExtraMedium
+
+    /** A medium of a card. */
+    data class Wired(val card: ExtraCard) : ExtraMedium
+}
+
+/** A class of one type parameter, held as a value, in a list and as a map's values. */
+class Page<T>(val item: T, val items: List<T>, val byKey: Map<String, T>)
+
+/** A map of optionals, a class of its own. */
+class CardOptionals : HashMap<String, Optional<ExtraCard>>()
+
+/** A list of references, a class of its own. */
+class CardRefList : ArrayList<AtomicReference<ExtraCard>>()
+
+class RsArrayNullable(val sku: String, val cards: AtomicReference<Array<ExtraCard?>>)
+class RsArrayOfArrays(val sku: String, val cards: AtomicReference<Array<Array<ExtraCard>?>>)
+class RsRefArray(val sku: String, val cards: Array<AtomicReference<ExtraCard>>)
+class RsNestedLists(val sku: String, val cards: List<List<Optional<ExtraCard>>>)
+class RsMapOfLists(val sku: String, val cards: Map<String, List<AtomicReference<ExtraCard>>>)
+class RsSequence(val sku: String, val cards: Sequence<Optional<ExtraCard>>)
+class RsIterable(val sku: String, val cards: Iterable<AtomicReference<ExtraCard>>)
+class RsSet(val sku: String, val cards: Set<Optional<ExtraCard>>)
+class RsMapClass(val sku: String, val cards: CardOptionals)
+class RsListClass(val sku: String, val cards: CardRefList)
+class RsPage(val sku: String, val page: Page<AtomicReference<ExtraCard>>)
+class RsPair(val sku: String, val pair: Pair<AtomicReference<ExtraCard>, String>)
+class RsTriple(val sku: String, val triple: Triple<Optional<ExtraCard>, String, Int>)
+
+/** A state whose computed property is a reference of a card. */
+class RsComputedCard(val sku: String) {
+    val card: AtomicReference<ExtraCard> get() = AtomicReference(ExtraCard("h", "N-1"))
+}
+
+class RsEnumRef(val sku: String, val kind: AtomicReference<ExtraKind>)
+class RsSealedRef(val sku: String, val medium: Optional<ExtraMedium>)
+class RsOut(val sku: String, val card: AtomicReference<out ExtraCard>)
 
 class RsAtomic(val sku: String, val card: AtomicReference<ExtraCard>)
 class RsOptional(val sku: String, val card: Optional<ExtraCard>)
@@ -189,6 +235,60 @@ class ReferenceShapesTest {
         ),
         "an event that is a reference, met as a type on its own" to
             Shape(RefEvent::class.java, RefEvent(card), stops = true, payload = Payload.EVENT),
+        "AtomicReference<Array<Card?>>, the elements taking null" to Shape(
+            RsArrayNullable::class.java,
+            RsArrayNullable("s", AtomicReference(arrayOf(card, null))),
+            stops = false,
+        ),
+        "AtomicReference<Array<Array<Card>?>>, the inner arrays taking null" to Shape(
+            RsArrayOfArrays::class.java,
+            RsArrayOfArrays("s", AtomicReference(arrayOf(arrayOf(card), null))),
+            stops = false,
+        ),
+        "Array<AtomicReference<Card>>" to Shape(
+            RsRefArray::class.java,
+            RsRefArray("s", arrayOf(AtomicReference(card), AtomicReference(null))),
+            stops = false,
+        ),
+        "List<List<Optional<Card>>>" to
+            Shape(RsNestedLists::class.java, RsNestedLists("s", listOf(listOf(Optional.of(card)))), stops = false),
+        "Map<String, List<AtomicReference<Card>>>" to Shape(
+            RsMapOfLists::class.java,
+            RsMapOfLists("s", mapOf("a" to listOf(AtomicReference(card)))),
+            stops = false,
+        ),
+        "Sequence<Optional<Card>>" to
+            Shape(RsSequence::class.java, RsSequence("s", sequenceOf(Optional.of(card))), stops = false),
+        "Iterable<AtomicReference<Card>>" to
+            Shape(RsIterable::class.java, RsIterable("s", listOf(AtomicReference(card))), stops = false),
+        "Set<Optional<Card>>" to Shape(RsSet::class.java, RsSet("s", setOf(Optional.of(card))), stops = false),
+        "a map class of Optional<Card>" to Shape(
+            RsMapClass::class.java,
+            RsMapClass("s", CardOptionals().apply { put("a", Optional.of(card)) }),
+            stops = false,
+        ),
+        "a list class of AtomicReference<Card>" to Shape(
+            RsListClass::class.java,
+            RsListClass("s", CardRefList().apply { add(AtomicReference(card)) }),
+            stops = false,
+        ),
+        "Page<AtomicReference<Card>>: item, items, byKey" to Shape(
+            RsPage::class.java,
+            RsPage("s", Page(AtomicReference(card), listOf(AtomicReference(card)), mapOf("a" to AtomicReference(card)))),
+            stops = false,
+        ),
+        "Pair<AtomicReference<Card>, String>" to
+            Shape(RsPair::class.java, RsPair("s", AtomicReference(card) to "t"), stops = false),
+        "Triple<Optional<Card>, String, Int>" to
+            Shape(RsTriple::class.java, RsTriple("s", Triple(Optional.of(card), "t", 1)), stops = false),
+        "a computed AtomicReference<Card>" to Shape(RsComputedCard::class.java, RsComputedCard("s"), stops = false),
+        "Java field and getter AtomicReference<Card>" to
+            Shape(JavaRefState::class.java, JavaRefState("s", JavaSecretCard.of(NUMBER)), stops = false),
+        "AtomicReference<an enumeration>" to
+            Shape(RsEnumRef::class.java, RsEnumRef("s", AtomicReference(ExtraKind.RICH)), stops = false),
+        "Optional<a sealed type>, its subtype holding a card" to
+            Shape(RsSealedRef::class.java, RsSealedRef("s", Optional.of(ExtraMedium.Wired(card))), stops = false),
+        "AtomicReference<out Card>" to Shape(RsOut::class.java, RsOut("s", AtomicReference(card)), stops = false),
         "CardRef : AtomicReference<Card>" to Shape(RsCardRef::class.java, RsCardRef("s", CardRef(card)), stops = true),
         "CardsRef : AtomicReference<List<Card>>" to
             Shape(RsCardsRef::class.java, RsCardsRef("s", CardsRef(listOf(card))), stops = true),
@@ -319,13 +419,28 @@ class ReferenceShapesTest {
                 walk(written, manifest.defs[Manifest.schemaKey(ref)] as Map<String, Any?>, path, mark)
                 return true
             }
-            (schema["allOf"] as? List<Map<String, Any?>>)?.forEach { walk(written, it, path, mark) }
+            (schema["allOf"] as? List<Map<String, Any?>>)?.let { members ->
+                walk(written, merged(schema - "allOf", members), path, mark)
+                return true
+            }
             val branches = (schema["anyOf"] ?: schema["oneOf"]) as? List<Map<String, Any?>> ?: return false
             val taken = branches.any { branch ->
                 Walk(manifest).also { it.walk(written, branch, path, mark) }.problems.isEmpty()
             }
             if (!taken) problems += "$path: no alternative describes $written"
             return true
+        }
+
+        /** [schema] and the members of its `allOf` as one schema: their properties together, each described once. */
+        private fun merged(schema: Map<String, Any?>, members: List<Map<String, Any?>>): Map<String, Any?> {
+            val resolved = members.map { member ->
+                (member["\$ref"] as? String)?.let { manifest.defs[Manifest.schemaKey(it)] as Map<String, Any?> } ?: member
+            }
+            val properties = (listOf(schema) + resolved).flatMap {
+                (it["properties"] as? Map<String, Any?>).orEmpty().entries
+            }.associate { it.key to it.value }
+            return (resolved + schema).fold(emptyMap<String, Any?>()) { all, part -> all + part } +
+                mapOf("properties" to properties)
         }
 
         private fun walkObject(written: JsonNode, schema: Map<String, Any?>, types: Set<Any?>, path: String, mark: Boolean) {

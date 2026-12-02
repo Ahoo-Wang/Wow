@@ -286,7 +286,7 @@ internal class SchemaIntrospector(
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
         val polymorphic = Polymorphic(schemaOverrides.keys)
         // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
-        ReferenceTypes.applyTo(builder)
+        ReferenceTypes.applyTo(builder, overrides)
         // A polymorphic property is its type's definition ([Polymorphic]), not alternatives the generator writes per
         // property, which name no base class: ahead of the Jackson module's own resolution.
         builder.forFields().withTargetTypeOverridesResolver { polymorphic.declared(it) }
@@ -317,7 +317,7 @@ internal class SchemaIntrospector(
         builder.forTypesInGeneral()
             .withDefinitionNamingStrategy(BinaryNames)
             .withCustomDefinitionProvider(overrides.types)
-            .withCustomDefinitionProvider(TypeArguments)
+            .withCustomDefinitionProvider(TypeArguments.definitionsOf(overrides::declares))
             .withTypeAttributeOverride(queryKeywords)
             .withTypeAttributeOverride(WireFormats)
         // A platform value class is the scalar Wow's JSON writes it as ([WireTypes.SCALARS]): after a declared schema,
@@ -330,7 +330,7 @@ internal class SchemaIntrospector(
             .withNullableCheck(requiredness::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
-            .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
+            .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<FieldScope>())
             .withInstanceAttributeOverride { attributes, field, _ ->
                 queryKeywords.overrideMemberAttributes(
@@ -345,7 +345,7 @@ internal class SchemaIntrospector(
             .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
             .withNullableCheck(requiredness::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
-            .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
+            .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
             .withInstanceAttributeOverride { attributes, method, _ ->
                 queryKeywords.overrideMemberAttributes(

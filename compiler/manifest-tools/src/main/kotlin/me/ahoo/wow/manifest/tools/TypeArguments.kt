@@ -36,7 +36,7 @@ import kotlin.reflect.KType
  * - A property's list, set, object array, declared iterable or map is written where it is used ([Containers]), never
  *   as a definition of its erased type, each element or value nullable as its type argument is.
  */
-internal object TypeArguments : CustomDefinitionProviderV2 {
+internal object TypeArguments {
     private const val TYPE = "type"
     private const val ITEMS = "items"
     private const val ADDITIONAL_PROPERTIES = "additionalProperties"
@@ -98,35 +98,37 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
         return if (arguments == parameters) null else context.resolve(type.erasedType, *arguments.toTypedArray())
     }
 
-    /** A [Nullable] value, wherever the generator meets one: a member typed by a nullable argument. */
-    override fun provideCustomSchemaDefinition(
-        type: ResolvedType,
-        context: SchemaGenerationContext
-    ): CustomDefinition? {
-        val value = nullableValue(type) ?: return null
-        return CustomDefinition(
-            nullable(value, null, context, "a value"),
-            CustomDefinition.DefinitionType.INLINE,
-            CustomDefinition.AttributeInclusion.NO,
-        )
-    }
+    /**
+     * A [Nullable] value, wherever the generator meets one: a member typed by a nullable argument; a class whose schema
+     * the module declares ([declared]) stands where a reference would stop ([ReferenceTypes]).
+     */
+    fun definitionsOf(declared: (Class<*>) -> Boolean): CustomDefinitionProviderV2 =
+        CustomDefinitionProviderV2 { type, context ->
+            nullableValue(type)?.let { value ->
+                CustomDefinition(
+                    nullable(value, null, context, ReferenceTypes.Held("a value", declared)),
+                    CustomDefinition.DefinitionType.INLINE,
+                    CustomDefinition.AttributeInclusion.NO,
+                )
+            }
+        }
 
     /**
      * The schema of a value of [type], of the Kotlin type [kotlinType] when known, or `null`, as a nullable property is
      * written: a container or a scalar by a type union, any other value by a `null` alternative beside its reference.
-     * [where] is where it is held, as a stop on a reference among its values names it.
+     * [held] says where it is held, as a stop on a reference among its values names it.
      */
     private fun nullable(
         type: ResolvedType,
         kotlinType: KType?,
         context: SchemaGenerationContext,
-        where: String
+        held: ReferenceTypes.Held,
     ): ObjectNode {
         // A reference is described as its referent, taking null, or stops ([ReferenceTypes]), never as a type alone.
-        ReferenceTypes.referentOf(type, where) { context.typeContext.resolve(it) }?.let { referent ->
-            return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, where)
+        ReferenceTypes.referentOf(type, held) { context.typeContext.resolve(it) }?.let { referent ->
+            return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, held)
         }
-        Containers.container(type, kotlinType, context, where)?.let { return context.makeNullable(it) }
+        Containers.container(type, kotlinType, context, held)?.let { return context.makeNullable(it) }
         if (isScalar(type.erasedType)) return context.makeNullable(context.createDefinition(type))
         // The reference is filled in, or replaced by a definition's reference, once the generation ends.
         return context.generatorConfig.createObjectNode().apply {
@@ -161,35 +163,53 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
         fun isIterated(type: Class<*>): Boolean = type == Iterable::class.java || type == Sequence::class.java
 
         /**
-         * The values of a map, held at [where], when they hold a reference, through their containers: described as a
-         * container's element is ([element]), the referent taking null, or the stop. The generator resolves a map's
-         * values again when it collects a map property's attributes, and when it describes a map met as a type, asking
-         * the reference's definition on its own, which stops the generation ([ReferenceTypes]). Null for any other type.
+         * The values of a map, held as [held] says, when they hold a reference, through their containers: described as
+         * a container's element is ([element]), the referent taking null, or the stop. The generator resolves a map
+         * property's values again where it collects its attributes, asking the reference's definition on its own,
+         * which stops the generation ([ReferenceTypes]). Null for any other type.
          */
-        fun referenceValuesOf(type: ResolvedType, context: SchemaGenerationContext, where: String): ObjectNode? {
+        fun referenceValuesOf(
+            type: ResolvedType,
+            context: SchemaGenerationContext,
+            held: ReferenceTypes.Held
+        ): ObjectNode? {
             if (!type.isInstanceOf(Map::class.java)) return null
             val values = type.typeParametersFor(Map::class.java)[1]
             ReferenceTypes.firstAmongValues(values) ?: return null
-            return element(values, null, context, where)
+            return element(values, null, context, held)
         }
 
-        /** The provider of the properties [M] are: fields, or the getters of computed properties. */
-        fun <M : MemberScope<*, *>> of(): CustomPropertyDefinitionProvider<M> =
+        /**
+         * The provider of the properties [M] are: fields, or the getters of computed properties; a class whose schema
+         * the module declares ([declared]) stands where a reference among the elements would stop. A property of a
+         * reference is described as its referent ([ReferenceTypes.targetsOf]), so its Kotlin type's argument types it.
+         */
+        fun <M : MemberScope<*, *>> of(declared: (Class<*>) -> Boolean): CustomPropertyDefinitionProvider<M> =
             CustomPropertyDefinitionProvider { member, context ->
                 if (member.isFakeContainerItemScope) return@CustomPropertyDefinitionProvider null
-                container(member.type, KotlinMembers.typeOf(member), context, ReferenceTypes.where(member))
+                val kotlinType = KotlinMembers.typeOf(member)?.let { declaredType ->
+                    if (ReferenceTypes.isReference(
+                            member.declaredType
+                        )
+                    ) {
+                        declaredType.arguments.singleOrNull()?.type
+                    } else {
+                        declaredType
+                    }
+                }
+                container(member.type, kotlinType, context, ReferenceTypes.Held(ReferenceTypes.where(member), declared))
                     ?.let { CustomPropertyDefinition(it, CustomDefinition.AttributeInclusion.YES) }
             }
 
         /**
-         * The schema of [type] when it is a container, an array's element typed by [kotlinType]'s, else null; [where]
-         * is where it is held, as a stop on a reference among its elements names it.
+         * The schema of [type] when it is a container, an array's element typed by [kotlinType]'s, else null; [held] says
+         * where it is held, as a stop on a reference among its elements or as a map's key names it.
          */
         fun container(
             type: ResolvedType,
             kotlinType: KType?,
             context: SchemaGenerationContext,
-            where: String
+            held: ReferenceTypes.Held,
         ): ObjectNode? {
             val erased = type.erasedType
             val (keyword, element) = when {
@@ -197,9 +217,12 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
                 Collection::class.java.isAssignableFrom(erased) ->
                     ITEMS to context.typeContext.getContainerItemType(type)
                 isIterated(erased) -> ITEMS to (type.typeParameters.singleOrNull() ?: return null)
-                // A map has its two parameters, resolved (to `Object` when raw).
-                Map::class.java.isAssignableFrom(erased) ->
-                    ADDITIONAL_PROPERTIES to type.typeParametersFor(Map::class.java)[1]
+                // A map has its two parameters, resolved (to `Object` when raw); its key is no reference.
+                Map::class.java.isAssignableFrom(erased) -> {
+                    val (key, value) = type.typeParametersFor(Map::class.java)
+                    ReferenceTypes.requireNoReferenceKey(key, held)
+                    ADDITIONAL_PROPERTIES to value
+                }
                 else -> return null
             }
             val elementKotlinType = kotlinType?.arguments?.getOrNull(if (keyword == ITEMS) 0 else 1)?.type
@@ -207,7 +230,7 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
                 put(TYPE, if (keyword == ITEMS) ARRAY else OBJECT)
                 // Any value at all, null included, is left unsaid, as the generator leaves it out of a free map.
                 element.takeIf { it.erasedType != Any::class.java }?.let {
-                    set(keyword, element(it, elementKotlinType, context, where))
+                    set(keyword, element(it, elementKotlinType, context, held))
                 }
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
             }
@@ -217,15 +240,15 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
             type: ResolvedType,
             kotlinType: KType?,
             context: SchemaGenerationContext,
-            where: String,
+            held: ReferenceTypes.Held,
         ): ObjectNode {
-            nullableValue(type)?.let { return nullable(it, kotlinType, context, where) }
+            nullableValue(type)?.let { return nullable(it, kotlinType, context, held) }
             // A reference is written as its referent, an empty one as null ([ReferenceTypes]), or stops.
-            ReferenceTypes.referentOf(type, where) { context.typeContext.resolve(it) }?.let { referent ->
-                return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, where)
+            ReferenceTypes.referentOf(type, held) { context.typeContext.resolve(it) }?.let { referent ->
+                return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, held)
             }
-            if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, context, where)
-            return container(type, kotlinType, context, where) ?: context.createDefinitionReference(type)
+            if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, context, held)
+            return container(type, kotlinType, context, held) ?: context.createDefinitionReference(type)
         }
     }
 }

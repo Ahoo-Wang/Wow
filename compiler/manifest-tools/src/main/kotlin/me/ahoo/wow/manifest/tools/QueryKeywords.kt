@@ -449,7 +449,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     current.isArray -> current.arrayElementType
                     map != null -> map.lastOrNull()
                     container != null -> current.typeParametersFor(container).singleOrNull()
-                    else -> ReferenceTypes.referentOf(current, "a value") { TYPES.resolve(it) }
+                    else -> ReferenceTypes.describedReferentOf(current) { TYPES.resolve(it) }
                 } ?: break
                 current = TypeArguments.nullableValue(contained) ?: contained
             }

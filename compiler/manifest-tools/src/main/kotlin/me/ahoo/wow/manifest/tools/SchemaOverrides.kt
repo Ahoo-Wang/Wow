@@ -122,12 +122,23 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         return null
     }
 
-    private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
+    /** Whether the module declares the schema of [type], a class. */
+    fun declares(type: Class<*>): Boolean = type.name in classes
+
+    /** Whether the module declares the schema of the property [member] is (`<class>#<property>`). */
+    fun declares(member: MemberScope<*, *>): Boolean = accessorOf(member)?.let { (key, _) -> key in properties } == true
+
+    /** The key a declaration of [member]'s property takes, and the accessor Jackson writes it by; null for none. */
+    private fun accessorOf(member: MemberScope<*, *>): Pair<String, AnnotatedMember>? {
         val declaring = member.declaringType.erasedType
         if (!isOwnClass(declaring)) return null
         val property = propertyOf(declaring, member) ?: return null
         val accessor = property.accessor ?: return null
-        val key = "${accessor.declaringClass.name}$PROPERTY${property.internalName}"
+        return "${accessor.declaringClass.name}$PROPERTY${property.internalName}" to accessor
+    }
+
+    private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
+        val (key, accessor) = accessorOf(member) ?: return null
         properties[key]?.let { return CustomPropertyDefinition(it.deepCopy()) }
         check(!hasOwnSerializer(accessor)) {
             "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
@@ -140,7 +151,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                     "kotlin.time.Duration.",
             )
         }
-        unwritten(member.type, key)?.let { type ->
+        unwritten(member.type)?.let { type ->
             error(
                 "Wow's JSON does not write ${type.name}, which $key holds, as an object, and it is no scalar Wow " +
                     "describes, so its schema would not be what is written: ${declaration(key)}, or hold it as a " +
@@ -170,7 +181,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * generation as a property of [type] does: a platform class among its values that Wow's JSON writes as no object
      * and that is no scalar Wow describes ([unwritten]); null when none is.
      */
-    fun unwrittenIn(type: ResolvedType): String? = unwritten(type, "an any-getter's values")?.let {
+    fun unwrittenIn(type: ResolvedType): String? = unwritten(type)?.let {
         "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, so " +
             "its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
     }
@@ -181,15 +192,15 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * describes it as one: no scalar of [WireTypes.SCALARS], no enumeration, no class of a declared schema. A `char[]`
      * is one: Jackson writes it as a string, though its format visitor calls it an array.
      */
-    private fun unwritten(type: ResolvedType, where: String): Class<*>? {
-        ReferenceTypes.referentOf(type, where, resolver::resolve)?.let { return unwritten(it, where) }
+    private fun unwritten(type: ResolvedType): Class<*>? {
+        ReferenceTypes.describedReferentOf(type, resolver::resolve)?.let { return unwritten(it) }
         val rawClass = type.erasedType
         return when {
             rawClass == CharArray::class.java -> rawClass
-            rawClass.isArray -> type.arrayElementType?.let { unwritten(it, where) }
-            Map::class.java.isAssignableFrom(rawClass) -> type.typeParameters.getOrNull(1)?.let { unwritten(it, where) }
+            rawClass.isArray -> type.arrayElementType?.let(::unwritten)
+            Map::class.java.isAssignableFrom(rawClass) -> type.typeParameters.getOrNull(1)?.let(::unwritten)
             rawClass in CONTAINERS || Collection::class.java.isAssignableFrom(rawClass) ->
-                type.typeParameters.firstOrNull()?.let { unwritten(it, where) }
+                type.typeParameters.firstOrNull()?.let(::unwritten)
             else -> rawClass.takeUnless(::isDescribed)
         }
     }
