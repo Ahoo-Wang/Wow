@@ -13,8 +13,12 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalCommand
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
@@ -23,8 +27,13 @@ import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
+import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -35,7 +44,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * ([me.ahoo.wow.runtime.command.CommandIntake]). Each is sent for an acting tenant, the tenant of what made it (the
  * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). A caller's request
  * another service relayed through the topic is admitted as that caller's first ([callerRefusalOf], [asItsCallers],
- * #7676). Before the command runs, in this order:
+ * #7676), and one a relaying node marked as one is authorized by the node's [authorizer] as a caller a calling service
+ * vouches for (#7739), all before its body is read. Before the command runs, in this order:
  *
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
@@ -61,11 +71,18 @@ internal class ServiceCommandAdmission(
     private val creations: CreationIds,
     /** The tenant of each aggregate type: the node's ([me.ahoo.wow.runtime.node.AdmissionPlugins.tenants]). */
     private val tenants: TenantPolicy,
+    /**
+     * The node's command authorizer, the gateway's ([me.ahoo.wow.runtime.node.AdmissionPlugins.authorizer],
+     * [CommandAuthorizer.ALLOW_ALL] when it has none): asked only about a caller's request a relaying node marked as
+     * one ([callerRefusalOf], #7739).
+     */
+    private val authorizer: CommandAuthorizer,
 ) {
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
-     * when it is admitted, to [assign] its tenant and its id next. It does not suspend: its caller answers a refusal
-     * before its first suspension, and keeps no more across it than before.
+     * when it is admitted, to [assign] its tenant and its id next. It does not suspend: a saga's and a timer's caller
+     * answers a refusal before its first suspension, and keeps no more across it than before. The intake has asked
+     * [callerRefusalOf] first, whose authorizer may have suspended.
      */
     fun refusalOf(model: AggregateModel<*>, command: Command<*>, acting: String?): ErrorInfo? {
         val ref = try {
@@ -93,22 +110,83 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Why [command], a caller's request another service relayed through the command topic, is refused by this node's
-     * caller admission (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], as this node's port
-     * admits that caller, the caller acting in [target], the target its request named
-     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and its ref naming its tenant unless that is the [acting] one.
-     * So a target the caller may not name, a tenant its type does not take, the platform tenant from a caller of
-     * another, a ref naming another tenant and a subject the framework reserves are refused here, by this node's
-     * policy, whatever the relaying node's is. Its authorizer is not asked (#7739). A command with no target is
-     * admitted with its caller as written, an older relaying node's caller moved to where it acts or a producer's,
-     * whose reach is not checked again. A command with no caller (a saga's, a timer's, a producer's that names none) is
-     * not one: null.
+     * Why the command [wire] holds, of [type] of [model], is refused by this node's caller admission (#7676) or, for a
+     * caller's request a relaying node marked as one ([CommandWire.relayed]), by its [authorizer] (#7739); null when
+     * neither refuses it. Both are decided from what the record says beside its body, before its body is read.
+     *
+     * 1. A command that carries a caller is admitted by [CallerAdmission.admit] with [tenants], as this node's port
+     *    admits that caller, the caller acting in the target its request named ([CommandWire.target]), and its ref
+     *    naming its tenant unless that is the one it was sent for ([CommandWire.actingTenant]). So a target the caller
+     *    may not name, a tenant its type does not take, the platform tenant from a caller of another, a ref naming
+     *    another tenant and a subject the framework reserves are refused here, by this node's policy, whatever the
+     *    relaying node's is. A command with no target is admitted with its caller as written, an older relaying node's
+     *    caller moved to where it acts or a producer's, whose reach is not checked again.
+     * 2. A marked one is then authorized as this node's port authorizes a caller's request
+     *    ([me.ahoo.wow.runtime.admission.CommandGateway], step 3), and as a call in service mode is (#7692): the caller
+     *    as the relaying node authenticated it, its attributes (roles included) as that node resolved them, told that
+     *    it is one a calling service vouches for ([CommandAction.vouched]); the ref in the tenant step 1 decided, the
+     *    aggregate id the record names ([me.ahoo.wow.runtime.admission.CommandGateway.UNADDRESSED] for a creation that
+     *    names none), the scope step 1 decided, and the creation of its decide function. A denial is answered with its
+     *    own code and words, as the port answers it. The relaying node authorized it too, by its own authorizer; its
+     *    answer decides nothing here.
+     *
+     * It differs from the port's authorization in three things. The aggregate id's length is checked after the
+     * authorizer here ([refusalOf], 2), before it at the port. A type whose body names its aggregate is authorized
+     * here on the id the record names, before the body is read, where the port reads the body first for it; the
+     * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
+     * transformer.
+     *
+     * A failure of the authorizer fails that request alone ([CallerRefusal.failed]):
+     * [FrameworkCodes.STORAGE_UNAVAILABLE] for a store's outage (a [StorageUnavailableException], busy included, direct
+     * or among the causes), as at the port; [FrameworkCodes.COMMAND_FAILED] naming its class alone (#6796) for anything
+     * else, an `Error` included, which the port answers as an unexpected error, a 500 with no Wow code (or an
+     * application mapper's). Nothing is retried, paused or parked for it. A relayed request whose plan ends at ACCEPTED
+     * is not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own
+     * per-attempt timeout of `wow.commands`, where one is set, is the only thing that retries and parks an entry for its
+     * authorizer, one that hangs; with none, a slow authorizer holds its aggregate's lane and its partition's checkpoint,
+     * while that partition's other aggregates go on, up to the subscription's `maxInFlight` entries. A stop of the lane
+     * and a node's fatal error (below) leave the entry for a redelivery. A redelivery of a record whose request was
+     * answered FAILED asks the authorizer again and may commit.
+     *
+     * Thrown instead, as the subscription does with them: a node's fatal error ([NodeFatals.isFatal]), which stops the
+     * lane, and the caller's own cancellation, checked whatever reached the catch. A cancellation of the authorizer's
+     * own, the caller still active (a timeout of its own), is a failure. A lane cancelled after that check (a stop) may
+     * still settle the entry as failed.
+     *
+     * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
+     * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
+     * caller, which is no caller's request. A command with no caller is admitted: null.
      */
-    fun callerRefusalOf(command: Command<*>, target: TargetScope?, acting: String?): ErrorInfo? =
-        when (val answer = callerAnswerOf(command, target, acting)) {
-            is CallerAdmission.Refused -> ErrorInfo(answer.code, answer.message)
-            else -> null
+    suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
+        val caller = wire.caller?.caller() ?: return null
+        val origin = when (val answer = callerAnswerOf(wire.ref, caller, wire.target, wire.actingTenant)) {
+            is CallerAdmission.Refused -> return CallerRefusal(ErrorInfo(answer.code, answer.message))
+            is CallerAdmission -> answer
         }
+        if (!wire.relayed) {
+            return null
+        }
+        val ref = wire.ref.type.ref(origin.tenantId, wire.ref.id)
+        val creation = model.decider(type.type)?.creation ?: Creation.NONE
+        val action = CommandAction(type, ref, origin.scope, creation, vouched = true)
+        return authorizationOf(caller, action)
+    }
+
+    /** [authorizer]'s answer for [caller] and [action], as [callerRefusalOf] says: a denial, a failure, or null. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws fails this request alone.
+    private suspend fun authorizationOf(caller: Caller, action: CommandAction): CallerRefusal? {
+        val denied = try {
+            authorizer.refusalOf(caller, action)
+        } catch (failure: Throwable) {
+            if (NodeFatals.isFatal(failure)) {
+                throw failure
+            }
+            // The caller's own cancellation propagates, whatever reached here.
+            currentCoroutineContext().ensureActive()
+            return CallerRefusal.failed(failure)
+        }
+        return denied?.let { CallerRefusal(ErrorInfo(it.code, it.message)) }
+    }
 
     /**
      * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
@@ -124,7 +202,7 @@ internal class ServiceCommandAdmission(
      */
     fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
         val caller = command.caller ?: return command
-        val origin = callerAnswerOf(command, target, acting) as CallerAdmission
+        val origin = callerAnswerOf(command.ref, caller, target, acting) as CallerAdmission
         val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
         return command.copyWith(
             ref = ref,
@@ -135,18 +213,14 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Whether the command type [name] (or a former name of it) of [model] is an internal command (`@InternalCommand`,
-     * its class's own mark), which this context answers as one it does not have to a caller's request a relaying node
-     * relayed (#7676); false for a name it does not know.
+     * Whether [type] is an internal command (`@InternalCommand`, its class's own mark), which this context answers as
+     * one it does not have to a caller's request a relaying node relayed (#7676).
      */
-    fun internal(model: AggregateModel<*>, name: String): Boolean =
-        model.findCommandType(name)?.type?.isAnnotationPresent(InternalCommand::class.java) == true
+    fun internal(type: CommandType): Boolean = type.type.isAnnotationPresent(InternalCommand::class.java)
 
-    private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
-        val caller = command.caller ?: return null
-        val ref = command.ref
-        return CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
-    }
+    /** [CallerAdmission.admit] of [caller], sending a command to [ref] for the [acting] tenant, acting in [target]. */
+    private fun callerAnswerOf(ref: AggregateRef, caller: Caller, target: TargetScope?, acting: String?): CallerAnswer =
+        CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
 
     /**
      * The aggregate [command], sent for the [acting] tenant, goes to: its ref in the tenant [tenants] gives it; null
@@ -182,6 +256,33 @@ internal class ServiceCommandAdmission(
                 "${type.name} is invalid.",
                 violations
             )
+        }
+    }
+}
+
+/**
+ * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, with a [cause],
+ * the authorizer failed with it and so did the request (FAILED).
+ */
+internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null) {
+    companion object {
+        /**
+         * The authorizer failed with [cause]: [FrameworkCodes.STORAGE_UNAVAILABLE] in the store's own words for an
+         * outage among its causes, as the port answers one (the gateway a direct one at admission, the HTTP layer one
+         * among the causes); [FrameworkCodes.COMMAND_FAILED] naming the class alone for anything else, which the port
+         * answers as an unexpected error.
+         */
+        fun failed(cause: Throwable): CallerRefusal {
+            val unavailable = causesOf(cause).firstOrNull { it is StorageUnavailableException }
+            val error = if (unavailable != null) {
+                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message ?: unavailable.javaClass.name)
+            } else {
+                ErrorInfo(
+                    FrameworkCodes.COMMAND_FAILED,
+                    "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
+                )
+            }
+            return CallerRefusal(error, cause)
         }
     }
 }

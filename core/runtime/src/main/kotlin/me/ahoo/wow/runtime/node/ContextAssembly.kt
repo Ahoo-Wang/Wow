@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.LruStateCache
 import me.ahoo.wow.runtime.access.AccessSnapshots
 import me.ahoo.wow.runtime.access.AccessStamping
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
 import me.ahoo.wow.runtime.cluster.LeaseGroup
@@ -565,6 +566,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 admission.validators,
                 accessWalking,
                 admission.tenants,
+                admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

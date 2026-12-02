@@ -69,6 +69,13 @@ internal class PeerAdmission(
      * its type does not take, a target only this node reserves) is answered here through the wait. So a target only
      * the peer reserves is refused here to a caller without reach, until no node of an earlier release is supported
      * (#7740).
+     *
+     * Both ends authorize it too (#7739): this node's [authorizer] here, as before, the caller as it authenticated it
+     * and not vouched for ([CommandAction.vouched] false), in the tenant and scope its own admission decided; and the
+     * peer's intake again by the peer's authorizers, told that the caller is one a calling service vouches for, in the
+     * tenant and scope the peer's admission decided, which may differ. A refusal here is answered at once, whatever
+     * the plan; one only the peer gives comes back through the wait, as above, and a plan that ends at ACCEPTED does
+     * not see it. The service as itself is not marked, and the peer authorizes none of its relays.
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal suspend fun admitPeer(request: ServerCommandRequest, facts: Facts): Admission {

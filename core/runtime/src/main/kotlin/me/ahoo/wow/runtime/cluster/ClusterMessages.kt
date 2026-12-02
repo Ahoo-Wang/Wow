@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandBodies
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.Decoded
@@ -75,7 +76,9 @@ import tools.jackson.databind.json.JsonMapper
  * ([me.ahoo.wow.runtime.admission.PeerCommands.relayOf] alone sets it): the target's intake answers such a record for
  * an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, from its
  * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
- * (#7676).
+ * (#7676). Any other command of such a record is authorized there by the target's command authorizers once its caller
+ * is admitted, before its body is read, the caller told to be one a calling service vouches for (#7739); a record
+ * without the mark, or a marked one that carries no caller, is not authorized there.
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
  * carry, and neither is a relaying node's of an older version.
  */
@@ -533,13 +536,19 @@ object ClusterCodec {
      * model has no command type of that name. One read of the tree: the reader differs from [mapper]'s in refusing an
      * unknown property, but for one that holds `null`.
      */
-    fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
-        val type = model.findCommandType(wire.type) ?: return WireCommand.UnknownType
-        return when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
+    fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand =
+        model.findCommandType(wire.type)?.let { command(it, wire) } ?: WireCommand.UnknownType
+
+    /**
+     * The command [wire] holds, its body read as [type], the command type its name resolves to, by the rule [command]
+     * reads it with: for a reader that decides something of the record before its body is read
+     * ([me.ahoo.wow.runtime.command.CommandIntake]).
+     */
+    fun command(type: CommandType, wire: CommandWire): WireCommand.Read =
+        when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
             is Decoded -> WireCommand.Of(commandOf(wire, read.value))
             is Undecodable -> WireCommand.Malformed(read.error(type.name))
         }
-    }
 
     /**
      * The command [wire] holds when it is [model]'s context's own stored data, its body read leniently: a timer's
@@ -576,9 +585,13 @@ object ClusterCodec {
 /** What [ClusterCodec.command] reads from a [CommandWire]. */
 @InternalWowApi
 sealed interface WireCommand {
+    /** What reading the body of a command type the model has gives: [Of] or [Malformed]. */
+    @InternalWowApi
+    sealed interface Read : WireCommand
+
     /** The command, its body read as its command type. */
     @InternalWowApi
-    class Of(val command: Command<*>) : WireCommand
+    class Of(val command: Command<*>) : Read
 
     /** The model has no command type of the wire's name: a sender's mistake, or a contract newer than this node's. */
     @InternalWowApi
@@ -589,5 +602,5 @@ sealed interface WireCommand {
      * what admission refuses such a body with on a port: `wow.command.malformed`, its violation naming the property.
      */
     @InternalWowApi
-    class Malformed(val error: ErrorInfo) : WireCommand
+    class Malformed(val error: ErrorInfo) : Read
 }
