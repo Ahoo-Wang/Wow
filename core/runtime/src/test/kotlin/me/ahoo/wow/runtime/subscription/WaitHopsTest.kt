@@ -173,7 +173,7 @@ class WaitHopsTest {
             val intake = Subscription.messages("wow.commands", "shop", parked = { entry, failure ->
                 fails?.let { throw it }
                 told += "${entry.stream.ref} ${failure.message}"
-            }) { }
+            }) { HandledEntry.NOTHING }
             val asking = WaitHops(intake, signals, clock)
             asking.parked(entry(Hop.committed()), IllegalStateException("The append timed out."))
             told.assert().containsExactly("${cart("x")} The append timed out.")
@@ -195,7 +195,7 @@ class WaitHopsTest {
             val intake = Subscription.messages("wow.commands", "shop", held = { entry ->
                 fails?.let { throw it }
                 told += "${entry.stream.ref}"
-            }) { }
+            }) { HandledEntry.NOTHING }
             val asking = WaitHops(intake, signals, clock)
             asking.toldOfHeld.assert().isTrue()
             hops.toldOfHeld.assert().isFalse()

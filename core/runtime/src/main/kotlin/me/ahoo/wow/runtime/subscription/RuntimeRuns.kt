@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Semaphore
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,6 +33,9 @@ internal class Running(
 ) {
     val partitions = ConcurrentHashMap<Int, PartitionRun>()
     val workers = ConcurrentHashMap<Pair<String, Int>, SubscriptionWorker>()
+
+    /** The saves a held lane asked for ([SubscriptionWorker.hold]), as many as asked meanwhile taken as one. */
+    val saveRequests = Channel<Unit>(Channel.CONFLATED)
 
     /**
      * The partitions [SubscriptionRuntime.startPartition] is reading the starts of, outside the mutex, each done once

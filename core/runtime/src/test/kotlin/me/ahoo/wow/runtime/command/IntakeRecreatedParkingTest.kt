@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -105,6 +106,7 @@ class IntakeRecreatedParkingTest {
             error("$id fails")
         }
         handled += id
+        HandledEntry.NOTHING
     }
 
     @AfterEach

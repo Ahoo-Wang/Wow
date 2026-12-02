@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.CallerRefusal
@@ -43,6 +44,7 @@ import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.wait.ResultCodes
@@ -100,7 +102,11 @@ import kotlin.time.Duration.Companion.seconds
  *    ([CommandWire.replyTo]), the receipt, a [CommandReceipt.Rejected], is sent to `wow.<replyTo.context>.receipts` and
  *    acknowledged by the broker **before** the entry completes, so the checkpoint never passes a rejection whose
  *    receipt is not durable. A crash in between handles the command again from the checkpoint: it is rejected again
- *    and its receipt sent again, which the sender drops by the command id.
+ *    and its receipt sent again, which the sender drops by the command id. Rejected again, since its aggregate did not
+ *    change meanwhile: nothing holds the rejection, so the aggregate's next command waits until the checkpoint is
+ *    stored past it ([HandledEntry.unrecorded], #7803), and a command read again is decided on the state it was
+ *    rejected on, never behind a later commit of its aggregate. So does the next command after one that changed
+ *    nothing, or one refused or failed before any aggregate decided it.
  * 3. **Technical failures** throw: a contended or unknown outcome, an executor that is closing, a store that is down,
  *    a receipt the broker does not acknowledge. The subscription retries them, then parks the aggregate in the
  *    context's failure ledger under [NAME], at the command's offset
@@ -177,14 +183,20 @@ class CommandIntake internal constructor(
         }
     }
 
-    /** Executes [wire] with [wait] and settles its outcome, or throws a technical failure. */
-    internal suspend fun execute(wire: CommandWire, wait: WaitContext?) {
+    /**
+     * Executes [wire] with [wait] and settles its outcome, or throws a technical failure. It answers
+     * [HandledEntry.UNRECORDED] when the command ended with nothing in the log that holds its outcome (#7803): a
+     * rejection with no events, a command that changed nothing, a refusal or a failure before any aggregate decided it,
+     * or an outcome this node did not see; its aggregate's next command then waits until the checkpoint is stored past
+     * it, so the command is never decided again behind a later commit of its aggregate.
+     */
+    internal suspend fun execute(wire: CommandWire, wait: WaitContext?): HandledEntry {
         if (wire.type.startsWith(LEDGER_PREFIX)) {
             ledger.execute(wire)?.let { reply(wire, it, null) }
-            return
+            return HandledEntry.NOTHING
         }
         if (ledgerOnly) {
-            return
+            return HandledEntry.NOTHING
         }
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, "Context $context has no aggregate ${wire.ref.type}.")
@@ -211,7 +223,7 @@ class CommandIntake internal constructor(
         val next = wait?.afterCommitted()?.takeIf { it.remaining.isNotEmpty() }
         settlement.rejection?.let { rejection ->
             reply(wire.copyWith(ref = command.ref), rejection.toError(), next, settlement.committed.version)
-            return
+            return handledOf(settlement)
         }
         // A busy node is backpressure: the subscription retries without spending its budget.
         settlement.busyOf(command)?.let { throw it }
@@ -219,26 +231,41 @@ class CommandIntake internal constructor(
             throw failureOf(wire.id, wire.ref, settlement)
         }
         replyCommitted(wire, settlement.committed, next)
+        return handledOf(settlement)
+    }
+
+    /**
+     * What the intake did with a command settled as [settlement] says: recorded when the log holds its outcome under
+     * its request key (a commit, a rejection committed with its events, a duplicate of either), which a handling of it
+     * again meets; else [HandledEntry.UNRECORDED]: a rejection with no events or a command that changed nothing, which
+     * a handling of it again decides on the state it then finds, and an outcome another node settled, which this one
+     * cannot tell.
+     */
+    private fun handledOf(settlement: Settlement): HandledEntry = when (val outcome = settlement.outcome) {
+        is CommandOutcome.Committed, is CommandOutcome.AlreadyCommitted -> HandledEntry.NOTHING
+        is CommandOutcome.Rejected -> if (outcome.duplicate) HandledEntry.NOTHING else HandledEntry.UNRECORDED
+        else -> HandledEntry.UNRECORDED
     }
 
     /**
      * Refuses [wire], of an aggregate type or a command type this context does not know, as
      * [FrameworkCodes.COMMAND_UNHANDLED]: a sender's mistake, or a contract the sender has and this service does
      * not yet, which no retry here mends. It is the sender's rejection, not a failure of the aggregate it names, so
-     * the command is settled and that aggregate's later commands go on. No aggregate decided it, so the wait ends
+     * the command is settled and that aggregate's later commands go on, once the checkpoint is stored past it. No aggregate decided it, so the wait ends
      * here: the node waiting on [wait], unless the wait has expired, is signalled the rejection at the first COMMITTED
      * hop its chain names before a HANDLED one, the context's when it names none. The receipt goes where [wire] says,
      * but unlike a decide function's rejection it carries neither the rest of the wait chain nor a version; the
      * sender's saga takes it in its `@OnRejected` handler, or parks there without one.
      */
-    private suspend fun unhandled(wire: CommandWire, wait: WaitContext?, message: String) =
+    private suspend fun unhandled(wire: CommandWire, wait: WaitContext?, message: String): HandledEntry =
         refuse(wire, wait, ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message))
 
     /**
      * Refuses [wire] with [error] before any aggregate decides it, as [unhandled] says: the waiting node is signalled
-     * the rejection while the wait lasts, and the receipt goes where [wire] says.
+     * the rejection while the wait lasts, and the receipt goes where [wire] says. Nothing holds the refusal: a handling
+     * of [wire] again decides it again ([HandledEntry.UNRECORDED]).
      */
-    private suspend fun refuse(wire: CommandWire, wait: WaitContext?, error: ErrorInfo) {
+    private suspend fun refuse(wire: CommandWire, wait: WaitContext?, error: ErrorInfo): HandledEntry {
         logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code} ${error.message}" }
         wait?.takeUnless {
             it.expiredAt(
@@ -246,19 +273,21 @@ class CommandIntake internal constructor(
             )
         }?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
         reply(wire, error, null)
+        return HandledEntry.UNRECORDED
     }
 
     /**
      * Answers [refusal] of [wire]: a refusal as [refuse] does. A failure of its authorizer ([CallerRefusal.failed],
      * #7739) fails that request alone, as [ServiceCommandAdmission.callerRefusalOf] says: the entry is settled, so
-     * nothing is retried, paused or parked and the aggregate's later commands go on; the waiting node is signalled
+     * nothing is retried, paused or parked and the aggregate's later commands go on, once the checkpoint is past it; the waiting node is signalled
      * FAILED at the command's COMMITTED hop while the wait lasts, with the refusal's code, the cause logged at WARN; no
      * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers a store's outage
      * of its authorizer with the same code, and any other failure of it as an unexpected error, a 500 with no Wow code
      * (or an application mapper's), where this one is `wow.command.failed`; and it answers at admission, before
      * anything is accepted, so its caller whose plan ends at ACCEPTED sees the failure, where this one's does not.
+     * Nothing holds the failure either ([HandledEntry.UNRECORDED]).
      */
-    private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal) {
+    private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal): HandledEntry {
         val cause = refusal.cause ?: return refuse(wire, wait, refusal.error)
         val error = refusal.error
         logger.warn(cause) {
@@ -267,6 +296,7 @@ class CommandIntake internal constructor(
         wait?.takeUnless { it.expiredAt(clock.millis()) }?.let {
             coordinator.signal(it, unhandledResult(wire, it, error).copyWith(status = CommandResult.Status.FAILED))
         }
+        return HandledEntry.UNRECORDED
     }
 
     /**
