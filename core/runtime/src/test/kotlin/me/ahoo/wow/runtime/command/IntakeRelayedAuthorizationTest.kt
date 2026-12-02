@@ -61,6 +61,7 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
@@ -70,6 +71,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -325,15 +327,28 @@ class IntakeRelayedAuthorizationTest {
         log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
     }
 
-    /** An authorizer that fails for a store's outage fails the request as the port does, `wow.storage.unavailable`. */
+    /**
+     * A failure the subscription takes as the partition's (an outage of a store, SYSTEMIC; a busy store, BACKPRESSURE)
+     * leaves `execute` as any handler's does, so the subscription pauses or throttles and tries the entry again: nothing
+     * is answered. A node's fatal error leaves it too. Any other failure of the authorizer, an `Error` included, is the
+     * request's.
+     */
     @Test
-    fun `an authorizer that fails for a store's outage fails the request as unavailable`(): Unit = runBlocking {
-        failure = StorageUnavailableException("The policy store is unavailable.")
-        intake().execute(addItems(alice), waiting)
-        val result = signalled.single().result
-        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
-        result.error!!.let { it.code to it.message }.assert()
-            .isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE to "The policy store is unavailable.")
+    fun `an outage, backpressure and a fatal error leave execute, and any other Error fails the request`() {
+        listOf(
+            StorageUnavailableException("The policy store is unavailable."),
+            StorageBusyException("The policy store is busy."),
+            InternalError("The node is broken."),
+        ).forEach { thrown ->
+            failure = thrown
+            assertThrows<Throwable> { runBlocking { intake().execute(addItems(alice), waiting) } }
+                .assert().isSameAs(thrown)
+        }
+        signalled.assert().isEmpty()
+        failure = NotImplementedError("An operation is not implemented: the policy check.")
+        runBlocking { intake().execute(addItems(alice), waiting) }
+        signalled.single().result.let { it.status to it.error!!.code }.assert()
+            .isEqualTo(CommandResult.Status.FAILED to FrameworkCodes.COMMAND_FAILED)
     }
 
     /**
