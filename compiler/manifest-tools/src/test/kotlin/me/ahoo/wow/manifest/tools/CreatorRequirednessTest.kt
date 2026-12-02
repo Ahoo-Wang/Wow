@@ -67,6 +67,30 @@ class Unconstructed {
     constructor()
 }
 
+/** A value class a Kotlin constructor takes: Kotlin compiles that constructor beside a synthetic one. */
+@JvmInline
+value class Sku(val value: String)
+
+/** Kotlin classes whose constructor takes a value class: with no default, with one, and nullable. */
+class Stocked(val sku: Sku, val label: String)
+
+class StockedDefault(val sku: Sku = Sku("s"), val label: String)
+
+class StockedNullable(val sku: Sku?, val label: String)
+
+/** A Kotlin class Jackson reads through a factory of its companion that is not `@JvmStatic`. */
+class Quoted private constructor(val code: String, val note: String) {
+    companion object {
+        @JsonCreator
+        fun of(code: String, note: String = "none"): Quoted = Quoted(code, note)
+    }
+}
+
+/** A property a constructor of a superclass declares, which the subclass's constructor passes and does not take. */
+open class Based(val id: String)
+
+class Derived : Based("x")
+
 /**
  * Whether a property is required, and whether it takes `null`, is Jackson's answer for the class being described, read
  * as Wow's JSON reads it (#7728): the property its creator takes, the Kotlin module's answer for a Kotlin parameter,
@@ -124,6 +148,35 @@ class CreatorRequirednessTest {
         schemaOf(Coded::class.java).required().assert().containsExactly("code")
         reads<Coded>("""{"code":"c"}""").note.assert().isEqualTo("none")
         refuses<Coded>("""{"note":"n"}""")
+    }
+
+    @Test
+    fun `a Kotlin constructor that takes a value class is read through the function the Kotlin module maps it to`() {
+        schemaOf(Stocked::class.java).required().assert().containsExactly("label", "sku")
+        refuses<Stocked>("""{"label":"l"}""")
+        // The default is given to a body without it.
+        schemaOf(StockedDefault::class.java).required().assert().containsExactly("label")
+        reads<StockedDefault>("""{"label":"l"}""").sku.assert().isEqualTo(Sku("s"))
+        val nullable = schemaOf(StockedNullable::class.java)
+        nullable.required().assert().containsExactly("label")
+        nullable.type("sku").assert().isEqualTo(listOf("string", "null"))
+        reads<StockedNullable>("""{"label":"l"}""").sku.assert().isNull()
+    }
+
+    @Test
+    fun `a companion's factory that is not JvmStatic gives no default, and Wow's JSON refuses a body without it`() {
+        schemaOf(Quoted::class.java).required().assert().containsExactly("code", "note")
+        refuses<Quoted>("""{"code":"c"}""")
+        refuses<Quoted>("""{"note":"n"}""")
+    }
+
+    @Test
+    fun `a property a superclass's constructor declares and the subclass passes is not required`() {
+        schemaOf(Derived::class.java).required().assert().isEmpty()
+        // A body without it reads the value the subclass passes; one with it sets it; it is always written.
+        reads<Derived>("{}").id.assert().isEqualTo("x")
+        reads<Derived>("""{"id":"y"}""").id.assert().isEqualTo("y")
+        WowJson.mapper.writeValueAsString(Derived()).assert().isEqualTo("""{"id":"x"}""")
     }
 
     @Test

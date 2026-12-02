@@ -311,9 +311,10 @@ internal class SchemaIntrospector(
         // ahead of the generator's own simple types, which the options add when the configuration is built.
         builder.with(WireTypes.module())
         // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706, #7728).
+        val requiredness = Requiredness()
         builder.forFields()
-            .withRequiredCheck(Requiredness::required)
-            .withNullableCheck(Requiredness::takesNull)
+            .withRequiredCheck(requiredness::required)
+            .withNullableCheck(requiredness::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
@@ -329,7 +330,7 @@ internal class SchemaIntrospector(
         builder.forMethods()
             .withReadOnlyCheck { true }
             .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
-            .withNullableCheck(Requiredness::takesNull)
+            .withNullableCheck(requiredness::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())

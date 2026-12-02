@@ -37,24 +37,35 @@ import kotlin.reflect.jvm.kotlinFunction
  * Kotlin one and a secondary constructor are read as Jackson reads them.
  *
  * - A property the creator takes is required when Wow's JSON refuses a body without it. A Kotlin class's creator is
- *   read by the Kotlin module: required when Jackson marks it so (the Kotlin module's answer, a non-null parameter of no
- *   default, or `@JsonProperty(required = true)`) and the parameter has no default, which the module gives first. A
- *   Java creator is read by Jackson: required when it is marked so, or when the value it is given for a property left
- *   out, `null`, is one the property never holds (a primitive, which Wow's JSON refuses `null` for; a Kotlin class's
- *   non-null property, whose constructor the creator forwards it to and which refuses `null`).
- * - A property no creator takes is set after the class is built, when a body has it, so a body may leave it out. It is
- *   required only as a value Wow's JSON always writes that is never null: a Kotlin property of a class body (`var
- *   name: String = ""`), not one a constructor of its class declares.
+ *   read by the Kotlin module, through the Kotlin function it maps the creator to (a constructor that takes a value
+ *   class through the synthetic one beside it, as the module does): required when Jackson marks it so (the Kotlin
+ *   module's answer, a non-null parameter of no default, or `@JsonProperty(required = true)`) and the parameter has no
+ *   default, which the module gives first. A Java creator is read by Jackson: required when it is marked so, or when
+ *   the value it is given for a property left out, `null`, is one the property never holds (a primitive, which Wow's
+ *   JSON refuses `null` for, on Boot's Jackson a left-out one too; a Kotlin class's non-null property, whose
+ *   constructor the creator forwards it to and which refuses `null`).
+ * - A property no creator takes is set after the class is built, when a body has it, so a body may leave it out, and
+ *   it is not required: the schema says what a body must hold. One kind is the exception, as #7706 drew it: a non-null
+ *   Kotlin property of a class body (`var name: String = ""`). The class's own code gives it its value, no constructor
+ *   is offered it, and Wow's JSON always writes it, so the schema describes it as a writer holds it, required. A
+ *   property a constructor declares is an input of the class instead, and where the creator Jackson reads the class
+ *   through does not take it (a secondary constructor's class, `Resized.code`; a subclass that passes it to its
+ *   superclass's constructor, `class Sub : Base("x")`), a body may leave it out and it is not required, though it is
+ *   written as always.
  * - `required` on a field or a setter (`@JsonProperty(required = true)`) changes nothing: Jackson holds it for a
  *   creator's property alone.
+ *
+ * A field Jackson's reading holds no property for, and a Kotlin class's creator the Kotlin module maps to no function,
+ * fail the generation, naming the class and the property: the two would answer by another rule than Wow's JSON's.
+ * Each [SchemaIntrospector] has one, so the descriptions it keeps go with that introspector's class loader.
  */
-internal object Requiredness {
+internal class Requiredness {
     /** Jackson's description of each class as Wow's JSON reads it, by class. */
     private val reads = ConcurrentHashMap<Class<*>, BeanDescription>()
 
     /** Whether a body may not leave [field] out, as Wow's JSON reads the class being described. */
     fun required(field: FieldScope): Boolean {
-        val property = propertyOf(field) ?: return ofClassBody(field)
+        val property = propertyOf(field)
         val parameter = property.constructorParameter ?: return ofClassBody(field)
         kotlinParameterOf(field, parameter)?.let { return property.isRequired && !it.isOptional }
         return property.isRequired || !takesNull(field)
@@ -71,16 +82,22 @@ internal object Requiredness {
     fun takesNull(member: MemberScope<*, *>): Boolean {
         KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
         if (member is FieldScope) {
-            propertyOf(member)?.constructorParameter?.let { kotlinParameterOf(member, it) }
+            propertyOf(member).constructorParameter?.let { kotlinParameterOf(member, it) }
                 ?.let { return it.type.isMarkedNullable }
         }
         return !member.type.erasedType.isPrimitive
     }
 
     /** The property Jackson reads [field] as in the class being described, not the one that declares the field. */
-    private fun propertyOf(field: FieldScope): BeanPropertyDefinition? =
-        reads.computeIfAbsent(field.declarationDetails.schemaTargetType.erasedType, ::readingOf).findProperties()
+    private fun propertyOf(field: FieldScope): BeanPropertyDefinition {
+        val described = field.declarationDetails.schemaTargetType.erasedType
+        return reads.computeIfAbsent(described, ::readingOf).findProperties()
             .firstOrNull { it.internalName == field.declaredName }
+            ?: error(
+                "Wow's JSON reads no property of ${described.name} for its field ${field.declaredName}, which the " +
+                    "schema describes: whether a body may leave it out cannot be told as Wow's JSON reads it.",
+            )
+    }
 
     /** Jackson's description of [type] for reading it, from Wow's mapper: its creator and the properties it takes. */
     private fun readingOf(type: Class<*>): BeanDescription {
@@ -91,19 +108,34 @@ internal object Requiredness {
     }
 
     /**
-     * The Kotlin parameter [parameter] is, when the Kotlin module reads the creator it belongs to: a parameter of a
-     * Kotlin class's creator, the class being described of [field] Kotlin too (the module reads a Kotlin class's
-     * creators alone). Null for a Java creator, which Jackson reads.
+     * The Kotlin parameter [parameter] is, when the Kotlin module reads the creator it belongs to: a parameter of the
+     * creator of a Kotlin class being described (the module reads a Kotlin class's creators alone), through the Kotlin
+     * function the module maps it to. Null for a Java class's creator, which Jackson reads.
      */
     private fun kotlinParameterOf(field: FieldScope, parameter: AnnotatedParameter): KParameter? {
-        if (!field.declarationDetails.schemaTargetType.erasedType.isKotlin()) return null
-        return runCatching {
-            // A creator is a constructor or a factory method, nothing else.
-            val creator = parameter.owner.member
-            val function = if (creator is Constructor<*>) creator.kotlinFunction else (creator as Method).kotlinFunction
-            function?.valueParameters?.getOrNull(parameter.index)
-        }.getOrNull()
+        val described = field.declarationDetails.schemaTargetType.erasedType
+        if (!described.isKotlin()) return null
+        // A creator is a constructor or a factory method, nothing else.
+        val function = when (val creator = parameter.owner.member) {
+            is Constructor<*> -> creator.kotlinFunction ?: syntheticOf(creator)?.kotlinFunction
+            else -> (creator as Method).kotlinFunction
+        }
+        return function?.valueParameters?.getOrNull(parameter.index) ?: error(
+            "The Kotlin module maps the creator of ${described.name} that takes ${field.declaredName} " +
+                "(${parameter.owner.member}) to no Kotlin parameter, so whether a body may leave it out cannot be " +
+                "told as Wow's JSON reads it.",
+        )
     }
+
+    /**
+     * The synthetic constructor beside [constructor], which Kotlin compiles for a constructor that takes a value class
+     * and which kotlin-reflect maps to that constructor: its parameters and a `DefaultConstructorMarker`. The Kotlin
+     * module finds a creator's function the same way. Null when there is none.
+     */
+    private fun syntheticOf(constructor: Constructor<*>): Constructor<*>? =
+        constructor.declaringClass.declaredConstructors.firstOrNull { candidate ->
+            candidate.parameterTypes.toList() == constructor.parameterTypes.toList() + DEFAULT_CONSTRUCTOR_MARKER
+        }
 
     /**
      * Whether [field] is a non-null Kotlin property of a class body, which Wow's JSON always writes: not one the
@@ -112,9 +144,13 @@ internal object Requiredness {
     private fun ofClassBody(field: FieldScope): Boolean {
         val property = KotlinMembers.propertyOf(field) ?: return false
         if (property.returnType.isMarkedNullable) return false
-        val constructor = runCatching { field.declaringType.erasedType.kotlin.primaryConstructor }.getOrNull()
-        return constructor?.parameters.orEmpty().none { it.name == field.declaredName }
+        val parameters = field.declaringType.erasedType.kotlin.primaryConstructor?.parameters.orEmpty()
+        return parameters.none { it.name == field.declaredName }
     }
 
     private fun Class<*>.isKotlin(): Boolean = isAnnotationPresent(Metadata::class.java)
+
+    private companion object {
+        val DEFAULT_CONSTRUCTOR_MARKER: Class<*> = Class.forName("kotlin.jvm.internal.DefaultConstructorMarker")
+    }
 }
