@@ -158,6 +158,22 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-n", "r-c-m")
     }
 
+    @Test
+    fun `a rejection committed with its events should not hold its next one, nor should a copy of it`(): Unit =
+        runBlocking {
+            val node = node("stock-1")
+            reserve("c-0", 1, item)
+            reserve("c-e", -1, item)
+            sender.send(Command("c-e", "r-c-e", ref, Reserve(-1)))
+            reserve("c-n", 1, item)
+            eventually { items.stored.containsKey("c-n") }
+            // A save every hour, and none asked for: neither the rejection, which the log holds, nor its copy held it.
+            items.stored.getValue("c-n").assert().isEqualTo(0L)
+            eventually { handled(node) == 4L }
+            requestsOf(ref).assert().containsExactly("r-c-0", "r-c-e", "r-c-n")
+            items.decided.assert().containsExactly("c-0", "c-e", "c-n")
+        }
+
     private suspend fun restock(id: String, quantity: Int = 1) =
         sender.send(Command(id, "r-$id", ref, Restock(item, quantity)))
 
@@ -224,8 +240,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
     /**
      * Stock items that decide on their state: a reservation past what is left is rejected, one of nothing changes
-     * nothing, and one waits for [gates] of its item, if any. Each command decided is in [decided], and the intake's
-     * checkpoint stored for its item when it was decided in [stored].
+     * nothing, one below nothing is rejected with an event, and one waits for [gates] of its item, if any. Each command
+     * decided is in [decided], and the intake's checkpoint stored for its item when it was decided in [stored].
      */
     private inner class Items {
         val decided: MutableList<String> = CopyOnWriteArrayList()
@@ -247,6 +263,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                 decided(command)
                 when {
                     body.quantity == 0 -> Decision.NoOp
+                    body.quantity < 0 -> Decision.reject(INSUFFICIENT, "Not a quantity.", listOf(Reserved(0)))
                     state.reserved + body.quantity > AVAILABLE -> Decision.reject(INSUFFICIENT, "Not enough left.")
                     else -> Decision.events(Reserved(body.quantity))
                 }
