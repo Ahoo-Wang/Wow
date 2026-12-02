@@ -20,7 +20,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
  * ([HandledEntry.unrecorded]: a command the intake rejected, or that changed nothing, #7803), until the checkpoint
  * stored ([saves]) is at or past that entry, before they take their aggregate's next entry. A handling of the
  * partition again from the checkpoint, by this node after a restart or by the partition's next owner, then never meets
- * the entry behind a later one of its aggregate: what it decided again sees the state it was decided on.
+ * the entry behind a later one of its aggregate. It orders this partition's entries alone: a commit of the aggregate
+ * that does not come through them (for the intake, one that is not on its command topic) is not held.
  *
  * - The entry is complete, so the watermark passes it as soon as the entries before it are. One of them may hold the
  *   watermark for long (a retry with backoff, a scheduled command waiting to be due, a partition paused), and the lane

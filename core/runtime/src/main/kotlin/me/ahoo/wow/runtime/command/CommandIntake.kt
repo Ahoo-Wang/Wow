@@ -101,12 +101,15 @@ import kotlin.time.Duration.Companion.seconds
  * it is not retried nor parked, and nothing is written to the log; when the command says where to reply
  *    ([CommandWire.replyTo]), the receipt, a [CommandReceipt.Rejected], is sent to `wow.<replyTo.context>.receipts` and
  *    acknowledged by the broker **before** the entry completes, so the checkpoint never passes a rejection whose
- *    receipt is not durable. A crash in between handles the command again from the checkpoint: it is rejected again
- *    and its receipt sent again, which the sender drops by the command id. Rejected again, since its aggregate did not
- *    change meanwhile: nothing holds the rejection, so the aggregate's next command waits until the checkpoint is
- *    stored past it ([HandledEntry.unrecorded], #7803), and a command read again is decided on the state it was
- *    rejected on, never behind a later commit of its aggregate. So does the next command after one that changed
- *    nothing, or one refused or failed before any aggregate decided it.
+ *    receipt is not durable. A crash in between handles the command again from the checkpoint, and a rejection again
+ *    sends its receipt again, which the sender drops by the command id. Nothing holds the rejection, so the
+ *    aggregate's next command on the topic waits until the checkpoint is stored past it ([HandledEntry.unrecorded],
+ *    #7803): no command of the topic commits before the rejected one could be read again, which is then decided on the
+ *    state it was rejected on. A commit that reaches the aggregate another way is not held: a request at the port for
+ *    a type not routed through the topic, a command a saga or a timer of this service derives in process, a forward
+ *    from another node; a command read again after one is decided on the state it finds, as a command sent again is.
+ *    The next command waits so after one that changed nothing too, and after one refused or failed before any
+ *    aggregate decided it.
  * 3. **Technical failures** throw: a contended or unknown outcome, an executor that is closing, a store that is down,
  *    a receipt the broker does not acknowledge. The subscription retries them, then parks the aggregate in the
  *    context's failure ledger under [NAME], at the command's offset
@@ -187,8 +190,8 @@ class CommandIntake internal constructor(
      * Executes [wire] with [wait] and settles its outcome, or throws a technical failure. It answers
      * [HandledEntry.UNRECORDED] when the command ended with nothing in the log that holds its outcome (#7803): a
      * rejection with no events, a command that changed nothing, a refusal or a failure before any aggregate decided it,
-     * or an outcome this node did not see; its aggregate's next command then waits until the checkpoint is stored past
-     * it, so the command is never decided again behind a later commit of its aggregate.
+     * or an outcome this node did not see; its aggregate's next command on the topic then waits until the checkpoint is
+     * stored past it, so the command is never decided again behind a later command of the topic.
      */
     internal suspend fun execute(wire: CommandWire, wait: WaitContext?): HandledEntry {
         if (wire.type.startsWith(LEDGER_PREFIX)) {
