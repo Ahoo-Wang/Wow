@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.query
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.query.AggregateIdFilter
@@ -31,12 +32,15 @@ import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
@@ -54,7 +58,14 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaRegistration
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.querySchema
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -478,6 +489,60 @@ class PostgresSnapshotSqlCompilerTest {
             SqlParameter.Numeric(BigDecimal.valueOf(1.0)),
             SqlParameter.Int8(7),
         )
+    }
+
+    @Test
+    fun `declared access exists and is null compiles to one null-safe jsonb comparison`() {
+        val context = QuerySchemaContext(QueryTestSchemas.TYPE, QueryModel.SNAPSHOT)
+        val withAccess = runBlocking {
+            DefaultQueryModelSchemaProvider(
+                context,
+                listOf(
+                    BeanQuerySchemaSource(
+                        listOf(
+                            QuerySchemaRegistration(
+                                context,
+                                querySchema {
+                                    field("access.region") { types(QueryValueType.STRING) }
+                                    field("state.name") { types(QueryValueType.STRING) }
+                                    field("state.items") {
+                                        items {
+                                            kind(me.ahoo.wow.api.query.QueryValueKind.OBJECT)
+                                            property("access") {
+                                                kind(me.ahoo.wow.api.query.QueryValueKind.OBJECT)
+                                                property("region") { types(QueryValueType.STRING) }
+                                            }
+                                        }
+                                    }
+                                },
+                            ),
+                        ),
+                    ),
+                ),
+                PostgresSnapshotStorageAdapter,
+            ).schema()
+        }
+        val region = QueryField("access.region")
+        val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
+        fun sqlOf(filter: FilterExpression): String =
+            compiler.list(QueryAdmission.Trusted.list(ListQuery(filter, limit = 10), withAccess)).sql
+
+        sqlOf(pair).assert().contains("WHERE (((access #> '{region}') IS NOT DISTINCT FROM 'null'::jsonb))")
+            .doesNotContain("jsonb_typeof")
+        sqlOf(NorFilter(listOf(pair))).assert()
+            .contains("WHERE NOT coalesce(((((access #> '{region}') IS NOT DISTINCT FROM 'null'::jsonb))), false)")
+        sqlOf(AndFilter(listOf(TenantIdFilter("t"), ExistsFilter(region), IsNullFilter(region)))).assert()
+            .contains("WHERE (((access #> '{region}') IS NOT DISTINCT FROM 'null'::jsonb) AND tenant_id = ?)")
+        // Non-declared fields keep their two separate predicates.
+        sqlOf(AndFilter(listOf(ExistsFilter(NAME), IsNullFilter(NAME)))).assert()
+            .contains(
+                "((state #> '{name}') IS NOT NULL) AND " +
+                    "coalesce(jsonb_typeof((state #> '{name}')), 'null') = 'null'",
+            )
+            .doesNotContain("IS NOT DISTINCT FROM 'null'::jsonb")
+        // A relative `access.region` inside an ElementMatchFilter resolves to `state.items.access.region`, not root.
+        sqlOf(ElementMatchFilter(QueryField("state.items"), pair)).assert()
+            .doesNotContain("IS NOT DISTINCT FROM 'null'::jsonb")
     }
 
     @Test

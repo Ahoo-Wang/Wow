@@ -57,6 +57,7 @@ import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.QueryViolation
@@ -120,7 +121,7 @@ internal class PostgresFilterCompiler(
     fun filter(filter: FilterExpression): String = when (filter) {
         MatchAllFilter -> TRUE
         MatchNoneFilter -> FALSE
-        is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { filter(it) }
+        is AndFilter -> and(filter)
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { filter(it) }
         is NorFilter -> "NOT coalesce(" + filter.operands.joinToString(" OR ", "(", ")") { filter(it) } + ", false)"
         is IdFilter -> system(filter, filter.value)
@@ -157,6 +158,18 @@ internal class PostgresFilterCompiler(
             DeletionState.DELETED -> column
             DeletionState.ALL -> TRUE
         }
+    }
+
+    /**
+     * An AND of [filter]'s operands: each pair `EXISTS f` and `IS_NULL f` of a declared access attribute
+     * ([AccessFilters.declaredNulls]) compiles to one null-safe comparison (`IS NOT DISTINCT FROM 'null'::jsonb`).
+     * The attribute's JSONB node is SQL `NULL` for a missing key and JSON `null` for an explicit one, so the single
+     * predicate says "there and null" without ever yielding SQL `NULL`, keeping negations (`NOR`) exact (#7425).
+     */
+    private fun and(filter: AndFilter): String {
+        val (nulls, rest) = AccessFilters.declaredNulls(filter.operands) { query.field(it).logicalField }
+        val pairs = nulls.map { "(${node(query.field(it))} IS NOT DISTINCT FROM 'null'::jsonb)" }
+        return (pairs + rest.map { filter(it) }).joinToString(" AND ", "(", ")")
     }
 
     private fun elementMatch(filter: ElementMatchFilter): String {
