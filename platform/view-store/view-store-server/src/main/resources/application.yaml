@@ -54,8 +54,10 @@ spring:
 # Kafka, for a view store other contexts send commands to: a saga's derived commands and a service's command client
 # write them to wow.view-store.commands, which has as many partitions as the context's log (wow.log.partitions, 64 by
 # default), and the node executes them. With the transport the node also publishes its streams
-# (wow.view-store.<aggregate>.state) and its ledger's parked entries (wow.ops.publish.enabled: auto). Without this
-# profile it needs no transport and publishes nothing (decision D322).
+# (wow.view-store.<aggregate>.state) and its ledger's parked entries (wow.ops.publish.enabled: auto). The transport
+# is Kafka's whenever wow.kafka.bootstrap-servers is set, with this profile or without (deploy/view-store's
+# values-kafka.yaml sets the variables); without it a node in development keeps its topics in the JVM, and any other
+# node needs no transport and publishes nothing (decision D322).
 spring:
   config:
     activate:

@@ -30,8 +30,8 @@ dependencies {
     // The `postgres` profile: the host keeps the views on PostgreSQL and serves their snapshot queries there.
     implementation("me.ahoo.wow:wow-postgres")
     // The `kafka` profile: the commands other contexts send the view store (a saga's derived commands, a service's
-    // command client) come in on wow.view-store.commands. Without wow.kafka.bootstrap-servers the node takes no
-    // transport, and needs none (decision D322).
+    // command client) come in on wow.view-store.commands. Without wow.kafka.bootstrap-servers the node takes no Kafka
+    // transport: in development its topics are in the JVM, elsewhere it needs none (decision D322).
     implementation("me.ahoo.wow:wow-kafka")
     // The `cosec` profile (roadmap P.15, decision D229 G-3): CoSec reads the identity the CoSec gateway forwards, and
     // the edge reads the user and the app of its scope from CoSec's security context (decisions D232, D236); CoSec

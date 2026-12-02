@@ -16,28 +16,33 @@ package me.ahoo.wow.viewstore.server
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicProducer
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.test.server.eventually
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.api.view.CreateView
+import me.ahoo.wow.viewstore.api.view.ShareView
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -48,10 +53,13 @@ import org.junit.jupiter.api.TestInstance
 import java.util.UUID
 
 /**
- * The view store in its `kafka` profile, on a broker in a container, as another context's saga reaches it: the saga
- * derives a command from one of its commits and writes it to `wow.view-store.commands`, which the view store's command
- * intake executes, for the commit's owner and in its application; a rejection comes back to the saga as a receipt on
- * the saga context's own `wow.<context>.receipts`.
+ * The view store in its `kafka` profile, on a broker in a container, as another context reaches it through
+ * `wow.view-store.commands`, which the view store's command intake executes:
+ *
+ * - a command that context's saga derives from one of its commits runs for the commit's owner and in its application,
+ *   and a rejection comes back to the saga as a receipt on the saga context's own `wow.<context>.receipts`;
+ * - a caller's request that context's service relays is decided by the view store's authorizer, by the roles the
+ *   relaying service vouches for (#7739).
  */
 @OptIn(InternalWowApi::class) // writes the commands to the view store's topic as another context's node does
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -59,7 +67,7 @@ class ViewStoreKafkaTest {
     private val kafka = WowContainers.kafka
 
     init {
-        // The saga's context owns its receipts topic, which its own node creates.
+        // The other context owns its receipts topic, which its own node creates.
         Admin.create(mapOf<String, Any>(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)).use {
             it.createTopics(listOf(NewTopic(RECEIPTS, 1, 1))).all().get()
         }
@@ -76,7 +84,10 @@ class ViewStoreKafkaTest {
     private val producer = KafkaTopicProducer.create(options)
     private val source = KafkaPartitionedSource.create(options)
 
-    /** The command sender of the saga's node, which knows the view store from its contract. */
+    /**
+     * The command sender of the other context's node, which names the view store's commands from its contract: the
+     * view store's api jar there, the view store's own Manifest here.
+     */
     private val sender = CommandSender(
         ContractDirectory.of(store.server.bean<Manifest>()),
         SourceTopics.of(source, producer = producer),
@@ -92,13 +103,13 @@ class ViewStoreKafkaTest {
     @Test
     fun `a command another context's saga sends should be executed for its commit's owner, in its application`() {
         val definition = "orders-${UUID.randomUUID()}"
-        val command = derived(definition, mapOf(RequestFacts.APP_ID to Who.APP))
+        val derived = derived(definition, mapOf(RequestFacts.APP_ID to Who.APP))
 
-        runBlocking { sender.send(command) }
+        derived.send()
 
         eventually("the view the derived command creates") { views(ALICE, definition).isNotEmpty() }
         val view = views(ALICE, definition).single()
-        view["aggregateId"].asString().assert().isEqualTo(command.ref.id)
+        view["aggregateId"].asString().assert().isEqualTo(derived.command.ref.id)
         view["ownerId"].asString().assert().isEqualTo(ALICE_ID)
         view["state"]["title"].asString().assert().isEqualTo("Late orders")
         views(ALICE.inApp("other-console"), definition).assert().isEmpty()
@@ -109,43 +120,113 @@ class ViewStoreKafkaTest {
     fun `a command the view store rejects should come back to the saga as its receipt`() {
         val definition = "orders-${UUID.randomUUID()}"
         // Derived from a commit that carried no application: the view store keeps nothing outside one.
-        val command = derived(definition, headers = emptyMap())
+        val derived = derived(definition, headers = emptyMap())
 
-        runBlocking { sender.send(command) }
+        derived.send()
 
-        var receipt: Envelope? = null
-        eventually("the receipt of the rejection") {
-            receipt = receipts().firstOrNull { it.id == command.id }
-            receipt != null
+        val receipt = receiptOf(derived.command.id)
+        receipt.kind.assert().isEqualTo(EnvelopeKind.COMMAND_RECEIPT)
+        receipt.payload["error"]["code"].asString().assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
+        receipt.payload["executionId"].let { execution ->
+            execution["context"].asString().assert().isEqualTo(OTHER_CONTEXT)
+            execution["subscription"].asString().assert().isEqualTo(SAGA)
+            execution["ref"]["id"].asString().assert().isEqualTo(derived.replyTo.ref.id)
+            execution["version"].asInt().assert().isEqualTo(derived.replyTo.version)
         }
-        receipt!!.payload["error"]["code"].asString().assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
         views(ALICE, definition).assert().isEmpty()
     }
 
-    /**
-     * `CreateView` of [definition], as the saga `OrderViews.onLate` of the context `orders` derives it from alice's
-     * commit: her scope and operator, the request facts that propagate ([headers]), its causation, and where to reply.
-     */
-    private fun derived(definition: String, headers: Map<String, String>): CommandWire {
-        val ref = AggregateType(ViewStoreContext.NAME, "view").ref(Caller.DEFAULT_TENANT, UUID.randomUUID().toString())
-        val commit = AggregateType(SAGA_CONTEXT, "order").ref(Caller.DEFAULT_TENANT, "o-${UUID.randomUUID()}")
-        return CommandWire.of(
-            type = "${ref.type}.CreateView",
-            id = UUID.randomUUID().toString(),
-            requestId = "${commit.id}@1",
-            ref = ref,
-            body = WowJson.mapper.readTree(
-                """{"definitionId":"$definition","title":"Late orders","config":{"kind":"record","columns":["id"]}}""",
-            ),
-            scope = Scope(ownerId = ALICE_ID),
-            headers = headers,
-            causation = Causation(correlationId = commit.id, causationId = commit.id),
-            operator = Operator.of(ALICE_ID, Caller.DEFAULT_TENANT),
-            replyTo = ReplyTo(SAGA_CONTEXT, "OrderViews.onLate", commit, 1),
-        )
+    @Test
+    fun `a caller's request another service relays should be decided by the view store's authorizer`() {
+        val definition = "orders-${UUID.randomUUID()}"
+        val id = store.post(
+            "/view-store/view/create-view",
+            """{"definitionId":"$definition","title":"Bob's","config":{"kind":"record","columns":["id"]}}""",
+            Who.user(BOB_ID),
+        ).assertOk().id
+        val view = AggregateType(ViewStoreContext.NAME, "view").ref(Caller.DEFAULT_TENANT, id)
+
+        // Sharing publishes the view to the tenant: it takes the shared writer's role, which the relaying service
+        // does not vouch for here.
+        val refused = relayed(view, roles = emptyList())
+        receiptOf(refused).payload["error"]["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        views(Who.user("carol").shared, definition).assert().isEmpty()
+
+        relayed(view, roles = listOf(ViewStoreRoles.SHARED_WRITER))
+        eventually("the view the relayed request shares") { views(Who.user("carol").shared, definition).isNotEmpty() }
     }
 
-    /** The receipts on the saga context's topic. */
+    /** A command the saga [SAGA] of [OTHER_CONTEXT] derived, with where its receipt goes. */
+    private inner class Derived(val command: Command<CreateView>, val replyTo: ReplyTo) {
+        /** Sends it as the saga's node does, for the commit's tenant. */
+        fun send() = runBlocking { sender.send(command, replyTo = replyTo, actingTenant = Caller.DEFAULT_TENANT) }
+    }
+
+    /**
+     * `CreateView` of [definition], as the saga derives it from alice's commit: her scope and operator, the request
+     * facts that propagate ([headers]), the commit's causation, and the reply to the saga.
+     */
+    private fun derived(definition: String, headers: Map<String, String>): Derived {
+        val ref = AggregateType(ViewStoreContext.NAME, "view").ref(Caller.DEFAULT_TENANT, UUID.randomUUID().toString())
+        val commit = AggregateType(OTHER_CONTEXT, "order").ref(Caller.DEFAULT_TENANT, "o-${UUID.randomUUID()}")
+        val id = UUID.randomUUID().toString()
+        val command = Command(
+            id = id,
+            requestId = id,
+            ref = ref,
+            body = CreateView(definition, "Late orders", mapOf("kind" to "record", "columns" to listOf("id"))),
+            scope = Scope(ownerId = ALICE_ID),
+            headers = headers,
+            causation = Causation(correlationId = commit.id, causationId = UUID.randomUUID().toString()),
+            operator = Operator.of(ALICE_ID, Caller.DEFAULT_TENANT),
+        )
+        return Derived(command, ReplyTo(OTHER_CONTEXT, SAGA, commit, 1))
+    }
+
+    /**
+     * Bob's request to share [view], with the [roles] the relaying service vouches for, written as that service's node
+     * relays a caller's request; the id of its command. The relay waits for its outcome over the internal port; a
+     * reply to [OTHER_CONTEXT] stands in for that wait here, so the test reads a refusal.
+     */
+    private fun relayed(view: AggregateRef, roles: List<String>): String {
+        val bob = Caller.of(
+            scope = Scope(BOB_ID),
+            subject = BOB_ID,
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            roles = roles,
+        )
+        val id = UUID.randomUUID().toString()
+        val command = Command(
+            id = id,
+            requestId = id,
+            ref = view,
+            body = ShareView,
+            scope = bob.scope,
+            headers = mapOf(RequestFacts.APP_ID to Who.APP),
+            operator = bob.toOperator(),
+            caller = bob,
+        )
+        val wire = ClusterCodec.wire(
+            "${view.type}.ShareView",
+            command,
+            ReplyTo(OTHER_CONTEXT, "relay", view, 1),
+            actingTenant = Caller.DEFAULT_TENANT,
+            relayed = true,
+        )
+        runBlocking { sender.send(wire) }
+        return id
+    }
+
+    /** The receipt of the command [id] on the other context's topic, once it is there. */
+    private fun receiptOf(id: String): Envelope {
+        var receipt: Envelope? = null
+        eventually("the receipt of $id") {
+            receipt = receipts().firstOrNull { it.id == id }
+            receipt != null
+        }
+        return checkNotNull(receipt)
+    }
+
     private fun receipts(): List<Envelope> = runBlocking {
         val end = source.offsets(RECEIPTS, 0).end
         source.read(RECEIPTS, 0, 0, end).toList().map { EnvelopeCodec.decode(it.value) }
@@ -160,10 +241,12 @@ class ViewStoreKafkaTest {
 
     private companion object {
         const val ALICE_ID = "alice"
+        const val BOB_ID = "bob"
         val ALICE = Who.user(ALICE_ID)
 
-        /** The context of the saga that sends the view store its commands. */
-        const val SAGA_CONTEXT = "orders"
-        const val RECEIPTS = "wow.$SAGA_CONTEXT.receipts"
+        /** The context that sends the view store commands, and its saga. */
+        const val OTHER_CONTEXT = "orders"
+        const val SAGA = "OrderViews.onLate"
+        const val RECEIPTS = "wow.$OTHER_CONTEXT.receipts"
     }
 }
