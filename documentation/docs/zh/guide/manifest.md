@@ -23,6 +23,8 @@ outline: deep
 
 插件通过询问 Jackson 怎样写出一个类来得知它的 schema。它看不到类自己的序列化器（`@JsonSerialize(using = …)`）或 `@JsonValue` 的内部，所以不去猜：`generateWowManifestFragment` 停下来，要求声明它的结构。对任何种类的类，包括接口、抽象类和枚举，只要 `@JsonSerialize` 给了它自己的序列化器或转换器（注解在它自己或某个超类型上），无论这个序列化器写出什么，构建也会停下来。
 
+值类型也是这样的类：Jackson 把它写成某一个成员的值，即 Kotlin 值类的属性，或 `@JsonValue` 成员（它自己的、超类的，或它实现的接口的 getter），无论这个成员返回什么：字符串或列表，或者另一个类或映射，Jackson 都在该类的位置写出它，而该类自己的属性描述不了它。构建在任何遇到该类本身的地方都会停下，并指明它、它的成员和成员的类型：带 `@JsonValue` 成员的类，无论持有在哪里，属性也包括在内；值类作为列表、集合或数组的元素、映射的值、类型参数（`Page<Holder>`）、`Optional` 所指的值，或 any-getter 的值。请声明它的 schema，或者直接持有成员的类型：对 `value class Holder(val card: Card)` 的 `List<Holder>`，改为持有 `List<Card>`。不是泛型的值类作为属性持有时（可空属性或计算属性也一样），在 JVM 上就是它成员的类型，按该类型如实描述。值为其类型参数的泛型值类（`value class Box<T>(val value: T)`）作为属性持有时，JVM 持有的是该参数的擦除类型，构建只能把它描述为任意值：这样的属性若其类型参数是应用的类（`Box<Card>`、`Box<List<Card>>`），就可能持有一个任意值之下任何读取都不会脱敏的敏感值，会让构建停下，并指明该属性。请声明该属性的 schema 或该类的 schema（类的 schema 对该属性同样成立），或者直接持有类型参数本身；只有平台类（`Box<String>`）或星投影（`Box<*>`）时，它是任意值。
+
 ```text
 Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") }.
 ```

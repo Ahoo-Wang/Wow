@@ -78,7 +78,10 @@ import java.lang.reflect.Type
  *   each element or value nullable as its Kotlin type argument is ([TypeArguments]).
  * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
  *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
- *   stops for one until it has it ([SchemaOverrides]).
+ *   stops for one until it has it ([SchemaOverrides]). So it does for a value type (a Kotlin value class, a class with
+ *   a `@JsonValue` member) wherever it is met as a type of its own, whatever its member writes, and for a generic value
+ *   class held as a property with an argument of the application's ([SchemaOverrides]): Jackson writes its member's
+ *   value, which the class's own properties do not describe.
  * - A member's Jakarta Bean Validation constraints become the validation keywords of its schema, as victools' Jakarta
  *   module maps them: `@NotBlank` is `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is
  *   `minLength`/`maxLength` (`minItems`/`maxItems` on a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the

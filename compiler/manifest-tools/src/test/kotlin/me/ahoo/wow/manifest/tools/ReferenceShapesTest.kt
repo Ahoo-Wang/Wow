@@ -351,7 +351,8 @@ class ReferenceShapesTest {
         }
         val manifest = outcome as? Manifest ?: throw AssertionError("stopped: $outcome")
         val written = StateJson.mapper.valueToTree<JsonNode>(shape.sample)
-        val walk = Walk(manifest).also { it.walk(written, schemaOf(manifest, shape.type), "", marked = false) }
+        val walk = WrittenWalk(manifest, NUMBER)
+        walk.walk(written, schemaOf(manifest, shape.type), "", marked = false)
         walk.problems.assert().isEmpty()
     }
 
@@ -386,101 +387,6 @@ class ReferenceShapesTest {
         manifest: Manifest,
         type: Class<*>
     ): Map<String, Any?> = manifest.defs[type.name] as Map<String, Any?>
-
-    /**
-     * What is written against what [manifest]'s schemas say, at each path: each key written is declared, each kind
-     * written is described, and each sensitive value written is marked by an enclosing property; [problems] each.
-     */
-    @Suppress("UNCHECKED_CAST")
-    private class Walk(private val manifest: Manifest) {
-        val problems = mutableListOf<String>()
-
-        /** [written] against [schema] at [path], [marked] where an enclosing property carries the mark. */
-        fun walk(written: JsonNode, schema: Map<String, Any?>, path: String, marked: Boolean) {
-            val mark = marked || QueryKeywords.SENSITIVE_KEYWORD in schema
-            if (walkComposite(written, schema, path, mark)) return
-            val types = (schema["type"] as? List<*>)?.toSet() ?: setOfNotNull(schema["type"])
-            val free = types.isEmpty() && "properties" !in schema && "items" !in schema && "allOf" !in schema
-            when {
-                free -> if (NUMBER in written.toString()) problems += "$path: a sensitive value under any value"
-                written.isNull -> if ("null" !in types) problems += "$path: null, which the schema does not take"
-                written.isObject -> walkObject(written, schema, types, path, mark)
-                written.isArray -> walkArray(written, schema, types, path, mark)
-                else -> walkScalar(written, types, path, mark)
-            }
-        }
-
-        /**
-         * [written] against what [schema] refers to, or against its alternatives, one of which describes it; whether
-         * that is all [schema] says. Each member of an `allOf` describes it as well.
-         */
-        private fun walkComposite(written: JsonNode, schema: Map<String, Any?>, path: String, mark: Boolean): Boolean {
-            (schema["\$ref"] as? String)?.let { ref ->
-                walk(written, manifest.defs[Manifest.schemaKey(ref)] as Map<String, Any?>, path, mark)
-                return true
-            }
-            (schema["allOf"] as? List<Map<String, Any?>>)?.let { members ->
-                walk(written, merged(schema - "allOf", members), path, mark)
-                return true
-            }
-            val branches = (schema["anyOf"] ?: schema["oneOf"]) as? List<Map<String, Any?>> ?: return false
-            val taken = branches.any { branch ->
-                Walk(manifest).also { it.walk(written, branch, path, mark) }.problems.isEmpty()
-            }
-            if (!taken) problems += "$path: no alternative describes $written"
-            return true
-        }
-
-        /** [schema] and the members of its `allOf` as one schema: their properties together, each described once. */
-        private fun merged(schema: Map<String, Any?>, members: List<Map<String, Any?>>): Map<String, Any?> {
-            val resolved = members.map { member ->
-                (member["\$ref"] as? String)?.let { manifest.defs[Manifest.schemaKey(it)] as Map<String, Any?> } ?: member
-            }
-            val properties = (listOf(schema) + resolved).flatMap {
-                (it["properties"] as? Map<String, Any?>).orEmpty().entries
-            }.associate { it.key to it.value }
-            return (resolved + schema).fold(emptyMap<String, Any?>()) { all, part -> all + part } +
-                mapOf("properties" to properties)
-        }
-
-        private fun walkObject(written: JsonNode, schema: Map<String, Any?>, types: Set<Any?>, path: String, mark: Boolean) {
-            if (types.isNotEmpty() && "object" !in types) problems += "$path: an object, described as $types"
-            val properties = schema["properties"] as? Map<String, Map<String, Any?>> ?: emptyMap()
-            val additional = schema["additionalProperties"]
-            written.properties().forEach { (name, value) ->
-                val child = properties[name] ?: (additional as? Map<String, Any?>)
-                when {
-                    child != null -> walk(value, child, "$path.$name", mark && name !in properties)
-                    additional == true -> if (NUMBER in value.toString()) problems += "$path.$name: unmarked"
-                    else -> problems += "$path.$name: a key the schema does not declare"
-                }
-            }
-        }
-
-        private fun walkArray(written: JsonNode, schema: Map<String, Any?>, types: Set<Any?>, path: String, mark: Boolean) {
-            if ("array" !in types) problems += "$path: an array, described as $types"
-            val items = schema["items"] as? Map<String, Any?>
-            written.forEachIndexed { index, value ->
-                if (items == null) {
-                    problems += "$path[$index]: no items"
-                } else {
-                    walk(value, items, "$path[$index]", mark)
-                }
-            }
-        }
-
-        private fun walkScalar(written: JsonNode, types: Set<Any?>, path: String, mark: Boolean) {
-            val kind = when {
-                written.isString -> "string"
-                written.isIntegralNumber -> "integer"
-                written.isNumber -> "number"
-                else -> "boolean"
-            }
-            val described = kind in types || (kind == "integer" && "number" in types)
-            if (!described) problems += "$path: a $kind, described as $types"
-            if (written.isString && written.asString() == NUMBER && !mark) problems += "$path: a sensitive value unmarked"
-        }
-    }
 
     private companion object {
         const val NUMBER = "N-1"

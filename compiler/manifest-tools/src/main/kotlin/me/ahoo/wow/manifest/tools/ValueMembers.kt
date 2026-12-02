@@ -64,6 +64,9 @@ internal class ValueMember private constructor(
         }?.let { "${it.declaringClass.name}.${nameOf(it)}" }
     }
 
+    /** The member's type as a failure names it: its Kotlin type, else its JVM type. */
+    val typeName: String get() = kotlinType?.toString() ?: javaType.typeName
+
     /** The member as a failure names it: `<class>.<property>`, or `<class>.<method>()`. */
     override fun toString(): String = "${owner.name}.$name"
 
