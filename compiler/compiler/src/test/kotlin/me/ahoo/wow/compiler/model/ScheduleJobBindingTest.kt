@@ -344,6 +344,47 @@ class ScheduleJobBindingTest {
     }
 
     @Test
+    fun `@Sends on a function that is no handler should fail, and on an override of a job should not`() {
+        // A handler's kinds are read through overrides here as well (ProcessorHandler.of): an override is a handler.
+        val sends = SourceFile.kotlin(
+            "Sending.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.annotation.Sends
+            import me.ahoo.wow.api.client.CommandRequest
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            data class Sweep(val slot: Long)
+
+            abstract class Sweeping {
+                @OnSchedule(name = "sweep", cron = "@daily")
+                abstract fun sweep(tick: ScheduleTick): List<CommandRequest<*>>
+            }
+
+            @Saga
+            class Sending : Sweeping() {
+                @Sends(derives = [Sweep::class])
+                override fun sweep(tick: ScheduleTick): List<CommandRequest<*>> = emptyList()
+
+                @Sends(derives = [Sweep::class])
+                fun helper(): List<CommandRequest<*>> = emptyList()
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, sends)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(
+                "processor Sending's function helper declares @Sends but is no handler: @Sends goes on a saga's " +
+                    "@OnEvent, @OnRejected, @OnCommitted or @OnSchedule handler",
+            )
+            .doesNotContain("function sweep declares @Sends")
+    }
+
+    @Test
     fun `a job in a class of no processor kind should fail the compilation, naming it`() {
         // Found by its @OnSchedule job, as a class of @OnEvent handlers is by them (#6832): never dropped in silence.
         val kindless = SourceFile.kotlin(
