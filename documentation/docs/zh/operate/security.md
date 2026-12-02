@@ -18,7 +18,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - 只按路由授权不够的地方，命令按动作授权。
 - 每个服务列出其他服务可以在它的内部端口上调用的系统命令；有助于发现错误时，也列出领域命令和模型。
 - `DISPLAY` 值不能到达对端的服务，关掉 `wow.query.sensitivity.display-shared`：否则能访问它内部端口的任何工作负载都能读到原值（[内部端口上的 `DISPLAY` 值](#display-values-on-the-internal-port)），它声明为揭示的事件流的每个读者也一样（[敏感值](../guide/published-streams#sensitive-values)）。
-- 只有服务自己的节点、给它发命令的服务和 ops 能写它的命令主题。
+- 只有服务自己的节点、给它发命令的服务和 ops 能写它的命令主题，也只有它的 Saga 给其发命令的上下文能写它的回执主题：命令主题的每个写入方，都能让该上下文往它能写的任何回执主题写一条回执（[限制命令主题](#restrict-the-command-topics)）。
 - 数据库和消息代理的密码是密钥。
 - 事件里没有你可能不得不删除的个人数据。
 - 公共端口前的 CORS 策略只允许你自己页面的来源，用于认证的 cookie 只在必须时才跨站发送（`SameSite=None`）（[跨站请求](#cross-site-requests)）。
@@ -449,11 +449,21 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 其他主体在这个主题上都没有 `Write` ACL。启用授权器并且 `allow.everyone.if.no.acl.found=false`（代理的默认值）时，没有 ACL 的主体会被拒绝。[Kafka](kafka#topics) 列出了每个上下文拥有的主题以及谁写它们。
 
-记录的 `replyTo` 指明回执要回到哪个上下文，接收命令的上下文就把回执写到那个上下文的回执主题 `wow.<context>.receipts`，无论记录指明的是哪个上下文。所以一个回执主题的写入方，是该上下文的 Saga 给其发命令的那些上下文：给它们的主体授予该主题的 `Write` 权限，不给其他任何人。对 eShop 的 payment 上下文，它的 Saga 会给 ordering 上下文发命令：
+**命令主题的写入方也在写回执。** 记录的 `replyTo` 指明回执要回到哪个上下文，以及回执针对的 Saga 执行和聚合。接收命令的上下文把回执（拒绝，或在记录要求时的提交）写到那个上下文的回执主题 `wow.<context>.receipts`，无论记录指明的是哪个上下文、哪次执行、哪个聚合。所以对一个上下文命令主题的 `Write` 权限，包含让这个上下文为任意执行和聚合写一条回执（拒绝或提交），写进它的主体能写的任何回执主题。
+
+回执不签名，读取它的上下文也分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执：回执的每个字段（命令的 id 和类型、聚合、Saga 执行、操作者、作用域和请求头）都来自命令主题的写入方写下的记录。它的 Saga 像处理任何回执一样处理它：
+
+- `@OnRejected` 处理函数会做补偿，`@OnCommitted` 处理函数会继续往下走，都在回执所指聚合的租户中，带着回执携带的操作者、作用域和请求头；
+- 一条拒绝如果指明了它的 Saga 没有的订阅，或指明的 Saga 不接收其拒绝的命令类，会停放它所指的聚合；命令类型不在它的契约中的回执也一样。
+
+划定这一点的是回执主题的 ACL。只给服务方上下文的主体授予给它发命令的那些上下文的回执主题的 `Write` 权限，其他的都不给。对 eShop 的 ordering 上下文，它接收 payment 上下文的 Saga 发来的命令，又因为发布失败台账，还接收 ops 上下文的操作：
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.ops.receipts
 ```
+
+命令主题的 `Write` 权限也只给信任到这一步的主体。这包括它们彼此信任：命令主题的每个写入方都能经由它触及该主题其他发送方的回执主题，因为服务方上下文能写其中每一个。上例中，`payment` 和 `ops` 都能经由 `wow.eshop-ordering.commands` 触及对方的回执。
 
 代理仍在应答上下文的节点、而节点写不了某条回执时（主题缺失，或拒绝它写入），接收处停放那条命令并写明该主题，不会因此停下别的东西（[Kafka](kafka#topics)）。
 

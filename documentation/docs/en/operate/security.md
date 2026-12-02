@@ -18,7 +18,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Commands are authorized per action, not only per route, where routes alone are not enough.
 - Each service lists the system commands other services may call on its internal port, and, where it helps catch a mistake, the domain commands and models.
 - A service whose `DISPLAY` values must not reach its peers turns `wow.query.sensitivity.display-shared` off: otherwise whoever reaches its internal port reads them raw ([`DISPLAY` values on the internal port](#display-values-on-the-internal-port)), and so does every reader of a stream it declares revealing ([Sensitive values](../guide/published-streams#sensitive-values)).
-- Only a service's own nodes, the services that send it commands, and ops write its command topic.
+- Only a service's own nodes, the services that send it commands, and ops write its command topic, and only the contexts its sagas send commands to write its receipts topic: each writer of a command topic can make its context write a receipt into any receipts topic that context may write ([Restrict the command topics](#restrict-the-command-topics)).
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
 - The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
@@ -449,11 +449,21 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 Every other principal gets no `Write` ACL on the topic. With an authorizer and `allow.everyone.if.no.acl.found=false`, the broker's default, a principal without an ACL is refused. [Kafka](kafka#topics) lists the topics each context owns and who writes them.
 
-A record's `replyTo` names the context its receipt goes back to, and the context that takes the command writes the receipt to that context's receipts topic, `wow.<context>.receipts`, whichever context the record names. So the writers of a receipts topic are the contexts that context's sagas send commands to: give their principals `Write` on it, and nobody else. For the eShop's payment context, whose sagas send the ordering context commands:
+**A command topic's writers also write receipts.** A record's `replyTo` names the context its receipt goes back to, with the saga execution and the aggregate the receipt is for. The context that takes the command writes the receipt, a rejection or, when the record asks, a commit, to that context's receipts topic, `wow.<context>.receipts`, whichever context, execution and aggregate the record names. So `Write` on a context's command topic includes making that context write a receipt, rejected or committed, for any execution and aggregate, into any receipts topic its principal may write.
+
+A receipt is not signed, and the context that reads it cannot tell the receipt of a command its saga sent from one of a command it never sent: every field of a receipt, the command's id and type, the aggregate, the saga execution, the operator, scope and headers, comes from the record the command topic's writer wrote. Its saga handles the receipt as it handles any:
+
+- its `@OnRejected` handler compensates, and its `@OnCommitted` handler goes on, in the tenant of the aggregate the receipt names, with the operator, scope and headers the receipt carries;
+- a rejection that names a subscription its sagas do not have, or a command class the named saga takes no rejection of, parks the aggregate it names, and so does a receipt of a command type its contracts do not know.
+
+The receipts topics' ACLs are what bound this. Give a serving context's principal `Write` on the receipts topics of the contexts that send it commands, and on no other. For the eShop's ordering context, which takes commands from the payment context's sagas and, since it publishes its failure ledger, the ops context's actions:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.ops.receipts
 ```
+
+And give `Write` on a command topic only to principals trusted that far. That includes trusting each other: each writer of a command topic reaches, through it, the receipts topics of the topic's other senders, since the serving context may write each of them. Above, `payment` and `ops` each reach the other's receipts through `wow.eshop-ordering.commands`.
 
 A receipt a context's node cannot write while the broker answers it, the topic missing or refusing its writes, parks that command at the intake, naming the topic, and stops nothing else ([Kafka](kafka#topics)).
 
