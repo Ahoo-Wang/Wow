@@ -9,7 +9,7 @@ description: "服务的 Manifest 写成的 JSON：每个对象及其键。"
 
 服务的 Manifest 是一份 JSON 文档（`format` 1）：它的限界上下文、上下文中的聚合及其命令与事件、订阅、框架的错误码，以及 `$defs` 之下每个载荷的 JSON Schema 2020-12。模块的片段（`META-INF/wow/manifest/<module>.json`）形状相同，只是没有 `service`。下面每个对象及其键的提纲，由写出它的代码 [`ManifestTree`](https://github.com/Ahoo-Wang/Wow/blob/main/api/manifest/src/main/kotlin/me/ahoo/wow/manifest/ManifestTree.kt) 生成；说明取自源码，为英文。
 
-Wow 读取 `$defs` 的 schema 时，无论是编译器写出的还是手写的（`schemaOverrides` 条目，或片段里已有的 schema），都遵循一条与 JSON Schema 默认不同的规则（JSON Schema 允许 schema 没有拒绝的任何属性）：写明类（`x-wow-class`）或列出 `properties`、且没有 `additionalProperties` 的对象 schema 是封闭的，脱敏读取只应答它声明的属性（[脱敏止步之处](../guide/queries#where-masking-stops)）。带 `additionalProperties` 的（映射的，或 Jackson 写出的不止其属性的类的：`@JsonAnyGetter`、`@JsonAppend`），以及既没有类也没有属性的（自由对象），是开放的。any-getter 本身所在的属性（`@JsonAnyGetter` 标在字段、它的 getter 上，或标在与某属性同名的方法上，如 `sku` 的 `sku()`）不声明，也不是状态的 `<State>Properties` 中的查询字段：Wow 的 JSON 在它的位置写出映射的条目，而不写它的键。这些条目位于 schema 没有声明的键之下，任何掩码都到不了，所以 any-getter 或该属性上有查询标注（`@Sensitive`、`@QueryAlias` 等）时，生成 Manifest 会失败并指明类：请把这样的值放在它自己的属性里。
+Wow 读取 `$defs` 的 schema 时，无论是编译器写出的还是手写的（`schemaOverrides` 条目，或片段里已有的 schema），都遵循一条与 JSON Schema 默认不同的规则（JSON Schema 允许 schema 没有拒绝的任何属性）：写明类（`x-wow-class`）或列出 `properties`、且没有 `additionalProperties` 的对象 schema 是封闭的，脱敏读取只应答它声明的属性（[脱敏止步之处](../guide/queries#where-masking-stops)）。带 `additionalProperties` 的（映射的，或 Jackson 写出的不止其属性的类的：`@JsonAnyGetter`、`@JsonAppend`），以及既没有类也没有属性的（自由对象），是开放的。
 
 写出时省略的内容：
 
