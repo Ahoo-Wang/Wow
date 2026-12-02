@@ -93,6 +93,17 @@ internal object AnnotationSet {
      */
     private val PROCESSOR_NAMES = setOf("Retry", "OnSchedule", "Sends")
 
+    /**
+     * The annotations of a service route, which Wow 10 has and only the route takes, by what each is refused with on
+     * the model's types (#7776): `@ServiceRoute`, on a function of a class of its own, and `@RouteQuery`, on its
+     * parameter.
+     */
+    private val ROUTE_PLACES = mapOf(
+        "ServiceRoute" to "which only a service route takes: declare it on a suspend member of a class of its own " +
+            "that the host provides (a bean), not on an aggregate, its state, a processor, a command or an event",
+        "RouteQuery" to "which only a parameter of a @ServiceRoute function takes",
+    )
+
     /** The annotations only a member of an aggregate's state takes: `@Access`. */
     private val STATE_NAMES = setOf("Access")
 
@@ -123,8 +134,8 @@ internal object AnnotationSet {
 
     /**
      * The problems of the annotations on [annotated], described as [where]. A command's identity annotations are
-     * errors. Only a subscription [processor] or its handler takes `@Retry`, and only a member of an aggregate's
-     * [state] takes `@Access`.
+     * errors. Only a subscription [processor] or its handler takes `@Retry`, only a member of an aggregate's
+     * [state] takes `@Access`, and a service route's annotations are none of the model's.
      */
     fun problems(
         annotated: KSAnnotated,
@@ -158,6 +169,7 @@ internal object AnnotationSet {
             if (simpleName in NAMES) {
                 return@mapNotNull null
             }
+            ROUTE_PLACES[simpleName]?.let { return@mapNotNull "$where is annotated @$simpleName, $it" }
             val replacement = REPLACEMENTS[simpleName] ?: "it is removed with no counterpart"
             "$where is annotated @$simpleName, which Wow 10 removed: $replacement; $MIGRATION"
         }.distinct().toList()

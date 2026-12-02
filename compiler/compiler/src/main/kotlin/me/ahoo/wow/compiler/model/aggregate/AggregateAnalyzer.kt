@@ -173,6 +173,9 @@ internal class AggregateAnalyzer(
         )
         // A function of two kinds is bound as neither: its problem names both.
         val paired = HandlerPairs.paired(root.simpleName.asString(), kinds, problems)
+        val rootName = "the aggregate root ${root.simpleName.asString()}"
+        val stateName = if (state == root) rootName else "the state ${state.simpleName.asString()}"
+        problems += HandlerNames.problems(kinds, rootName, stateName)
         val (commandFunctions, afterFunctions, sourcingFunctions) = kinds.map { it.functions - paired }
         val commands = commandFunctions.mapNotNull { function ->
             commandBinding(function, dependencies, problems, warnings)
