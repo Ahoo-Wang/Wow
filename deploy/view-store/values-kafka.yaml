@@ -1,0 +1,11 @@
+# The view-store service on Kafka, for a deployment whose other contexts send it commands (a saga's derived commands,
+# a service's command client): pass it after values.yaml, and after values-postgres.yaml on PostgreSQL. It sets the
+# kafka profile's settings as variables, so that it goes with either store's profiles, and validates the topics instead
+# of creating them. With it the node also publishes its streams and its ledger's parked entries for the ops service
+# (README.md).
+config:
+  WOW_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+  # Executes the commands other contexts write to wow.view-store.commands.
+  WOW_KAFKA_COMMANDINTAKE_ENABLED: "true"
+  # The topics the service owns are created by the operator; the node only validates them (README.md).
+  WOW_KAFKA_DDL: validate

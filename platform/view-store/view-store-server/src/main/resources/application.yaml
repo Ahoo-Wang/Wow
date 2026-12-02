@@ -8,7 +8,8 @@ server:
 wow.cosec.mode: disabled
 wow:
   # One node, its data in memory: the default, for trying the view store out. The `mongo` profile below keeps the views
-  # on MongoDB, the `postgres` profile on PostgreSQL, and either serves their snapshot queries.
+  # on MongoDB, the `postgres` profile on PostgreSQL, and either serves their snapshot queries; the `kafka` profile
+  # takes the commands other contexts send it.
   internal:
     port: 9090
   # The calling application, which every view, preference and wording is kept in, is the caller's authenticated one:
@@ -49,3 +50,20 @@ spring:
     url: jdbc:postgresql://localhost:5432/view_store
     username: postgres
     password: postgres
+---
+# Kafka, for a view store other contexts send commands to: a saga's derived commands and a service's command client
+# write them to wow.view-store.commands, which has as many partitions as the context's log (wow.log.partitions, 64 by
+# default), and the node executes them. With the transport the node also publishes its streams
+# (wow.view-store.<aggregate>.state) and its ledger's parked entries (wow.ops.publish.enabled: auto). The transport
+# is Kafka's whenever wow.kafka.bootstrap-servers is set, with this profile or without (deploy/view-store's
+# values-kafka.yaml sets the variables); without it a node in development keeps its topics in the JVM, and any other
+# node needs no transport and publishes nothing (decision D322).
+spring:
+  config:
+    activate:
+      on-profile: kafka
+wow:
+  kafka:
+    bootstrap-servers: localhost:9092
+    command-intake:
+      enabled: true
