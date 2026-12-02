@@ -59,7 +59,8 @@ class PayloadSchemaCompilerTest {
 
     @Test
     fun `a write-only property below a union is refused, as its first read refuses it`() {
-        val card = mapOf("type" to "object", "properties" to mapOf("cvv" to mapOf("type" to "string", "writeOnly" to true)))
+        val cvv = mapOf("type" to "string", "writeOnly" to true)
+        val card = mapOf("type" to "object", "properties" to mapOf("cvv" to cvv))
         val cash = mapOf("type" to "object", "properties" to mapOf("note" to plain))
         val defs = mapOf(
             "a.Wallet" to mapOf("type" to "object", "properties" to mapOf("payment" to mapOf("oneOf" to listOf(card, cash)))),
@@ -82,7 +83,9 @@ class PayloadSchemaCompilerTest {
             contexts = listOf(
                 ContextManifest(
                     "a",
-                    aggregates = listOf(AggregateManifest("wallet", state = StateManifest(Manifest.schemaRef("a.Wallet")))),
+                    aggregates = listOf(
+                        AggregateManifest("wallet", state = StateManifest(Manifest.schemaRef("a.Wallet"))),
+                    ),
                 ),
             ),
             defs = defs,

@@ -36,6 +36,7 @@ fun interface PayloadSchemaReader {
      */
     fun refusal(defs: Map<String, Any?>, context: String, schema: String): String?
 
+    @InternalWowApi
     companion object {
         /** The readers of the modules on [classLoader] (`META-INF/services/me.ahoo.wow.spi.read.PayloadSchemaReader`). */
         @JvmStatic

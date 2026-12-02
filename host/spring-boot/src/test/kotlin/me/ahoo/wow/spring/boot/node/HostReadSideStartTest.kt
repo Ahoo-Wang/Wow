@@ -53,6 +53,7 @@ class HostReadSideStartTest {
         val source = File(checkNotNull(javaClass.getResource("/host-test-vault/")).toURI())
         source.copyRecursively(classPath, overwrite = true)
         val fragment = File(classPath, FRAGMENT)
+
         @Suppress("UNCHECKED_CAST")
         val tree = WowJson.mapper.readValue(fragment, Map::class.java) as Map<String, Any?>
         val defs = tree.getValue("\$defs") as Map<*, *>

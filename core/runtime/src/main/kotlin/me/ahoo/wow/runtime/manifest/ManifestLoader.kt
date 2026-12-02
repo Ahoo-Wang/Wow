@@ -54,10 +54,8 @@ import tools.jackson.databind.json.JsonMapper
  * it serves reads or publishes its stream, rather than the first read of the payload or the sinks' assembly. A command
  * is not asked: a stored scheduled command whose schema the read side does not compile is answered `null`, and its
  * schedule still fires. The build refuses the same shapes in what it completes, so only a fragment it did not write
- * holds one.
- *
- * @param readers the read side's compile ([PayloadSchemaReader]), by default the readers on [classLoader]: the query
- * side's, where the node has one; a node without one has no read side, and its start asks nothing.
+ * holds one. The read side's compile is [readers] ([PayloadSchemaReader]), by default the readers on [classLoader]:
+ * the query side's, where the node has one; a node without one has no read side, and its start asks nothing.
  */
 @InternalWowApi
 class ManifestLoader(
@@ -173,4 +171,3 @@ internal class ManifestLoadException(val problems: List<String>) :
     IllegalStateException("The Manifest fragments could not be read:\n" + problems.joinToString("\n") { "- $it" })
 
 private val manifestLogger = KotlinLogging.logger {}
-

@@ -109,7 +109,8 @@ class ManifestLoaderReadSideTest {
         val loader = classLoader(accountManifest(null, "bank"))
         ManifestLoader(loader).load(NODE_SERVICE).contexts.map { it.name }.assert().containsExactly("bank")
 
-        write("META-INF/services/${PayloadSchemaReader::class.java.name}", RefusingReader::class.java.name.toByteArray())
+        val services = "META-INF/services/${PayloadSchemaReader::class.java.name}"
+        write(services, RefusingReader::class.java.name.toByteArray())
         problems(ManifestLoader(loader)).assert().hasSize(2).allSatisfy { it.assert().contains(": refused at [") }
     }
 }
