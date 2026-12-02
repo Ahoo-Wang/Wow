@@ -23,7 +23,6 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
-import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.OnEvent
 import me.ahoo.wow.api.annotation.Projection
@@ -265,19 +264,7 @@ internal object SubscriptionResolver {
     }
 
     private fun kindProblems(processor: KSClassDeclaration, className: String, kinds: List<Kind>): List<String> = when {
-        // The plain refusal would have the author annotate a base: a processor beside its subclasses (#7520).
-        kinds.isEmpty() && isOpenBase(processor) -> listOf(
-            "processor $className is none of @Projection, @Reactor, @Saga and is neither final nor abstract, so it " +
-                "is read as a processor: only an abstract class or an interface is a base, read through the " +
-                "processors extending it. Make $className abstract if it is a base of processors, or annotate it " +
-                "with its kind if it is one itself; annotated, a base whose subclasses are processors is one more " +
-                "processor, and each event its handlers take is handled by it as well as by each processor " +
-                "extending it",
-        )
-
-        kinds.isEmpty() -> listOf(
-            "processor $className is none of @Projection, @Reactor, @Saga: its class says which kind its handlers are",
-        )
+        kinds.isEmpty() -> listOf(ProcessorBases.kindlessProblem(processor, className))
 
         kinds.size > 1 -> listOf(
             "processor $className is ${kinds.joinToString(" and ") { it.label }}: a processor is of exactly one kind",
@@ -335,31 +322,6 @@ internal object SubscriptionResolver {
                 it
             )
         }
-
-    /**
-     * Whether [declaration] is a base class of processors rather than one: an interface or an abstract class with
-     * none of the processor kinds. Its handlers are read through the processors extending it.
-     */
-    fun isProcessorBase(declaration: KSClassDeclaration): Boolean =
-        (declaration.classKind == ClassKind.INTERFACE || Modifier.ABSTRACT in declaration.modifiers) &&
-            isKindless(declaration)
-
-    /**
-     * Whether [declaration] would be a processor base if it were abstract: a class others may extend, Kotlin's `open`
-     * or Java's not `final`, with none of the processor kinds. Not being a base, it is read as a processor. A Java
-     * enum with a constant body is not final either, but no enum can be made abstract.
-     */
-    private fun isOpenBase(declaration: KSClassDeclaration): Boolean =
-        declaration.classKind == ClassKind.CLASS &&
-            (
-                Modifier.OPEN in declaration.modifiers ||
-                    (declaration.origin == Origin.JAVA && Modifier.FINAL !in declaration.modifiers)
-                ) &&
-            isKindless(declaration)
-
-    /** Whether [declaration] has none of the processor kinds, 9.x's included. */
-    private fun isKindless(declaration: KSClassDeclaration): Boolean =
-        (KIND_ANNOTATIONS + REMOVED_KIND_ANNOTATIONS).none { declaration.hasAnnotation(it) }
 
     /** Whether the generated binding can construct [processor], or use it when it [isObject]. */
     private fun constructionProblems(

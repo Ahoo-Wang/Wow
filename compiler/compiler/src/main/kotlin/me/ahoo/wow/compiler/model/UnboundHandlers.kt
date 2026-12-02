@@ -41,7 +41,7 @@ import kotlin.reflect.KClass
  * A function of an open or abstract class or of an interface, Java's non-final classes included, is not reported: a
  * root, a state or a processor of another module may extend it and bind it, which this module's compilation cannot
  * see. A class of processor handlers that is open but not abstract is no processor base, though: it is read as a
- * processor of its own ([me.ahoo.wow.compiler.model.subscription.SubscriptionResolver.isProcessorBase]).
+ * processor of its own ([me.ahoo.wow.compiler.model.subscription.ProcessorBases.isProcessorBase]).
  */
 internal class UnboundHandlers {
     /** A handler found: the function and its annotation, with the class it belongs in. */

@@ -46,6 +46,7 @@ import me.ahoo.wow.compiler.model.source.ModelSource
 import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
 import me.ahoo.wow.compiler.model.source.SubscriptionSource
 import me.ahoo.wow.compiler.model.subscription.ModuleEvent
+import me.ahoo.wow.compiler.model.subscription.ProcessorBases
 import me.ahoo.wow.compiler.model.subscription.ScheduleJobResolver
 import me.ahoo.wow.compiler.model.subscription.SubscriptionBinding
 import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
@@ -387,7 +388,7 @@ internal class ModelSymbolProcessor(
             .filterIsInstance<KSFunctionDeclaration>()
             .mapNotNull { it.parentDeclaration as? KSClassDeclaration }
             // A processor base class is read through the processors extending it.
-            .filterNot { SubscriptionResolver.isProcessorBase(it) }
+            .filterNot { ProcessorBases.isProcessorBase(it) }
         val processors = (
             (SubscriptionResolver.KIND_ANNOTATIONS + SubscriptionResolver.REMOVED_KIND_ANNOTATIONS).asSequence()
                 .flatMap { resolver.getSymbolsWithAnnotation(it) }
