@@ -52,7 +52,7 @@ internal object ElasticsearchEventIndex {
      * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
      */
     val ADDED: Map<String, String> = mapOf(
-        ElasticsearchAccessPresence.DECLARED_FIELD to """{ "type": "object", "dynamic": true }""",
+        ElasticsearchAccessPresence.NULL_FIELD to """{ "type": "keyword" }""",
     )
 
     /** The version of the stream whose access attributes a stream document holds; see the class. */
@@ -92,7 +92,7 @@ internal object ElasticsearchEventIndex {
               },
               "access": { "type": "object", "dynamic": true },
               "accessPresent": { "type": "object", "dynamic": true },
-              "accessDeclared": { "type": "object", "dynamic": true },
+              "accessNull": { "type": "keyword" },
               "$ACCESS_VERSION": { "type": "integer" },
               "events": {
                 "type": "nested",

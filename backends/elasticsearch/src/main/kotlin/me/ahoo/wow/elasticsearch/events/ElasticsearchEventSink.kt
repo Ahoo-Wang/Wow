@@ -215,7 +215,7 @@ class ElasticsearchEventSink internal constructor(
             mapOf(
                 ACCESS_PARAM to JsonData.of(stamp.access),
                 PRESENT_PARAM to JsonData.of(ElasticsearchAccessPresence.of(stamp.access)),
-                DECLARED_PARAM to JsonData.of(ElasticsearchAccessPresence.declared(stamp.access)),
+                NULLS_PARAM to JsonData.of(ElasticsearchAccessPresence.nulls(stamp.access)),
                 AS_OF_PARAM to JsonData.of(stamp.asOf),
             ),
         )
@@ -343,8 +343,8 @@ class ElasticsearchEventSink internal constructor(
         private const val AS_OF_PARAM = "asOf"
         private const val PRESENT_PARAM = "present"
         private const val PRESENT = ElasticsearchAccessPresence.FIELD
-        private const val DECLARED_PARAM = "declared"
-        private const val DECLARED = ElasticsearchAccessPresence.DECLARED_FIELD
+        private const val NULLS_PARAM = "nulls"
+        private const val NULLS = ElasticsearchAccessPresence.NULL_FIELD
         private const val ACCESS_VERSION = ElasticsearchEventIndex.ACCESS_VERSION
 
         /** The result of an update that wrote its document; one its script left as it was is a `noop`. */
@@ -360,7 +360,7 @@ class ElasticsearchEventSink internal constructor(
                 "(stamped == params.$AS_OF_PARAM && ctx._source.${EventStreamFields.ACCESS} != params.$ACCESS_PARAM)) " +
                 "{ ctx._source.${EventStreamFields.ACCESS} = params.$ACCESS_PARAM; " +
                 "ctx._source.$PRESENT = params.$PRESENT_PARAM; " +
-                "ctx._source.$DECLARED = params.$DECLARED_PARAM; " +
+                "ctx._source.$NULLS = params.$NULLS_PARAM; " +
                 "ctx._source.$ACCESS_VERSION = params.$AS_OF_PARAM; } else { ctx.op = 'noop'; }"
     }
 }
