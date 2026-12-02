@@ -133,6 +133,41 @@ object AccessFilters {
         }
     }
 
+    /**
+     * [operands], those of one AND after normalization, split into the declared access attributes each pair
+     * `EXISTS f` and `IS_NULL f` on the same attribute asks for ("the key is there and it holds null", a policy's
+     * `IS_NULL` of a declared attribute), by field, and the other operands. [logical] resolves each AST field to its
+     * absolute logical field (for example, `admitted.field(it).logicalField`), so a relative path inside an
+     * `ElementMatchFilter` such as `state.items[].access.region` is never mistaken for a root declared attribute; the
+     * returned fields keep the original AST instances so `AdmittedQuery.field` lookups stay intact. A declared
+     * attribute is a path `access.<name>` that is no built-in ([AccessAttribute.BUILT_IN]). A backend that answers
+     * "there and null" in one predicate compiles each named attribute so, in place of its two operands; the pair means
+     * the same under a NOT, in a NOR or inside an OR, so the one predicate does too.
+     */
+    fun declaredNulls(
+        operands: List<FilterExpression>,
+        logical: (QueryField<*>) -> QueryField<*> = { it },
+    ): Pair<List<QueryField<*>>, List<FilterExpression>> {
+        val nulls = operands.filterIsInstance<IsNullFilter>().mapNotNullTo(HashSet()) { declaredOf(logical(it.field)) }
+        val fields = operands.filterIsInstance<ExistsFilter>().map { it.field }
+            .filter { declaredOf(logical(it)) in nulls }.distinctBy { logical(it).path }
+        if (fields.isEmpty()) return emptyList<QueryField<*>>() to operands
+        val names = fields.mapNotNullTo(HashSet()) { declaredOf(logical(it)) }
+        val rest = operands.filterNot {
+            val paired = (it as? ExistsFilter)?.field ?: (it as? IsNullFilter)?.field
+            paired != null && declaredOf(logical(paired)) in names
+        }
+        return fields to rest
+    }
+
+    /** The declared access attribute [field] is, `access.<name>`; null for any other field, a built-in's included. */
+    fun declaredOf(field: QueryField<*>): String? {
+        val name = field.path.removePrefix(ACCESS_PREFIX)
+        return name.takeIf { it != field.path && it.isNotEmpty() && '.' !in it && it !in AccessAttribute.BUILT_IN }
+    }
+
+    private const val ACCESS_PREFIX = "access."
+
     /** [value] as a record stores it: an enum by the name Jackson writes, an integer as a long, any other as it is. */
     private fun stored(value: Any): Any = when (value) {
         is Enum<*> -> WowJson.mapper.valueToTree<JsonNode>(value).stringValue()
