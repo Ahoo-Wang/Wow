@@ -395,8 +395,9 @@ class LedgerCommandsTest {
     }
 
     private companion object {
-        val CAUSATION = Causation("root-1", "ops.parked/(0)/entry-1@2")
-        val PARKED_ENTRY: AggregateRef = me.ahoo.wow.api.aggregate.AggregateType("ops", "parked").ref("(0)", "entry-1")
+        val CAUSATION = Causation("root-1", "ops.parked/(platform)/entry-1@2")
+        val PARKED_ENTRY: AggregateRef =
+            me.ahoo.wow.api.aggregate.AggregateType("ops", "parked").ref("(platform)", "entry-1")
         const val NAME = "Projector.onCart"
         val ALICE = Operator("alice", "t")
         val X1 = cart("x1")

@@ -22,8 +22,9 @@ import type { TokenStorage } from "@ahoo-wang/cosec-fetcher";
  * reads from the token too. A development run of the service (its `dev`
  * profile) reads it from request headers instead (the host's development
  * callers): `Wow-User` names the operator — without it the service answers
- * 401 — `Wow-Tenant` its tenant (`(0)`, the tenant the services' ledgers
- * publish to), `Wow-Roles` its roles ({@link callerHeaders}).
+ * 401 — `Wow-Tenant` its tenant (`(platform)`, the platform's tenant, where
+ * the services' ledgers publish every tenant's entries and whose callers alone
+ * hold the ops roles), `Wow-Roles` its roles ({@link callerHeaders}).
  */
 export interface OpsCaller {
   user: string;
@@ -41,8 +42,15 @@ export const OPERATOR_ROLE = "ops.operator";
 /** The role that reads the entries and may not act on them (`OpsRoles.VIEWER`). */
 export const VIEWER_ROLE = "ops.viewer";
 
-/** Wow's default tenant: the one the services' ledgers publish to. */
-export const DEFAULT_TENANT = "(0)";
+/**
+ * The platform's tenant, a caller of headers' by default: the services'
+ * ledgers publish every tenant's entries there, and the ops roles are platform
+ * roles, which count only for a caller of that tenant.
+ */
+export const DEFAULT_TENANT = "(platform)";
+
+/** CoSec's default tenant, Wow's too: a token's tenant when it names none. */
+const COSEC_DEFAULT_TENANT = "(0)";
 
 /** Roles as a header lists them: comma-separated, blanks dropped. */
 export function parseRoles(value: string): string[] {
@@ -52,12 +60,19 @@ export function parseRoles(value: string): string[] {
     .filter((role) => role !== "");
 }
 
-/** Whether `caller` may act on the entries, as the service decides it. */
+/**
+ * Whether `caller` holds the role that acts on the entries. The service also
+ * requires the platform's tenant, where the role counts, and refuses it to a
+ * caller of any other with a problem that says so.
+ */
 export function isOperator(caller: OpsCaller | null): boolean {
   return caller?.roles.includes(OPERATOR_ROLE) ?? false;
 }
 
-/** Whether `caller` may read the entries, as the service decides it: an operator reads what it acts on. */
+/**
+ * Whether `caller` holds a role that reads the entries: an operator reads what
+ * it acts on. The service also requires the platform's tenant ({@link isOperator}).
+ */
 export function isReader(caller: OpsCaller | null): boolean {
   return isOperator(caller) || (caller?.roles.includes(VIEWER_ROLE) ?? false);
 }
@@ -88,7 +103,8 @@ export function readCaller(value: string | null): OpsCaller | null {
 
 /**
  * The caller of the CoSec token `tokens` holds, or `null` without one that is
- * still valid. CoSec's default tenant is Wow's, `(0)`.
+ * still valid. A token that names no tenant is of CoSec's default tenant,
+ * `(0)`, whose callers the service refuses the ops roles to.
  */
 export function tokenCaller(tokens: TokenStorage | null): OpsCaller | null {
   if (!tokens?.authenticated) return null;
@@ -96,7 +112,7 @@ export function tokenCaller(tokens: TokenStorage | null): OpsCaller | null {
   if (!payload?.sub) return null;
   return {
     user: payload.sub,
-    tenant: payload.tenantId || DEFAULT_TENANT,
+    tenant: payload.tenantId || COSEC_DEFAULT_TENANT,
     roles: Array.isArray(payload.roles) ? payload.roles : [],
     via: "cosec",
     ...(typeof payload.exp === "number"

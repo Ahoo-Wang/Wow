@@ -44,7 +44,7 @@ async function open(page: Page, caller: Caller | null, path = "/#/parked") {
       if (who)
         localStorage.setItem(
           "wow-ops-console.caller",
-          JSON.stringify({ ...who, tenant: "(0)" }),
+          JSON.stringify({ ...who, tenant: "(platform)" }),
         );
     },
     [caller] as const,

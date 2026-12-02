@@ -63,24 +63,30 @@ fun Answer.assertOk(): Answer {
 /** The ids of the snapshots of a list, in their order. */
 val Answer.ids: List<String> get() = json.values().map { it["aggregateId"].asString() }
 
-/** Who sends a request: the headers the host's development callers read. */
+/**
+ * Who sends a request: the headers the host's development callers read. The entries are in the platform's tenant,
+ * `(platform)`, so the service's callers are of that tenant, whose callers alone hold the ops roles (#7510).
+ */
 data class Who(val headers: Map<String, String>) {
     companion object {
         /** An operator, who reads the entries and acts on them. */
-        val OPERATOR: Who = Who(mapOf(USER to "alice", ROLES to OpsRoles.OPERATOR))
+        val OPERATOR: Who = Who(mapOf(USER to "alice", TENANT to Caller.PLATFORM_TENANT, ROLES to OpsRoles.OPERATOR))
 
         /** A viewer, who reads the entries and may not act on them. */
-        val VIEWER: Who = Who(mapOf(USER to "victor", ROLES to OpsRoles.VIEWER))
+        val VIEWER: Who = Who(mapOf(USER to "victor", TENANT to Caller.PLATFORM_TENANT, ROLES to OpsRoles.VIEWER))
 
-        /** A caller of the tenant with no role. */
-        val ROLELESS: Who = Who(mapOf(USER to "nora"))
+        /** A caller of the platform's tenant with no role. */
+        val ROLELESS: Who = Who(mapOf(USER to "nora", TENANT to Caller.PLATFORM_TENANT))
 
-        /** A caller of the tenant with a role of another service alone. */
-        val STRANGER: Who = Who(mapOf(USER to "sam", ROLES to "someone.else"))
+        /** A caller of the platform's tenant with a role of another service alone. */
+        val STRANGER: Who = Who(mapOf(USER to "sam", TENANT to Caller.PLATFORM_TENANT, ROLES to "someone.else"))
 
-        /** A caller of another tenant. */
+        /**
+         * A caller of the default tenant, `(0)`, where the entries were before #7510, given the operator's role by that
+         * tenant: a platform role outside the platform's tenant, which the edge refuses.
+         */
         val OUTSIDER: Who = Who(
-            mapOf(USER to "olga", TENANT to "t-other", ROLES to OpsRoles.OPERATOR),
+            mapOf(USER to "olga", TENANT to Caller.DEFAULT_TENANT, ROLES to OpsRoles.OPERATOR),
         )
 
         /** No caller: no `Wow-User`. */
