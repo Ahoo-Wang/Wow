@@ -128,7 +128,7 @@ class SensitiveAnyGetterValuesTest {
     fun `a sensitive value type as the values of a getter any-getter fails, naming the class, the any-getter and the type`() {
         refusal(IbanExtras::class.java).assert().isEqualTo(
             "Sensitive values among the entries of an any-getter: ${IbanExtras::class.java.name}'s any-getter " +
-                "getExtras holds the @Sensitive value type ${ExtraIban::class.java.name}. " +
+                "extras holds the @Sensitive value type ${ExtraIban::class.java.name}. " +
                 AnyGetterValues.REMEDY,
         )
     }
@@ -151,21 +151,21 @@ class SensitiveAnyGetterValuesTest {
     @Test
     fun `a sensitive property one level down fails`() {
         refusal(WalletExtras::class.java).assert()
-            .contains("${WalletExtras::class.java.name}'s any-getter getExtras holds the @Sensitive value ")
+            .contains("${WalletExtras::class.java.name}'s any-getter extras holds the @Sensitive value ")
             .contains("${ExtraWallet::class.java.name}.card.number")
     }
 
     @Test
     fun `a recursive type that holds a sensitive value type fails`() {
         refusal(TreeExtras::class.java).assert()
-            .contains("${TreeExtras::class.java.name}'s any-getter getExtras holds the @Sensitive value ")
+            .contains("${TreeExtras::class.java.name}'s any-getter extras holds the @Sensitive value ")
             .contains("${ExtraTree::class.java.name}.iban")
     }
 
     @Test
     fun `a sensitive value type as the map's keys fails, each key being written as a property's name`() {
         refusal(IbanKeyedExtras::class.java).assert().contains(
-            "${IbanKeyedExtras::class.java.name}'s any-getter getExtras holds the @Sensitive value type " +
+            "${IbanKeyedExtras::class.java.name}'s any-getter extras holds the @Sensitive value type " +
                 ExtraIban::class.java.name,
         )
     }
@@ -173,7 +173,7 @@ class SensitiveAnyGetterValuesTest {
     @Test
     fun `an open class among the values whose own any-getter holds a sensitive value fails, naming that class`() {
         refusal(BagExtras::class.java).assert().contains(
-            "${IbanBag::class.java.name}'s any-getter getMore holds the @Sensitive value type " +
+            "${IbanBag::class.java.name}'s any-getter more holds the @Sensitive value type " +
                 ExtraIban::class.java.name,
         )
     }
@@ -185,7 +185,7 @@ class SensitiveAnyGetterValuesTest {
                 "${JavaSecretCard::class.java.name}.number",
         )
         refusal(JavaCardExtrasByGetter::class.java).assert().contains(
-            "${JavaCardExtrasByGetter::class.java.name}'s any-getter getExtras holds the @Sensitive value " +
+            "${JavaCardExtrasByGetter::class.java.name}'s any-getter extras holds the @Sensitive value " +
                 "${JavaSecretCard::class.java.name}.number",
         )
         refusal(JavaIbanExtrasByMethod::class.java).assert().contains(

@@ -35,8 +35,10 @@ import java.lang.reflect.Method
  * a key it never writes, is no property of the schema ([isAnyGetterPlace], #7761), and a query mark on it or on the
  * any-getter fails the generation ([marked]): the entries are under keys the schema does not declare, so no read would
  * mask them and no query would name them by the mark. For the same reason a sensitive value among the values of the
- * any-getter's map, at any depth, fails the generation ([AnyGetterValues], #7771): a read takes an entry as a value of
- * unknown kind and leaves it as stored.
+ * any-getter's map, by their declared type at any depth, fails the generation ([AnyGetterValues], #7771): a read takes
+ * an entry as a value of unknown kind and leaves it as stored. A value declared `Any?`, an interface, an abstract or
+ * open class with no listed subtypes, or a sealed type with no type id is read as declared, so a sensitive value a
+ * subtype holds at run time is not seen.
  */
 internal object OpenClasses {
     private const val TYPE = "type"

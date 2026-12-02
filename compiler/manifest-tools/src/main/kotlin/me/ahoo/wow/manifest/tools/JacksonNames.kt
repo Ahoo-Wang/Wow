@@ -45,13 +45,13 @@ internal class JacksonNames(
         // not only on the field or the getter the module reads: no read answers such a property.
         builder.forFields().withWriteOnlyCheck(::writeOnly)
         // A class Jackson writes more of than its properties is open ([OpenClasses]).
-        builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, context ->
+        builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
             if (OpenClasses.isObject(attributes)) {
                 val type = scope.type.erasedType
                 val description = getBeanDescriptionForClass(scope.type)
                 OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
                 // Its any-getter's values, which the build reads for sensitive ones ([AnyGetterValues]).
-                anyGetters.note(type, description, context.typeContext)
+                anyGetters.note(scope.type, description) { written.anyGetterPlace(type) }
             }
         }
     }

@@ -98,6 +98,10 @@ import java.lang.reflect.Type
  *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail. So does one that holds a
  *   recursive type whose values hold a `@Sensitive` value, naming the cycle: no path reaches a value below the
  *   recursion, which a masked read would answer raw.
+ * - A class whose any-getter's map can hold a `@Sensitive` value, by its values' declared type at any depth or by its
+ *   keys, fails the generation, naming the class, the any-getter and the sensitive type or property, as does one whose
+ *   values' class the generator cannot describe ([AnyGetterValues]): Wow's JSON writes the entries under keys the
+ *   schema does not declare, which no read masks.
  * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
  *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
  *   writes the inner member's properties without the outer prefix and reads them with it.
@@ -249,8 +253,10 @@ internal class SchemaIntrospector(
         }.toMap()
     }
 
-    @Suppress("UNCHECKED_CAST")
-    /** The schemas of [types] under their keys, and of the types they refer to under theirs, as [generator] writes them. */
+    /**
+     * The schemas [generator] writes of [types] and of the types they refer to: each of [types] under its key, or
+     * under its definition's where the generator defines it, the others under their definitions' keys.
+     */
     private fun generated(generator: SchemaGenerator, types: Map<String, Type>): Map<String, Map<String, Any?>> {
         val builder = generator.buildMultipleSchemaDefinitions()
         val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
@@ -262,6 +268,7 @@ internal class SchemaIntrospector(
         return NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun schemaMap(schema: Any): Map<String, Any?> =
         mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
 
