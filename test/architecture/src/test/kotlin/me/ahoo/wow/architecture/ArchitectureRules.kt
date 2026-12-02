@@ -344,7 +344,10 @@ object ArchitectureRules {
      */
     val ALLOWED_SERVER_DEPENDENCIES: Map<WowProject, Set<String>> = mapOf(
         OPS_SERVER to setOf("ops-domain", "spring-boot", "kafka", "mongo", "postgres", "query", "cosec", "observability"),
-        VIEW_STORE_SERVER to setOf("view-store-domain", "spring-boot", "mongo", "postgres", "query", "cosec", "observability"),
+        // Kafka: the commands other contexts send the view store, in its optional `kafka` profile.
+        VIEW_STORE_SERVER to setOf(
+            "view-store-domain", "spring-boot", "kafka", "mongo", "postgres", "query", "cosec", "observability",
+        ),
         // ClickHouse: the warehouse its catalog reads (decision D241), whose client the host builds.
         ANALYTICS_CATALOG_SERVER to setOf(
             "analytics-catalog-domain", "spring-boot", "mongo", "postgres", "clickhouse", "query", "cosec", "observability",
