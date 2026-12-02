@@ -1,0 +1,228 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.SnapshotProperties
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+// The shapes of the compiler's AnyGetterShapesTest, each with the constants the compiler generates of it (#7779).
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+@JacksonAnnotationsInside
+@JsonAnyGetter
+annotation class AnyShapeEntries
+
+class AnyShapeFieldAndMethodState(val id: String) {
+    @field:JsonAnyGetter
+    val extras: Map<String, Any?> = mapOf("count" to 1)
+
+    @JsonAnyGetter
+    fun more(): Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+object AnyShapeFieldAndMethodStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+}
+
+open class AnyShapeMarkedBase {
+    @field:JsonAnyGetter
+    open val extras: Map<String, Any?> = mapOf("count" to 1)
+}
+
+class AnyShapeRedeclaredState(val id: String) : AnyShapeMarkedBase() {
+    override val extras: Map<String, Any?> = mapOf("count" to 2)
+}
+
+object AnyShapeRedeclaredStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+}
+
+class AnyShapeJvmFieldState(val id: String) {
+    @JvmField
+    @field:JsonAnyGetter
+    @field:JsonProperty("more")
+    val extras: Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+object AnyShapeJvmFieldStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__MORE: QueryField<Map<String, Any?>> = QueryField.of("state.more")
+}
+
+// Kotlin refuses a property over a Java getter ("overrides nothing"), so the getter is implemented by a function.
+class AnyShapeJavaInterfaceState(val id: String) : JavaExtrasSource {
+    override fun getExtras(): Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+object AnyShapeJavaInterfaceStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+}
+
+interface AnyShapePlainSku {
+    fun sku(): Map<String, Any?>
+}
+
+interface AnyShapeMarkedSku {
+    @JsonAnyGetter
+    fun sku(): Map<String, Any?>
+}
+
+class AnyShapeTwoPathsState(val id: String, val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
+    override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+object AnyShapeTwoPathsStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__SKU: QueryField<String> = QueryField.of("state.sku")
+}
+
+class AnyShapeDisabledThenBundleState(val id: String) {
+    @get:JsonAnyGetter(enabled = false)
+    @get:AnyShapeEntries
+    val extras: Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+object AnyShapeDisabledThenBundleStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__EXTRAS: QueryField<Map<String, Any?>> = QueryField.of("state.extras")
+}
+
+// The two-paths shape below the state, in a property and in a list's elements, beside constants the mark explains,
+// one in the any-getter's class.
+class AnyShapeLine(val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
+    @set:JsonIgnore
+    var note: String = "n"
+
+    override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+class AnyShapeNestedState(val id: String, val line: AnyShapeLine, val lines: List<AnyShapeLine>) {
+    @set:JsonIgnore
+    var secret: String = "s"
+}
+
+object AnyShapeNestedStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__LINE__SKU: QueryField<String> = QueryField.of("state.line.sku")
+    val STATE__LINES__SKU: QueryField<String> = QueryField.of("state.lines.sku")
+    val STATE__LINE__NOTE: QueryField<String> = QueryField.of("state.line.note")
+    val STATE__GONE__SKU: QueryField<String> = QueryField.of("state.gone.sku")
+    val STATE__SECRET: QueryField<String> = QueryField.of("state.secret")
+}
+
+/**
+ * What the build does with each shape of an any-getter the compiler reads otherwise than Jackson (#7779), as both
+ * stand: the state schema, and the completion's check of the compiler's constants against it ([StateQueryFields]).
+ * A constant whose path is the place of its class's any-getter fails, naming the any-getter as the cause; a property
+ * Jackson writes and the compiler dropped passes, its constant missing.
+ */
+class AnyGetterShapesFieldsTest {
+    @Test
+    fun `a field any-getter beside a method one passes, the written property's constant missing`(@TempDir dir: File) {
+        complete(dir, AnyShapeFieldAndMethodState::class.java).assert().isEqualTo(listOf("state.extras", "state.id"))
+    }
+
+    @Test
+    fun `a property redeclared over a superclass's marked field passes, its constant missing`(@TempDir dir: File) {
+        complete(dir, AnyShapeRedeclaredState::class.java).assert().isEqualTo(listOf("state.extras", "state.id"))
+    }
+
+    @Test
+    fun `a Kotlin function implementing a Java interface's marked getter passes, as both agree`(@TempDir dir: File) {
+        complete(dir, AnyShapeJavaInterfaceState::class.java).assert().isEqualTo(listOf("state.id"))
+    }
+
+    @Test
+    fun `a field that is its own accessor under a rename fails, naming the any-getter`(@TempDir dir: File) {
+        refusal(dir, AnyShapeJvmFieldState::class.java).assert().isEqualTo(
+            "Query fields of states that name paths their state's schema does not hold: " +
+                "${AnyShapeJvmFieldState::class.java.name}: AnyShapeJvmFieldStateProperties.STATE__MORE names " +
+                "state.more, the place of the entries of AnyShapeJvmFieldState's any-getter. Jackson writes no such " +
+                "path, so every query naming the constant is refused: $ANY_GETTER_REMEDY.",
+        )
+    }
+
+    @Test
+    fun `a member over two supertypes' declarations fails, naming the any-getter`(@TempDir dir: File) {
+        refusal(dir, AnyShapeTwoPathsState::class.java).assert().contains(
+            "AnyShapeTwoPathsStateProperties.STATE__SKU names state.sku, the place of the entries of " +
+                "AnyShapeTwoPathsState's any-getter. ",
+            ANY_GETTER_REMEDY,
+        ).doesNotContain("@JsonIgnore")
+    }
+
+    @Test
+    fun `a direct disabled any-getter beside a bundle listed after it fails, naming the any-getter`(
+        @TempDir dir: File,
+    ) {
+        refusal(dir, AnyShapeDisabledThenBundleState::class.java).assert().contains(
+            "AnyShapeDisabledThenBundleStateProperties.STATE__EXTRAS names state.extras, the place of the entries of " +
+                "AnyShapeDisabledThenBundleState's any-getter. ",
+            ANY_GETTER_REMEDY,
+        ).doesNotContain("@JsonIgnore")
+    }
+
+    @Test
+    fun `below the state the any-getter's class is named, and a constant not its place keeps the mark's remedy`(
+        @TempDir dir: File,
+    ) {
+        refusal(dir, AnyShapeNestedState::class.java).assert().isEqualTo(
+            "Query fields of states that name paths their state's schema does not hold: " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINE__SKU names " +
+                "state.line.sku, the place of the entries of AnyShapeLine's any-getter; " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINES__SKU names " +
+                "state.lines.sku, the place of the entries of AnyShapeLine's any-getter; " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINE__NOTE names " +
+                "state.line.note; " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__GONE__SKU names " +
+                "state.gone.sku; " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__SECRET names " +
+                "state.secret. Jackson writes no such path, so every query naming the constant is refused: mark " +
+                "the property @JsonIgnore where the compiler reads the mark, on the property or its getter, and the " +
+                "compiler generates no constant for it; $ANY_GETTER_REMEDY.",
+        )
+    }
+
+    /** The paths of [state]'s schema, its fragment completed as the plugin's worker completes it, sorted. */
+    private fun complete(dir: File, state: Class<*>): List<String> {
+        val fragment = File(dir, "fragment.json")
+        val output = File(dir, "completed.json")
+        ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(state), fragment)
+        ManifestTools.completeFragment(fragment, output, emptyMap())
+        val completed = ManifestJson.read(output)
+        return StateFields.of(completed.contexts.single().aggregates.single().state.schema, completed.defs)
+            .map { it.path }.sorted()
+    }
+
+    /** The failure of [state]'s completion. */
+    private fun refusal(dir: File, state: Class<*>): String =
+        assertThrows<IllegalStateException> { complete(dir, state) }.message.orEmpty()
+
+    private companion object {
+        const val ANY_GETTER_REMEDY = "where a path is the place of its class's any-getter, Wow's JSON writes the " +
+            "any-getter's entries there and no key of the property, and the compiler read the any-getter " +
+            "otherwise: declare it with @JsonAnyGetter directly on the property's getter (@get:JsonAnyGetter), or " +
+            "directly on a function named as no property, which the compiler reads as Jackson does, and it " +
+            "generates no constant for it"
+    }
+}
