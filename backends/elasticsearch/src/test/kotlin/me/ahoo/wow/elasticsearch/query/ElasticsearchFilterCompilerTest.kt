@@ -281,6 +281,34 @@ class ElasticsearchFilterCompilerTest {
     }
 
     @Test
+    fun `declared access null pair compiles to one term on accessNull, and exists reads present or accessNull`() {
+        val region = QueryField("access.region")
+        val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
+        val nullTerm = term { it.field("accessNull").value("region") }
+        assertQuery(
+            ElasticsearchFilterCompiler.compileAdmitted(pair),
+            bool { it.filter(nullTerm) },
+        )
+        assertQuery(
+            ElasticsearchFilterCompiler.compileAdmitted(ExistsFilter(region)),
+            bool { it.should(present("accessPresent.region"), nullTerm).minimumShouldMatch("1") },
+        )
+        assertQuery(
+            ElasticsearchFilterCompiler.compileAdmitted(ElementMatchFilter(QueryField("state.items"), pair)),
+            nested {
+                it.path("storage.items").query(
+                    bool { inner ->
+                        inner.filter(
+                            exists { e -> e.field("storage.items.access.region") },
+                            bool { n -> n.mustNot(exists { e -> e.field("storage.items.access.region") }) },
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    @Test
     fun `relative time filter should normalize before compilation`() {
         ElasticsearchFilterCompiler.compileAdmitted(TodayFilter(QueryField("state.time")))._kind().assert()
             .isEqualTo(Query.Kind.Bool)
@@ -415,6 +443,14 @@ class ElasticsearchFilterCompilerTest {
                         QueryCapability.FULL_TEXT_TERMS,
                         QueryCapability.FULL_TEXT_PHRASE,
                     ),
+                )
+                put(
+                    QueryField("access.region"),
+                    nativeBindings(QueryField("accessPresent.region"), QueryCapability.PRESENCE),
+                )
+                put(
+                    QueryField("state.items.access.region"),
+                    nativeBindings(QueryField("storage.items.access.region"), QueryCapability.PRESENCE),
                 )
                 put(
                     QueryField("state.items._id"),

@@ -29,8 +29,8 @@ import me.ahoo.wow.spi.json.WowJson
  *
  * | Table | Paths |
  * | --- | --- |
- * | `_state_events` | `state.<path>`, each event's `events.body.<path>`, a schedule's `events.body.command` |
- * | `_state` | `state.<path>` |
+ * | `_state_events` | `state.<path>`, `state_numbers`, each event's `events.body.<path>`, a schedule's `events.body.command` |
+ * | `_state` | `state.<path>`, `state_numbers`, the flat column of each top-level property |
  * | `_events` | each event's `body.<path>`, a schedule's `body.command` |
  * | `_state_flat` | the flat column of a top-level property |
  *
@@ -63,6 +63,7 @@ internal object CatalogEntries {
     private const val TENANT_COLUMN = "tenant_id"
     private const val OWNER_COLUMN = "owner_id"
     private const val SPACE_COLUMN = "space_id"
+    private const val STATE_NUMBERS = "state_numbers"
 
     /** The entries of [aggregate]'s tables in [schema], its rows read as [access] says ([CatalogEntry.access]). */
     fun of(
@@ -94,15 +95,17 @@ internal object CatalogEntries {
             columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
             access = access,
         )
+        val flat = flat(state, schema.flatColumns)
+        val numbers = stateNumbers(state)
         return buildList {
             if (schema.aggregate.history) {
-                add(entry(schema.stateEvents, STATE_EVENTS, state + withPrefix("events.body")))
+                add(entry(schema.stateEvents, STATE_EVENTS, state + numbers + withPrefix("events.body")))
             }
-            add(entry(schema.state, STATE, state))
+            add(entry(schema.state, STATE, state + flat + numbers))
             if (schema.aggregate.history) {
                 add(entry(schema.events, EVENTS, withPrefix("body")))
             }
-            add(entry(schema.stateFlat, STATE_FLAT, flat(state, schema.flatColumns)))
+            add(entry(schema.stateFlat, STATE_FLAT, flat))
         }
     }
 
@@ -113,6 +116,17 @@ internal object CatalogEntries {
             val property = mark.path.removePrefix("$STATE.").takeUnless { it == mark.path || '.' in it }
             property?.let(byProperty::get)?.let { mark.copy(path = it.name) }
         }
+    }
+
+    /** `state_numbers` holds top-level numbers of `state`: marked whole when `state` or a top-level property is sensitive. */
+    private fun stateNumbers(state: List<Mark>): List<Mark> {
+        val topLevel = state.filter { mark ->
+            mark.level != null && (
+                mark.path == STATE || mark.path.removePrefix("$STATE.").let { it != mark.path && '.' !in it }
+                )
+        }
+        val highest = topLevel.maxWithOrNull(SchemaMarks.LEVEL_ORDER) ?: return emptyList()
+        return listOf(Mark(path = STATE_NUMBERS, level = highest.level, writeOnly = topLevel.any { it.writeOnly }))
     }
 }
 
@@ -199,8 +213,7 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
      */
     private fun merge(marks: List<Mark>): List<Mark> = marks.groupBy { it.path }.map { (_, same) ->
         // Of one level, the mask that keeps nothing: a write-only mark's, whatever a @Sensitive beside it keeps.
-        val rank = compareBy<Mark> { mark -> LEVELS.indexOf(mark.level).takeIf { it >= 0 } ?: LEVELS.size }
-        val sensitive = same.filter { it.level != null }.maxWithOrNull(rank.thenBy { it.mask.isEmpty() })
+        val sensitive = same.filter { it.level != null }.maxWithOrNull(LEVEL_ORDER.thenBy { it.mask.isEmpty() })
         val reference = same.firstOrNull { it.referenceAggregate != null }
         Mark(
             path = same.first().path,
@@ -217,7 +230,7 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
 
     private fun join(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
 
-    private companion object {
+    internal companion object {
         const val REF = "\$ref"
         const val KEY = "{key}"
         const val SENSITIVE = "x-wow-sensitive"
@@ -228,5 +241,10 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
 
         /** The sensitivity levels as the catalog stores them, by their wire names, lowest first. */
         val LEVELS = SensitivityLevel.entries.map(WireNames::of)
+
+        /** Ranks sensitivity levels lowest first, with any level this version does not know above all known ones. */
+        val LEVEL_ORDER: Comparator<Mark> = compareBy { mark ->
+            LEVELS.indexOf(mark.level).takeIf { it >= 0 } ?: LEVELS.size
+        }
     }
 }

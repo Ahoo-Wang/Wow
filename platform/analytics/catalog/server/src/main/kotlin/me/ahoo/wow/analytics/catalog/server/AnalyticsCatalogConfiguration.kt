@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
@@ -34,6 +35,7 @@ import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -70,14 +72,15 @@ import kotlin.time.toKotlinDuration
  *   catalog, its datasets' warehouse, and the host's Sink and dataset backend share, closed with the context.
  * - The catalog: the [WarehouseCatalog] of the ClickHouse server that client reaches, over
  *   `wow.analytics.catalog.databases` (`wow.clickhouse.database` when none), or [WarehouseCatalog.NONE] without one; the [TrustedWriters] of `wow.analytics.catalog.trusted-writers`; the
- *   [KnownAggregates] of the sources' snapshots; the [DatasetSources] a dataset's definition is checked against,
+ *   [KnownAggregates] of the sources' snapshots (plus the host's own Manifest aggregates for dataset name checks); the [DatasetSources] a dataset's definition is checked against,
  *   the sources' latest states; and the [CatalogWatcher] that syncs what changed every
  *   `wow.analytics.catalog.refresh-interval`, unless `wow.analytics.catalog.watch.enabled=false`.
  * - The datasets (-2): the [DatasetWarehouse] their versions' views are created in, on the same
  *   ClickHouse server ([DatasetWarehouse.NONE] without one), the [DatasetPolicy] of `wow.analytics.catalog.datasets.*`,
  *   and, unless `wow.analytics.catalog.datasets.serving.enabled=false`, the [DatasetPublicationWatcher] that serves the published
  *   versions on this node, with its readiness (`datasetPublications`, out of service until its first read) and its
- *   metrics (`wow.analytics.catalog.datasets.sync.age`, `wow.analytics.catalog.datasets.publication.lag`, seconds).
+ *   metrics (`wow.analytics.catalog.datasets.sync.age`, `wow.analytics.catalog.datasets.publication.lag`, seconds,
+ *   and `wow.analytics.catalog.datasets.refused`).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AnalyticsCatalogProperties::class)
@@ -141,8 +144,17 @@ class AnalyticsCatalogConfiguration {
         TrustedWriters.of(properties.trustedWriters)
 
     @Bean
-    fun knownAggregates(queries: ObjectProvider<NodeQueryApi>): KnownAggregates =
-        QueriedKnownAggregates { queries.getObject() }
+    fun knownAggregates(
+        queries: ObjectProvider<NodeQueryApi>,
+        manifest: ObjectProvider<Manifest>,
+    ): KnownAggregates = QueriedKnownAggregates(
+        local = { manifest.ifAvailable?.let(::aggregatesOf).orEmpty() },
+        queries = { queries.getObject() },
+    )
+
+    private fun aggregatesOf(manifest: Manifest): Set<AggregateType> = manifest.contexts.flatMap { context ->
+        context.aggregates.map { AggregateType(context.name, it.name) }
+    }.toSet()
 
     @Bean
     fun datasetSources(queries: ObjectProvider<NodeQueryApi>): DatasetSources =
@@ -224,6 +236,9 @@ class AnalyticsCatalogConfiguration {
                 .description("Seconds the newest publication the node applied took to be served.")
                 .baseUnit("seconds")
                 .register(registry)
+            Gauge.builder(DATASETS_REFUSED, watcher) { it.refused.size.toDouble() }
+                .description("Published datasets this node refused to serve.")
+                .register(registry)
         }
         return watcher
     }
@@ -233,7 +248,12 @@ class AnalyticsCatalogConfiguration {
     @ConditionalOnProperty(prefix = DATASETS, name = ["serving.enabled"], matchIfMissing = true)
     fun datasetPublicationsHealthIndicator(watcher: DatasetPublicationWatcher): HealthIndicator = HealthIndicator {
         if (watcher.synced) {
-            Health.up().withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString()).build()
+            val builder = Health.up().withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString())
+            val refused = watcher.refused
+            if (refused.isNotEmpty()) {
+                builder.withDetail("refused", refused.mapKeys { (name, _) -> name.toString() })
+            }
+            builder.build()
         } else {
             Health.outOfService().withDetail("reason", "the datasets' publications were never read").build()
         }
@@ -282,6 +302,9 @@ class AnalyticsCatalogConfiguration {
 
         /** Gauge, in seconds: how long the newest publication the node applied took to be served. */
         const val DATASETS_PUBLICATION_LAG: String = "wow.analytics.catalog.datasets.publication.lag"
+
+        /** Gauge: published datasets this node refused to serve. */
+        const val DATASETS_REFUSED: String = "wow.analytics.catalog.datasets.refused"
         private const val MILLIS = 1000.0
 
         private val logger = KotlinLogging.logger {}

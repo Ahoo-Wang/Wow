@@ -19,6 +19,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.wait.WaitContext
@@ -90,6 +91,7 @@ internal class Receipts internal constructor(
             is CommandReceipt.Committed<*> -> handle(receipt, entry.transport?.wait)
             else -> handle(receipt as CommandReceipt.Rejected<*>)
         }
+        HandledEntry.NOTHING
     }
 
     /**

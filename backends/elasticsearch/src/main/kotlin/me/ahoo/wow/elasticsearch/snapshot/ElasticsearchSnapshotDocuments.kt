@@ -90,7 +90,7 @@ internal object ElasticsearchSnapshotDocuments {
         put(DELETED, snapshot.deleted)
         set(ACCESS, AccessValues.json(snapshot.access))
         set(ElasticsearchAccessPresence.FIELD, ElasticsearchAccessPresence.json(snapshot.access))
-        set(ElasticsearchAccessPresence.DECLARED_FIELD, ElasticsearchAccessPresence.declaredJson(snapshot.access))
+        set(ElasticsearchAccessPresence.NULL_FIELD, ElasticsearchAccessPresence.nullsJson(snapshot.access))
         put(FIRST_EVENT_TIME, snapshot.firstEventTime)
         put(LAST_EVENT_TIME, snapshot.lastEventTime)
         set(OPERATOR, operator(snapshot.operator))

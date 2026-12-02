@@ -95,6 +95,9 @@ object SensitiveSchemas {
     /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
     private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
 
+    /** The keywords that hold a reference: `$ref`, and those no walk follows (a Manifest's check counts each). */
+    internal val REFERENCES: Set<String> = setOf(REF) + UNFOLLOWED
+
     /** The keys whose object maps names, not keywords, to schemas. */
     private val NAMED = setOf(
         PROPERTIES,

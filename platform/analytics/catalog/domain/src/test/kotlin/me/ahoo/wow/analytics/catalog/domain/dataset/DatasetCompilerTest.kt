@@ -96,7 +96,10 @@ class DatasetCompilerTest {
             1
         )
         artifact.ddl.assert().isEqualTo(golden("labels"))
-        artifact.approvals.assert().containsExactly("The column big computes from the sensitive values [o.phone].")
+        artifact.approvals.assert().containsExactly(
+            "The column big computes from the sensitive values [o.phone (DISPLAY)].",
+            "The filter 2 reads the sensitive values [o.phone (DISPLAY)].",
+        )
     }
 
     @Test

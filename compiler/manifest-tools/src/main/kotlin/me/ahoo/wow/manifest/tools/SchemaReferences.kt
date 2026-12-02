@@ -16,11 +16,13 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.manifest.Manifest
 
 /**
- * The rule that no reference of a Manifest dangles (#7294): every `#/$defs/<key>` a document holds, anywhere (a
- * command's schema, a subscription's reference by class, an event taken by type, a schema's own `$ref`), has its
- * schema under `<key>` in the same document's `$defs`. The writers of a module's completed fragment and of a context's
- * contract hold their output to it, and the merge each fragment on the class path ([ManifestTools.merge]), as a node's
- * start holds its own.
+ * The rule that no reference of a Manifest dangles (#7294): every `#/$defs/<key>` a document refers to, wherever a
+ * reference can be (a command's schema, a subscription's reference by class, an event taken by type, a schema's
+ * `$ref`, `$dynamicRef` or `$recursiveRef` wherever it sits), has its schema under `<key>` in the same document's
+ * `$defs`; a string in a schema that no reference keyword holds is a value, though it reads like one (a `const`, a
+ * `default`, a `description`; #7697). The writers of a module's completed fragment and of a context's contract hold
+ * their output to it, and the merge each fragment on the class path ([ManifestTools.merge]), as a node's start holds
+ * its own.
  */
 internal object SchemaReferences {
     /**

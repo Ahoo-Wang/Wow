@@ -32,10 +32,15 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotExistsFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -218,20 +223,44 @@ abstract class AccessFilterSpec {
             schemaOf(binding(type))
         }
         val backend = binding(type).backend
-        return listOf("level", "department").flatMap { name ->
+        fun case(name: String, filter: FilterExpression, holds: (AccessRecord) -> Boolean) =
+            DynamicTest.dynamicTest(name) {
+                val expected = records.filter { it.stamped && holds(it) }.map { it.id }
+                val guarded = if (keepsUnstamped) AndFilter(listOf(IsNotNullFilter(access), filter)) else filter
+                val actual = runBlocking {
+                    backend.list(QueryAdmission.Trusted.list(ListQuery(guarded, limit = records.size + 1), schema))
+                        .toList().map { it.path("aggregateId").stringValue() }
+                }
+                actual.toSet().assert().describedAs("$filter").isEqualTo(expected.toSet())
+            }
+        val presence = listOf("level", "department").flatMap { name ->
             listOf(true, false).map { exists ->
                 val filter = if (exists) ExistsFilter(fieldOf(name)) else NotExistsFilter(fieldOf(name))
-                DynamicTest.dynamicTest("${if (exists) "exists" else "not exists"} $name") {
-                    val expected = records.filter { it.stamped && (name in it.values) == exists }.map { it.id }
-                    val guarded = if (keepsUnstamped) AndFilter(listOf(IsNotNullFilter(access), filter)) else filter
-                    val actual = runBlocking {
-                        backend.list(QueryAdmission.Trusted.list(ListQuery(guarded, limit = records.size + 1), schema))
-                            .toList().map { it.path("aggregateId").stringValue() }
-                    }
-                    actual.toSet().assert().describedAs("$filter").isEqualTo(expected.toSet())
-                }
+                case("${if (exists) "exists" else "not exists"} $name", filter) { (name in it.values) == exists }
             }
         }
+        // #7425: the pair a policy's IS_NULL of a declared attribute is, which a backend may answer as one predicate,
+        // holds the same alone, under a NOR, inside an OR and beside other operands of its AND.
+        val level = fieldOf("level")
+        val pair = AndFilter(listOf(ExistsFilter(level), IsNullFilter(level)))
+        val nullLevel = { record: AccessRecord -> "level" in record.values && record.values["level"] == null }
+        val hr = EqualFilter(fieldOf("department"), "hr")
+        val pairs = listOf(
+            case("exists and is null", pair, nullLevel),
+            case("exists and is null, under a NOR", NorFilter(listOf(pair))) { !nullLevel(it) },
+            case("exists and is null, inside an OR", OrFilter(listOf(pair, hr))) {
+                nullLevel(it) || it.values["department"] == "hr"
+            },
+            case(
+                "exists and is null, beside another operand of the AND",
+                AndFilter(listOf(EqualFilter(owner, "alice"), ExistsFilter(level), IsNullFilter(level))),
+            ) { nullLevel(it) && it.owner == "alice" },
+            case(
+                "exists and is null, beside a non-matching sibling operand of the AND",
+                AndFilter(listOf(EqualFilter(owner, "bob"), ExistsFilter(level), IsNullFilter(level))),
+            ) { nullLevel(it) && it.owner == "bob" },
+        )
+        return presence + pairs
     }
 
     /** The field of [attribute]: the built-ins' system fields, a declared one's [fieldOf]. */

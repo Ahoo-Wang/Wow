@@ -21,6 +21,7 @@ import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
+import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -78,6 +79,7 @@ internal object UpgradeResolver {
         val returnsNode = returned?.qualifiedName() in NODES && returned?.isMarkedNullable == false
         val problems = buildList {
             addAll(unread)
+            addAll(AnnotationSet.nameProblems(function, "upgrade $name", AnnotationSet.NameSites.UPGRADE))
             if (!takesNode || !returnsNode) {
                 add(
                     "upgrade $name must take one JsonNode or ObjectNode (tools.jackson.databind) and return " +

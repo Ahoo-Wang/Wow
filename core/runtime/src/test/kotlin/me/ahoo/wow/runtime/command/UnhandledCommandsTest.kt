@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -117,6 +118,13 @@ class UnhandledCommandsTest {
         CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value))
             .error.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
     }
+
+    @Test
+    fun `a refusal should be unrecorded, so its aggregate's next command waits for the checkpoint past it`(): Unit =
+        runBlocking {
+            // #7803: nothing holds the refusal, which a handling of it again decides again.
+            intake.execute(wire(), null).assert().isEqualTo(HandledEntry.UNRECORDED)
+        }
 
     private companion object {
         const val NOW = 1_000_000L

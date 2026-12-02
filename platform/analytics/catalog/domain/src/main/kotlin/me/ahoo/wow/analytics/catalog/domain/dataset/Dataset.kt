@@ -38,6 +38,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.domain.source.SourceRejections
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
@@ -75,7 +76,7 @@ class Dataset(private val state: DatasetState) {
                 "The dataset ${body.name} of ${body.context} is $id, not ${command.ref.id}."
             )
         }
-        if (known.knows(body.context, body.name)) {
+        if (AggregateType(body.context, body.name) in OWN_AGGREGATES || known.taken(body.context, body.name)) {
             reject(
                 DatasetRejections.NAME_TAKEN,
                 "${body.name} is an aggregate of ${body.context}: a dataset takes a name no aggregate has.",
@@ -392,6 +393,12 @@ class Dataset(private val state: DatasetState) {
 
         /** Why a publication takes an approver when the catalog's switch says every one does. */
         const val EVERY_PUBLICATION = "Every publication takes an approver (wow.analytics.catalog.require-publication-approval)."
+
+        /** The catalog's own aggregates, which every catalog node serves and no dataset may take the name of. */
+        val OWN_AGGREGATES = setOf(
+            AggregateType(AnalyticsCatalogContext.NAME, "source"),
+            AggregateType(AnalyticsCatalogContext.NAME, "dataset"),
+        )
 
         /** The statuses a source's change recompiles. */
         val RECOMPILED = setOf(DatasetStatus.PUBLISHED, DatasetStatus.NEEDS_REVISION)

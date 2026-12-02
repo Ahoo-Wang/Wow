@@ -51,6 +51,8 @@ The commands, events, state and errors a service exposes are its contract with i
 
 **The order of a rollout that adds a property to a command.** A service refuses a body that gives a property its command does not have (`unknown-property`) wherever the command arrives from outside it: its ports, a peer's call, its command topic and a forward between its own nodes alike. So its nodes are upgraded before anything sends the new property, and a service that calls another, or writes to its command topic, is upgraded after the one it calls. Within one service too, a node of the version before refuses a newer node's forward, or a command from the topic, that gives the property: `wow.command.malformed` with the `unknown-property` violation, answered to the command's wait and to its saga's `@OnRejected` handler, and never committed without the property. A release that adds a property and sends it from the same service, a saga deriving the command, therefore sends it only from the release after, once every node reads it. A schedule is the scheduling context's stored data: one for the context's own command runs without a property a later release removed from it, as its stored events read; one for another context's command is sent there when it falls due and is refused by that context's intake, as `wow.command.malformed`, if the context no longer declares one of its properties.
 
+**A schedule a newer node set, fired by an earlier one.** A schedule's command for its own context is read back leniently, as its stored events are, and a stored command carries no revision: the node that fires it cannot tell a property a later release added from one its own class dropped since the schedule was set. So during a rollout a node of the earlier release that fires a schedule a newer node stored decides the command without the value the newer class added, and the command commits. This is the one path on which a property a node does not know is not refused: the same command forwarded, read from the command topic or relayed by a peer is refused (`unknown-property`, above). Nothing parks and nothing is logged, so finish the rollout before anything schedules a command with a new property, or add the property in one release and schedule with it from the next. The other way round, a newer node that fires a schedule an earlier node stored reads the command without the property: a nullable one, or one with a default, takes its default, and a required one, or a primitive a Java creator takes, fails the read, so the timer is retried, then parked ([A primitive a Java creator takes](#a-primitive-a-java-creator-takes)).
+
 ## Subscriptions during a rollout
 
 A partition moves to a new node with its checkpoints, and the new node's subscriptions go on from there. A handler added in the new version starts by its kind ([Subscriptions](../concepts/subscriptions#replay-and-backfill)): a projection at the beginning; a reactor or a saga of its own context's log at the end; a reactor's or a saga's handler of another context's stream where its service joins it, at the beginning when no other subscription of the service has read it, else at the end. `@OnEvent(start = ...)` or `wow.subscriptions.[<context>.<processor.function>].start` overrides it.
@@ -169,6 +171,62 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 **PostgreSQL stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate_tenant_id`/`aggregate_id`, and a timer's scope and operator are flat columns; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate` and `last_retry_at`; stored enumerations are their lower-kebab names. A column Wow adds within the format later is added by `ddl: auto` and refused, named, by `validate`.
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
+
+**MongoDB snapshots store `accessNull` for declared null access attributes.** Each snapshot of a type that declares access attributes now stores `accessNull`, a sorted array of the declared attributes held as explicit `null` (unset when none is null), indexed by one partial multikey index `access_null_marker` (`{tenant_id: 1, accessNull: 1, _id: 1}`, partial on `{deleted: false, accessNull: {$exists: true}}`), so a policy's `isNull()` count answers index-only (`COUNT_SCAN`, 0 documents read). A pre-release store is not carried over; to keep an earlier MongoDB database anyway, **stop every node of the earlier version first** — an older node's snapshot `$set` leaves `accessNull` stale when an attribute changes from `null` to a value, which would grant more than the policy allows. Then either start once with `ddl: auto` (which runs the one-time in-place backfill, sets `nulls_marked: true` on `wow_snapshot_table` so later starts never re-scan, and builds `access_null_marker`), or under `ddl: validate` / `none` run the statements below in `mongosh` for each snapshot collection that declares access attributes (substituting its collection name for `wow_snapshot__shop__order`). Until `wow_snapshot_table` records `nulls_marked: true`, snapshot queries fall back to `$exists` + `null`, answering accurately without missing pre-marker snapshots:
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
+
+```js
+const collection = 'wow_snapshot__shop__order';
+db.getCollection(collection).updateMany(
+  { accessNull: { $exists: false } },
+  [
+    {
+      $set: {
+        accessNull: {
+          $let: {
+            vars: {
+              n: {
+                $sortArray: {
+                  input: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
+                          cond: {
+                            $and: [
+                              { $eq: ['$$this.v', null] },
+                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
+                            ],
+                          },
+                        },
+                      },
+                      in: '$$this.k',
+                    },
+                  },
+                  sortBy: 1,
+                },
+              },
+            },
+            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
+          },
+        },
+      },
+    },
+  ],
+);
+db.getCollection(collection).createIndex(
+  { tenant_id: 1, accessNull: 1, _id: 1 },
+  {
+    name: 'access_null_marker',
+    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
+  },
+);
+db.wow_snapshot_table.updateOne(
+  { _id: collection },
+  { $set: { nulls_marked: true } },
+);
+```
 
 **A lease or a checkpoint names its group `lease_group`.** `wow_lease` and `wow_checkpoint` name the group a lease or a checkpoint belongs to `lease_group`, on PostgreSQL and on MongoDB, where they named it `subscription_group`; a statement of an operator's over them (those of [Kafka](./kafka), for one) names `lease_group`. A store an earlier 10.0 beta wrote is not carried over, as the other stores of a pre-release are not. To keep one anyway, stop every node of every service whose leases it holds, then run the statements below and start this version. There is no rolling upgrade here: services that share a database share its leases and checkpoints, and a node of either version does not see the leases the other writes, so on MongoDB a partition would have two owners.
 
@@ -296,6 +354,8 @@ With `wow.cosec.authorizer.enabled: true` in a service where CoSec decides the r
 A service identity is taken on the internal port alone. An application whose own `CallerResolver` returned one (`Caller.ofService`, or `service = true`) for a request to the public port has that request refused (403 `wow.auth.forbidden`) on the public routes, the operator's routes and the subscription routes, where it used to be trusted as a service: by access policies, by the operational authorizer, by a revealed read. Return an ordinary caller with its roles instead (`Caller.of(subject = …, roles = listOf(…))`); a service that calls another reaches its internal port, where it names itself ([Close the internal port](./security#close-the-internal-port)).
 
 With `wow.cosec.authorizer.enabled`, CoSec's authorizer now denies a command, Wow's operational commands included, and a service route call whose caller is not the principal CoSec authenticated for the request. Such a caller comes from a `CallerResolver` of your own that maps CoSec's principal to another subject or tenant, or answers anonymous callers, or from code that sends a command as another caller while it handles a request. It is answered `403 wow.auth.forbidden` rather than allowed. Send such a command as the request's caller, or decide those callers with a `CommandAuthorizer` of your own instead of the switch. Commands no request carries (sagas, timers, scheduled jobs, the internal port) are unchanged. The switch set where CoSec does not decide the requests in the service now refuses the start and says why: behind a CoSec gateway (`wow.cosec.mode: gateway`), with CoSec off, or without wow-cosec. Remove it there; the gateway authorizes those requests.
+
+**A relayed caller's request is authorized by the service that serves it.** A caller's request that one service relays to another service's type through that service's command topic is now authorized again by the serving service's command authorizers at its intake, after its own admission of the caller and before the body is read; the relaying service's authorizers decide it first, as before. The serving service's authorizers are told that the caller is one a calling service vouches for (`CommandAction.vouched`, as for a service-mode request), with the attributes and roles the relaying service resolved, in the tenant and scope the serving service decided. A denial is answered with its code and words through the command's wait; a wait that ends at `ACCEPTED` does not see it, and the command does not run. Where the serving service has `wow.cosec.authorizer.enabled`, CoSec denies every such request, `403 wow.auth.forbidden`, where it ran before. Before upgrading such a service, have those callers call it in user mode with their credential, or decide them with a `CommandAuthorizer` of your own instead of the switch. An authorizer of your own is now asked about these callers too. A failure of the authorizer fails that request alone: `FAILED`, `wow.storage.unavailable` for a store's outage, as at the port, and `wow.command.failed` for any other, which the port answers as an unexpected error, a 500 with no Wow code (or an application mapper's); nothing is retried, paused or parked for it. A relayed request whose plan ends at `ACCEPTED` is not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own per-attempt timeout of `wow.commands`, where one is set, is the only thing that retries and parks an entry for its authorizer, one that hangs; a stop of the node leaves the entry for a redelivery. A redelivery of a record whose request was answered `FAILED` asks the authorizer again and may commit. An application's `FailureClassifier` has no say in an authorizer's failure at the intake. The relaying service's own commands, sent as itself, sagas' and timers' commands, and a service's own topic-routed commands are not authorized at the intake. During the rollout, in either order, nothing is newly refused until both services run this version: a relaying service of the release before marks no record as a caller's request, and a serving service of the release before reads no mark, so the intake authorizes nothing, as before. While a serving service's nodes are mixed, a relayed request is authorized at the intake or not depending on the version of the node that owns its partition.
 
 **A model's descriptor asks the read authorizers.** The `GET` of a query route, and of a dataset's, is now refused to a caller the service's `ReadAuthorizer` beans refuse, with their problem (`403 wow.auth.forbidden` unless they name another code), as a query of the model is. The authorizers are told the operation `QueryType.DESCRIBE`: one that allows only some operations decides the descriptor as well, so a client that offers a model's fields to a user the authorizers admit keeps working.
 
@@ -664,6 +724,8 @@ A state topic a 10.0 pre-release wrote is created again with the upgrade, as its
 So a pre-release's state topics are created again, and none is kept: a topic kept across the upgrade would be read again from its start, since a pre-release's checkpoints are not read, and each of its records parks its aggregate in every subscriber. Creating them again needs no order among their subscribers: each reads the new topic from its start. Delete each state topic and create it again, with as many partitions as `wow.log.partitions`, while its publishing service commits nothing (no command to it, no scheduled job, no timer coming due: [Before the rollout](#before-the-rollout)), and let only nodes of this version publish to it.
 
 A command topic created again is another topic to its context's intake too, which reads the topic's id once, as it starts ([Durable command intake](./kafka#durable-command-intake)). Stop sending commands to it and let the intake take those it holds, or accept that the commands it has not taken are lost with it (a retry with the same request id sends one again); delete it and create it again, with as many partitions as the log; then restart every node of the service, which takes the new topic from its beginning. A node not restarted refuses each read of it by name, or, in the one case that page describes, reads on from its old offset until it is restarted. The intake checkpoints a pre-release kept are not read: an intake that kept them takes the command topic's retained commands again, each one that committed answered as a duplicate.
+
+**A command the intake rejected holds its aggregate's next one.** A rejection, or a command that changed nothing, leaves nothing in the log. A pre-release's intake went on with the aggregate's next command at once, so a command read again after a crash was decided on the state it then found, and could commit after its sender had been told it was rejected. The aggregate's next command on the topic now waits until the intake's checkpoint is stored past it, which the intake saves at once: it runs one write of the checkpoint store later, and longer while an earlier command of the partition still runs, and the intake writes its checkpoints more often than `wow.subscription.checkpoint-interval` when such commands follow each other ([Durable command intake](./kafka#durable-command-intake)). Only the topic's commands wait: a commit that reaches the aggregate another way (a request at the port for a type not routed through the topic, a command derived in process, a forward from another node) is not held, and a command read again after one is still decided on the state it finds.
 
 ### A migration from 9.x {#a-migration-from-9-x}
 

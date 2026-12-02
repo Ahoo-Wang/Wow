@@ -285,6 +285,106 @@ class ScheduleJobBindingTest {
     }
 
     @Test
+    fun `a job handler that reaches @OnEvent through an override should fail, as the declared pair does`() {
+        // Read where it is written, @OnEvent on the function overridden was bound to nothing: a job alone ran (#7749).
+        val overriding = SourceFile.kotlin(
+            "Overriding.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            abstract class Declared {
+                @OnSchedule(name = "declared", cron = "@daily")
+                @OnEvent
+                abstract fun declared(tick: ScheduleTick)
+            }
+
+            // The override leaves out both annotations of the function it overrides.
+            @Saga
+            class Inheriting : Declared() {
+                override fun declared(tick: ScheduleTick) = Unit
+            }
+
+            abstract class Handling {
+                @OnEvent
+                abstract fun handled(tick: ScheduleTick)
+            }
+
+            // The override adds @OnSchedule to a function whose @OnEvent it leaves out.
+            @Saga
+            class Scheduling : Handling() {
+                @OnSchedule(name = "handled", cron = "@daily")
+                override fun handled(tick: ScheduleTick) = Unit
+            }
+
+            abstract class Ticking {
+                @OnSchedule(name = "ticked", cron = "@daily")
+                abstract fun ticked(tick: ScheduleTick)
+            }
+
+            // The other way round was refused already: @OnEvent written on the override of a job.
+            @Saga
+            class Handled : Ticking() {
+                @OnEvent
+                override fun ticked(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, overriding)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "handler Inheriting.declared is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Scheduling.handled is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Handled.ticked is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+        )
+    }
+
+    @Test
+    fun `@Sends on a function that is no handler should fail, and on an override of a job should not`() {
+        // A handler's kinds are read through overrides here as well (ProcessorHandler.of): an override is a handler.
+        val sends = SourceFile.kotlin(
+            "Sending.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.annotation.Sends
+            import me.ahoo.wow.api.client.CommandRequest
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            data class Sweep(val slot: Long)
+
+            abstract class Sweeping {
+                @OnSchedule(name = "sweep", cron = "@daily")
+                abstract fun sweep(tick: ScheduleTick): List<CommandRequest<*>>
+            }
+
+            @Saga
+            class Sending : Sweeping() {
+                @Sends(derives = [Sweep::class])
+                override fun sweep(tick: ScheduleTick): List<CommandRequest<*>> = emptyList()
+
+                @Sends(derives = [Sweep::class])
+                fun helper(): List<CommandRequest<*>> = emptyList()
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, sends)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(
+                "processor Sending's function helper declares @Sends but is no handler: @Sends goes on a saga's " +
+                    "@OnEvent, @OnRejected, @OnCommitted or @OnSchedule handler",
+            )
+            .doesNotContain("function sweep declares @Sends")
+    }
+
+    @Test
     fun `a job in a class of no processor kind should fail the compilation, naming it`() {
         // Found by its @OnSchedule job, as a class of @OnEvent handlers is by them (#6832): never dropped in silence.
         val kindless = SourceFile.kotlin(

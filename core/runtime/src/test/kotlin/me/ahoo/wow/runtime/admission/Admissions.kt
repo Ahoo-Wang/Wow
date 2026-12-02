@@ -17,11 +17,13 @@ import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
- * A context's admission for a test that builds its executor by hand: fresh creation ids, no validators and the callers'
- * tenants unless it gives its own. Main code takes the context's one admission ([me.ahoo.wow.runtime.node.ContextNode]).
+ * A context's admission for a test that builds its executor by hand: fresh creation ids, no validators, the callers'
+ * tenants and no authorizer unless it gives its own. Main code takes the context's one admission
+ * ([me.ahoo.wow.runtime.node.ContextNode]).
  */
 internal fun admissionOf(
     creations: CreationIds = CreationIds(IdGenerators.DEFAULT, CommittedRequests.NONE),
     validators: List<CommandValidator> = emptyList(),
     tenants: TenantPolicy = TenantPolicy.CALLERS,
-): ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants)
+    authorizer: CommandAuthorizer = CommandAuthorizer.ALLOW_ALL,
+): ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants, authorizer)

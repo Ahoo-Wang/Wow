@@ -34,6 +34,7 @@ import me.ahoo.wow.api.annotation.Unaddressed
 import me.ahoo.wow.compiler.model.source.AccessSource
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
+import me.ahoo.wow.compiler.model.symbol.AnnotationSet.NameSites
 import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
@@ -202,7 +203,7 @@ internal class AggregateAnalyzer(
         problems += SourcingResolver.yieldProblems(commands, afters, sourcing)
         problems += LifecycleCompositions.problems(commands, afters, ownership, idSource)
         val eventTypes = sourcingFunctions.mapNotNull { firstParameterClass(it, unwrapCommand = false) }
-        problems += annotationProblems(root, state, commandTypes, eventTypes)
+        problems += annotationProblems(root, state, kinds, commandTypes, eventTypes)
         return Handlers(commands, sourcing, afters)
     }
 
@@ -256,20 +257,43 @@ internal class AggregateAnalyzer(
         return unwrapped.declaration as? KSClassDeclaration
     }
 
-    /** What the processor does not recognize on the model's types: the root, its state, its commands and its events. */
+    /**
+     * What the processor does not recognize on the model's types: the root, its state, its commands and its events.
+     * A handler of one of the [kinds] is a site of `@Name` of its own ([AnnotationSet.NameSites]), and so is one
+     * the root or the state inherits without declaring it, which their own functions do not hold.
+     */
     private fun annotationProblems(
         root: KSClassDeclaration,
         state: KSClassDeclaration,
+        kinds: List<HandlerPairs.Kind>,
         commands: List<KSClassDeclaration>,
         events: List<KSClassDeclaration>,
-    ): List<String> = (
-        AnnotationSet.problemsOfType(root, "aggregate root", state = state == root) +
-            (if (state != root) AnnotationSet.problemsOfType(state, "state", state = true) else emptyList()) +
-            commands.distinct().filterNot { it.isFramework() }.flatMap {
-                AnnotationSet.problemsOfType(it, "command", command = true)
-            } +
-            events.distinct().filterNot { it.isFramework() }.flatMap { AnnotationSet.problemsOfType(it, "event") }
-        ).distinct()
+    ): List<String> {
+        val functionNamed = { function: KSFunctionDeclaration ->
+            HANDLER_SITES[kinds.firstOrNull { function in it.functions }?.annotation] ?: NameSites.AGGREGATE_FUNCTION
+        }
+        val inherited = kinds.flatMap { it.functions }.distinct().filter {
+            it.parentDeclaration != root && it.parentDeclaration != state
+        }.flatMap {
+            val owner = if (it in kinds.last().functions) state else root
+            val where = "${if (owner == root) "aggregate root" else "state"} ${owner.simpleName.asString()}'s " +
+                "function ${it.simpleName.asString()}"
+            AnnotationSet.nameProblems(it, where, functionNamed(it))
+        }
+        val ofState = if (state != root) {
+            AnnotationSet.problemsOfType(state, "state", NameSites.STATE, functionNamed, state = true)
+        } else {
+            emptyList()
+        }
+        val ofCommands = commands.distinct().filterNot { it.isFramework() }.flatMap {
+            AnnotationSet.problemsOfType(it, "command", null, { NameSites.COMMAND_MEMBER }, command = true)
+        }
+        val ofEvents = events.distinct().filterNot { it.isFramework() }.flatMap {
+            AnnotationSet.problemsOfType(it, "event", null, { NameSites.EVENT_MEMBER })
+        }
+        val ofRoot = AnnotationSet.problemsOfType(root, "aggregate root", null, functionNamed, state = state == root)
+        return (ofRoot + ofState + inherited + ofCommands + ofEvents).distinct()
+    }
 
     /** How [command] creates its aggregate: `REQUIRED` (`@CreateAggregate`), `ALLOWED` (`@AllowCreate`) or `NONE`. */
     private fun creationOf(command: KSClassDeclaration): String = when {
@@ -541,6 +565,13 @@ internal class AggregateAnalyzer(
     }
 
     private companion object {
+        /** What names the thing of each kind of handler instead of its `@Name`, by the kind's annotation. */
+        val HANDLER_SITES = mapOf(
+            ON_COMMAND_ANNOTATION to NameSites.COMMAND_FUNCTION,
+            AFTER_COMMAND_ANNOTATION to NameSites.AFTER_HOOK,
+            ON_SOURCING_ANNOTATION to NameSites.SOURCING_FUNCTION,
+        )
+
         const val PRODUCES = "produces"
         const val SCHEDULES = "schedules"
         const val ON_DELETED = "onDeleted"

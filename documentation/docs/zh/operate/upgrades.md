@@ -51,6 +51,8 @@ outline: deep
 
 **为命令新增属性时的发布顺序。** 无论命令从外部的哪里到达，服务都会拒绝给出其命令没有的属性的请求体（`unknown-property`）：它的端口、对等服务的调用、它的命令主题以及它自己节点之间的转发都一样。因此服务的节点要先于任何发送新属性的一方升级；调用另一个服务或写入其命令主题的服务，要在被调用的服务之后升级。同一服务内也是如此：旧版本的节点会拒绝新节点转发的、或来自主题的给出该属性的命令，以 `wow.command.malformed` 和 `unknown-property` violation 回答给命令的等待和它的 saga 的 `@OnRejected` 处理器，绝不会去掉该属性后提交。因此，新增属性并在同一服务内发送它的发布（saga 派生该命令），要到下一个发布、所有节点都能读取它之后才发送。调度是设置它的上下文自己存储的数据：针对本上下文命令的调度，在之后的发布移除了该命令的某个属性时，会去掉该属性后照常执行，就像读取它存储的事件一样；针对另一个上下文命令的调度，到期时被发送到那个上下文，如果那个上下文不再声明它的某个属性，就会被那个上下文的命令入口以 `wow.command.malformed` 拒绝。
 
+**新节点设置、旧节点触发的定时。** 针对本上下文命令的定时，其命令按存储的数据宽松地读回，与读取存储的事件一样；而存储的命令不带修订号：触发它的节点分不出一个属性是之后的发布新增的，还是自己的类在定时设置之后去掉的。因此在滚动升级期间，旧版本的节点触发新节点存下的定时时，会在没有新类所加的那个值的情况下决策该命令，命令照常提交。只有这一条路径不拒绝节点不认识的属性：同一条命令经转发、从命令主题读到或由对端转交时都会被拒绝（`unknown-property`，见上文）。这里既不停放，也不记日志，所以要等滚动升级结束，再定时带新属性的命令；或者在一个发布里新增属性，从下一个发布起再带着它定时。反过来，新节点触发旧节点存下的定时时，读到的命令没有该属性：可空的或带默认值的属性取其默认值；必需的属性，或 Java 创建者接收的基本类型，读取失败，定时器先重试，然后停放（[Java 创建者接收的基本类型](#a-primitive-a-java-creator-takes)）。
+
 ## 发布期间的订阅 {#subscriptions-during-a-rollout}
 
 分区连同它的检查点移到新节点上，新节点的订阅从那里继续。新版本中新增的处理函数按它的种类开始（[订阅](../concepts/subscriptions#replay-and-backfill)）：投影从开头开始；读取自己上下文日志的反应器或 Saga 从末尾开始；反应器或 Saga 读取另一个上下文事件流的处理函数，从它的服务加入这条流的地方开始，服务里还没有别的订阅读过它时从开头开始，否则从末尾开始。`@OnEvent(start = ...)` 或 `wow.subscriptions.[<context>.<processor.function>].start` 可以覆盖它。
@@ -169,6 +171,62 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 **PostgreSQL 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate_tenant_id`/`aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate` 与 `last_retry_at`；存储的枚举值是它们的小写连字符名称。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
+
+**MongoDB 快照为显式 `null` 的声明访问属性保存 `accessNull`。** 声明了访问属性的聚合类型，其快照文档现在保存 `accessNull`（按名称排序的显式 `null` 声明属性数组，无显式 `null` 时移除），并由部分多键索引 `access_null_marker`（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）覆盖，使策略的 `isNull()` 计数走纯索引扫描（`COUNT_SCAN`，读取 0 份文档）。预发布版存储不带过来；如果仍要保留较早的 MongoDB 数据库，请**先停止所有旧版本节点**——旧节点的快照 `$set` 在属性由 `null` 变为有值时会残留旧的 `accessNull`，导致策略多授予记录。之后以 `ddl: auto` 启动一次（自动执行一次性原地回填、在 `wow_snapshot_table` 上记下 `nulls_marked: true` 以免后续重启重复扫描，并创建 `access_null_marker` 索引），或在 `ddl: validate` / `none` 下对每个声明了访问属性的快照集合在 `mongosh` 中运行下列语句（把 `wow_snapshot__shop__order` 换成对应集合名）。在 `wow_snapshot_table` 记下 `nulls_marked: true` 之前，快照查询自动回退为 `$exists` + `null`，确保答案精确且不遗漏旧快照：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
+
+```js
+const collection = 'wow_snapshot__shop__order';
+db.getCollection(collection).updateMany(
+  { accessNull: { $exists: false } },
+  [
+    {
+      $set: {
+        accessNull: {
+          $let: {
+            vars: {
+              n: {
+                $sortArray: {
+                  input: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
+                          cond: {
+                            $and: [
+                              { $eq: ['$$this.v', null] },
+                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
+                            ],
+                          },
+                        },
+                      },
+                      in: '$$this.k',
+                    },
+                  },
+                  sortBy: 1,
+                },
+              },
+            },
+            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
+          },
+        },
+      },
+    },
+  ],
+);
+db.getCollection(collection).createIndex(
+  { tenant_id: 1, accessNull: 1, _id: 1 },
+  {
+    name: 'access_null_marker',
+    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
+  },
+);
+db.wow_snapshot_table.updateOne(
+  { _id: collection },
+  { $set: { nulls_marked: true } },
+);
+```
 
 **租约与检查点的组名为 `lease_group`。** 在 PostgreSQL 与 MongoDB 上，`wow_lease` 与 `wow_checkpoint` 把租约或检查点所属的组命名为 `lease_group`，以前叫 `subscription_group`；运维人员针对它们的语句（例如 [Kafka](./kafka) 一页中的语句）都改用 `lease_group`。较早的 10.0 beta 写下的存储不会被沿用，与预发布版本的其他存储一样。若仍要保留，先停止以它保存租约的每个服务的每个节点，再运行下面的语句，然后启动本版本。这里没有滚动升级：共用一个数据库的服务共用它的租约与检查点，而任一版本的节点都看不到另一版本写下的租约，因此在 MongoDB 上一个分区会有两个所有者。
 
@@ -296,6 +354,8 @@ Wow 的运维命令（定时作业的命令、快照重建、对停放条目的�
 服务身份只在内部端口上被接受。应用自己的 `CallerResolver` 若为公开端口的请求返回了服务身份（`Caller.ofService` 或 `service = true`），这个请求现在在公开路由、运维路由和订阅路由上被拒绝（403 `wow.auth.forbidden`），而以前它会被当作服务信任：访问策略、运维授权器和揭示原值的读取都信任它。改为返回带角色的普通调用方（`Caller.of(subject = …, roles = listOf(…))`）；调用另一个服务的服务经它的内部端口访问，在那里声明自己（[关闭内部端口](./security#close-the-internal-port)）。
 
 打开 `wow.cosec.authorizer.enabled` 时，如果调用方不是 CoSec 为该请求认证的主体，CoSec 的授权器现在拒绝它的命令（包括 Wow 的运维命令）和服务路由调用。这样的调用方来自三种情况：你自己的 `CallerResolver` 把 CoSec 的主体映射成另一个主体或租户，或者为匿名请求给出调用方；你的代码在处理请求时以另一个调用方发出命令。它们原来被放行，现在得到 `403 wow.auth.forbidden`。请以请求的调用方发出这样的命令，或者不用这个开关，改用你自己的 `CommandAuthorizer` 决定这类调用方。不由请求携带的命令（Saga、定时器、定时任务、内部端口）不变。在 CoSec 不在服务内做决定的地方（CoSec 网关之后、`wow.cosec.mode: gateway`，CoSec 关闭，或者没有 wow-cosec）打开这个开关，现在会拒绝启动并说明原因。请在那里去掉它，那些请求由网关授权。
+
+**转发的调用方请求由提供服务授权。** 一个服务经另一个服务的命令主题转发到那个服务类型的调用方请求，现在还会由提供服务的命令授权器在接收处、准入调用方之后、读取命令体之前再授权一次；转发服务的授权器照旧先决定。提供服务的授权器被告知这个调用方是调用服务为之担保的（`CommandAction.vouched`，和服务模式请求一样），带着转发服务解析出的属性和角色，所在的租户和作用域由提供服务决定。拒绝以它的码和文字经命令的等待返回；只等到 `ACCEPTED` 的等待看不到它，命令不会执行。提供服务打开了 `wow.cosec.authorizer.enabled` 时，CoSec 拒绝每个这样的请求，`403 wow.auth.forbidden`，而以前它会执行。升级这样的服务之前，请让这些调用方带着凭据以用户模式调用它，或者不用这个开关，改用你自己的 `CommandAuthorizer` 决定它们。你自己的授权器现在也会被询问这些调用方。授权器出错时只让这个请求失败：`FAILED`，存储不可用时为 `wow.storage.unavailable`，和在端口上一样；其他失败为 `wow.command.failed`，而端口把它当作意外错误回答，即不带 Wow 码的 500（或应用自己的映射）；不会因此重试、暂停或停放任何东西。计划止于 `ACCEPTED` 的转发请求，在授权器出错期间不会执行，并留下一行 WARN，和被拒绝时一样。只有订阅自己为 `wow.commands` 设置的单次尝试超时（如果设置了）会因授权器而重试并停放一个条目，针对卡住的授权器；节点停止时，条目留待再次投递。一条请求已答复 `FAILED` 的记录被再次投递时，会再次询问授权器，并可能提交。应用自己的 `FailureClassifier` 对接收处授权器的失败没有发言权。转发服务以自己身份发出的命令、saga 和定时器的命令，以及服务自己按主题路由的命令，在接收处不授权。滚动升级期间，不论先升级哪一方，在两个服务都运行本版本之前不会新增拒绝：上一版本的转发服务不把记录标为调用方请求，上一版本的提供服务不读这个标记，所以接收处照旧不授权。提供服务的节点新旧混合时，转发的请求在接收处是否授权，取决于拥有它所在分区的节点的版本。
 
 **模型的描述先询问读取授权器。** 查询路由与数据集的 `GET` 现在对服务的 `ReadAuthorizer` Bean 拒绝的调用方答以授权器的拒绝（除非它指明别的码，否则是 `403 wow.auth.forbidden`），和对这个模型的查询一样。授权器被告知的操作是 `QueryType.DESCRIBE`：只允许部分操作的授权器也要对描述作出决定，于是向授权器放行的用户展示模型字段的客户端照常工作。
 
@@ -664,6 +724,8 @@ CoSec 8.0.0-beta.8 的其他变化涉及网关、控制面、签发 CoSec 令牌
 所以预发布版的状态主题都要重新创建，一个也不保留：升级前后保留的主题会被从起点重新读取，因为预发布版的检查点不被读取，而它的每一条记录都会让每个订阅方停放它的聚合。重新创建时不需要安排订阅方的先后：每个订阅都从起点读新主题。在发布它的服务不再提交任何东西时（不向它发命令、没有调度作业、没有到期的定时器：[滚动升级之前](#before-the-rollout)），删除每个状态主题，再以 `wow.log.partitions` 个分区重新创建它，并且只让本版本的节点向它发布。
 
 重新创建的命令主题对上下文的命令摄入来说同样是另一个主题，而摄入只在启动时读取一次主题 id（[持久的命令摄入](./kafka#durable-command-intake)）。先停止向它发送命令，等摄入取走它里面的命令，或者接受摄入尚未取走的命令随主题一起丢失（用同一个请求 id 重试会再发送一次）；删除它，再以与日志相同的分区数重新创建；然后重启该服务的每一个节点，节点从头取走新主题。没有重启的节点会点名拒绝对它的每次读取，或者在那一页所述的那一种情况下，从旧偏移量继续读下去，直到重启。预发布版为摄入保存的检查点不被读取：保留了它们的摄入会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答。
+
+**接收端拒绝的命令会让它的聚合的下一条命令等待。** 拒绝，或什么都没改变的命令，不在日志里留下任何东西。预发布版的接收端立即继续执行该聚合的下一条命令，所以崩溃之后再次读到的命令按它那时看到的状态决定，可能在发送方已被告知它被拒之后提交。现在该聚合在主题上的下一条命令要等到接收端的检查点存储到它之后，接收端会立即保存：它晚一次检查点存储写入执行，分区里更早的命令仍在执行时更久；这样的命令接连出现时，接收端写检查点比 `wow.subscription.checkpoint-interval` 更频繁（[持久的命令摄入](./kafka#durable-command-intake)）。只有主题上的命令等待：经其他途径到达该聚合的提交（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发）不受约束，在这样的提交之后再次读到的命令仍按它看到的状态决定。
 
 ### 从 9.x 迁移 {#a-migration-from-9-x}
 

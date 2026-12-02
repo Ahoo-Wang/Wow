@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
@@ -121,6 +122,11 @@ class ContextNode internal constructor(
     val accessWalking: AccessWalking? = null,
     /** The tenant of each aggregate type, the node's: every path that gives a command its tenant decides it by it. */
     tenants: TenantPolicy,
+    /**
+     * The node's command authorizer, the gateway's: its intake asks it about a caller's request a relaying node marked
+     * as one (#7739).
+     */
+    authorizer: CommandAuthorizer,
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one
@@ -133,7 +139,8 @@ class ContextNode internal constructor(
      * brings and those its timers send, each in its tenant by the node's tenants, checked by its validators and given
      * its id by [creations].
      */
-    internal val admission: ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants)
+    internal val admission: ServiceCommandAdmission =
+        ServiceCommandAdmission(validators, creations, tenants, authorizer)
 
     /**
      * Reads the state after a commit as the state consumer [reader] of [views] ([SharedStateReader]), from the

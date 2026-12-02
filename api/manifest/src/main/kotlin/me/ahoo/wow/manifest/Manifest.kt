@@ -85,24 +85,26 @@ class Manifest @InternalWowApi constructor(
         get() = schemaRefs.distinct().filter { schemaKey(it) !in defs }
 
     /**
-     * The `#/$defs/` references this document holds anywhere whose schema its [defs] do not (#7294), distinct and
-     * sorted: those of [schemaRefs], and every other one, a schema's own `$ref` included. A fragment the build
-     * completes and a contract it writes have none; the build holds each of them to it, and so does a node's start
-     * for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
+     * The `#/$defs/` references this document makes whose schema its [defs] do not hold (#7294), distinct and sorted.
+     * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and every
+     * command's [CommandManifest.transformsTo] by class, a context's own and its aggregates', mounted or not (the
+     * build writes it on a mounted one); and in a schema, of [defs] or a service route's inline one, by a keyword that
+     * holds a reference, wherever it sits ([keywordRefsIn]). Any other string in a schema is a value, though it reads
+     * like a reference: a `const`, an `enum` member, a `default`, an example, a `description`; and so is a member that
+     * names no schema, a description. A fragment the build completes and a contract it writes have none; the build
+     * holds each of them to it, and so does a node's start for its own fragments. [unresolvedSchemaRefs] is its part
+     * in [schemaRefs].
      */
     @InternalWowApi
     val danglingSchemaRefs: List<String>
         get() {
-            val references = sortedSetOf<String>()
-            fun visit(node: Any?) {
-                when (node) {
-                    is Map<*, *> -> node.values.forEach(::visit)
-                    is List<*> -> node.forEach(::visit)
-                    is String -> if (isSchemaRef(node) && schemaKey(node) !in defs) references += node
-                }
+            val commands = contexts.flatMap { context -> context.commands + context.aggregates.flatMap { it.commands } }
+            val members = schemaRefs + commands.flatMap { it.transformsTo.orEmpty() }
+            val schemas = defs.values + contexts.flatMap { it.routes }.flatMap { route ->
+                listOfNotNull(route.request, route.response) + route.parameters.map { it.schema }
             }
-            visit(ManifestTree.write(this))
-            return references.toList()
+            return (members.filter(::isSchemaRef) + schemas.flatMap(::keywordRefsIn))
+                .filterTo(sortedSetOf()) { schemaKey(it) !in defs }.toList()
         }
 
     override fun equals(other: Any?): Boolean =
@@ -146,6 +148,23 @@ class Manifest @InternalWowApi constructor(
             listOfNotNull(schema[ITEMS] as? Map<String, Any?>).plus(
                 (schema[ANY_OF] as? List<*>).orEmpty().filterIsInstance<Map<String, Any?>>(),
             ).forEach { addAll(refsOf(it)) }
+        }
+
+        /**
+         * The `#/$defs/` references [node] holds, at any depth: the string of each keyword that holds a reference
+         * ([SensitiveSchemas.REFERENCES]: `$ref`, `$dynamicRef`, `$recursiveRef`), below any key, one that holds
+         * values included (`default: {"$ref": …}`), failing closed: the OpenAPI document and the TypeScript generator
+         * read a `$ref` there as a reference too, and no reader follows the other two. A string any other key holds is
+         * a value. Unlike [refsOf], which reads a route's inline schema for its members' references (its own `$ref`,
+         * its `items`, its `anyOf`), it reads every key.
+         */
+        private fun keywordRefsIn(node: Any?): List<String> = when (node) {
+            is Map<*, *> -> node.entries.flatMap { (key, value) ->
+                val reference = (value as? String)?.takeIf { "$key" in SensitiveSchemas.REFERENCES && isSchemaRef(it) }
+                listOfNotNull(reference) + keywordRefsIn(value)
+            }
+            is List<*> -> node.flatMap(::keywordRefsIn)
+            else -> emptyList()
         }
 
         /** The inline schema of a reference to the schema [key] of `$defs`. */
