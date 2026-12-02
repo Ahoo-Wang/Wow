@@ -29,13 +29,12 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.DecideFunction
 import me.ahoo.wow.kernel.RejectionCodes
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
-import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Step 5 of admission ([CommandGateway]): the command a [CommandTransformer] makes of the one a request names, decided,
- * authorized and addressed again for the aggregate it goes to.
+ * Step 5 of admission ([CommandGateway]): the command a [CommandTransformer] makes of the one a request names, admitted
+ * ([CallerAdmission.admit]), authorized and addressed again for the aggregate it goes to.
  *
  * At most one of [transformers] takes a command type, each takes one this node decides or mounts (or one of a context
  * it does not serve), and every mounted command needs one: the gateway is not built otherwise ([transformersOf]).
@@ -59,10 +58,12 @@ internal class Transformations(
 
     /**
      * [commandType], its body [decoded] in [tenantId] with [headers], sent by [caller], transformed by [transformer]:
-     * the command it becomes, for the aggregate it names in the tenant [tenants] gives that aggregate's type, decided
-     * as admission decides the request's ([CallerAdmission.tenantOf]: [caller] in [target], or a saga's [called] call
-     * acting for [acting]), in [scope]; or the refusal of [facts]' request. [caller] is the one admission admitted:
-     * the request's, or the caller a service's call is made for ([CallContext.callerOf]).
+     * the command it becomes, for the aggregate it names, in [scope]; or the refusal of [facts]' request. The result is
+     * admitted as a request of its aggregate's type is ([CallerAdmission.admit]: [caller] in [target], or a saga's
+     * [called] call acting for [acting]), which gives its tenant and refuses what admission refuses there: a tenant the
+     * type does not take, and the platform tenant from a caller of another tenant (#7745). [caller] and [target] are
+     * those admission admitted for the request: the request's caller, or the caller a service's call is made for
+     * ([CallContext.callerOf]), and the target admission kept.
      */
     suspend fun transform(
         transformer: CommandTransformer,
@@ -100,10 +101,12 @@ internal class Transformations(
             )
         val targetType = targetModel.type
         facts.function = functionOf(targetType, result.type)
-        val targetTenant = try {
-            CallerAdmission.tenantOf(targetType, caller, target, tenants, called, acting)
-        } catch (conflict: TenantConflictException) {
-            return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
+        // Admitted as a request of its type is: the backstop of the platform tenant with it (#7745). The caller and the
+        // target are those admission admitted for the request, so it refuses nothing else again.
+        val answer = CallerAdmission.admit(targetType, caller, target, null, tenants, called, acting)
+        val targetTenant = when (answer) {
+            is CallerAdmission.Refused -> return facts.refuse(answer.code, answer.message)
+            is CallerAdmission -> answer.tenantId
         }
         val ownTarget = targetModel.idSource == AggregateIdSource.OWNER
         val owner = scope.ownerId

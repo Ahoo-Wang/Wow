@@ -48,8 +48,7 @@ class CallerAdmission private constructor(
     /**
      * The target the command acts in, as admission kept it: the request's, none when it acts in the caller's own
      * tenant and scope and the service does not reserve it ([TenantPolicy.targetOf], #7498); a call's root as it
-     * stands. What else decides the command's
-     * tenant (a transformation's result) reads this one.
+     * stands. A transformation's result is admitted ([admit]) in this one.
      */
     val target: TargetScope?,
 ) : CallerAnswer {
@@ -118,14 +117,17 @@ class CallerAdmission private constructor(
          *   ([Caller.PLATFORM_TENANT]) while the caller is of another tenant is [FrameworkCodes.AUTH_FORBIDDEN],
          *   whatever its roles and [Caller.crossScope] say: the backstop behind the edge's rule on platform roles, which
          *   no resolver goes around (#7346). A service's own code is not asked: a saga's derived command, a timer's and
-         *   a job's do not come through here, and a call stays as the saga's own derived command would be.
+         *   a job's do not come through here, and a call stays as the saga's own derived command would be. A
+         *   transformation's result is a request of its own type here (#7745): the gateway asks again for it.
          *
          * Before all that, a caller that is not a service identity whose subject the framework reserves (`service:`,
          * `system:`, in any letter case) is [FrameworkCodes.AUTH_FORBIDDEN] ([Caller.reservedSubjectRefusal], #7364): the
          * edge's refusal again, for a request no edge stands in front of (the node's own `CommandClient` with a caller
          * the application built, a relayed peer command, the test DSL).
          *
-         * The one rule of the gateway, for this node's aggregates and a peer's, and of the test DSL.
+         * The one rule of the gateway, for this node's aggregates and a peer's, a transformation's result included
+         * (asked with the caller and the target it admitted for the request, and no [named] tenant, so that only what
+         * the result's type changes is answered anew), of a relayed request at the peer's intake, and of the test DSL.
          */
         @JvmStatic
         fun admit(
@@ -173,7 +175,9 @@ class CallerAdmission private constructor(
          * The tenant a command of [type] that [caller] sends in [target] is in ([tenants]' one rule): a [called] one,
          * a service's synchronous call, in the tenant its root names for the [acting] tenant its saga acts for; any
          * other in the target's, else the caller's. A [TenantConflictException] when it names another than the type's
-         * fixed one. The rule of [admit] and of a transformation's result, which decide a command's tenant alike.
+         * fixed one. The tenant alone, which [admit] decides with before it refuses what lands where its caller may
+         * not send it (the platform tenant from a caller of another): a command a caller sends, a transformation's
+         * result included (#7745), is admitted by [admit], not by this.
          */
         @JvmStatic
         fun tenantOf(
