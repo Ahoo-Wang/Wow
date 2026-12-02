@@ -315,8 +315,8 @@ class QueryAutoConfiguration {
                 }
             }
             .build()
-            // The models every query of an own aggregate compiles, compiled now: one no query could run on fails the
-            // start, whatever backend serves it (#7725).
+            // The models this engine's gateways compile, compiled now over the in-memory storage's facts: one no query
+            // could run on fails the start; a real storage's own facts are met at the first query (#7725).
             .also { engine -> runBlocking { engine.requireModels() } }
 
         /**

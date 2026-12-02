@@ -112,9 +112,9 @@ class QuerySchemaCatalog(
     /**
      * [aggregateType]'s [model] compiled from its declarations over the in-memory storage's facts, as [policyProvider]
      * compiles the snapshot model: what the model refuses of its declarations alone (an alias, a deprecation, an
-     * `x-wow-index`, a root of several kinds), reading no storage, whatever backend serves it. The node's start asks
-     * it of its own aggregates' snapshot and `events` models (#7725); a storage's own facts are checked where the model
-     * is compiled over them.
+     * `x-wow-index`, a root of several kinds), reading no storage. A host's start with reads on asks it of the models
+     * its query gateways compile (#7725); a real storage's own facts are met where the model is compiled over them, at
+     * the first query or where the backend manages its indexes.
      */
     suspend fun declaredSchema(aggregateType: AggregateType, model: QueryModel): QueryModelSchema =
         if (model == QueryModel.SNAPSHOT) {

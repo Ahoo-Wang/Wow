@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.named
 import me.ahoo.wow.spi.read.StateMasks
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
@@ -86,10 +87,13 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 class PayloadMasks(
     private val manifest: Manifest,
-    private val strategies: MaskStrategyResolver = MaskStrategyResolver.NONE,
+    strategies: MaskStrategyResolver = MaskStrategyResolver.NONE,
     peers: List<Manifest> = emptyList(),
     private val masksUnknown: Boolean = true,
 ) : StateMasks {
+    /** The application's strategies, a failure of theirs named after them ([named]). */
+    private val strategies: MaskStrategyResolver = strategies.named()
+
     /** The node's Manifest, then its peers': where a scheduled command's schema is found, by [MaskKey.source]. */
     private val manifests: List<Manifest> = listOf(manifest) + peers
 
@@ -115,33 +119,34 @@ class PayloadMasks(
     }
 
     /**
-     * Compiles the masks of each payload [manifest] names, a state and each event's body, with [strategies], a read's
-     * and a writer's, as their first read and first published record would (#7725), and keeps them. The host calls it
-     * where it assembles its read side, as the node starts: a payload no read could answer (a mask strategy no resolver
-     * supplies among them, which the fragment's own check at the start cannot see) fails the start rather than every
-     * read of it, an [IllegalStateException] listing each, naming the aggregate, the payload, its schema and the read
-     * side's reason. A failure that is no refusal fails as itself ([PayloadSchemaCompiler.refusalOf]).
+     * Compiles the masks of each payload [manifest] names, a state and each event's body, a read's and a writer's, with
+     * the application's mask strategies, and keeps them (#7725). Every host calls it as the node starts, reads on or
+     * off: of what a start compiles (the floor, `ManifestLoader`, what the fragment alone decides; every host, this;
+     * a host with reads on, its query gateways' models, [me.ahoo.wow.query.engine.QueryEngine.requireModels]), this is
+     * what the floor, taking every strategy as registered, cannot see (a strategy no resolver supplies). A refusal fails
+     * the start, an [IllegalStateException] listing each, naming the aggregate, the payload, its schema and the read
+     * side's reason, which names the place; a failure that is no refusal (a resolver that throws) fails it as itself,
+     * the refusals met beside it listed ([StartRefusals]). Still met after the start: a stored value a mask cannot walk,
+     * at its read.
      */
     @Suppress("TooGenericExceptionCaught") // Each failure is asked whether it is a refusal; any other is thrown again.
     fun requireCompiled() {
-        val refusals = manifest.contexts.flatMap { context ->
+        val refusals = StartRefusals("The read side refuses payloads of the node's Manifest:")
+        manifest.contexts.forEach { context ->
             context.aggregates.flatMap { aggregate ->
                 val owner = "${context.name}.${aggregate.name}"
                 listOf("the state of $owner" to aggregate.state.schema) +
                     aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
-            }.mapNotNull { (payload, schema) ->
+            }.forEach { (payload, schema) ->
                 try {
                     masker(MaskKey(context.name, schema))
                     masker(MaskKey(context.name, schema, prunes = false))
-                    null
                 } catch (failure: RuntimeException) {
-                    PayloadSchemaCompiler.refusalOf("$payload, $schema", failure)
+                    refusals.failed("$payload, $schema", failure)
                 }
             }
         }
-        check(refusals.isEmpty()) {
-            "The read side refuses payloads of the node's Manifest:\n" + refusals.joinToString("\n") { "- $it" }
-        }
+        refusals.complete()
     }
 
     override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {

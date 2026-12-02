@@ -17,11 +17,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import java.util.ServiceLoader
 
 /**
- * The node's read side as its start asks it (#7725): whether it compiles the schema of one of the node's own payloads,
- * a state or an event's body, as the first read of that payload compiles it, before any value of it is answered or
- * published ([StateMasks]). The start (`ManifestLoader`) asks it of each own fragment, so a fragment the read side
- * would refuse fails the start, naming the fragment, the payload and the place, whether the node serves reads or
- * publishes its stream.
+ * The node's read side as its start asks it (#7725), the floor of what a start compiles: whether the read side
+ * compiles what one of the node's own payloads' fragment alone decides of its masks (a state's or an event body's),
+ * every custom mask strategy taken as registered, no alias, deprecation or index read. The start (`ManifestLoader`)
+ * asks it of each own fragment, so a fragment it refuses fails every node's start, naming the fragment, the payload
+ * and the place, whether the node serves reads or publishes its stream ([StateMasks]). A host's start adds the
+ * payloads' masks with the application's strategies and, with reads on, the models its query gateways compile.
  *
  * The node's query side implements it (`me.ahoo.wow.query.mask.PayloadSchemaCompiler`, the compile `PayloadMasks`
  * runs), found on the class path ([load]): the runtime does not depend on the query side. A node without one has no
@@ -32,7 +33,8 @@ fun interface PayloadSchemaReader {
     /**
      * Why the read side refuses the schema [schema] (`#/$defs/<key>`) of a payload of the context [context], [defs]
      * holding it and what it refers to, in the words of the payload's first read, which names its places below
-     * `state`, whatever the payload; null when it compiles it.
+     * `state`, whatever the payload; null when it compiles it. Anything it throws is a defect of the read side, not a
+     * refusal of the schema: the start fails with it as itself, naming the fragment and the payload.
      */
     fun refusal(defs: Map<String, Any?>, context: String, schema: String): String?
 

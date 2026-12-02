@@ -34,9 +34,8 @@ import me.ahoo.wow.spi.read.PayloadSchemaReader
  * read walks, a reference no walk follows or that names no schema, a sensitive value under a name no query path takes,
  * a write-only property below a union, ...) fails the start, rather than the payload's first read.
  *
- * The start compiles with every custom mask strategy resolved ([ANY_STRATEGY]): the strategies are the application's,
- * registered where the host assembles its read side, which compiles the node's own payloads' masks with them at the
- * start too ([PayloadMasks.requireCompiled]).
+ * The floor compiles with every custom mask strategy resolved ([ANY_STRATEGY]): the strategies are the application's,
+ * registered with the host, whose start compiles every own payload's masks with them ([PayloadMasks.requireCompiled]).
  *
  * A refusal is the read side's own ([reasonOf]); any other failure of the compile is a defect, not the fragment's, and
  * fails as itself.
@@ -67,15 +66,6 @@ class PayloadSchemaCompiler : PayloadSchemaReader {
 
         /** The reason of [failure], the read side's refusal ([reasonOf]); a failure that is no refusal is thrown again. */
         fun reasonIn(failure: RuntimeException): String = reasonOf(failure) ?: throw failure
-
-        /**
-         * [failure] of the read side's compile of [what], said as the start says a refusal (`<what>: <reason>`); a
-         * failure that is no refusal ([reasonOf]) fails as itself instead, [what] named and the failure kept as the
-         * cause.
-         */
-        fun refusalOf(what: String, failure: RuntimeException): String = reasonOf(failure)
-            ?.let { "$what: ${it.removeSuffix(".")}" }
-            ?: throw IllegalStateException("The read side failed on $what: $failure", failure)
 
         /** The root every payload is compiled below, a snapshot's `state`. */
         val PAYLOAD = QueryField(SnapshotFields.STATE)

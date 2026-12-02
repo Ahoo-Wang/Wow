@@ -324,7 +324,7 @@ internal fun classpathManifests(classpath: List<String>, parent: ClassLoader): M
             throw MigrationException(
                 "The Manifest fragments of the modules in ${entry ?: "the tool's class path"} do not assemble: " +
                     invalid.message,
-            )
+            ).apply { initCause(invalid) }
         }
     }
     return Manifest(contexts = contexts)

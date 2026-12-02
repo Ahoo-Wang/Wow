@@ -158,7 +158,9 @@ class LogicalQuerySchema @InternalWowApi constructor(
                 val canonical = path.field(emptyList())
                 value.aliases.forEach { alias ->
                     if (alias in staticMatches || putIfAbsent(alias, canonical)?.takeIf { it != canonical } != null) {
-                        throw QuerySchemaConflictException("Query field alias [$alias] names another field.")
+                        throw QuerySchemaConflictException(
+                            "Query field alias [$alias] of [$canonical] names another field.",
+                        )
                     }
                 }
             }

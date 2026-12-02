@@ -107,15 +107,10 @@ class PayloadSchemaCompilerTest {
     }
 
     @Test
-    fun `a failure that is no refusal fails as itself, and the start names what it was compiling`() {
+    fun `a failure that is no refusal fails as itself`() {
         val defect = ClassCastException("a defect")
         assertThrows<ClassCastException> { PayloadSchemaCompiler.reasonIn(defect) }.assert().isSameAs(defect)
         PayloadSchemaCompiler.reasonIn(IllegalArgumentException("refused.")).assert().isEqualTo("refused.")
-        assertThrows<IllegalStateException> { PayloadSchemaCompiler.refusalOf("the state of a.wallet", defect) }
-            .also { it.message.assert().isEqualTo("The read side failed on the state of a.wallet: $defect") }
-            .cause.assert().isSameAs(defect)
-        PayloadSchemaCompiler.refusalOf("the state of a.wallet", QuerySchemaConflictException("refused at [state]."))
-            .assert().isEqualTo("the state of a.wallet: refused at [state]")
     }
 
     @Test

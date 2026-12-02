@@ -47,20 +47,26 @@ import tools.jackson.databind.json.JsonMapper
  * again. The peer contracts are not held to it: a contract may list a command without its definition, and a
  * scheduled command of such a type is masked whole.
  *
- * A fragment whose references all hold is held to what the read side compiles too (#7725): each state and each event's
- * body it names is asked of [readers], the read side's compile of a payload as its first read runs it, and one a reader
- * refuses fails the start, a [ManifestLoadException] line naming the fragment, the payload and the read side's reason,
- * which names the place, listed with the others; a reader that fails otherwise than by a refusal fails the start as
- * itself, naming the fragment and the payload. So a fragment the read side refuses fails every node's start, whether it
- * serves reads or publishes its stream, rather than the first read of the payload, the sinks' assembly (a state's) or
- * an event's first published record. This is the floor: it asks what the fragment alone decides, every custom mask
- * strategy taken as registered; where the host assembles its read side, it compiles the payloads' masks with the
- * application's strategies and the query models at the start too. A command is not asked: a stored scheduled command
- * whose schema the read side does not compile is answered `null`, and its schedule still fires. The build refuses most
- * such shapes in what it completes, not all (a query annotation's pattern, scale or currency it writes unchecked,
- * #7765), so a fragment it wrote may be refused here too. The read side's compile is [readers] ([PayloadSchemaReader]),
- * by default the readers on [classLoader]: the query side's, where the node has one; a node without one has no read
- * side, and its start asks nothing.
+ * A fragment whose references all hold is held to what the read side compiles too (#7725). What a node's start
+ * compiles of its own payloads, in four parts:
+ *
+ * - **the floor, every node's start** (here, naming the fragment): what the fragment alone decides of each own state's
+ *   and event body's masks, every custom mask strategy taken as registered, no alias, deprecation or index read;
+ * - **every host**, reads on or off: each own payload's masks, with the application's mask strategies;
+ * - **a host with reads on**: the snapshot and `events` models its query gateways compile, over the in-memory
+ *   storage's facts;
+ * - **still met after the start**: a real storage's own facts, at the first query (or at the start where the backend
+ *   manages its indexes), and a stored value a mask cannot walk, at its read.
+ *
+ * Here each own state and event body is asked of [readers] (the read side's compile of a payload's masks); one a reader
+ * refuses is a [ManifestLoadException] line naming the fragment, the payload and the read side's reason, which names
+ * the place, listed with the others; a reader that fails otherwise than by a refusal fails the start as itself, after
+ * every fragment is asked, naming the fragment and the payload, the others' problems listed with it. A command is not
+ * asked: a stored scheduled command whose schema the read side does not compile is answered `null`, and its schedule
+ * still fires. The build refuses most such shapes in what it completes, not all (a query annotation's pattern, scale or
+ * currency it writes unchecked, #7765), so a fragment it wrote may be refused here too. [readers] are by default the
+ * readers on [classLoader]: the query side's, where the node has one; a node without one has no read side, and its
+ * start asks nothing.
  */
 @InternalWowApi
 class ManifestLoader(
@@ -79,10 +85,13 @@ class ManifestLoader(
                 null
             }
         }
-        fragments.forEach { fragment -> problems += dangling(fragment)?.let(::listOf) ?: unread(fragment) }
-        if (problems.isNotEmpty()) {
-            throw ManifestLoadException(problems)
+        var defect: IllegalStateException? = null
+        fragments.forEach { fragment ->
+            val unread = dangling(fragment)?.let { Unread(listOf(it), null) } ?: unread(fragment)
+            problems += unread.refusals
+            defect = defect ?: unread.defect
         }
+        refuse(problems, defect)
         val contracts = ClassPathContracts.load(classLoader, { manifestLogger.warn { it } }) {
             mapper.readValue(it, Map::class.java)
         }
@@ -110,43 +119,53 @@ class ManifestLoader(
         }
 
     /**
-     * The problems of [fragment]'s states and events' bodies the read side refuses ([readers]), one for each, naming
-     * the fragment, the payload, its schema and the read side's reason; none when every one compiles.
+     * Fails the start on what the fragments hold: a read side's [defect] as itself, after every fragment is asked, the
+     * [problems] met beside it listed; else the [problems], each a line of a [ManifestLoadException].
      */
-    private fun unread(fragment: ManifestFragment): List<String> =
-        fragment.manifest.contexts.flatMap { context ->
+    private fun refuse(problems: List<String>, defect: IllegalStateException?) {
+        defect?.let { failed ->
+            val besides = if (problems.isEmpty()) "" else "\n" + ManifestLoadException(problems).message
+            throw IllegalStateException(failed.message + besides, failed.cause)
+        }
+        if (problems.isNotEmpty()) {
+            throw ManifestLoadException(problems)
+        }
+    }
+
+    /** What the read side said of a fragment's payloads: its [refusals], and the first failure that is no refusal. */
+    private class Unread(val refusals: List<String>, val defect: IllegalStateException?)
+
+    /**
+     * What the read side ([readers]) says of [fragment]'s states and events' bodies: a problem for each it refuses,
+     * naming the fragment, the payload, its schema and the read side's reason; and the first failure of a reader that
+     * is no refusal, naming the fragment and the payload, the failure as its cause, every other payload still asked.
+     */
+    @Suppress("TooGenericExceptionCaught") // A reader's defect, whatever its type, fails the start as itself.
+    private fun unread(fragment: ManifestFragment): Unread {
+        val refusals = mutableListOf<String>()
+        var defect: IllegalStateException? = null
+        fragment.manifest.contexts.forEach { context ->
             context.aggregates.flatMap { aggregate ->
                 val owner = "${context.name}.${aggregate.name}"
                 listOf("the state of $owner" to aggregate.state.schema) +
                     aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
-            }.mapNotNull { (payload, schema) ->
-                readers.firstNotNullOfOrNull { ask(it, fragment, context.name, payload, schema) }
-                    ?.let { reason ->
-                        "fragment ${fragment.source}: the read side refuses $payload, $schema: " +
-                            "${reason.removeSuffix(".")}; change the schema as the read side says, in the fragment " +
-                            "or in the declaration the build generates it from"
-                    }
+            }.forEach { (payload, schema) ->
+                try {
+                    readers.firstNotNullOfOrNull { it.refusal(fragment.manifest.defs, context.name, schema) }
+                        ?.let { reason ->
+                            refusals += "fragment ${fragment.source}: the read side refuses $payload, $schema: " +
+                                "${reason.removeSuffix(".")}; change the schema as the read side says, in the " +
+                                "fragment or in the declaration the build generates it from"
+                        }
+                } catch (failure: RuntimeException) {
+                    defect = defect ?: IllegalStateException(
+                        "fragment ${fragment.source}: the read side failed on $payload, $schema: $failure",
+                        failure,
+                    )
+                }
             }
         }
-
-    /**
-     * [reader]'s refusal of [payload] of [fragment], its schema [schema] of [context]; a failure that is no refusal
-     * fails the start as itself, naming the fragment and the payload, with the failure as its cause.
-     */
-    @Suppress("TooGenericExceptionCaught") // A reader's defect, whatever its type, fails the start as itself.
-    private fun ask(
-        reader: PayloadSchemaReader,
-        fragment: ManifestFragment,
-        context: String,
-        payload: String,
-        schema: String,
-    ): String? = try {
-        reader.refusal(fragment.manifest.defs, context, schema)
-    } catch (failure: RuntimeException) {
-        throw IllegalStateException(
-            "fragment ${fragment.source}: the read side failed on $payload, $schema: $failure",
-            failure,
-        )
+        return Unread(refusals, defect)
     }
 
     /** The Manifest of the service named [service]; see [load]. */
