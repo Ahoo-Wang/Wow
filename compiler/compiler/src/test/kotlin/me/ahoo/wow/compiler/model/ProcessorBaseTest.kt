@@ -372,6 +372,33 @@ class ProcessorBaseTest {
     }
 
     @Test
+    fun `a local abstract class of handlers should be no base, its handler reported as bound by nothing`() {
+        // Nothing outside its function extends a local class: as a base, its handler would be skipped in silence.
+        val source = SourceFile.kotlin(
+            "Local.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.subscribe.StateEvent
+
+            fun outer() {
+                abstract class LocalBase {
+                    @OnEvent
+                    fun onLocal(event: StateEvent<*>) = Unit
+                }
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, source)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "function onLocal (local to LocalBase (local to sample.outer)) is annotated @OnEvent, but no model of " +
+                "the module binds it",
+        )
+    }
+
+    @Test
     fun `bases of every kind and a saga of handlers and jobs should still compile`() {
         // Controls: an abstract base, an interface base and a job of its ticks only, beside @OnEvent handlers.
         val source = SourceFile.kotlin(
