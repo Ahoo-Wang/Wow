@@ -42,8 +42,8 @@ import kotlin.reflect.jvm.kotlinFunction
  *   module's answer, a non-null parameter of no default, or `@JsonProperty(required = true)`) and the parameter has no
  *   default, which the module gives first. A Java creator is read by Jackson: required when it is marked so, or when
  *   the value it is given for a property left out, `null`, is one the property never holds (a primitive, which Wow's
- *   JSON refuses `null` for, on Boot's Jackson a left-out one too; a Kotlin class's non-null property, whose
- *   constructor the creator forwards it to and which refuses `null`).
+ *   JSON refuses, `null` or left out, on every Jackson minor; a Kotlin class's non-null property, whose constructor
+ *   the creator forwards it to and which refuses `null`).
  * - A property no creator takes is set after the class is built, when a body has it, so a body may leave it out, and
  *   it is not required: the schema says what a body must hold. One kind is the exception, as #7706 drew it: a non-null
  *   Kotlin property of a class body (`var name: String = ""`). The class's own code gives it its value, no constructor

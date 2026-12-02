@@ -18,7 +18,6 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.cfg.PackageVersion
 
 /** A Kotlin class whose property's type is inferred from a Java method's: a platform type, which may hold `null`. */
 class PlatformTyped {
@@ -117,20 +116,16 @@ class JavaNullabilityTest {
     }
 
     /**
-     * What Wow's JSON does with a body without a primitive a Java creator takes, which the schema says is required: Boot's
-     * Jackson (3.1, `test`) refuses it, and the Jackson springdoc lifts an application to (3.2, `testOnSpringdocJackson`)
-     * reads it as `0`. A `null` is refused by both. Asserted as each does it today (#7760, found by #7728's review); the
-     * schema keeps the answer above.
+     * What Wow's JSON does with a body without a primitive a Java creator takes, which the schema says is required: it
+     * refuses it, left out or `null`, on Boot's Jackson (3.1, `test`) and on the one springdoc lifts an application to
+     * (3.2, `testOnSpringdocJackson`), which read a left-out one as `0` until #7760 (found by #7728's review). The read
+     * and the schema give one answer on both.
      */
     @Test
-    fun `a body without a primitive a Java creator takes is refused by Jackson 3_1 and read as 0 by 3_2`() {
+    fun `a body without a primitive a Java creator takes is refused on every Jackson minor`() {
         schemaOf(JavaCountedSub::class.java).required().assert().containsExactly("count")
-        val nulled = """{"count":null,"label":"l"}"""
-        assertThrows<DatabindException> { WowJson.mapper.readValue(nulled, JavaCountedSub::class.java) }
-        val leftOut = """{"label":"l"}"""
-        when (PackageVersion.VERSION.minorVersion) {
-            1 -> assertThrows<DatabindException> { WowJson.mapper.readValue(leftOut, JavaCountedSub::class.java) }
-            else -> WowJson.mapper.readValue(leftOut, JavaCountedSub::class.java).count.assert().isZero()
+        listOf("""{"count":null,"label":"l"}""", """{"label":"l"}""").forEach { body ->
+            assertThrows<DatabindException> { WowJson.mapper.readValue(body, JavaCountedSub::class.java) }
         }
     }
 

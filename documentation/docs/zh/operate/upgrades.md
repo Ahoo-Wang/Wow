@@ -131,6 +131,17 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 依赖作用域永远不会被发布，所以模块的 POM 和 Gradle 元数据里不会出现 enforced platform。版本随 `bootBom` 变化，所以升级 Spring Boot 的那次更新会同时升级 Jackson。如果改为声明在 `implementation` 上，enforced platform 会随模块发布，Gradle 拒绝写出含有它的发布元数据；声明在 `testRuntimeClasspath` 上则立刻被拒绝，因为不能在可解析的配置上声明依赖。
 
+### Java 创建者接收的基本类型 {#a-primitive-a-java-creator-takes}
+
+Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`long`、`boolean` 等），请求体省略它时，Wow 的 JSON 拒绝该请求体，与给它 `null` 时一样，在 Jackson 3.1 和 3.2 上都如此，在任何深度都如此：嵌套的值里、列表的元素里。schema 一直说这样的基本类型是必需的，3.1 一直拒绝它；3.2 在这个版本之前把它读作 `0` 或 `false`。构建解析到 3.2 的应用（类路径上有 springdoc 的 Gradle 构建）现在看到的与 3.1 上的应用相同：
+
+- **请求体**省略它时，回答 400 `wow.command.malformed`，违规项指明该属性（`wrong-kind`，"A value is required, given none."），此前命令以 `0` 被决策。从其他节点转发来的命令、从命令主题读到的命令也一样。在 3.1 上调用方得到的 problem 与之前相同。那里 Jackson 的异常现在是 `InvalidNullException`，它是 `MismatchedInputException` 的子类，所以唯一的变化是：存储的记录缺少该值时，停放条目的原因里写的异常名。
+- **record 接收该基本类型之前存储的事件**，修订号未变时，会使其聚合无法加载（`UnreadableEventException`），与 3.1 上一样。
+- **命令类接收该基本类型之前存储的定时器命令**在触发时失败：定时器重试 `wow.timers.max-attempts` 次，然后在 `wow.timers.sends` 下停放，结果写明异常和属性（`tools.jackson.databind.exc.InvalidNullException: cannot read 'quantity' as int`），与 3.1 上一样。
+- **状态的快照**写入之后状态才接收基本类型的，不会被使用；照旧重放日志，两个版本都如此。
+
+升级之前要知道是否受影响，运行 `checkWowManifest`：它把 Java 创建者新增的基本类型报告为新增的必需字段，这对事件或状态的 schema（服务读回的记录）是破坏性的，对命令的 schema 也是，因为较早的调用方和已存储的调度都省略它。要继续读取已存储的内容，给事件一个新的修订号，并用升级写入该值（[演进事件](../guide/event-evolution#raise-the-revision)），或者把事件或命令中的该属性声明为装箱类型（`Integer`）或可空。期间停放的定时器等待运维人员处理：跳过它，或者部署能读取其已存储命令的类后重试它（[停放的聚合](../guide/failures#parked-aggregates)）。
+
 ## 主版本 {#a-major-version}
 
 新的主版本可能改变格式和协议。它的节点不会与上一个主版本的节点并行运行：它附带一次迁移，在切换之前或切换期间运行，就像 V10 从 9.x 迁移那样（[从 9.x 迁移](../migrate/)）。

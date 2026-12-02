@@ -241,7 +241,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             mapOf<String, Pair<(ObjectNode) -> Unit, String>>(
                 "i-null-relayed" to Pair(
                     { it.putNull("relayed") },
-                    "tools.jackson.databind.exc.MismatchedInputException: cannot read 'relayed' as boolean",
+                    "tools.jackson.databind.exc.InvalidNullException: cannot read 'relayed' as boolean",
                 ),
                 "i-blank-target" to Pair(
                     { it.putObject("target").put("tenantId", "").putNull("scope") },
