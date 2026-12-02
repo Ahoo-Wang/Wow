@@ -88,6 +88,7 @@ The analytics catalog server reports two gauges of its own, in seconds, while it
 | --- | --- | --- | --- |
 | `wow.analytics.catalog.datasets.sync.age` | Gauge | | Since the node last read the datasets' publications; NaN before its first read |
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | How long the newest publication the node applied took to be served |
+| `wow.analytics.catalog.datasets.refused` | Gauge | | Published datasets this node refused to serve |
 
 ## Spans
 

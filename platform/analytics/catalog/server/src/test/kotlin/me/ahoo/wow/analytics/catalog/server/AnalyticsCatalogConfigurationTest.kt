@@ -27,6 +27,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import org.junit.jupiter.api.Test
@@ -110,8 +114,21 @@ class AnalyticsCatalogConfigurationTest {
         )
         registry.get("wow.analytics.catalog.datasets.sync.age").gauge().value().isNaN().assert().isTrue()
         registry.get("wow.analytics.catalog.datasets.publication.lag").gauge().value().assert().isEqualTo(0.0)
+        registry.get("wow.analytics.catalog.datasets.refused").gauge().value().assert().isEqualTo(0.0)
         configuration.datasetPublicationsHealthIndicator(watcher).health(false)!!.status.assert()
             .isEqualTo(Status.OUT_OF_SERVICE)
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "analytics-catalog",
+                    aggregates = listOf(AggregateManifest("dataset", state = StateManifest("#/\$defs/Dataset"))),
+                ),
+            ),
+        )
+        runBlocking {
+            configuration.knownAggregates(provider(mockk<NodeQueryApi>()), provider(manifest))
+                .taken("analytics-catalog", "dataset").assert().isTrue()
+        }
         configuration.datasetPublicationWatcher(
             provider(mockk<NodeQueryApi>()),
             QueryDatasets(),

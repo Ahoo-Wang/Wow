@@ -140,6 +140,24 @@ class ClickHouseDatasetSourcesTest {
             .isEqualTo(mapOf("body" to Opaque.of(listOf("body.phone", "body.command"))))
         // Nothing protected in the state: no document column is opaque.
         columnsOf("crm_store_state").assert().isEmpty()
+
+        // A top-level sensitive property named `body` on `_state` stays Masked (not confused with `_events.body`).
+        @Suppress("UNCHECKED_CAST")
+        val memberState = CatalogFixtures.MANIFEST.defs.getValue("MemberState") as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = memberState.getValue("properties") as Map<String, Any?>
+        val bodyProp = mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential"))
+        val withBody = CatalogFixtures.MANIFEST.copyWith(
+            defs = CatalogFixtures.MANIFEST.defs +
+                ("MemberState" to memberState + ("properties" to properties + ("body" to bodyProp))),
+        )
+        val withBodyColumns = checkNotNull(
+            ClickHouseDatasetSources(withBody, DATABASE).sourceOf(over("crm_member_state")),
+        ).columns
+        withBodyColumns["body"].assert().isEqualTo(
+            Masked.of("state.body", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL),
+        )
     }
 
     @Test

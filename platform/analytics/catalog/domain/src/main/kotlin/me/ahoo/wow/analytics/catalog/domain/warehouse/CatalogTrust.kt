@@ -102,4 +102,10 @@ object CatalogTrust {
  */
 fun interface KnownAggregates {
     suspend fun knows(context: String, aggregate: String): Boolean
+
+    /**
+     * Whether [context].[name] is taken by an aggregate a serving node knows (either a local aggregate of the host or
+     * one a Wow source is of), so no dataset may take that name.
+     */
+    suspend fun taken(context: String, name: String): Boolean = knows(context, name)
 }

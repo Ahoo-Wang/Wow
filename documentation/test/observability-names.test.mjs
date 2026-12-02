@@ -63,7 +63,7 @@ for (const locale of ['en', 'zh']) {
     test(`every metric of the catalog is on the ${locale} observability reference, as declared`, {skip: !existsSync(page)}, () => {
         const metrics = [...catalog, ...analyticsGauges]
         assert.ok(catalog.length > 30, `Only ${catalog.length} metrics found; the snapshot's shape changed`)
-        assert.equal(analyticsGauges.length, 2, "The analytics catalog server's gauges changed")
+        assert.equal(analyticsGauges.length, 3, "The analytics catalog server's gauges changed")
         const rows = new Map(
             readFileSync(page, 'utf8')
                 .split('\n')

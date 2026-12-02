@@ -89,10 +89,15 @@ class ClickHouseCatalogTest {
             CatalogSensitive("state.address.street", "confidential"),
             CatalogSensitive("state.cards.{key}", "confidential"),
             CatalogSensitive("state.notes", "display"),
+            // Computed flat columns on _state and state_numbers (#7468).
+            CatalogSensitive("phone", "display", """{"keepPrefix":3,"keepSuffix":4}"""),
+            CatalogSensitive("state_numbers", "display"),
         )
         state.references.assert().containsExactlyInAnyOrder(
             CatalogReference("state.referrerId", "crm", "member"),
             CatalogReference("state.storeId", "shop", "store"),
+            CatalogReference("referrerId", "crm", "member"),
+            CatalogReference("storeId", "shop", "store"),
         )
         state.eventRevisions.assert().isEqualTo(mapOf("member_registered" to 2))
         // The current state's columns as system.columns lists them: the stored ones, then the computed ones.
@@ -108,7 +113,7 @@ class ClickHouseCatalogTest {
         )
         events.columnsHash.assert().isEqualTo(ClickHouseCatalog.columnsHash(ClickHouseSinkSchema.EVENT_COLUMNS))
         entries.getValue("state_events").sensitive.map { it.path }.assert()
-            .contains("state.phone", "events.body.phone", "events.body.command")
+            .contains("state.phone", "state_numbers", "events.body.phone", "events.body.command")
 
         // Only the top-level scalars are flat columns, by the column's name.
         val flat = entries.getValue("state_flat")
@@ -143,7 +148,52 @@ class ClickHouseCatalogTest {
         val entries = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions()).catalogOf(CatalogFixtures.MEMBER)
             .associateBy { it.role }
         entries.getValue("state").sensitive.single { it.path == "state.remark" }.level.assert().isEqualTo("later")
+        entries.getValue("state").sensitive.single { it.path == "remark" }.level.assert().isEqualTo("later")
+        entries.getValue("state").sensitive.single { it.path == "state_numbers" }.level.assert().isEqualTo("later")
         entries.getValue("state_flat").sensitive.single { it.path == "remark" }.level.assert().isEqualTo("later")
+    }
+
+    @Test
+    fun `a renamed flat column of _state should carry its property's mark under the computed column's name`() {
+        @Suppress("UNCHECKED_CAST")
+        val state = CatalogFixtures.MANIFEST.defs.getValue("MemberState") as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = state.getValue("properties") as Map<String, Any?>
+        // `version` collides with _state's stored version column, so FlatColumns names it `state_version`.
+        val reserved = mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential"))
+        val manifest = CatalogFixtures.MANIFEST.copyWith(
+            defs = CatalogFixtures.MANIFEST.defs +
+                ("MemberState" to state + ("properties" to properties + ("version" to reserved))),
+        )
+        val entries = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions()).catalogOf(CatalogFixtures.MEMBER)
+            .associateBy { it.role }
+        entries.getValue("state").sensitive.assert().contains(
+            CatalogSensitive("state.version", "confidential"),
+            CatalogSensitive("state_version", "confidential"),
+            CatalogSensitive("state_numbers", "confidential"),
+        )
+        entries.getValue("state_flat").sensitive.assert().contains(CatalogSensitive("state_version", "confidential"))
+    }
+
+    @Test
+    fun `a root-level sensitive state should also mark state_numbers`() {
+        val manifest = CatalogFixtures.MANIFEST.copyWith(
+            defs = CatalogFixtures.MANIFEST.defs + (
+                "StoreState" to mapOf(
+                    "type" to "object",
+                    "x-wow-sensitive" to mapOf("level" to "confidential"),
+                    "additionalProperties" to mapOf("type" to "number"),
+                )
+                ),
+        )
+        val entries = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions()).catalogOf(CatalogFixtures.STORE)
+            .associateBy { it.role }
+        entries.getValue("state").sensitive.assert().contains(
+            CatalogSensitive("state", "confidential"),
+            CatalogSensitive("state_numbers", "confidential"),
+        )
+        entries.getValue("state_events").sensitive.assert().contains(CatalogSensitive("state_numbers", "confidential"))
     }
 
     /**
