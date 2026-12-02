@@ -95,8 +95,9 @@ object ShapePhrases {
     const val QUERY_CONSTANT = "query-constant"
     const val UNWRITTEN_READ = "unwritten-read"
     const val UNKNOWN_FIELD = "unknown-field"
+    const val BELOW_UNION = "below-union"
 
-    /** Any refusal: what a row expects of the start where the rule refuses and names no wording yet (#7725). */
+    /** Any refusal: what a row expects of a column where the rule refuses and names no wording yet. */
     const val ANY = "any"
 
     private val TEXTS: List<Pair<String, List<String>>> = listOf(
@@ -108,6 +109,7 @@ object ShapePhrases {
         QUERY_CONSTANT to listOf("Query fields of states that name paths"),
         UNWRITTEN_READ to listOf("such a value is lost", "A stored @OccurredAt must be one the class reads"),
         UNKNOWN_FIELD to listOf("Unknown logical field"),
+        BELOW_UNION to listOf("below a union of alternatives"),
     )
 
     /** The slug of the phrase [message] holds, else the whole message. */

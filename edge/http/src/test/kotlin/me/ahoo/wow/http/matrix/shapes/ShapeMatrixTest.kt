@@ -33,7 +33,7 @@ class ShapeMatrixTest {
         known = ShapeKnownDifferences.ALL,
         rule = { row, column, answer ->
             val expected = row.expected.getValue(column)
-            // A refusal the rule names no wording of yet (the start's, #7725) passes as any refusal.
+            // A refusal the rule names no wording of yet passes as any refusal.
             val any = expected == ShapeAnswer.Refused(ShapePhrases.ANY)
             if (if (any) answer !is ShapeAnswer.Refused else answer != expected) {
                 throw AssertionError("$row × $column: expected $expected, was $answer")

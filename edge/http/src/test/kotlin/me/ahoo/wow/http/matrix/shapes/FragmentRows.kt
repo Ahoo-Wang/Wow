@@ -23,7 +23,8 @@ import me.ahoo.wow.manifest.copyWith
  * The rows of a fragment the build did not write (#7675, #7695): a hand-written or edited one, or one an earlier
  * version of the plugin completed. The build's merge and the node's start hold each fragment of the class path to one
  * predicate, so each that names a schema it does not hold, or names one otherwise than `#/$defs/<key>`, is refused by
- * both and no read is served. A `$defs` value that is no object is held by no predicate of the two (#7725).
+ * both and no read is served. A `$defs` value that is no object is refused by the start, which asks the read side's own
+ * compile of each own payload, and the read side takes it as no schema (#7725).
  */
 object FragmentRows {
     private const val STATE = "State"
@@ -104,8 +105,8 @@ object FragmentRows {
     }
 
     /**
-     * F5: a `$defs` value that is no object, the state's and the event's own schema: the build and the start should
-     * refuse it by the reader's own rule, which takes it as no definition (#7725).
+     * F5: a `$defs` value that is no object, the state's and the event's own schema: the start refuses it by the read
+     * side's own compile, which takes it as no schema (#7725); the build's merge should refuse it too.
      */
     val NON_OBJECT_DEFINITION = ShapeCase(
         "fragment-non-object-definition",
@@ -114,7 +115,7 @@ object FragmentRows {
         stored = stored,
         expected = mapOf(
             ShapeColumn.BUILD to Refused(ShapePhrases.ANY),
-            ShapeColumn.START to Refused(ShapePhrases.ANY),
+            ShapeColumn.START to Refused(ShapePhrases.UNFOLLOWED_REFERENCE),
         ) + ShapeColumn.READS.associateWith { NotStarted },
     )
 
