@@ -34,9 +34,12 @@ internal object StoredQueryTypes {
     /** Where [root], an event's or a state's class, holds a query type; empty when it holds none. */
     fun of(root: Class<*>): List<Held> = buildList {
         WrittenTypes { step ->
-            (step.type.packageName == QUERY_PACKAGE).also { query -> if (query) add(Held(step.path, step.type)) }
+            isQueryType(step.type).also { query -> if (query) add(Held(step.path, step.type)) }
         }.walk(root)
     }
+
+    /** Whether [type] is of Wow's query protocol, which an event or a state holds none of. */
+    fun isQueryType(type: Class<*>): Boolean = type.packageName == QUERY_PACKAGE
 
     /** The failure of [held], the query types the events and states hold, naming each and what to do instead. */
     fun problem(held: List<Held>): String =

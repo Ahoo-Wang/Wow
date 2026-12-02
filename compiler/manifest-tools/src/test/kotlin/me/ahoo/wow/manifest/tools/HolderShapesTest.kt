@@ -157,6 +157,21 @@ class HolderShapesTest {
         Key("a UUID", "Uuid", UUID::class.java, UUID(1, 2), stops = false),
         Key("a class of a @JsonKey member", "Keyed", HkKeyed::class.java, HkKeyed("h", SENSITIVE), stops = false),
         Key("a class of a key serializer", "Serialized", HkSerialized::class.java, HkSerialized("h", SENSITIVE), false),
+        // A key the author names that is sensitive is refused as a sensitive value type keying a map is.
+        Key(
+            "a class of a @Sensitive @JsonKey member",
+            "SensitiveKeyed",
+            HkSensitiveKeyed::class.java,
+            HkSensitiveKeyed("h", SENSITIVE),
+            true
+        ),
+        Key(
+            "a class of a @JsonKey member of a sensitive value type",
+            "SecretKeyed",
+            HkSecretKeyed::class.java,
+            HkSecretKeyed("h", HsSecret(SENSITIVE)),
+            stops = true,
+        ),
     )
 
     @TestFactory
@@ -183,13 +198,18 @@ class HolderShapesTest {
         refusal(HsJavaSealedProperty::class.java).assert()
             .contains("${JavaSealedHeld::class.java.name}, a sealed type with no")
         refusal(HsJavaHeldProperty::class.java).assert().contains("${JavaHeld::class.java.name}, an interface with no")
+        // Wow's own, but for the query protocol's, which an event or a state may not hold (StoredQueryTypes).
+        refusal(HsIdsProperty::class.java).assert().contains("me.ahoo.wow.api.id.Ids, an interface with no type id")
+        // A platform key: no @JsonKey member to give it.
+        refusal(HkPairProperty::class.java).assert().contains("keys a map by kotlin.Pair", "key serializer")
+            .doesNotContain("@JsonKey")
         val card = HsCard::class.java.name
         refusal(HkCardProperty::class.java).assert().isEqualTo(
             "${HkCardProperty::class.java.name}.v keys a map by $card, which Wow's JSON writes as a key by its " +
                 "toString, having no key serializer of HsCard, so a key may hold any of its values, which no schema " +
                 "describes and no mask reaches: key the map by a String, a number, an enumeration or a value type " +
-                "written as one, give HsCard a @JsonKey member or the property a key serializer (@JsonSerialize(" +
-                "keyUsing = …)), or hold the entries as a list of objects, the key a property.",
+                "written as one, give HsCard a @JsonKey member or the property or the any-getter a key serializer (" +
+                "@JsonSerialize(keyUsing = …)), or hold the entries as a list of objects, the key a property.",
         )
     }
 
@@ -203,6 +223,24 @@ class HolderShapesTest {
         described(
             outcomeOf(HkUsingProperty::class.java, Payload.STATE, emptyMap()),
             HkUsingProperty("s", mapOf(HsCard("h", SENSITIVE) to "x")),
+        )
+        // A @JsonKey member sensitive through an annotation class is refused; a Java class's, on a field or a method,
+        // is the author's word.
+        refusal(HkPersonalKeyedProperty::class.java).assert()
+            .contains("whose @JsonKey member ${HkPersonalKeyed::class.java.name}.number is sensitive")
+        described(
+            outcomeOf(HkJavaFieldProperty::class.java, Payload.STATE, emptyMap()),
+            HkJavaFieldProperty("s", mapOf(JavaKeys.OnField("h", SENSITIVE) to "x")),
+        )
+        described(
+            outcomeOf(HkJavaMethodProperty::class.java, Payload.STATE, emptyMap()),
+            HkJavaMethodProperty("s", mapOf(JavaKeys.OnMethod("h", SENSITIVE) to "x")),
+        )
+        // On an any-getter and on a constructor's parameter too, where Jackson reads it.
+        described(outcomeOf(HkUsingExtras::class.java, Payload.STATE, emptyMap()), HkUsingExtras("s"))
+        described(
+            outcomeOf(HkParamUsingProperty::class.java, Payload.STATE, emptyMap()),
+            HkParamUsingProperty("s", mapOf(HsCard("h", SENSITIVE) to "x")),
         )
         // A key is no name a declared schema changes: the property's declaration lifts no key's stop.
         refusal(HkCardProperty::class.java, mapOf("${HkCardProperty::class.java.name}#v" to "{}")).assert()

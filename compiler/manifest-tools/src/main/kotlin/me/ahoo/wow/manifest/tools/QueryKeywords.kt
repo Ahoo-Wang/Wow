@@ -130,8 +130,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
     fun sensitiveTypeIn(type: ResolvedType): Class<*>? =
         valuesOf(type).let { values -> (values.keys + values.type).firstOrNull { it.sensitiveValueType() != null } }
 
-    /** The first class the maps [type] holds are keyed by that Wow's JSON writes by its toString ([MapKeys]). */
-    fun textlessKeyIn(type: ResolvedType): Class<*>? = valuesOf(type).keys.firstOrNull { !MapKeys.isText(it) }
+    /** Why the maps [type] holds stop for a key, as a property's of [annotations] would ([MapKeys.stopOf]). */
+    fun keyStopIn(type: ResolvedType, annotations: List<Annotation>): String? =
+        MapKeys.stopOf(valuesOf(type).keys, annotations) { it.sensitiveValueType() != null }
 
     override fun overrideTypeAttributes(attributes: ObjectNode, scope: TypeScope, context: SchemaGenerationContext) {
         val type = scope.type.erasedType
@@ -292,14 +293,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     "${held.simpleName} itself, or a value class that is not generic."
             )
         }
-        valuesOf(scope.type).keys.firstOrNull { it.sensitiveValueType() != null }?.let { key ->
-            error(
-                "$field keys a map by the sensitive value type ${key.name}, and a key is a name no mask reaches: key " +
-                    "the map by a value that is not sensitive, or hold its entries as a list of objects, the value a " +
-                    "property."
-            )
-        }
-        MapKeys.stopOf(field, valuesOf(scope.type).keys, annotations)?.let { error(it) }
+        val keyed = annotations + MapKeys.parameterAnnotationsOf(scope)
+        MapKeys.stopOf(valuesOf(scope.type).keys, keyed) { it.sensitiveValueType() != null }
+            ?.let { error("$field keys a map by $it") }
         val valueType = scope.valueType()
         val inherited = valueType.sensitiveValueType()
         val declared = sensitivityOf(annotations, overridden, field)

@@ -510,3 +510,70 @@ data class HkUnkeyed(val holder: String) {
 }
 
 class HkUnkeyedProperty(val sku: String, val v: Map<HkUnkeyed, String>)
+
+// The review of 9e48469f05.
+
+/** A card keyed by its sensitive number (`@JsonKey` on a `@Sensitive` field): a key no mask reaches. */
+data class HkSensitiveKeyed(
+    val holder: String,
+    @field:JsonKey @field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String
+)
+
+/** A card keyed by a sensitive value type (`@JsonKey` returning a `@Sensitive` value class). */
+data class HkSecretKeyed(val holder: String, val secret: HsSecret) {
+    @JsonKey
+    fun key(): HsSecret = secret
+}
+
+/** An interface of Wow's, not of its query protocol, held as a value. */
+class HsIdsProperty(val sku: String, val v: me.ahoo.wow.api.id.Ids)
+
+/** An any-getter keyed by a card, whose key serializer writes the holder: the author's word. */
+class HkUsingExtras(val sku: String) {
+    @get:JsonAnyGetter
+    @get:JsonSerialize(keyUsing = HkHolderKeys::class)
+    val extras: Map<HsCard, String> get() = mapOf(HsCard("h", SENSITIVE) to "x")
+}
+
+/** A map keyed by a card, its key serializer on the constructor parameter, which Jackson merges into the property. */
+class HkParamUsingProperty(
+    val sku: String,
+    @param:JsonSerialize(keyUsing = HkHolderKeys::class) val v: Map<HsCard, String>
+)
+
+/** A map keyed by a platform class, which an author cannot give a `@JsonKey` member. */
+class HkPairProperty(val sku: String, val v: Map<Pair<String, String>, String>)
+
+// Keyed by HkSensitiveKeyed
+class HkSensitiveKeyedProperty(val sku: String, val v: Map<HkSensitiveKeyed, String>)
+class HkSensitiveKeyedNullable(val sku: String, val v: Map<HkSensitiveKeyed, String>?)
+class HkSensitiveKeyedList(val sku: String, val v: List<Map<HkSensitiveKeyed, String>>)
+class HkSensitiveKeyedMapValue(val sku: String, val v: Map<String, Map<HkSensitiveKeyed, String>>)
+class HkSensitiveKeyedTypeArgument(val sku: String, val v: Page<Map<HkSensitiveKeyed, String>>)
+class HkSensitiveKeyedExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<HkSensitiveKeyed, String> get() = mapOf(HkSensitiveKeyed("h", SENSITIVE) to "x")
+}
+
+// Keyed by HkSecretKeyed
+class HkSecretKeyedProperty(val sku: String, val v: Map<HkSecretKeyed, String>)
+class HkSecretKeyedNullable(val sku: String, val v: Map<HkSecretKeyed, String>?)
+class HkSecretKeyedList(val sku: String, val v: List<Map<HkSecretKeyed, String>>)
+class HkSecretKeyedMapValue(val sku: String, val v: Map<String, Map<HkSecretKeyed, String>>)
+class HkSecretKeyedTypeArgument(val sku: String, val v: Page<Map<HkSecretKeyed, String>>)
+class HkSecretKeyedExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<HkSecretKeyed, String> get() = mapOf(HkSecretKeyed("h", HsSecret(SENSITIVE)) to "x")
+}
+
+/** An annotation class that carries `@Sensitive`. */
+@Sensitive(SensitivityLevel.CONFIDENTIAL)
+@Target(AnnotationTarget.FIELD)
+annotation class HkPersonal
+
+/** A card keyed by its number, sensitive through an annotation class. */
+data class HkPersonalKeyed(val holder: String, @field:JsonKey @field:HkPersonal val number: String)
+
+class HkPersonalKeyedProperty(val sku: String, val v: Map<HkPersonalKeyed, String>)
+class HkJavaFieldProperty(val sku: String, val v: Map<JavaKeys.OnField, String>)
+class HkJavaMethodProperty(val sku: String, val v: Map<JavaKeys.OnMethod, String>)

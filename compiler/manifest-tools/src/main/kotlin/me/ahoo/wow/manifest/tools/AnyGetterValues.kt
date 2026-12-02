@@ -66,7 +66,12 @@ internal class AnyGetterValues(
     private val overrides: SchemaOverrides,
 ) {
     /** An any-getter by the [name] Wow's writer gives it, of the use [owner] of its class, its map's type [map]. */
-    private class Held(val owner: ResolvedType, val name: String, val map: ResolvedType) {
+    private class Held(
+        val owner: ResolvedType,
+        val name: String,
+        val map: ResolvedType,
+        val annotations: List<Annotation>,
+    ) {
         /** The use as an author writes it: its class and its type arguments, `Box<Iban>`. */
         val label: String = nameOf(owner)
     }
@@ -93,7 +98,9 @@ internal class AnyGetterValues(
         val anyGetter = description.findAnyGetter() ?: return
         val name = written() ?: return
         val owner = plain(type)
-        held.getOrPut(owner) { Held(owner, name, resolved(owner, anyGetter.annotated)) }
+        held.getOrPut(owner) {
+            Held(owner, name, resolved(owner, anyGetter.annotated), anyGetter.annotated.annotations.asList())
+        }
     }
 
     /**
@@ -139,9 +146,7 @@ internal class AnyGetterValues(
         ReferenceTypes.firstAmongValues(held.map)?.let { return Found.Reference(nameOf(it)) }
         keywords.sensitiveTypeIn(held.map)?.let { return Found.Sensitive("the @Sensitive value type ${it.name}") }
         // Its keys are names beside the class's properties, a map's among its values a value's: neither is masked.
-        keywords.textlessKeyIn(held.map)?.let { key ->
-            return Found.Unread("its entries are keyed by ${key.name}, ${MapKeys.why(key)}")
-        }
+        keywords.keyStopIn(held.map, held.annotations)?.let { return Found.Unread("its entries are keyed by $it") }
         keywords.heldGenericallyIn(held.map)?.let { (wrapper, type) ->
             return Found.Sensitive(
                 "the @Sensitive value type ${type.name} through the type parameter of the generic value class " +

@@ -13,23 +13,38 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonKey
+import com.github.victools.jsonschema.generator.MemberScope
+import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
+import java.lang.reflect.AccessibleObject
+import java.lang.reflect.AnnotatedElement
+import java.lang.reflect.Field
+import java.lang.reflect.Member
+import java.lang.reflect.Method
+import kotlin.reflect.KClass
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaField
+import kotlin.reflect.jvm.javaGetter
+import kotlin.reflect.jvm.kotlinFunction
 
 /**
- * The classes a map may be keyed by (#7833). Wow's JSON writes a key as text: a scalar Wow describes
- * ([WireTypes.SCALARS]) as its value, an enumeration by its constant's name or its `@JsonValue`, a value type by its
- * member's value ([ValueMember]: a Kotlin value class's property, a `@JsonValue` member), and a class whose author says
- * how (a `@JsonKey` member, or a key serializer of its class, `@JsonSerialize(keyUsing = …)`) as that says. Any other
- * class, a data class, an interface, `Any` or a value type over one, has no key serializer, and Jackson writes it by its
- * `toString`: a key that may hold any of its values (`ExtraCard(holder=h, number=N-1)`), which no schema describes,
- * since a JSON object's keys are free text, and no mask reaches, since a key is a name. So a map keyed by one stops the
- * generation, a property's at any depth of its containers ([QueryKeywords]) and an any-getter's ([AnyGetterValues]).
- * A key serializer the property gives its map (`@JsonSerialize(keyUsing = …)` on the property) is the author's word on
- * how its keys are written, as it is for the property's own schema ([SchemaOverrides]): no stop. A schema the module
- * declares for the property or the key's class does not lift it: Jackson writes the key by its `toString` whatever a
- * schema says.
+ * The classes a map may be keyed by (#7833), and why a map stops the generation for its key. Wow's JSON writes a key as
+ * text: a scalar Wow describes ([WireTypes.SCALARS]) as its value, an enumeration by its constant's name or its
+ * `@JsonValue`, a value type by its member's value ([ValueMember]: a Kotlin value class's property, a `@JsonValue`
+ * member), and a class whose author says how (a `@JsonKey` member, or a key serializer of its class,
+ * `@JsonSerialize(keyUsing = …)`) as that says. Any other class, a data class, an interface, `Any` or a value type over
+ * one, has no key serializer, and Jackson writes it by its `toString`: a key that may hold any of its values
+ * (`ExtraCard(holder=h, number=N-1)`), which no schema describes, since a JSON object's keys are free text, and no mask
+ * reaches, since a key is a name. So a map keyed by one stops the generation, a property's at any depth of its
+ * containers ([QueryKeywords]) and an any-getter's ([AnyGetterValues]). A key serializer the property or the any-getter
+ * gives its map (`@JsonSerialize(keyUsing = …)` on its field, getter, a Kotlin constructor's parameter, or the
+ * any-getter's member, as Jackson merges them) is the author's word on how its keys are written, as it is for the
+ * property's own schema ([SchemaOverrides]): no stop. A schema the module declares for the property or the key's class
+ * does not lift it: Jackson writes the key by its `toString` whatever a schema says. Whatever writes a key, a key of a
+ * sensitive value type, or one whose `@JsonKey` member is `@Sensitive` or of a sensitive value type, is refused: a
+ * key is a name no mask reaches.
  */
 internal object MapKeys {
     /** Whether Wow's JSON writes a key of [type] as text that names a value of it, not by its `toString`. */
@@ -41,33 +56,84 @@ internal object MapKeys {
     }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
-    private fun isKeyedByAuthor(type: Class<*>): Boolean {
-        val classes = generateSequence(type) { it.superclass } + type.interfaces.asSequence()
-        return classes.any { owner ->
-            val serializer = owner.getAnnotation(JsonSerialize::class.java)?.keyUsing?.java
-            (serializer != null && serializer != ValueSerializer.None::class.java) ||
-                (owner.declaredMethods.asSequence() + owner.declaredFields.asSequence())
-                    .any { it.getAnnotation(JsonKey::class.java)?.value == true }
+    private fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || supertypesOf(type).any {
+        it.getAnnotation(JsonSerialize::class.java)?.keyUsing?.java.let { serializer ->
+            serializer != null && serializer != ValueSerializer.None::class.java
         }
     }
 
+    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> =
+        generateSequence(type) { it.superclass } + type.interfaces.asSequence()
+
+    /** The `@JsonKey` member of [type], of it or a supertype, a field or a method; null when it has none. */
+    private fun keyMemberOf(type: Class<*>): Member? = supertypesOf(type)
+        .flatMap { it.declaredFields.asSequence<AccessibleObject>() + it.declaredMethods.asSequence() }
+        .firstOrNull { it.getAnnotation(JsonKey::class.java)?.value == true } as Member?
+
     /**
-     * Why the property [field], of [annotations], stops for a key among [keys], the classes of the keys of its maps at
-     * any depth: the first Wow's JSON writes by its `toString` ([isText]); null when none does, or when the property
-     * gives its keys a serializer of its own.
+     * The `@JsonKey` member of [type] that is sensitive, as a stop names it: `@Sensitive` on it, or on its Kotlin
+     * property's field or getter, itself or through an annotation class, or of a value type [sensitive] takes as one,
+     * by its Kotlin type where Kotlin declares it (a value class the JVM unboxes); null when none is.
      */
-    fun stopOf(field: String, keys: List<Class<*>>, annotations: List<Annotation>): String? {
+    private fun sensitiveKeyMemberOf(type: Class<*>, sensitive: (Class<*>) -> Boolean): String? {
+        val member = keyMemberOf(type) ?: return null
+        val property = KotlinMembers.propertyOf(member)
+        val function = (member as? Method)?.kotlinFunction
+        val sites = listOfNotNull(member as AnnotatedElement, property?.javaField, property?.javaGetter)
+        val marked = sites.flatMap { it.annotations.asList() }
+            .any { it is Sensitive || it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) }
+        val declared = (property?.returnType ?: function?.returnType)?.classifier as? KClass<*>
+        val valueType = declared?.java ?: (member as? Method)?.returnType ?: (member as Field).type
+        return "${type.name}.${member.name}".takeIf { marked || sensitive(valueType) }
+    }
+
+    /**
+     * The annotations of the parameter of a Kotlin class's primary constructor that [scope]'s property is declared by,
+     * which Jackson merges into the property as it does its field's and its getter's; none for a Java class, whose
+     * parameters' names the JVM keeps only when compiled to.
+     */
+    fun parameterAnnotationsOf(scope: MemberScope<*, *>): List<Annotation> {
+        val name = KotlinMembers.propertyOf(scope)?.name ?: return emptyList()
+        return scope.declaringType.erasedType.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == name }
+            ?.annotations.orEmpty()
+    }
+
+    /**
+     * Why a map keyed by one of [keys] stops the generation, said after "keys a map by": a key of a sensitive value
+     * type ([sensitive]), or one whose `@JsonKey` member is sensitive, whatever writes it; else, unless [annotations],
+     * those of the property or the any-getter, give the map a key serializer of its own, a key Wow's JSON writes by
+     * its `toString` ([isText]). Null when none does.
+     */
+    fun stopOf(keys: List<Class<*>>, annotations: List<Annotation>, sensitive: (Class<*>) -> Boolean): String? {
+        keys.firstOrNull(sensitive)?.let { return "the sensitive value type ${it.name}, $UNMASKED" }
+        keys.firstNotNullOfOrNull { key ->
+            sensitiveKeyMemberOf(
+                key,
+                sensitive
+            )?.let { "${key.name}, whose @JsonKey member $it is sensitive, $UNMASKED" }
+        }?.let { return it }
         val keyUsing = annotations.filterIsInstance<JsonSerialize>()
             .any { it.keyUsing.java != ValueSerializer.None::class.java }
         if (keyUsing) return null
-        return keys.firstOrNull { !isText(it) }?.let { "$field keys a map by ${it.name}, ${why(it)}" }
+        return keys.firstOrNull { !isText(it) }?.let { "${it.name}, ${why(it)}" }
     }
 
-    /** Why a map keyed by [key], a class Wow's JSON writes by its `toString`, stops the generation, and the ways out. */
-    fun why(key: Class<*>): String =
-        "which Wow's JSON writes as a key by its toString, having no key serializer of ${key.simpleName}, so a key " +
-            "may hold any of its values, which no schema describes and no mask reaches: key the map by a String, a " +
-            "number, an enumeration or a value type written as one, give ${key.simpleName} a @JsonKey member or the " +
-            "property a key serializer (@JsonSerialize(keyUsing = …)), or hold the entries as a list of objects, the " +
-            "key a property."
+    /**
+     * Why a map keyed by [key], a class Wow's JSON writes by its `toString`, stops the generation, and the ways out
+     * open to its author: a `@JsonKey` member only for a class of the application.
+     */
+    private fun why(key: Class<*>): String {
+        val own = PLATFORM_PACKAGES.none { key.name.startsWith(it) }
+        val keyed = if (own) "give ${key.simpleName} a @JsonKey member or " else "give "
+        return "which Wow's JSON writes as a key by its toString, having no key serializer of ${key.simpleName}, so a " +
+            "key may hold any of its values, which no schema describes and no mask reaches: key the map by a String, a " +
+            "number, an enumeration or a value type written as one, ${keyed}the property or the any-getter a key " +
+            "serializer (@JsonSerialize(keyUsing = …)), or hold the entries as a list of objects, the key a property."
+    }
+
+    /** What a key that is sensitive stops with: no mask reaches a name. */
+    private const val UNMASKED = "and a key is a name no mask reaches: key the map by a value that is not sensitive, " +
+        "or hold its entries as a list of objects, the value a property."
+
+    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
 }
