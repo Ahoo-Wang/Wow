@@ -93,7 +93,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.22.3
+          node-version: 24.23.0
 
       # A v<version> tag of the highest major; pre-release or stable, and
       # whether it is the latest line.
@@ -150,7 +150,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.22.3
+          node-version: 24.23.0
           cache: pnpm
 
       - name: Install JavaScript dependencies
@@ -322,7 +322,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.22.3
+          node-version: 24.23.0
 
       - name: Check Maven Central
         env:
@@ -358,7 +358,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.22.3
+          node-version: 24.23.0
 
       - name: Set up npm
         run: npm install --global "npm@$NPM_VERSION"
