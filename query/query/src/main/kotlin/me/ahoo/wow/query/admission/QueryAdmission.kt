@@ -185,7 +185,9 @@ class QueryAdmission @InternalWowApi constructor(
         schema: QueryModelSchema,
         caller: QueryCaller,
     ): ObjectNode? =
-        record.takeIf(recordFilter(selection, schema, caller))?.let { schema.maskRecord(it, caller.revealsDisplay) }
+        record.takeIf(recordFilter(selection, schema, caller))?.let {
+            schema.maskRecord(it, caller.revealsDisplay, aggregateType)
+        }
 
     /** The in-memory condition [admitRecord] evaluates on the record [selection] chooses. */
     private suspend fun recordFilter(

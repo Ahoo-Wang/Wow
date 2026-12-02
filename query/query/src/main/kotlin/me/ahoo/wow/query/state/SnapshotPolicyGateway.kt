@@ -61,7 +61,7 @@ class SnapshotPolicyGateway(
         admission.admitRecord(selection, record, schemaProvider.schema(), caller)
 
     override suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode =
-        schemaProvider.schema().maskRecord(record, caller.revealsDisplay)
+        schemaProvider.schema().maskRecord(record, caller.revealsDisplay, aggregateType)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 

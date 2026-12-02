@@ -13,10 +13,15 @@
 
 package me.ahoo.wow.cocache
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The sink that writes one aggregate type's states into its cache: each commit, in version order per aggregate, its
@@ -26,15 +31,25 @@ import tools.jackson.databind.JsonNode
  *
  * The cache holds what a read of the owner returns, as a miss loads it: each state is masked by [mask], the node's
  * mask of the type's states ([me.ahoo.wow.spi.read.StateMasks]), on a copy of the record's tree, which other
- * subscriptions of the record read too, a write-only property removed. A type whose schema masks and removes nothing
- * has none, and its states are written as they are, with no copy.
+ * subscriptions of the record read too: a write-only property removed, and what the schema does not describe left out
+ * as a read leaves it (#7827). A type whose schema masks and leaves out nothing has none, and its states are written as
+ * they are, with no copy.
+ *
+ * A masked state the view no longer reads, where the stored state reads into it, is one the mask left a value out of
+ * that the view requires (a value Wow's JSON writes otherwise than the schema describes): a read of the owner leaves
+ * the same value out, so a miss fails as that read does. The sink evicts the key ([StateViewWriter.evict]) rather than
+ * cache the stored value or park, one WARN line saying so for the type, and goes on with the type's other states. Any
+ * other failure to read the view fails the write as before.
  */
 internal class StateViewSink<V : Any>(
-    viewType: Class<V>,
+    private val viewType: Class<V>,
     private val writer: StateViewWriter<V>,
     private val mask: ((JsonNode) -> JsonNode)?,
 ) : Sink {
     private val codec = StateViewCodec(viewType)
+
+    /** Whether the WARN of an evicted state was written. */
+    private val told = AtomicBoolean()
 
     override suspend fun write(records: List<StateEventRecord>) {
         records.forEach { record ->
@@ -43,10 +58,47 @@ internal class StateViewSink<V : Any>(
                 writer.delete(key, record.version)
             } else {
                 val state = checkNotNull(record.state) { "The state of ${record.id} is left out of its record." }.state
-                writer.write(key, codec.viewOf(mask?.invoke(state.deepCopy()) ?: state), record.version)
+                val view = if (mask == null) codec.viewOf(state) else masked(state, mask(state.deepCopy()))
+                if (view == null) writer.evict(key) else writer.write(key, view, record.version)
             }
         }
     }
 
+    /**
+     * The view of [masked], [state] masked; null when the mask left out a value the view requires (see the class), its
+     * root among them. A view [state] does not read either fails as it did.
+     */
+    private fun masked(state: JsonNode, masked: JsonNode): V? {
+        if (!masked.isNull) {
+            try {
+                return codec.viewOf(masked)
+            } catch (failure: DatabindException) {
+                if (!leftOut(state, masked)) throw failure
+            }
+        }
+        codec.viewOf(state)
+        if (told.compareAndSet(false, true)) {
+            log.warn {
+                "The state view cache of ${viewType.name} evicts a state its mask left a value out of that the view " +
+                    "requires: its schema does not describe what is stored there."
+            }
+        }
+        return null
+    }
+
     override fun toString(): String = "StateViewSink($writer)"
+
+    private companion object {
+        private val log = KotlinLogging.logger(StateViewSink::class.java.name)
+
+        /** Whether [masked] lacks a value [stored] holds: a property, an element (or one masked whole), the root. */
+        fun leftOut(stored: JsonNode, masked: JsonNode): Boolean = when {
+            masked.isNull -> !stored.isNull
+            stored is ObjectNode && masked is ObjectNode ->
+                stored.properties().any { (name, value) -> masked.get(name)?.let { leftOut(value, it) } ?: true }
+            stored is ArrayNode && masked is ArrayNode ->
+                stored.size() != masked.size() || (0 until stored.size()).any { leftOut(stored[it], masked[it]) }
+            else -> false
+        }
+    }
 }

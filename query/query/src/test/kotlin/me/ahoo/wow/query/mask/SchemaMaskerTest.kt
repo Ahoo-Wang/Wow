@@ -44,7 +44,10 @@ import tools.jackson.databind.node.ObjectNode
 class SchemaMaskerTest {
     @Test
     fun `schema without masked values uses fast path`() {
-        SchemaMasker.create(schema(obj())).assert().isNull()
+        // A payload of no known structure masks and leaves out nothing. One that states a structure is walked for the
+        // kinds it admits (#7827), as a writer's mask walks it too.
+        SchemaMasker.create(schema(QueryValueSchema(QueryValueKind.UNKNOWN))).assert().isNull()
+        SchemaMasker.create(schema(obj())).assert().isNotNull()
     }
 
     @Test

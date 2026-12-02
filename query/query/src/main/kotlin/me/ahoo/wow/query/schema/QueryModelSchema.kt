@@ -269,22 +269,28 @@ class QueryModelSchema(
     internal val maskDefinition = QueryMaskDefinition.create(this)
 
     /**
-     * The walk that answers only what the model's schema declares of a response ([DeclaredOnly]), its write-only
-     * properties removed: `null` when no value of it can hold a closed object or a write-only property. A model that
-     * masks no response through its schema (the `events` model masks each event's body by its own event's schema) only
-     * removes. Compiled on first use.
+     * The walk that answers only what the model's schema describes of a response ([DeclaredOnly]), a read's and a
+     * writer's alike (#7827): its write-only properties removed, every property of a closed object it does not declare,
+     * and every value below its payload ([QueryModelProfile.payloadField]) of another JSON kind than it admits. `null`
+     * when no value of it can hold what it leaves out. A model that masks no response through its schema (the `events`
+     * model masks each event's body by its own event's schema) only removes. Compiled on first use, for the masker of
+     * every mask ([maskDefinition]); [revealedDeclaredOnly] is the one of a query that reveals `DISPLAY` values.
      */
-    internal val declaredOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        DeclaredOnly.of(root, prunes = profile?.masksResponses == true)
-    }
+    internal val declaredOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) { declaredOnly(false) }
 
-    /**
-     * The walk of a writer's mask ([DeclaredOnly]): the write-only properties removed, nothing else (#7711); `null` when
-     * no value of the model holds one. Compiled on first use.
-     */
-    internal val removalOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        DeclaredOnly.of(root, prunes = false)
-    }
+    /** [declaredOnly] for the masker of a query that reveals `DISPLAY` values ([revealedMaskDefinition]). */
+    internal val revealedDeclaredOnly: DeclaredOnly? by lazy(LazyThreadSafetyMode.PUBLICATION) { declaredOnly(true) }
+
+    /** What [declaredOnly] and [revealedDeclaredOnly] tell of, each path once between them. */
+    private val told = DeclaredOnly.Told()
+
+    private fun declaredOnly(revealsDisplay: Boolean): DeclaredOnly? = DeclaredOnly.of(
+        root,
+        prunes = profile?.masksResponses == true,
+        payload = profile?.payloadField?.path,
+        revealsDisplay = revealsDisplay,
+        told = told,
+    )
 
     /** Which events declare each path of their bodies, for an `events` model ([EventBodyDeclarations]); else `null`. */
     internal val eventBodies: EventBodyDeclarations? by lazy(LazyThreadSafetyMode.PUBLICATION) {

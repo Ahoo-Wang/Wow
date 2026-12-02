@@ -35,6 +35,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.admission.maskRecord
+import me.ahoo.wow.query.admission.readDrops
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.aggregate
@@ -264,7 +265,7 @@ class DefaultQueryGateway(
         admission.admitRecord(selection, record, schemaProvider.schema(), caller)
 
     override suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode =
-        schemaProvider.schema().maskRecord(record, caller.revealsDisplay)
+        schemaProvider.schema().maskRecord(record, caller.revealsDisplay, aggregateType)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 
@@ -285,7 +286,7 @@ class DefaultQueryGateway(
             val met: (MaskedPaths) -> Unit = trail?.let { it::met } ?: NOWHERE
             return { reader.read(it, reveals, met) }
         }
-        val masker = SchemaMasker.create(schema, reveals) ?: return { it }
+        val masker = SchemaMasker.create(schema, reveals, schema.readDrops(aggregateType)) ?: return { it }
         return masker::mask
     }
 

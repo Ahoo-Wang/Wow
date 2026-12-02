@@ -79,7 +79,9 @@ class RecursiveMasksTest {
     fun `a recursive type of nothing sensitive is read as before, below the recursion as stored`() {
         val masks = PayloadMasks(own(ManifestFixtures.RECURSIVE_DEFS))
         masks.state(ManifestFixtures.ORDER, tree(value)).assert().isEqualTo(tree(value))
-        masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false).assert().isNull()
+        // A writer's mask is a read's (#7827): there is one, for what the schema describes above the recursion.
+        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))(tree(value))
+            .assert().isEqualTo(tree(value))
     }
 
     @Test
@@ -120,7 +122,9 @@ class RecursiveMasksTest {
         // The node's own types build their masks, as its sinks and reads do when it starts.
         val masks = PayloadMasks(own(ManifestFixtures.RECURSIVE_DEFS), peers = listOf(peer))
         masks.state(ManifestFixtures.ORDER, tree(value)).assert().isEqualTo(tree(value))
-        masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false).assert().isNull()
+        // A writer's mask is a read's (#7827): there is one, for what the schema describes above the recursion.
+        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))(tree(value))
+            .assert().isEqualTo(tree(value))
         val publish = checkNotNull(
             masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
         )

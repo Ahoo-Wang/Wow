@@ -165,7 +165,7 @@ class WowCoCacheAutoConfiguration {
          * The sinks of the aggregate types [publish] lists, each writing for [ttl]: each must be one of [manifest]'s,
          * the service's own, and have a view among [views], its api's contract on the class path; the sinks write
          * through [caches], each state masked by [masks]: by the mask [StateMasks.stateMaskOf] gives its type, none
-         * for a type whose schema masks and removes nothing.
+         * for a type whose schema masks and leaves out nothing.
          */
         internal fun sinksOf(
             publish: List<String>,
@@ -242,7 +242,7 @@ class WowCoCacheAutoConfiguration {
 
         /**
          * The sink of [type]'s states, written for [ttl] through [caches] as the view [viewType], each masked by the
-         * mask [masks] give [type], none when its schema masks and removes nothing.
+         * mask [masks] give [type], none when its schema masks and leaves out nothing.
          */
         internal fun <V : Any> sinkOf(
             type: AggregateType,

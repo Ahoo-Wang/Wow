@@ -149,13 +149,14 @@ class WriteOnlyMasksTest {
     }
 
     @Test
-    fun `a writer's mask of a state and of an event's body leaves it out, and removes nothing else`() {
+    fun `a writer's mask of a state and of an event's body leaves it out, as a read does`() {
+        // A writer's mask is a read's (#7827): an undeclared name is left out too, where it once was kept.
         val state = checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))
         state(json(stored.replace("\"note\":\"n\"", "\"note\":\"n\",\"added\":1"))).toString().assert()
-            .isEqualTo(answered.replace("\"note\":\"n\"", "\"note\":\"n\",\"added\":1"))
+            .isEqualTo(answered)
         val event = checkNotNull(masks.eventMaskOf(type, "Paid", revealsDisplay = false))
         event(json("""{"pan":"4111111111111111","sku":"s","added":1}""")).toString()
-            .assert().isEqualTo("""{"sku":"s","added":1}""")
+            .assert().isEqualTo("""{"sku":"s"}""")
     }
 
     @Test
@@ -464,16 +465,20 @@ class WriteOnlyMasksTest {
                 checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored))
             }
         }
-        // Of another kind with no removal below it, as before.
-        masks.state(type, json("""{"note":[1]}""")).toString().assert().isEqualTo("""{"note":[1]}""")
+        // Of another kind with no removal below it: left out, read and written (#7827), where it was answered as stored.
+        masks.state(type, json("""{"note":[1]}""")).toString().assert().isEqualTo("{}")
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json("""{"note":[1]}""")).toString()
+            .assert().isEqualTo("{}")
     }
 
     @Test
-    fun `an empty container of another kind than a removing object's is read and written as before`() {
+    fun `an empty container of another kind than a removing object's is left out, read and written`() {
+        // It holds no write-only value, so it never failed; it is of a kind its schema does not admit, so it is left
+        // out (#7827), where it was answered as stored.
         val shapes = ManifestFixtures.stateManifest(mapOf("card" to classOf("Card", "number" to pin)))
         val masks = PayloadMasks(shapes)
         val stored = """{"card":[]}"""
-        val answered = """{"card":[]}"""
+        val answered = "{}"
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
         checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
             .isEqualTo(answered)

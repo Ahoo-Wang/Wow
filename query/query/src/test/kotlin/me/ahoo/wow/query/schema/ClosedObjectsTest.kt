@@ -25,7 +25,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * Which objects a Manifest schema closes, as `ManifestSchemaReader` alone reads it (#7243), and how a read's walk
- * answers a value of each: a union by its alternatives together, a value of another shape than its schema's left alone.
+ * answers a value of each: a union by its alternatives together, a value of another shape than its schema's left out
+ * (#7827).
  */
 class ClosedObjectsTest {
     private val field = QueryField("state")
@@ -108,21 +109,25 @@ class ClosedObjectsTest {
             )
                 .assert().isEqualTo("""{"slot":{"inner":{"row":1},"b":"x"}}""")
         }
-        // A union of scalars holds no object to walk.
+        // A union of scalars admits either kind, and no object: until #7827 an object there was answered as stored.
         val scalars = classOf("S", "code" to mapOf("oneOf" to listOf(STRING, INTEGER)))
-        read(scalars, """{"code":{"x":1},"y":2}""").assert().isEqualTo("""{"code":{"x":1}}""")
+        read(scalars, """{"code":{"x":1},"y":2}""").assert().isEqualTo("{}")
+        read(scalars, """{"code":"c"}""").assert().isEqualTo("""{"code":"c"}""")
+        read(scalars, """{"code":1}""").assert().isEqualTo("""{"code":1}""")
     }
 
     @Test
-    fun `a value of another shape than its schema's is left alone`() {
+    fun `a value of another shape than its schema's is left out`() {
         val state = classOf(
             "S",
             "shelf" to ref("Shelf"),
             "shelves" to mapOf("type" to "array", "items" to ref("Shelf")),
             "note" to STRING,
         )
+        // Until #7827 each was answered as stored: an array where an object is declared, an object where an array is,
+        // an object where a string is.
         read(state, """{"shelf":[{"row":1,"pin":2}],"shelves":{"row":1,"pin":2},"note":{"pin":3}}""")
-            .assert().isEqualTo("""{"shelf":[{"row":1,"pin":2}],"shelves":{"row":1,"pin":2},"note":{"pin":3}}""")
+            .assert().isEqualTo("{}")
         // An object holding fewer properties than its schema walks is walked by what it holds.
         read(state, """{"shelves":[{"row":1,"pin":2}]}""").assert().isEqualTo("""{"shelves":[{"row":1}]}""")
     }

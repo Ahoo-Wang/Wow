@@ -39,5 +39,11 @@ class StateViewWriter<V : Any> internal constructor(
     suspend fun delete(key: StateKey, version: Int): Boolean =
         cache.invalidateIfNewer(key, version.toLong(), ttl) == VersionedPut.Written
 
+    /**
+     * Evicts [key]: it reads as a miss, which the owner's read fills, and the cache keeps its version, so no older state
+     * is written over it ([SuspendingVersionedCache.evict]).
+     */
+    internal suspend fun evict(key: StateKey) = cache.evict(key)
+
     override fun toString(): String = "StateViewWriter(${cache.name})"
 }
