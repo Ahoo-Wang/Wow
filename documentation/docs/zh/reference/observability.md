@@ -88,6 +88,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | --- | --- | --- | --- |
 | `wow.analytics.catalog.datasets.sync.age` | Gauge | | 距节点上次读取数据集发布的时间；首次读取之前为 NaN |
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | 节点应用的最新一次发布从发布到提供所用的时间 |
+| `wow.analytics.catalog.datasets.refused` | Gauge | | 节点拒绝提供服务的已发布数据集数量 |
 
 ## Span {#spans}
 
