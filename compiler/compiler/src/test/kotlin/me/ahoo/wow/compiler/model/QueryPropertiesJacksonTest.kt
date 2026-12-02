@@ -35,6 +35,8 @@ class QueryPropertiesJacksonTest {
         package sample
 
         import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+        import com.fasterxml.jackson.annotation.JsonAnyGetter
+        import com.fasterxml.jackson.annotation.JsonAnySetter
         import com.fasterxml.jackson.annotation.JsonIgnore
         import com.fasterxml.jackson.annotation.JsonIgnoreProperties
         import com.fasterxml.jackson.annotation.JsonInclude
@@ -136,6 +138,21 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: ShownDone) = Unit
         }
 
+        class AnyGetterState(val id: String) {
+            @get:JsonAnyGetter
+            val extras: Map<String, Int> = mapOf("count" to 1)
+            var seen: Int = 0
+            fun onSourcing(event: AnyGetterDone) = Unit
+        }
+
+        class AnyFieldState(val id: String) {
+            @JsonAnyGetter
+            @JsonAnySetter
+            val extras: MutableMap<String, Any?> = linkedMapOf()
+            var seen: Int = 0
+            fun onSourcing(event: AnyFieldDone) = Unit
+        }
+
         data class SetterDo(val n: Int)
         data class SetterDone(val n: Int)
         data class BundleDo(val n: Int)
@@ -154,6 +171,10 @@ class QueryPropertiesJacksonTest {
         data class NestedDone(val n: Int)
         data class LenientDo(val n: Int)
         data class LenientDone(val n: Int)
+        data class AnyGetterDo(val n: Int)
+        data class AnyGetterDone(val n: Int)
+        data class AnyFieldDo(val n: Int)
+        data class AnyFieldDone(val n: Int)
 
         @AggregateRoot
         class Setter(private val state: SetterState) { fun onCommand(command: SetterDo): SetterDone = SetterDone(1) }
@@ -186,6 +207,16 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class Lax(private val state: LenientState) {
             fun onCommand(command: LenientDo): LenientDone = LenientDone(1)
+        }
+
+        @AggregateRoot
+        class AnyGetter(private val state: AnyGetterState) {
+            fun onCommand(command: AnyGetterDo): AnyGetterDone = AnyGetterDone(1)
+        }
+
+        @AggregateRoot
+        class AnyField(private val state: AnyFieldState) {
+            fun onCommand(command: AnyFieldDo): AnyFieldDone = AnyFieldDone(1)
         }
         """.trimIndent(),
     )
@@ -225,6 +256,12 @@ class QueryPropertiesJacksonTest {
     @Test
     fun `an ignored setter beside a named getter leaves the property written, under the getter's name`() {
         paths("ShownState").assert().isEqualTo(listOf("state.id", "state.shown"))
+    }
+
+    @Test
+    fun `a property whose getter or field is the any-getter is left out, as Jackson writes its entries in its place`() {
+        paths("AnyGetterState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("AnyFieldState").assert().isEqualTo(listOf("state.id", "state.seen"))
     }
 
     /** The paths of the generated object's own constants, in declaration order. */

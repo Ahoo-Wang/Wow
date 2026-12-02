@@ -103,6 +103,26 @@ class JavaBeanGettersTest {
     }
 
     @Test
+    fun `a getter or a field Jackson takes as the any-getter should be no query field, its entries written instead`() {
+        val owner = """
+            private String owner = "alice";
+            public String getOwner() { return owner; }
+            """
+        val extras = "private final java.util.Map<String, Object> extras = java.util.Map.of(\"card\", \"c-1\");"
+        val getter = "public java.util.Map<String, Object> getExtras() { return extras; }"
+        listOf(
+            // The getter of a field is the any-getter.
+            "$owner\n$extras\n@JsonAnyGetter $getter",
+            // The field is the any-getter and the any-setter, its getter a plain one.
+            "$owner\n@JsonAnyGetter @JsonAnySetter $extras\n$getter",
+        ).forEach { shape ->
+            val (fields, written) = fieldsOf(shape)
+            fields.assert().describedAs(shape).containsExactly("owner")
+            written.assert().describedAs(shape).containsExactlyInAnyOrder("owner", "card")
+        }
+    }
+
+    @Test
     fun `an is getter should read only a boolean, a Boolean or an AtomicBoolean`() {
         assertFields(
             """

@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -112,6 +114,19 @@ class JacksonShownState(val id: String) {
     var hidden: String = "h"
 }
 
+class JacksonAnyGetterState(val id: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Int> = mapOf("count" to 1)
+    var seen: Int = 0
+}
+
+class JacksonAnyFieldState(val id: String) {
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf()
+    var seen: Int = 0
+}
+
 // A state and the constants the compiler would have generated for it by a reading that lets an ignored setter through.
 class LeakyState(val id: String) {
     @set:JsonIgnore
@@ -167,6 +182,9 @@ class StateQueryFieldsTest {
             JacksonShownState::class.java to listOf("state.id", "state.shown"),
             JacksonNestedState::class.java to listOf("state.id", "state.seen"),
             JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
+            JacksonAnyGetterState::class.java to listOf("state.id", "state.seen"),
+            JacksonAnyFieldState::class.java to listOf("state.id", "state.seen"),
+            JavaExtrasByGetter::class.java to listOf("state.sku"),
         ).forEach { (state, paths) ->
             val introspector = SchemaIntrospector(javaClass.classLoader)
             val completed = introspector.complete(SchemaIntrospectorFixtures.stateFragment(state))
