@@ -328,27 +328,34 @@ class IntakeRelayedAuthorizationTest {
     }
 
     /**
-     * A failure the subscription takes as the partition's (an outage of a store, SYSTEMIC; a busy store, BACKPRESSURE)
-     * leaves `execute` as any handler's does, so the subscription pauses or throttles and tries the entry again: nothing
-     * is answered. A node's fatal error leaves it too. Any other failure of the authorizer, an `Error` included, is the
-     * request's.
+     * A store's outage, busy or not, direct or among the causes, fails the request as the port answers one,
+     * `wow.storage.unavailable` with the store's words; any other `Error` is `wow.command.failed`; a node's fatal error
+     * leaves `execute`, as the subscription stops the lane for it.
      */
     @Test
-    fun `an outage, backpressure and a fatal error leave execute, and any other Error fails the request`() {
+    fun `an outage fails the request as unavailable, any other Error as failed, and a fatal error leaves execute`() {
         listOf(
-            StorageUnavailableException("The policy store is unavailable."),
-            StorageBusyException("The policy store is busy."),
-            InternalError("The node is broken."),
-        ).forEach { thrown ->
+            StorageUnavailableException("The policy store is unavailable.") to "The policy store is unavailable.",
+            StorageBusyException("The policy store is busy.") to "The policy store is busy.",
+            IllegalStateException("A check failed.", StorageUnavailableException("The store is down.")) to
+                "The store is down.",
+        ).forEach { (thrown, words) ->
             failure = thrown
-            assertThrows<Throwable> { runBlocking { intake().execute(addItems(alice), waiting) } }
-                .assert().isSameAs(thrown)
+            signalled.clear()
+            runBlocking { intake().execute(addItems(alice), waiting) }
+            signalled.single().result.let { Triple(it.status, it.error!!.code, it.error!!.message) }.assert()
+                .isEqualTo(Triple(CommandResult.Status.FAILED, FrameworkCodes.STORAGE_UNAVAILABLE, words))
         }
-        signalled.assert().isEmpty()
+        signalled.clear()
         failure = NotImplementedError("An operation is not implemented: the policy check.")
         runBlocking { intake().execute(addItems(alice), waiting) }
         signalled.single().result.let { it.status to it.error!!.code }.assert()
             .isEqualTo(CommandResult.Status.FAILED to FrameworkCodes.COMMAND_FAILED)
+        signalled.clear()
+        val fatal = InternalError("The node is broken.")
+        failure = fatal
+        assertThrows<InternalError> { runBlocking { intake().execute(addItems(alice), waiting) } }.assert().isSameAs(fatal)
+        signalled.assert().isEmpty()
     }
 
     /**
