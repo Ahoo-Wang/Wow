@@ -20,14 +20,18 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.snapshot.MongoAccessNullBackfill
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The snapshot query storage of one bounded context on MongoDB: the [MongoSnapshotQueryBackend] of each of its
@@ -77,6 +81,12 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      */
     private val builds = stores.withTimeout(0, TimeUnit.MILLISECONDS)
 
+    /** Collections confirmed to hold `accessNull` on every snapshot (monotonic once `true`, #7425). */
+    private val markedNulls = ConcurrentHashMap<String, Boolean>()
+
+    /** Last timestamp (nanos) a pre-backfill table was seen unmarked, throttling re-reads of `wow_snapshot_table`. */
+    private val lastUnmarkedCheck = ConcurrentHashMap<String, Long>()
+
     /** The snapshot collection of [aggregateName]. */
     fun collection(aggregateName: String): String = MongoSnapshotStore.collectionName(context, aggregateName)
 
@@ -86,15 +96,37 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         val documents = database.getCollection(collection)
         val read = readPreference?.let(documents::withReadPreference) ?: documents
         return QueryBackendBinding(
-            MongoSnapshotQueryBackend(key, read, options, dispatcher),
+            MongoSnapshotQueryBackend(key, read, options, dispatcher, nullsMarked = { isNullsMarked(collection) }),
             MongoQuerySchemaAdapter(database, collection, dispatcher),
         )
     }
 
     /**
+     * Whether [collection] has completed its `accessNull` backfill (#7425): `true` once confirmed (cached permanently),
+     * or when `wow_snapshot_table` holds no record for it (fresh/standalone store). When an existing table record lacks
+     * `nulls_marked: true`, queries fall back to `$exists` + `null` and re-check periodically until backfill completes.
+     */
+    private fun isNullsMarked(collection: String): Boolean {
+        if (markedNulls[collection] == true) return true
+        val now = System.nanoTime()
+        lastUnmarkedCheck[collection]?.let { last ->
+            if (now - last < NULLS_MARKED_RECHECK_NS) return false
+        }
+        val marked = MongoSnapshotTables.nullsMarked(stores, collection) != false
+        if (marked) {
+            markedNulls[collection] = true
+            lastUnmarkedCheck.remove(collection)
+        } else {
+            lastUnmarkedCheck[collection] = now
+        }
+        return marked
+    }
+
+    /**
      * Manages [indexes] (planned by [MongoQueryIndexes.plan] for aggregates of this context) as
      * [MongoQueryOptions.indexDdl] says. Blocking: a host calls it once at startup. `auto` makes sure of a missing
-     * collection as the snapshot store does (its format record and key) before it indexes it.
+     * collection as the snapshot store does (its format record and key) before it indexes it, and runs the one-time
+     * `accessNull` backfill gated by `wow_snapshot_table.nulls_marked` before creating `access_null_marker` (#7425).
      */
     fun manageIndexes(indexes: List<MongoQueryIndex>): MongoQueryIndexReport {
         indexes.forEach {
@@ -104,8 +136,47 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         }
         // A collection removed under its table's record is not created again, nor indexed.
         val kept = indexes.filterNot { MongoSnapshotTables.removedUnder(stores, it.collection, storeDdl) }
+        if (options.indexDdl.creates) {
+            kept.filter { it.name == MongoQueryIndexes.ACCESS_NULL_INDEX }
+                .map { it.collection }.distinct()
+                .forEach(::backfillAccessNullsIfNeeded)
+        }
         return MongoQueryIndexes.manage(builds, options.indexDdl, kept) { index ->
             MongoSnapshotStore.ensure(stores, context, index.aggregate)
         }
+    }
+
+    /**
+     * Runs [MongoAccessNullBackfill.backfill] once for a pre-marker collection before creating `access_null_marker`:
+     * skipped whenever `wow_snapshot_table.nulls_marked` is already `true` (so restarts never re-scan snapshots with
+     * no declared null). For an existing collection without a table record, backfills only when `access_null_marker`
+     * is not present yet.
+     */
+    private fun backfillAccessNullsIfNeeded(collection: String) {
+        val state = MongoSnapshotTables.nullsMarked(stores, collection)
+        if (state == true) {
+            markedNulls[collection] = true
+            return
+        }
+        val exists = builds.listCollectionNames().into(ArrayList()).contains(collection)
+        val needsBackfill = exists && (
+            state == false ||
+                !builds.getCollection(collection).listIndexes()
+                    .any { it.getString("name") == MongoQueryIndexes.ACCESS_NULL_INDEX }
+            )
+        if (needsBackfill) {
+            val marked = MongoAccessNullBackfill.backfill(builds.getCollection(collection))
+            log.info("Backfilled accessNull on {} snapshot(s) in {}.", marked, collection)
+        }
+        if (state == false) {
+            MongoSnapshotTables.markNullsMarked(stores, collection)
+            markedNulls[collection] = true
+            lastUnmarkedCheck.remove(collection)
+        }
+    }
+
+    private companion object {
+        private val log = LoggerFactory.getLogger(MongoSnapshotQueryStorage::class.java)
+        private val NULLS_MARKED_RECHECK_NS = 5.seconds.inWholeNanoseconds
     }
 }
