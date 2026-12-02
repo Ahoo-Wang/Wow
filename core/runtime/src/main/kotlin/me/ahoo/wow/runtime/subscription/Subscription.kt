@@ -353,7 +353,7 @@ class Subscription private constructor(
          * A subscription of the messages of a topic of commands or receipts: it takes every
          * entry its source reads, whatever aggregate it names, and [handler] gets the message as
          * [SubscribedEntry.message]. It starts from the beginning of the topic, so every message is taken, unless
-         * [start] says otherwise.
+         * [start] says otherwise. [handler] says what it did with the entry ([HandledEntry.unrecorded]).
          */
         internal fun messages(
             name: String,
@@ -361,7 +361,7 @@ class Subscription private constructor(
             start: StartFrom = StartFrom.BEGINNING,
             parked: (suspend (SourcedEntry, Throwable) -> Unit)? = null,
             held: (suspend (SourcedEntry) -> Unit)? = null,
-            handler: suspend (SubscribedEntry) -> Unit,
+            handler: suspend (SubscribedEntry) -> HandledEntry,
         ): Subscription = Subscription(
             name,
             SubscriptionFilter(context),
@@ -369,10 +369,7 @@ class Subscription private constructor(
             EntryDecoder.RECORDS,
             emptyList(),
             FunctionKind.SYSTEM,
-            EntryHandler { entry ->
-                handler(entry)
-                HandledEntry.NOTHING
-            },
+            EntryHandler(handler),
             takesAll = true,
             parked = parked,
             held = held,
@@ -389,14 +386,28 @@ internal fun interface EntryHandler {
  * What a subscription's handler did with an entry, as its hop reports it: the ids of the commands a
  * saga [derived], and the [rejection] of one of them, a business outcome the saga handled:
  * the entry is done with, and the wait at the hop ends REJECTED with it instead of going on.
+ *
+ * [unrecorded]: the entry ended with nothing written that a handling of it again would meet, so that handling may
+ * decide it otherwise once its aggregate changed: a command the intake rejected, or that changed nothing (#7803). The
+ * entry completes, and its aggregate's lane takes its next entry only once the checkpoint stored has passed it
+ * ([SubscriptionWorker]), so the entry is never handled again behind a later entry of its aggregate. Only a
+ * subscription that runs each entry alone (not [Subscription.runsTogether]) holds its lane so.
  */
 @InternalWowApi
-data class HandledEntry(val derived: List<String> = emptyList(), val rejection: ErrorInfo? = null) {
+data class HandledEntry(
+    val derived: List<String> = emptyList(),
+    val rejection: ErrorInfo? = null,
+    val unrecorded: Boolean = false,
+) {
     @InternalWowApi
     companion object {
         /** Handled, nothing derived. */
         @JvmField
         val NOTHING: HandledEntry = HandledEntry()
+
+        /** Handled, its outcome recorded nowhere a handling of it again would meet ([unrecorded]). */
+        @JvmField
+        val UNRECORDED: HandledEntry = HandledEntry(unrecorded = true)
     }
 }
 

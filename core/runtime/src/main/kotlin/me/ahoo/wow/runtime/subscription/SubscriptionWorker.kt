@@ -92,6 +92,9 @@ import kotlin.random.Random
  * stops, its entry incomplete, so the checkpoint stays below it; the node hands the partition off, and its new owner
  * handles the entry again from the checkpoint. The worker's other lanes go on until the hand-off drains them. A
  * [StackOverflowError] is not fatal: it fails the handling like any error, retried and then parked.
+ *
+ * An entry the handler ended with nothing recorded ([HandledEntry.unrecorded], #7803) completes, and its lane takes
+ * its aggregate's next entry once the checkpoint stored is past it ([LaneHolds]).
  */
 internal class SubscriptionWorker(
     private val group: String,
@@ -115,6 +118,8 @@ internal class SubscriptionWorker(
     private val importedThrough: Long = 0L,
     /** Where a lane records the fatal error that stops it: its node's. */
     private val fatals: NodeFatals = NodeFatals.NONE,
+    /** Asks the runtime to save the checkpoints now: a held lane has an entry waiting. */
+    private val saveSoon: () -> Unit = {},
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -211,6 +216,9 @@ internal class SubscriptionWorker(
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
 
+    /** The lanes waiting for the checkpoint to be stored past an unrecorded entry. */
+    private val holds = LaneHolds(saves, this, { watermark }, saveSoon)
+
     /** Set by [abandon] under the monitor: the work not started is dropped, and the lanes are being cancelled. */
     private var abandoned = false
 
@@ -301,7 +309,8 @@ internal class SubscriptionWorker(
     private fun parkedAt(entry: SourcedEntry): Boolean = parking.holds(entry.stream.ref, source.ordinalOf(entry))
 
     /** Called under the monitor. */
-    private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) = queued.enqueue(ref, item, first)
+    private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) =
+        queued.enqueue(ref, item, first).also { holds.queued(ref) }
 
     /** Called under the monitor. */
     private fun complete(slot: LaneSlot) {
@@ -312,21 +321,23 @@ internal class SubscriptionWorker(
             completeAbove--
             permits.release()
         }
+        holds.moved()
         outstanding.set(pending.size)
     }
 
-    /** Runs [item], the next of [ref]'s [lane] ([queued]). */
+    /** Runs [item], the next of [ref]'s [lane] ([queued]), then holds the lane after an unrecorded entry ([LaneHolds]). */
     private suspend fun handle(ref: AggregateRef, lane: Lane<LaneItem>, item: LaneItem) {
         running.started()
-        try {
+        val unrecorded = try {
             when (item) {
-                is LaneItem.Live -> runs?.live(item, lane) ?: runLive(item)
-                is LaneItem.Retry -> retryRun.runRetry(ref, item)
-                is LaneItem.Skip -> skipRun.runSkip(ref, item)
+                is LaneItem.Live -> if (runs == null) runLive(item) else runs.live(item, lane).let { null }
+                is LaneItem.Retry -> retryRun.runRetry(ref, item).let { null }
+                is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
         } finally {
             running.ended(ref)
         }
+        unrecorded?.let { holds.hold(ref, it) { lane.items.isNotEmpty().takeUnless { abandoned } } }
     }
 
     /** [failure] escaped [item] of [ref]: its lane ends ([AggregateLanes]), a fatal error recorded with its partition. */
@@ -340,7 +351,8 @@ internal class SubscriptionWorker(
         }
     }
 
-    private suspend fun runLive(item: LaneItem.Live) {
+    /** Handles [item]: the sequence its lane waits to see stored when it ended unrecorded, else null. */
+    private suspend fun runLive(item: LaneItem.Live): Long? {
         val entry = item.entry
         val (skipped, parked) = synchronized(this) { skippedInLane(entry) to parkedAt(entry) }
         // A run that did not finish it started its observation, which its handling goes on in; a skipped entry,
@@ -360,6 +372,7 @@ internal class SubscriptionWorker(
             complete(item.slot)
         }
         hops.signal(entry, handled, skipped && parked)
+        return item.slot.sequence.takeIf { !skipped && handled.getOrNull()?.unrecorded == true }
     }
 
     /** The worker's side of [runs]: its monitor sections, its path of an entry alone, and its parking. */
@@ -395,7 +408,7 @@ internal class SubscriptionWorker(
             !abandoned
         }
 
-        override suspend fun handleAlone(item: LaneItem.Live) = runLive(item)
+        override suspend fun handleAlone(item: LaneItem.Live) = runLive(item).let { }
 
         override fun isGap(item: LaneItem.Live): Boolean = item.gap != null
 

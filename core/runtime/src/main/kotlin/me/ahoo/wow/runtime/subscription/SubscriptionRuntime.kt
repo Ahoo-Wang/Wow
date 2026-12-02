@@ -157,6 +157,9 @@ class SubscriptionRuntime internal constructor(
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover)
 
+    /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
+    private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)
+
     @Volatile
     private var running: Running? = null
 
@@ -224,10 +227,7 @@ class SubscriptionRuntime internal constructor(
                 root.cancel()
             }
         }
-        run.scope.launchLoop("checkpoints") {
-            delay(options.checkpointInterval)
-            flushQuietly(run.workers.values)
-        }
+        flush.launchIn(run)
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
             scanQuietly(run)
@@ -429,7 +429,7 @@ class SubscriptionRuntime internal constructor(
         var failure: Exception? = null
         for (part in parts) {
             try {
-                save(part.workers)
+                flush.save(part.workers)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Exception) {
@@ -554,36 +554,10 @@ class SubscriptionRuntime internal constructor(
             parked = start.parked,
             importedThrough = workerStarts.importedThroughOf(partition),
             fatals = fatals,
+            saveSoon = { run.saveRequests.trySend(Unit) },
         ).also {
             part.workers += it
             run.workers[subscription.name to partition] = it
-        }
-    }
-
-    /**
-     * Saves the checkpoints of [workers] that moved since their last save, in one call of the store (one
-     * round trip a tick, not one per subscription and partition); a failed save is retried on the next tick.
-     */
-    @Suppress("TooGenericExceptionCaught") // A failed save is retried on the next tick.
-    private suspend fun flushQuietly(workers: Collection<SubscriptionWorker>) {
-        try {
-            save(workers)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            // The watermarks stay ahead of the stored checkpoints until a save succeeds.
-            logger.warn(failure) {
-                "Failed to save the checkpoints of the subscription partitions of group $group; retrying on the next tick."
-            }
-        }
-    }
-
-    /** Saves the checkpoints of [workers] that moved since their last save, in one call of the store. */
-    private suspend fun save(workers: Collection<SubscriptionWorker>) {
-        val due = workers.mapNotNull { worker -> worker.saves.unsaved()?.let { worker to it } }
-        if (due.isNotEmpty()) {
-            checkpoints.saveAll(group, due.map { it.second })
-            due.forEach { (worker, checkpoint) -> worker.saves.saved(checkpoint) }
         }
     }
 }

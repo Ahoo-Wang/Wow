@@ -67,11 +67,12 @@ abstract class CommandIntakeFixtures {
         backends: BackendFactory = stockBackends,
         options: ServiceNodeOptions = fastNodeOptions(),
         observer: Observer = Observer.NONE,
+        models: List<AggregateModel<*>> = listOf(stock.model),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
         "$name.internal:9090",
-        listOf(stock.model),
+        models,
         stockManifest(),
         backends,
         channel,

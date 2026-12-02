@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -20,8 +22,9 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 
 /**
  * Where a [SubscriptionWorker] stores its [watermark], the checkpoint of its [subscription] in [partition]:
- * in the runtime's saves of its workers, periodic or on a stop ([unsaved], then [saved]). It remembers the last
- * position stored, starting at the [checkpoint] the worker started from, so it never stores one twice nor a lower one.
+ * in the runtime's saves of its workers, periodic, on a stop or as soon as a held lane asks ([unsaved], then [saved]).
+ * It remembers the last position stored, starting at the [checkpoint] the worker started from, so it never stores one
+ * twice nor a lower one, and lets a lane wait until it has stored one at or past an entry ([awaitStored]).
  */
 internal class CheckpointSaves(
     private val subscription: Subscription,
@@ -33,8 +36,7 @@ internal class CheckpointSaves(
     private val lock = Mutex()
 
     /** The last position stored. Written under `lock`. */
-    @Volatile
-    private var saved = checkpoint
+    private val saved = MutableStateFlow(checkpoint)
 
     /**
      * The watermark when it moved since the last save, else null: what the runtime's saves store, periodic or on a
@@ -42,13 +44,18 @@ internal class CheckpointSaves(
      */
     fun unsaved(): Checkpoint? {
         val position = watermark()
-        return if (position > saved) Checkpoint.of(subscription.name, partition, position) else null
+        return if (position > saved.value) Checkpoint.of(subscription.name, partition, position) else null
     }
 
     /** Records that [checkpoint], from [unsaved], is stored. */
     suspend fun saved(checkpoint: Checkpoint) = lock.withLock {
-        if (checkpoint.position > saved) {
-            saved = checkpoint.position
+        if (checkpoint.position > saved.value) {
+            saved.value = checkpoint.position
         }
+    }
+
+    /** Returns once a position at or past [sequence] is stored: a handling of the source again starts after it. */
+    suspend fun awaitStored(sequence: Long) {
+        saved.first { it >= sequence }
     }
 }
