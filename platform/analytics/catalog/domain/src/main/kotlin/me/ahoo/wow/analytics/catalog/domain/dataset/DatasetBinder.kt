@@ -431,16 +431,24 @@ internal object DatasetLineage {
     /**
      * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it
      * (`true`: its mask applies to the whole value), or of a value inside it (`false`). A `{key}` segment in a mark
-     * matches any concrete map key at that position. A JSON column's own mark is the highest of the values inside it
-     * once they are marked one by one (a Wow source's): a value inside the column then takes only the marks of its own
-     * path.
+     * matches any concrete map key at that position. A JSON column's synthetic column-level rollup
+     * ([SourceSensitivity.claimed], at the highest level of the values inside it) applies only when the whole column is
+     * read, never to unrelated sub-paths; if the column itself was tightened above every sub-path mark (for example via
+     * `ReviewSourceSensitivity` or an analyst source later adopted as Wow), that stricter mark applies to every
+     * sub-path as well.
      */
     private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> {
         val refSegments = listOf(ref.column) + ref.path
         val marked = source.sensitivity.filter { it.level != null }
-        val inside = ref.path.isNotEmpty() && marked.any { it.path.startsWith("${ref.column}.") }
+        val insideMax = if (ref.path.isNotEmpty()) {
+            marked.filter { it.path.startsWith("${ref.column}.") }.maxOfOrNull { SourceSensitivity.rank(it.level) }
+        } else {
+            null
+        }
         return marked.mapNotNull { mark ->
-            if (inside && mark.path == ref.column) return@mapNotNull null
+            if (insideMax != null && mark.path == ref.column && SourceSensitivity.rank(mark.level) <= insideMax) {
+                return@mapNotNull null
+            }
             val markSegments = mark.path.split('.')
             if (!matches(markSegments, refSegments)) {
                 null

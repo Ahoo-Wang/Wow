@@ -33,6 +33,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -432,6 +433,70 @@ class DatasetProtectionTest {
             whenCommand(DraftDataset("analytics-catalog", "source", DEFINITION)) {
                 expectRejected(DatasetRejections.NAME_TAKEN) {
                     message.assert().contains("source is an aggregate of analytics-catalog")
+                }
+            }
+        }
+    }
+
+    private fun displayPhoneState(tightenWholeTo: SensitivityLevel? = null): SourceState = wowSource(
+        table = "crm_member_state",
+        role = "state",
+        columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),
+        sensitive = listOf(
+            FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4),
+        ),
+    ).apply {
+        if (tightenWholeTo != null) {
+            onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("state", tightenWholeTo))))
+        }
+    }
+
+    @Test
+    fun `tightening a Wow source's whole JSON column via ReviewSourceSensitivity should protect every sub-path`() {
+        val stateId = DatasetFixtures.id("crm_member_state")
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("m", stateId)),
+            subject = "m",
+            columns = listOf(
+                DatasetColumn("nickname", from = "m.state.nickname"),
+                DatasetColumn("phone", from = "m.state.phone"),
+                DatasetColumn("state", from = "m.state"),
+            ),
+            filters = listOf("m.state.nickname = 'alice'"),
+        )
+        // Before tightening: synthetic rollup on `state` (DISPLAY) does not mark unrelated sub-path `nickname`.
+        val before = bound(definition, mapOf(stateId to displayPhoneState()))
+        before.columns.associateBy { it.name }.let { byName ->
+            byName.getValue("nickname").sensitivity.assert().isNull()
+            byName.getValue("phone").sensitivity.assert()
+                .isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4))
+            byName.getValue("state").sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
+        }
+        before.approvals.assert().isEmpty()
+
+        // Reviewer tightens `state` to CONFIDENTIAL: every sub-path inherits CONFIDENTIAL and filters ask approval.
+        val tightened = displayPhoneState(tightenWholeTo = SensitivityLevel.CONFIDENTIAL)
+        val after = bound(definition, mapOf(stateId to tightened))
+        val confidential = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL)
+        after.columns.associateBy { it.name }.let { byName ->
+            byName.getValue("nickname").sensitivity.assert().isEqualTo(confidential)
+            byName.getValue("phone").sensitivity.assert().isEqualTo(confidential)
+            byName.getValue("state").sensitivity.assert().isEqualTo(confidential)
+        }
+        after.approvals.single().assert()
+            .contains("The filter 1 reads the sensitive values [m.state.nickname (CONFIDENTIAL)]")
+
+        // End-to-end recompilation: a published dataset filtering on `m.state.nickname` moves to NEEDS_REVISION.
+        val catalog = mutableMapOf<String, SourceState?>(stateId to displayPhoneState())
+        datasetSpec("crm.nicknames", catalog) {
+            givenCommands(DraftDataset("crm", "nicknames", definition), PublishDataset)
+            catalog[stateId] = tightened
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState {
+                    problems.single().assert()
+                        .contains("The filter 1 reads the sensitive values [m.state.nickname (CONFIDENTIAL)]")
+                        .contains("takes an approver")
                 }
             }
         }
