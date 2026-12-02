@@ -294,22 +294,29 @@ class RelayedAuthorizationTest {
     }
 
     /**
-     * A plan that ends at ACCEPTED is told ACCEPTED of a request whose authorizer fails, as of a denial, an outage of
-     * its store included: the command is not run, and the stock node logs one WARN line for it.
+     * A plan that ends at ACCEPTED is told ACCEPTED of a request whose authorizer fails, as of a denial, whatever the
+     * failure, an outage of its store or any other: the command is not run, and the stock node logs one WARN line for
+     * each.
      */
     @Test
-    fun `an authorizer's outage for an ACCEPTED-only plan runs nothing and logs one WARN line`(): Unit = runBlocking {
+    fun `an authorizer's failure for an ACCEPTED-only plan runs nothing and logs one WARN line`(): Unit = runBlocking {
         val node = stockNode(failing)
         val sales = salesNode()
-        stockFailure = StorageUnavailableException("The policy store is unavailable.")
+        val failures = listOf(
+            StorageUnavailableException("The policy store is unavailable."),
+            IllegalStateException("The policy service is down."),
+        )
         LoggedEvents.of<CommandIntake>().use { logged ->
-            val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
-            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            eventually { node.intakeProgress() == 1L }
-            logged.messages.filter { accepted.commandId in it }.assert().hasSize(1)
+            failures.forEachIndexed { index, thrown ->
+                stockFailure = thrown
+                val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
+                accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                eventually { node.intakeProgress() == index + 1L }
+                logged.messages.filter { accepted.commandId in it }.assert().describedAs(thrown.toString()).hasSize(1)
+            }
         }
-        stockFailure = null
         stock.decided.assert().isEmpty()
+        stockFailure = null
     }
 
     data class Fill(val amount: Int)
