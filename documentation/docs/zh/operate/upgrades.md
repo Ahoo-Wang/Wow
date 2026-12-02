@@ -158,7 +158,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 - **让它的 Saga、反应器和定时器追上。** 每个读取自己上下文日志的 Saga 与反应器的 `wow.subscription.backlog` 为 0，`wow.subscription.parked.aggregates` 为 0，升级期间也没有到期的定时器。读取另一个上下文主题的 Saga 或反应器不会从它到达的检查点继续：它按起点读取重新创建的主题（[Kafka 上发布的事件流](#published-streams-on-kafka)）。Wow 为处理函数发出的命令、决策函数的调用和定时器派生的请求 ID 在本版本中变了，Wow 给自己的命令的 ID 也以 `wow:` 开头：升级前处理过、升级后又被处理一次的提交或定时器，会以目标认不出的 ID 把它的命令再发一次。
 - **先升级被调用的服务，再升级调用方。** 节点先于它的客户端升级，而通过公开端口以用户模式调用另一个服务的服务就是它的客户端（[HTTP API](../reference/http)）。内部端口仍能读取下一个次版本的对端发来的内容。
-- **ops 服务与向它发布的服务一起升级。** 停放条目最近一次自动重试改名为 `lastRetryAt`，改名前后双方互相拒绝对方的记录；双方都运行本版本之后，服务会重新发布它的条目（[存储与格式](#stores-and-formats)）。
+- **ops 服务与向它发布的服务一起升级。** 停放条目最近一次自动重试改名为 `lastRetryAt`，改名前后双方互相拒绝对方的记录；双方都运行本版本之后，服务会重新发布它的条目（[存储与格式](#stores-and-formats)）。预发布版的台账还会发布到默认租户 `(0)`，本版本的 ops 服务拒绝这样的记录（[安全](#security)）。
 - **预发布版的节点与本版本的节点之间不会转发。** 节点拒绝它读不了的格式的转发（`refused: "unknown-format"`）以及根本读不了的转发（`refused: "malformed"`，原先答 400），于是发送方自己执行命令。它对另一种格式的等待信号和 `Wow-Call` 答 400（`wow.command.malformed`），并把另一种格式的转发回复读作结果未知。集群通道的转发与回复用 `format` 指明格式，原先是 `v`，`Wow-Call` 也带上格式。因过大被拒绝的一批等待信号会对半拆开重发，而不是丢弃。所有结构都是格式 1，所以本版本的节点之间没有任何变化。
 - **Kafka。** 发布或读取状态主题、或从命令主题接收命令的服务，按[Kafka 上发布的事件流](#published-streams-on-kafka)去做。
 
@@ -171,6 +171,62 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 **PostgreSQL 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate_tenant_id`/`aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate` 与 `last_retry_at`；存储的枚举值是它们的小写连字符名称。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
+
+**MongoDB 快照为显式 `null` 的声明访问属性保存 `accessNull`。** 声明了访问属性的聚合类型，其快照文档现在保存 `accessNull`（按名称排序的显式 `null` 声明属性数组，无显式 `null` 时移除），并由部分多键索引 `access_null_marker`（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）覆盖，使策略的 `isNull()` 计数走纯索引扫描（`COUNT_SCAN`，读取 0 份文档）。预发布版存储不带过来；如果仍要保留较早的 MongoDB 数据库，请**先停止所有旧版本节点**——旧节点的快照 `$set` 在属性由 `null` 变为有值时会残留旧的 `accessNull`，导致策略多授予记录。之后以 `ddl: auto` 启动一次（自动执行一次性原地回填、在 `wow_snapshot_table` 上记下 `nulls_marked: true` 以免后续重启重复扫描，并创建 `access_null_marker` 索引），或在 `ddl: validate` / `none` 下对每个声明了访问属性的快照集合在 `mongosh` 中运行下列语句（把 `wow_snapshot__shop__order` 换成对应集合名）。在 `wow_snapshot_table` 记下 `nulls_marked: true` 之前，快照查询自动回退为 `$exists` + `null`，确保答案精确且不遗漏旧快照：
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
+
+```js
+const collection = 'wow_snapshot__shop__order';
+db.getCollection(collection).updateMany(
+  { accessNull: { $exists: false } },
+  [
+    {
+      $set: {
+        accessNull: {
+          $let: {
+            vars: {
+              n: {
+                $sortArray: {
+                  input: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
+                          cond: {
+                            $and: [
+                              { $eq: ['$$this.v', null] },
+                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
+                            ],
+                          },
+                        },
+                      },
+                      in: '$$this.k',
+                    },
+                  },
+                  sortBy: 1,
+                },
+              },
+            },
+            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
+          },
+        },
+      },
+    },
+  ],
+);
+db.getCollection(collection).createIndex(
+  { tenant_id: 1, accessNull: 1, _id: 1 },
+  {
+    name: 'access_null_marker',
+    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
+  },
+);
+db.wow_snapshot_table.updateOne(
+  { _id: collection },
+  { $set: { nulls_marked: true } },
+);
+```
 
 **租约与检查点的组名为 `lease_group`。** 在 PostgreSQL 与 MongoDB 上，`wow_lease` 与 `wow_checkpoint` 把租约或检查点所属的组命名为 `lease_group`，以前叫 `subscription_group`；运维人员针对它们的语句（例如 [Kafka](./kafka) 一页中的语句）都改用 `lease_group`。较早的 10.0 beta 写下的存储不会被沿用，与预发布版本的其他存储一样。若仍要保留，先停止以它保存租约的每个服务的每个节点，再运行下面的语句，然后启动本版本。这里没有滚动升级：共用一个数据库的服务共用它的租约与检查点，而任一版本的节点都看不到另一版本写下的租约，因此在 MongoDB 上一个分区会有两个所有者。
 
@@ -340,6 +396,8 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 **节点写不了的回执会停放它的命令。** 上下文的节点把每条回执写到命令记录指明的上下文的回执主题。代理仍在应答节点、而那个主题缺失、拒绝节点写入或某个分区不接受写入时，命令接收处现在会先重试这条命令，再把它停放在 `wow.commands` 下，原因写明该主题；该聚合在主题上的后续命令排在它后面等待，分区里的其他聚合继续处理。预发布版本会暂停分区：主题缺失或被拒绝时，直到有人创建主题或授予写权限；分区没有 leader 或同步副本太少时，直到它重新接受写入，这种情况会自行恢复。现在这类命令会被停放，它们的自动重试会在主题能接收回执后处理它们。请给每个上下文的主体授予给它发命令的那些上下文的回执主题的 `Write` 权限（[限制命令主题](./security#restrict-the-command-topics)），并在主题能接收回执后重试这样停放的命令。
 
+**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在 `(platform)` 的租户文档中（不是 CoSec 的平台文档）；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，各自开始新的历史；已解决的条目和此前记录的全部历史留在 `(0)` 中，没有读者看得到。
+
 ### HTTP 与 problem {#http-and-problems}
 
 服务路由的请求体是 JSON，按命令请求体的读法读取（[JSON 值](../reference/json-values)），路由在其处理函数运行之前检查请求的类型（[服务路由](../guide/service-routes#bodies)）。以 `application/json` 或 `application/<name>+json` 之外的类型发送的请求体，例如 `text/plain`，答以 `415`，不指明 `Content-Type` 的请求体同样如此。请求体中某个属性给了两次，或给了路由请求类型没有的属性，答以 `400 wow.route.malformed`，以前保留最后一个值或忽略该属性。`Accept` 不接受 JSON 的请求，例如只有 `text/html`，答以 `406`；通配符照旧以 JSON 答复。请检查各路由的客户端：最可能受影响的是把整个表单对象连同请求类型没有的字段一起提交的前端。让它只发送请求的属性，或者给请求类型加上它发送的属性。
@@ -418,6 +476,10 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 **值类型形状里的 `@Sensitive` 值会被标记，因而被掩码。** 生成器此前漏标了以下形状，所以每次读取、发布流和状态视图缓存都把它们原样返回：在 getter 上标记的值类类型属性（`@get:Sensitive val phone: PhoneNumber`：属性自己的、接口的或超类的，覆盖泛型成员时也一样）；在自身属性上、在该属性所覆盖的 getter 上或经由注解类标记的值类，以及在 `@JsonValue` 成员（它自己的，或接口的 getter）上标记的类型；成员在容器里持有敏感值类型的值类型（`value class Codes(val items: List<Code>)`）；以及经由类型参数（`Page<PhoneNumber>`）、Java 字段的泛型、`Optional` 或 `Sequence` 持有的敏感值类型。现在它们都像普通属性一样被标记：对照此前记录的基线，`checkWowManifest` 会把每个这样的属性报告为破坏性变更，此后它的值会被掩码。请用 `updateWowManifestBaseline` 重新记录基线（[兼容检查](../guide/manifest#the-compatibility-check)）。以下情形现在会让构建停下并点名所在的声明：值类型或其成员声明的级别比它包装的敏感类型、或比它所覆盖的 getter 更宽松；属性声明的级别比它的值类型更宽松，而该类型现在被认定为敏感；值类和它的属性声明了不同的敏感性，或属性声明了多个；值类型并不由之写出的成员上的 `@Sensitive`；经由类型参数持有敏感值类型的泛型值类型；不是值类型却直接或经由注解类带有 `@Sensitive` 的类，无论它现在从哪里被触及；成员的掩码保留负数个字符，或其策略无法实例化。值类类型属性的 getter 上的注解现在会被读取，所以 `@get:QueryText`、`@get:QueryIndex`、`@get:QueryAlias` 和 getter 的语义类型会受到与其他属性相同的检查（[查询](../guide/queries#a-sensitive-value-type)）。
 
 **任何读取都无法掩码的 `@Sensitive` 值会让构建停下。** 有四种形状此前能通过构建：不写成字符串的敏感值（包装数字的值类）、由敏感值组成的 map 的列表、同一类型的各个分支（密封类型的子类型）以两条规则掩码同一路径，以及作为 map 键的敏感值类型。前三种让其负载的每次掩码读取、它的发布流和状态视图缓存都失败；键则被原样返回。现在构建会拒绝每一种，并指明所在的负载和路径或属性：请把值作为字符串持有，单独持有，或放在列表里、作为 map 的值、放在 `Optional` 里；让各分支在每条路径上一致；用不敏感的值作 map 的键，或把它的条目作为对象列表持有（[查询](../guide/queries#a-sensitive-value-type)）。
+
+**any-getter 的条目中的敏感值会让构建停下。** Wow 的 JSON 把 `@JsonAnyGetter` 映射的条目写在类的属性旁边，用的是 schema 没有声明的键，每次读取与发布流此前都按存储原样答出。any-getter 的映射按其值的声明类型在任何深度（敏感值类型、带敏感属性的类、持有敏感值的递归或多态类型、包装敏感值的泛型值类）或作为它的键可能持有 `@Sensitive` 值的类，现在构建失败，并指明该类、它的 any-getter 以及敏感的类型或属性：请把这样的值放在它自己的属性里，读取会对它脱敏。any-getter 的值是构建不声明 schema 就描述不了的类（与该映射类型的属性一样：值类、由自己的序列化器写出的或按 `@JsonValue` 写出的类、`Map.Entry`）时，同样构建失败：请在 `wow { schemaOverrides }` 中声明它的 schema。值里的引用（`Optional`、`AtomicReference`，在它们的容器里也一样）同样被拒绝：请持有它所指的值 `X?`。声明为 `Any?`、接口或开放类的值按声明读取。
+
+**引用按它所指的值描述，否则让构建停下。** 声明为 `AtomicReference<X>`、或声明为其他唯一类型参数就是所指类型的引用的属性，此前被描述为没有属性的对象，而 Wow 的 JSON 写出的是它所指的值，所以脱敏读取把它答为空；列表中或作为映射值的 `Optional` 或这种引用也一样。现在它按 `X` 描述，并接受 `null`，空引用就写成 `null`：它的 schema 因此改变，请重新记录 Manifest 基线（`updateWowManifestBaseline`）并重新生成客户端。状态、事件或命令中的其他引用现在都会让构建停下，并指明该类和该属性：固定或包装所指类型的 `AtomicReference` 子类（`class CardRef : AtomicReference<Card>()`）、带有不是所指类型的自身类型参数的类、引用的引用、本身就是引用的类、作为映射键的引用（请用它所指的值作键），以及被展开的引用（请持有 `X?` 并展开它）。请把属性声明为 `Optional<X>` 或 `AtomicReference<X>`，或者持有 `X?`；模块为该类或该属性声明的 schema（`wow { schemaOverrides }`）则以声明为准。指向值类、或指向 Wow 的 JSON 不写成对象的平台类的引用，在声明其 schema 之前与该类一样让构建停下。
 
 ### Kotlin API {#kotlin-api}
 

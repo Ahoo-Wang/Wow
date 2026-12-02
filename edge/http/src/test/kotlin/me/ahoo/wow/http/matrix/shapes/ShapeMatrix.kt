@@ -96,6 +96,7 @@ object ShapePhrases {
     const val UNWRITTEN_READ = "unwritten-read"
     const val UNKNOWN_FIELD = "unknown-field"
     const val BELOW_UNION = "below-union"
+    const val ANY_GETTER_VALUES = "any-getter-values"
 
     /** Any refusal: what a row expects of a column where the rule refuses and names no wording yet. */
     const val ANY = "any"
@@ -110,6 +111,7 @@ object ShapePhrases {
         UNWRITTEN_READ to listOf("such a value is lost", "A stored @OccurredAt must be one the class reads"),
         UNKNOWN_FIELD to listOf("Unknown logical field"),
         BELOW_UNION to listOf("below a union of alternatives"),
+        ANY_GETTER_VALUES to listOf("Sensitive values among the entries of an any-getter"),
     )
 
     /** The slug of the phrase [message] holds, else the whole message. */

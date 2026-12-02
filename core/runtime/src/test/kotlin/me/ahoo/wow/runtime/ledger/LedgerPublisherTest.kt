@@ -133,7 +133,7 @@ class LedgerPublisherTest {
             val target = Ledger.parkedId(SERVICE, "shop", NAME, cart("x1"))
             wire.type.assert().isEqualTo("ops.parked.RecordParked")
             wire.ref.assert().isEqualTo(
-                me.ahoo.wow.api.aggregate.AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, target)
+                me.ahoo.wow.api.aggregate.AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, target)
             )
             wire.operator.assert().isEqualTo(LedgerPublisher.OPERATOR)
             // The framework's own request id, which no caller's may start with (#7064).

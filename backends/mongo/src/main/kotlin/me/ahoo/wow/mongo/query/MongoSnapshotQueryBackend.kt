@@ -49,6 +49,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.tieBreakerDirection
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -78,6 +79,7 @@ class MongoSnapshotQueryBackend internal constructor(
     private val options: MongoQueryOptions,
     private val dispatcher: CoroutineDispatcher,
     private val documents: MongoQueryDocuments = MongoSnapshotDocuments,
+    private val nullsMarked: () -> Boolean = { true },
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = MongoCursorCodec
 
@@ -163,8 +165,13 @@ class MongoSnapshotQueryBackend internal constructor(
     }
 
     /** [filter], of [query], within the documents' [MongoQueryDocuments.scope]. */
-    private fun match(filter: FilterExpression, query: AdmittedQuery<*>): Bson =
-        scoped(MongoMatchCompiler.compile(filter, query), scopeOf(filter, query.pinnedTenant))
+    private fun match(filter: FilterExpression, query: AdmittedQuery<*>): Bson = scoped(
+        MongoMatchCompiler.compile(filter, query, useNullMarker = useNullMarker(filter, query)),
+        scopeOf(filter, query.pinnedTenant),
+    )
+
+    private fun useNullMarker(filter: FilterExpression, query: AdmittedQuery<*>): Boolean =
+        query.model == QueryModel.SNAPSHOT && MongoMatchCompiler.hasDeclaredNulls(filter, query) && nullsMarked()
 
     /**
      * The documents' [MongoQueryDocuments.scope] and, under a [pinned][AdmittedQuery.pinnedTenant] [tenant], that
@@ -201,7 +208,8 @@ class MongoSnapshotQueryBackend internal constructor(
                 query,
                 limit,
                 documents.edgeTieBreakers,
-                scopeOf(query.query.filter, query.pinnedTenant)
+                scopeOf(query.query.filter, query.pinnedTenant),
+                useNullMarker = useNullMarker(query.query.filter, query),
             ),
         )
             .allowDiskUse(true)

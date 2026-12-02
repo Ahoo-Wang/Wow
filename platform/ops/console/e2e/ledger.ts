@@ -126,6 +126,7 @@ export async function listed(
   entry: Parked,
   headers: Record<string, string> = {
     [DevelopmentCallerHeaders.USER]: "e2e",
+    [DevelopmentCallerHeaders.TENANT]: "(platform)",
     [DevelopmentCallerHeaders.ROLES]: "ops.viewer",
   },
 ): Promise<void> {

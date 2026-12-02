@@ -51,11 +51,11 @@ class OpsCoSecTest {
     }
 
     /**
-     * [id] of CoSec's default tenant with [roles], as the CoSec gateway forwards it after verifying its credential: the
-     * service holds no secret and verifies nothing, it believes the header.
+     * [id] of [tenant], CoSec's platform tenant by default, with [roles], as the CoSec gateway forwards it after
+     * verifying its credential: the service holds no secret and verifies nothing, it believes the header.
      */
-    private fun signedIn(id: String, vararg roles: String): Who =
-        Who(mapOf(IdentityHeader.NAME to IdentityHeader.forSubject(id, roles = roles.toSet())))
+    private fun signedIn(id: String, vararg roles: String, tenant: String = Caller.PLATFORM_TENANT): Who =
+        Who(mapOf(IdentityHeader.NAME to IdentityHeader.forSubject(id, tenant = tenant, roles = roles.toSet())))
 
     private fun entry(context: String, id: String): ParkedEntry = WowJson.mapper.convertValue(
         // A ledger entry is a wire record whose constructor is Wow's own (decision D216): read it from its JSON.
@@ -155,6 +155,25 @@ class OpsCoSecTest {
         // A viewer reads them, as the operator did.
         ops.post(QUERY, """{"kind":"count","filter":$everything}""", signedIn("victor", OpsRoles.VIEWER)).assertOk()
         ops.get("/ops/parked/$id/state", signedIn("victor", OpsRoles.VIEWER)).assertOk()
+    }
+
+    @Test
+    fun `an ops role held in another tenant than the platform's should be refused before anything is read (#7510)`() {
+        val id = ops.publish(entry("shop-tenant-roles", "p-1"))
+        val operator = signedIn("alice", OpsRoles.OPERATOR)
+        eventually("$id recorded") { ops.get("/ops/parked/$id/state", operator).status == OK }
+        // A role administrator of CoSec's default tenant gave its principals the ops roles: platform roles, which count
+        // only for a caller of the platform's tenant, where every tenant's entries are.
+        listOf(
+            signedIn("olga", OpsRoles.OPERATOR, tenant = Caller.DEFAULT_TENANT),
+            signedIn("vera", OpsRoles.VIEWER, tenant = Caller.DEFAULT_TENANT),
+        ).forEach { outsider ->
+            ops.post(QUERY, """{"kind":"count","filter":{"op":"match-all"}}""", outsider)
+                .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            ops.get("/ops/parked/$id/state", outsider).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            ops.post("/ops/parked/$id/retry", "{}", outsider).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        }
+        ops.ledgerCommands("shop-tenant-roles").assert().isEmpty()
     }
 
     @Test

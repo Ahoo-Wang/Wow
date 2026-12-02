@@ -38,7 +38,6 @@ import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
 import java.lang.reflect.TypeVariable
-import java.util.Optional
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -113,6 +112,23 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
     private val propertyIndexes = mutableMapOf<Class<*>, MutableMap<String, List<PropertyIndex>>>()
 
     fun propertyIndexes(state: Class<*>): List<PropertyIndex> = propertyIndexes[state].orEmpty().values.flatten()
+
+    /** The type of the values [type] holds, through its containers, as a property's ([valuesOf]). */
+    fun valueTypeOf(type: ResolvedType): ResolvedType = valuesOf(type).resolved
+
+    /**
+     * The generic value class among the values [type] holds and the sensitive value type an argument of it holds, as
+     * a property of [type] would be refused for ([heldGenerically]); null when there is none.
+     */
+    fun heldGenericallyIn(type: ResolvedType): Pair<Class<*>, Class<*>>? =
+        valuesOf(type).let { values -> heldBy(values.type, values.resolved.typeParameters.map { valuesOf(it).type }) }
+
+    /**
+     * The sensitive value type the values [type] holds are, or a map among them is keyed by, as a property of [type]
+     * would hold one ([writeSensitive]); null when none is.
+     */
+    fun sensitiveTypeIn(type: ResolvedType): Class<*>? =
+        valuesOf(type).let { values -> (values.keys + values.type).firstOrNull { it.sensitiveValueType() != null } }
 
     override fun overrideTypeAttributes(attributes: ObjectNode, scope: TypeScope, context: SchemaGenerationContext) {
         val type = scope.type.erasedType
@@ -366,9 +382,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
 
     /**
      * The class of a property's values ([valuesOf]), and the classes of the keys of the maps that hold them, at any
-     * depth.
+     * depth; [resolved] the values' type, with its arguments.
      */
-    private data class Values(val type: Class<*>, val keys: List<Class<*>>) {
+    private data class Values(val type: Class<*>, val keys: List<Class<*>>, val resolved: ResolvedType) {
         /** Whether a map holds the values at any depth. */
         val inMap: Boolean get() = keys.isNotEmpty()
     }
@@ -389,11 +405,12 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
 
         /**
-         * The types Jackson writes as their elements when a value is declared as one, beside a collection, a map's
-         * values and an array's items. A class that merely implements `Iterable` or `Sequence` is not one: Jackson
-         * writes it as a bean, and the generator describes it as one ([TypeArguments.Containers.isIterated]).
+         * The types Jackson writes as their elements when a value is declared as one, beside a collection, a reference
+         * ([ReferenceTypes]), a map's values and an array's items. A class that merely implements `Iterable` or
+         * `Sequence` is not one: Jackson writes it as a bean, and the generator describes it as one
+         * ([TypeArguments.Containers.isIterated]).
          */
-        val CONTAINERS: Set<Class<*>> = setOf(Iterable::class.java, Sequence::class.java, Optional::class.java)
+        val CONTAINERS: Set<Class<*>> = setOf(Iterable::class.java, Sequence::class.java)
 
         /** Resolves a value member's JVM type, which no generation context resolves where the value type is used. */
         val TYPES = TypeResolver()
@@ -432,16 +449,16 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     current.isArray -> current.arrayElementType
                     map != null -> map.lastOrNull()
                     container != null -> current.typeParametersFor(container).singleOrNull()
-                    else -> null
+                    else -> ReferenceTypes.describedReferentOf(current) { TYPES.resolve(it) }
                 } ?: break
                 current = TypeArguments.nullableValue(contained) ?: contained
             }
-            return Values(current.erasedType, keys)
+            return Values(current.erasedType, keys, current)
         }
 
-        /** Whether a value declared as [type] is written as its elements: a collection, or one of [CONTAINERS]. */
+        /** Whether a value declared as [type] is written as its elements: a collection, a reference of its argument, or one of [CONTAINERS]. */
         private fun isContainer(type: Class<*>): Boolean =
-            type in CONTAINERS || Collection::class.java.isAssignableFrom(type)
+            type in CONTAINERS || Collection::class.java.isAssignableFrom(type) || ReferenceTypes.refersToArgument(type)
 
         /**
          * Whether the property's values are a map's, at any depth of its collections: by its Kotlin type, else, for a
@@ -488,15 +505,16 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         }
 
         /** The sensitive value type an argument of this use of [declared] holds, when its value member is generic. */
-        private fun KType.heldBy(declared: Class<*>): Pair<Class<*>, Class<*>>? {
+        private fun KType.heldBy(declared: Class<*>): Pair<Class<*>, Class<*>>? =
+            heldBy(declared, arguments.mapNotNull { it.type?.valueClass() })
+
+        /** The sensitive value type among the classes of [arguments] of a use of [declared], when its member is generic. */
+        fun heldBy(declared: Class<*>, arguments: List<Class<*>>): Pair<Class<*>, Class<*>>? {
             if (arguments.isEmpty()) return null
             val member = ValueMember.of(declared) ?: return null
             val generic = member.kotlinType?.let { it.valueClass() == null } ?: (member.javaType is TypeVariable<*>)
             if (!generic) return null
-            val held = arguments.firstNotNullOfOrNull { argument ->
-                argument.type?.valueClass()?.takeIf { it.sensitiveValueType() != null }
-            }
-            return held?.let { declared to it }
+            return arguments.firstOrNull { it.sensitiveValueType() != null }?.let { declared to it }
         }
 
         /**

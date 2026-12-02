@@ -96,7 +96,12 @@ class ElasticsearchEventSinkAccessTest {
                 .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
         }, ObjectNode::class.java).await()
         response.hits().hits().map { hit ->
-            checkNotNull(hit.source()).get(field)?.properties()?.map { it.key }?.toSet()
+            val node = checkNotNull(hit.source()).get(field)
+            if (node?.isArray == true) {
+                node.mapTo(LinkedHashSet<String>()) { it.stringValue() }
+            } else {
+                node?.properties()?.mapTo(LinkedHashSet<String>()) { it.key }
+            }
         }
     }
 
@@ -123,10 +128,10 @@ class ElasticsearchEventSinkAccessTest {
     }
 
     /**
-     * #7370: the attributes each document of [ref] declares, a null one among them, in version order: what tells a
-     * policy's `is null` an attribute stamped null from one declared after the document was stamped.
+     * #7425: the declared attributes each document of [ref] holds as null, in version order: what tells a policy's
+     * `is null` an attribute stamped null from one declared after the document was stamped.
      */
-    private fun declared(ref: AggregateRef = this.ref) = presence(ref, ElasticsearchAccessPresence.DECLARED_FIELD)
+    private fun declared(ref: AggregateRef = this.ref) = presence(ref, ElasticsearchAccessPresence.NULL_FIELD)
 
     @Test
     fun `a stamp of a model that declared an attribute since replaces the attributes declared`(): Unit =
@@ -134,11 +139,11 @@ class ElasticsearchEventSinkAccessTest {
             val sink = sink()
             val before = mapOf("owner" to "alice", "space" to null, "dept" to "eng")
             sink.write(listOf(record(1, before), record(2, null, null)))
-            // The built-ins are not marked: their presence is their value's.
-            declared().first().assert().isEqualTo(setOf("dept"))
+            // The built-ins are not named, nor an attribute with a value.
+            declared().first().assert().isEqualTo(emptySet<String>())
             val since = before + ("region" to null)
             sink.stamp(ref, since, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
-            declared().assert().containsExactly(setOf("dept", "region"), setOf("dept", "region"))
+            declared().assert().containsExactly(setOf("region"), setOf("region"))
         }
 
     @Test
@@ -146,9 +151,9 @@ class ElasticsearchEventSinkAccessTest {
         runBlocking {
             val stamped = record(1, mapOf("owner" to "alice", "space" to null, "region" to null))
             sink().write(listOf(stamped))
-            // As a version before #7370 wrote it: nothing declared.
+            // As an earlier version wrote it: no declared nulls marker.
             val index = ElasticsearchFixture.names.events(type.context, type.name)
-            val forget = "ctx._source.remove('${ElasticsearchAccessPresence.DECLARED_FIELD}')"
+            val forget = "ctx._source.remove('${ElasticsearchAccessPresence.NULL_FIELD}')"
             ElasticsearchFixture.client.updateByQuery { request ->
                 request.index(index).refresh(true).script { script -> script.source { it.scriptString(forget) } }
             }.await().updated().assert().isEqualTo(1L)
@@ -247,6 +252,6 @@ class ElasticsearchEventSinkAccessTest {
 
     private companion object {
         const val MAX_HITS = 100
-        val DECLARED = setOf("sharedWith")
+        val DECLARED = emptySet<String>()
     }
 }

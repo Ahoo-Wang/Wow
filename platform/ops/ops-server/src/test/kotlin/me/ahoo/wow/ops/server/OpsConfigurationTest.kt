@@ -59,7 +59,7 @@ import java.util.function.Supplier
 class OpsConfigurationTest {
     private val retry = CommandAction(
         CommandType("ops.parked.Retry", Retry::class.java),
-        AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, "p-1"),
+        AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "p-1"),
         Scope.NONE,
         Creation.NONE,
     )
@@ -69,7 +69,7 @@ class OpsConfigurationTest {
 
     private val record = CommandAction(
         CommandType("ops.parked.RecordParked", RecordParked::class.java),
-        AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, "p-1"),
+        AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "p-1"),
         Scope.NONE,
         Creation.NONE,
     )
@@ -177,9 +177,10 @@ class OpsConfigurationTest {
     }
 
     @Test
-    fun `the reader roles should decide who reads, unless CoSec decides and its authorizer is on (UI-1)`() {
-        // A caller with no ops role: CoSec's policies of the query routes may let it read; the roles never do.
-        reads(checker(permits = true), authorizerEnabled = true).assert().isTrue()
+    fun `the reader roles should decide who reads, whether or not CoSec decides (UI-1, #7510)`() {
+        // A caller with no ops role reads nothing, though CoSec's policies of the query routes let it: every tenant's
+        // entries are in one tenant, which every read of them is narrowed to.
+        reads(checker(permits = true), authorizerEnabled = true).assert().isFalse()
         reads(checker(permits = true), authorizerEnabled = false).assert().isFalse()
         reads(null, authorizerEnabled = true).assert().isFalse()
         val viewer = Caller.of(
@@ -190,13 +191,15 @@ class OpsConfigurationTest {
     }
 
     @Test
-    fun `the node's read authorizer should step aside for CoSec where it decides, else be the reader roles (UI-1)`() {
+    fun `the node's read authorizer should be the reader roles, where CoSec decides too (UI-1, #7510)`() {
         val nobody = Caller.of(subject = "nobody")
         configured(checker(permits = true), authorizerEnabled = true) { context ->
             context.getBeanProvider(CoSecCommandAuthorizer::class.java).ifAvailable.assert().isNotNull()
             val authorizer = context.getBean(ReadAuthorizer::class.java)
-            authorizer.assert().isSameAs(ReadAuthorizer.ALLOW_ALL)
-            runBlocking { authorizer.authorize(nobody, entriesRead).assert().isEqualTo(ReadAuthorization.Allowed) }
+            authorizer.assert().isInstanceOf(ReaderRole::class.java)
+            runBlocking {
+                authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(ReadAuthorization.Denied::class.java)
+            }
         }
         configured(null, authorizerEnabled = true) { context ->
             context.getBeanProvider(CoSecCommandAuthorizer::class.java).ifAvailable.assert().isNull()

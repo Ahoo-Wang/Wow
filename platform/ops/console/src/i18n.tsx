@@ -35,10 +35,10 @@ const SHELL = {
     signedOut: "No caller",
     callerTitle: "Local run: who is calling",
     callerDescription:
-      "Only a development run of the ops service (a dev profile) reads the caller from request headers, standing in for CoSec: Wow-User names the operator, Wow-Tenant its tenant, Wow-Roles its roles. Reading the entries needs the role ops.viewer or ops.operator, acting on them ops.operator.",
+      "Only a development run of the ops service (a dev profile) reads the caller from request headers, standing in for CoSec: Wow-User names the operator, Wow-Tenant its tenant, Wow-Roles its roles. Reading the entries needs the role ops.viewer or ops.operator, acting on them ops.operator; both count only for a caller of the platform's tenant, (platform).",
     signInTitle: "Sign in with CoSec",
     signInDescription:
-      "Paste an access token your CoSec issued. The CoSec gateway in front of the ops service verifies it and forwards the operator it names: its tenant, its id and its roles. Reading the entries needs the role ops.viewer or ops.operator, acting on them ops.operator.",
+      "Paste an access token your CoSec issued. The CoSec gateway in front of the ops service verifies it and forwards the operator it names: its tenant, its id and its roles. Reading the entries needs the role ops.viewer or ops.operator, acting on them ops.operator; both count only for an operator of the platform's tenant, (platform).",
     signedOutExpired: "Your CoSec access token has expired: sign in again.",
     signedOutRefused:
       "Your CoSec access token was refused (401): sign in with another.",
@@ -106,10 +106,10 @@ const SHELL = {
     signedOut: "未指定调用者",
     callerTitle: "本地运行：调用者",
     callerDescription:
-      "只有以开发模式运行的运维服务（dev profile）才从请求头读取调用者（代替 CoSec）：Wow-User 为操作员，Wow-Tenant 为其租户，Wow-Roles 为其角色。查看条目需要 ops.viewer 或 ops.operator 角色，操作条目需要 ops.operator。",
+      "只有以开发模式运行的运维服务（dev profile）才从请求头读取调用者（代替 CoSec）：Wow-User 为操作员，Wow-Tenant 为其租户，Wow-Roles 为其角色。查看条目需要 ops.viewer 或 ops.operator 角色，操作条目需要 ops.operator；这两个角色只对平台租户 (platform) 的调用者有效。",
     signInTitle: "使用 CoSec 登录",
     signInDescription:
-      "粘贴 CoSec 签发的访问令牌。运维服务前的 CoSec 网关验证令牌，并转发它所指的操作员：租户、标识与角色。查看条目需要 ops.viewer 或 ops.operator 角色，操作条目需要 ops.operator。",
+      "粘贴 CoSec 签发的访问令牌。运维服务前的 CoSec 网关验证令牌，并转发它所指的操作员：租户、标识与角色。查看条目需要 ops.viewer 或 ops.operator 角色，操作条目需要 ops.operator；这两个角色只对平台租户 (platform) 的操作员有效。",
     signedOutExpired: "CoSec 访问令牌已过期，请重新登录。",
     signedOutRefused:
       "CoSec 访问令牌被拒绝（401），请换一个登录。",

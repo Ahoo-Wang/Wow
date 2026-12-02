@@ -26,7 +26,10 @@ import com.mongodb.ServerAddress
 import com.mongodb.bulk.WriteConcernError
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.mongodb.client.MongoDatabase
 import com.mongodb.internal.connection.MongoWriteConcernWithResponseException
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -52,6 +55,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.BsonMaximumSizeExceededException
+import org.bson.Document
+import org.bson.conversions.Bson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -142,7 +147,7 @@ class MongoFailuresTest {
     @Test
     fun `the request id lookup on an unreachable server should throw the retryable error (C1 F2)`() {
         val log = MongoEventLog(
-            unreachable,
+            unreachable.answeringHello(),
             "wow",
             "shop",
             partitions = 1,
@@ -234,7 +239,7 @@ class MongoFailuresTest {
     fun `an append to an unreachable server should throw the retryable error, never append`() {
         // Nothing reached the store: the command is answered as unavailable, not unknown (finding A2-6).
         val log = MongoEventLog(
-            unreachable,
+            unreachable.answeringHello(),
             "wow",
             "shop",
             1,
@@ -251,7 +256,14 @@ class MongoFailuresTest {
         // wrote nothing, and is answered as unavailable, so its caller retries, on another node once this one stopped.
         val settings = MongoClientSettings.builder().applyToClusterSettings { it.hosts(listOf(address)) }.build()
         val closed = MongoClients.create(settings).also { it.close() }
-        val log = MongoEventLog(closed, "wow", "shop", 1, Dispatchers.IO, MongoEventLogOptions(sharding = UNSHARDED))
+        val log = MongoEventLog(
+            closed.answeringHello(),
+            "wow",
+            "shop",
+            1,
+            Dispatchers.IO,
+            MongoEventLogOptions(sharding = UNSHARDED),
+        )
         val ref = cart.ref("t", "c-1")
         val calls: Map<String, suspend () -> Any?> = mapOf(
             "an append" to { log.append(stream()) },
@@ -287,6 +299,18 @@ class MongoFailuresTest {
         listOf("a defect", "state should be: in transaction", "state should be: unopened").forEach { message ->
             val defect = IllegalStateException(message)
             MongoFailures.translate(defect).assert().describedAs(message).isSameAs(defect)
+        }
+    }
+
+    /** Answers the startup `hello` probe for [MongoEventLog] while routing every store operation to this client. */
+    private fun MongoClient.answeringHello(): MongoClient {
+        val admin: MongoDatabase = mockk {
+            every { withTimeout(any(), any()) } answers { self as MongoDatabase }
+            every { runCommand(any<Bson>()) } returns Document("setName", "rs0")
+        }
+        return object : MongoClient by this {
+            override fun getDatabase(databaseName: String): MongoDatabase =
+                if (databaseName == "admin") admin else this@answeringHello.getDatabase(databaseName)
         }
     }
 

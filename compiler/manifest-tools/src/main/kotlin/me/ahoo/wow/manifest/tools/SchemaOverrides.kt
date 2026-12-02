@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
+import com.fasterxml.classmate.TypeResolver
 import com.fasterxml.jackson.annotation.JsonRawValue
 import com.github.victools.jsonschema.generator.CustomDefinition
 import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
@@ -79,6 +80,9 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     private val properties: Map<String, ObjectNode> = declared.filterKeys { PROPERTY in it }
     private val descriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
 
+    /** Resolves a reference's referent where no argument is it, its cache going with this generation. */
+    private val resolver = TypeResolver()
+
     /** The definition of a declared class, of a Wow enumeration, or none: the generator's own. */
     val types: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, _ -> definitionOf(type) }
 
@@ -118,12 +122,23 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         return null
     }
 
-    private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
+    /** Whether the module declares the schema of [type], a class. */
+    fun declares(type: Class<*>): Boolean = type.name in classes
+
+    /** Whether the module declares the schema of the property [member] is (`<class>#<property>`). */
+    fun declares(member: MemberScope<*, *>): Boolean = accessorOf(member)?.let { (key, _) -> key in properties } == true
+
+    /** The key a declaration of [member]'s property takes, and the accessor Jackson writes it by; null for none. */
+    private fun accessorOf(member: MemberScope<*, *>): Pair<String, AnnotatedMember>? {
         val declaring = member.declaringType.erasedType
         if (!isOwnClass(declaring)) return null
         val property = propertyOf(declaring, member) ?: return null
         val accessor = property.accessor ?: return null
-        val key = "${accessor.declaringClass.name}$PROPERTY${property.internalName}"
+        return "${accessor.declaringClass.name}$PROPERTY${property.internalName}" to accessor
+    }
+
+    private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
+        val (key, accessor) = accessorOf(member) ?: return null
         properties[key]?.let { return CustomPropertyDefinition(it.deepCopy()) }
         check(!hasOwnSerializer(accessor)) {
             "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
@@ -162,12 +177,23 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     }
 
     /**
-     * The platform class in [type], itself or an element of its container (a collection's, an `Optional`'s, a map's
-     * value, an array's), that Wow's JSON does not write as an object while the generator describes it as one: no
-     * scalar of [WireTypes.SCALARS], no enumeration, no class of a declared schema. A `char[]` is one: Jackson writes
-     * it as a string, though its format visitor calls it an array.
+     * Why a value declared as [type] that is no property of a class, an any-getter's map ([AnyGetterValues]), stops the
+     * generation as a property of [type] does: a platform class among its values that Wow's JSON writes as no object
+     * and that is no scalar Wow describes ([unwritten]); null when none is.
+     */
+    fun unwrittenIn(type: ResolvedType): String? = unwritten(type)?.let {
+        "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, so " +
+            "its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
+    }
+
+    /**
+     * The platform class in [type], itself or an element of its container (a collection's, a reference's
+     * ([ReferenceTypes]), a map's value, an array's), that Wow's JSON does not write as an object while the generator
+     * describes it as one: no scalar of [WireTypes.SCALARS], no enumeration, no class of a declared schema. A `char[]`
+     * is one: Jackson writes it as a string, though its format visitor calls it an array.
      */
     private fun unwritten(type: ResolvedType): Class<*>? {
+        ReferenceTypes.describedReferentOf(type, resolver::resolve)?.let { return unwritten(it) }
         val rawClass = type.erasedType
         return when {
             rawClass == CharArray::class.java -> rawClass
@@ -175,12 +201,17 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
             Map::class.java.isAssignableFrom(rawClass) -> type.typeParameters.getOrNull(1)?.let(::unwritten)
             rawClass in CONTAINERS || Collection::class.java.isAssignableFrom(rawClass) ->
                 type.typeParameters.firstOrNull()?.let(::unwritten)
-            rawClass.isPrimitive || rawClass.isEnum || isOwnClass(rawClass) -> null
-            rawClass in WireTypes.SCALARS || rawClass in GENERATOR_TYPES || rawClass.name in classes -> null
-            isWrittenAsObject(rawClass, WowJson.mapper) -> null
-            else -> rawClass
+            else -> rawClass.takeUnless(::isDescribed)
         }
     }
+
+    /**
+     * Whether the generator describes [rawClass], no container, as Wow's JSON writes it: a primitive, an enumeration,
+     * an application's class, a scalar, one it describes as any value, a declared one, or one written as an object.
+     */
+    private fun isDescribed(rawClass: Class<*>): Boolean =
+        rawClass.isPrimitive || rawClass.isEnum || isOwnClass(rawClass) || rawClass in WireTypes.SCALARS ||
+            rawClass in GENERATOR_TYPES || rawClass.name in classes || isWrittenAsObject(rawClass, WowJson.mapper)
 
     /** The property Jackson writes by [member]: a field of [declaring], or the getter of a computed property. */
     private fun propertyOf(declaring: Class<*>, member: MemberScope<*, *>): BeanPropertyDefinition? {
@@ -284,10 +315,11 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
 
         /**
-         * The containers, beside a collection, whose elements the generator describes: their first type argument. An
-         * `Iterable` only as declared: a `Path` is one, which Jackson writes as a string.
+         * The containers, beside a collection and a reference ([ReferenceTypes]), whose elements the generator
+         * describes: their first type argument. An `Iterable` only as declared: a `Path` is one, which Jackson writes
+         * as a string.
          */
-        val CONTAINERS = setOf(Iterable::class.java, Sequence::class.java, java.util.Optional::class.java)
+        val CONTAINERS = setOf(Iterable::class.java, Sequence::class.java)
 
         /** The platform classes the generator describes as Jackson writes them, though no scalar of Wow's: any value. */
         val GENERATOR_TYPES = setOf(Any::class.java, Number::class.java, CharSequence::class.java, Void::class.java)

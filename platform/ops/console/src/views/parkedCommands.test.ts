@@ -252,7 +252,7 @@ describe("a refusal of what the form sent", () => {
   it("reads a rejection as the problem it came in, else as its result", () => {
     const result = {
       ...commandResultOf(
-        { type: { context: "ops", name: "parked" }, tenantId: "(0)", id: ID },
+        { type: { context: "ops", name: "parked" }, tenantId: "(platform)", id: ID },
         { status: CommandResultStatus.REJECTED },
       ),
       error: {

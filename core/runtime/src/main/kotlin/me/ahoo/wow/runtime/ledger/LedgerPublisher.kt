@@ -98,6 +98,9 @@ class LedgerPublishing @InternalWowApi constructor(
  * [LedgerEntry] to the ops aggregate [Ledger.parkedId] names, through the command topic of
  * [LedgerPublishing.context] ([send]), and each entry that is no longer parked as a [LedgerResolution].
  *
+ * - **Where**: the ops aggregate is in the platform's tenant ([Caller.PLATFORM_TENANT]), whatever the tenant of the
+ *   aggregate that parked: the entries of every tenant are one place an operator of the platform reads (#7510), never
+ *   a tenant's own.
  * - **When**: at once when an entry parks or spends its retries (the node's [ParkedNotifier]), and when an operator's
  *   ledger command acts on one ([parked], [resolved]); and on every [scan], every [LedgerPublishing.interval], the
  *   reconciliation loop: every entry whose partition this node runs ([ParkedOps.owns]) is published again, and an entry
@@ -385,7 +388,7 @@ class LedgerPublisher internal constructor(
      */
     private suspend fun trySend(key: ParkedKey, command: String, body: Any, requestId: String): Boolean {
         val target = AggregateType(options.context, Ledger.PARKED)
-            .ref(Caller.DEFAULT_TENANT, parkedIdOf(key))
+            .ref(Caller.PLATFORM_TENANT, parkedIdOf(key))
         val wire = CommandWire(
             type = "${target.type}.$command",
             id = ids.next(),

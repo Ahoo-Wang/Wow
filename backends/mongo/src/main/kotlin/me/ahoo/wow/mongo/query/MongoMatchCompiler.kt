@@ -60,8 +60,10 @@ import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.query.pipeline.toMongoExpression
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ignoreCase
 import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.resolve.requiredOperandValue
@@ -104,13 +106,24 @@ internal object MongoMatchCompiler {
 
     /**
      * Compiles [filter], a filter of [admitted], reading each field's resolution: absolute physical paths, so the
-     * filter also applies inside unwound element scopes.
+     * filter also applies inside unwound element scopes. When [useNullMarker] is `true`, a snapshot query's
+     * `EXISTS f AND IS_NULL f` pair on a declared access attribute compiles to `{accessNull: "<name>"}` (#7425).
      */
-    fun compile(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson =
-        compile(filter.also(::validateNativeText), admitted, ROOT)
+    fun compile(filter: FilterExpression, admitted: AdmittedQuery<*>, useNullMarker: Boolean = true): Bson =
+        compile(filter.also(::validateNativeText), admitted, ROOT, useNullMarker = useNullMarker)
 
     /** Compiles an element-scope or metric filter of an aggregation, whose paths stay absolute after `$unwind`. */
-    fun compileScoped(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson = compile(filter, admitted, ROOT)
+    fun compileScoped(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson =
+        compile(filter, admitted, ROOT, useNullMarker = false)
+
+    /** Whether [filter] contains any root-level declared-null pair that can read the snapshot `accessNull` marker. */
+    fun hasDeclaredNulls(filter: FilterExpression, admitted: AdmittedQuery<*>): Boolean = when (filter) {
+        is AndFilter -> AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
+            .first.isNotEmpty() || filter.operands.any { hasDeclaredNulls(it, admitted) }
+        is OrFilter -> filter.operands.any { hasDeclaredNulls(it, admitted) }
+        is NorFilter -> filter.operands.any { hasDeclaredNulls(it, admitted) }
+        else -> false
+    }
 
     /** MongoDB runs at most one `$text` per query, and none beneath `$nor`. */
     private fun validateNativeText(filter: FilterExpression) {
@@ -142,6 +155,7 @@ internal object MongoMatchCompiler {
         admitted: AdmittedQuery<*>,
         scope: String?,
         keyed: Boolean = true,
+        useNullMarker: Boolean = true,
     ): Bson = when (filter) {
         MatchAllFilter -> Filters.empty()
         MatchNoneFilter -> MATCH_NONE_FILTER
@@ -152,10 +166,12 @@ internal object MongoMatchCompiler {
         is TenantIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is OwnerIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is SpaceIdFilter -> Filters.eq(system(admitted, filter), filter.value)
-        is AndFilter -> Filters.and(filter.operands.map { compile(it, admitted, scope, keyed) })
-        is OrFilter -> Filters.or(filter.operands.map { compile(it, admitted, scope, keyed) })
+        is AndFilter -> and(filter, admitted, scope, keyed, useNullMarker)
+        is OrFilter -> Filters.or(filter.operands.map { compile(it, admitted, scope, keyed, useNullMarker) })
         // Beneath a negation a stream without its tenant-scoped key would match: the attribute itself decides.
-        is NorFilter -> Filters.nor(filter.operands.map { compile(it, admitted, scope, keyed = false) })
+        is NorFilter -> Filters.nor(
+            filter.operands.map { compile(it, admitted, scope, keyed = false, useNullMarker = useNullMarker) },
+        )
         is EqualFilter -> tenantKeyed(filter.field, listOf(filter.value), admitted, scope, keyed)
             ?: Filters.eq(filter.field.resolve(admitted, scope), filter.value.operand())
         is NotEqualFilter -> Filters.ne(filter.field.resolve(admitted, scope), filter.value.operand())
@@ -298,6 +314,29 @@ internal object MongoMatchCompiler {
             ::requiredTenants
         ).reduceOrNull { left, right -> left intersect right }
         else -> null
+    }
+
+    /**
+     * An AND of [filter]'s operands: on snapshots when [useNullMarker] holds, each root-level pair `EXISTS f` and
+     * `IS_NULL f` of a declared access attribute ([AccessFilters.declaredNulls]) compiles to equality on the snapshot's
+     * declared-nulls marker ([MongoSnapshotWrites.ACCESS_NULL]), which `access_null_marker` answers index-only; the
+     * log and pre-backfill snapshot tables keep the two predicates (#7425).
+     */
+    private fun and(
+        filter: AndFilter,
+        admitted: AdmittedQuery<*>,
+        scope: String?,
+        keyed: Boolean,
+        useNullMarker: Boolean,
+    ): Bson {
+        if (!useNullMarker || scope != ROOT || admitted.model != QueryModel.SNAPSHOT) {
+            return Filters.and(filter.operands.map { compile(it, admitted, scope, keyed, useNullMarker) })
+        }
+        val (nulls, rest) = AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
+        val markers = nulls.map {
+            Filters.eq(MongoSnapshotWrites.ACCESS_NULL, AccessFilters.declaredOf(admitted.field(it).logicalField))
+        }
+        return Filters.and(markers + rest.map { compile(it, admitted, scope, keyed, useNullMarker) })
     }
 
     /**

@@ -71,7 +71,7 @@ class OpsPreReleaseHistoryTest {
     /** The entry's history as a pre-release left it: recorded, then [requested] as that release wrote it. */
     private fun recordedBefore(requested: EventRecord) {
         val log = ops.server.bean<HostBackends>().contexts.getValue(Ledger.OPS_CONTEXT).log
-        val ref = AggregateType(Ledger.OPS_CONTEXT, "parked").ref(Caller.DEFAULT_TENANT, id)
+        val ref = AggregateType(Ledger.OPS_CONTEXT, "parked").ref(Caller.PLATFORM_TENANT, id)
         val recorded =
             EventRecord("ops.parked.ParkedRecorded", 1, WowJson.mapper.writeValueAsString(ParkedRecorded(entry)))
         listOf(recorded, requested).forEachIndexed { index, event ->

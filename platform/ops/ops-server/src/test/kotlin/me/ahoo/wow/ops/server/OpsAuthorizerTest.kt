@@ -39,7 +39,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import org.junit.jupiter.api.Test
 
 class OpsAuthorizerTest {
-    private val parked = AggregateType("ops", "parked").ref(Caller.DEFAULT_TENANT, "svc:Saga.on:shop.payment:(0):p-1")
+    private val parked = AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "svc:Saga.on:shop.payment:(0):p-1")
     private val operator = Caller.of(
         subject = "alice",
         attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR))

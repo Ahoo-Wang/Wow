@@ -13,13 +13,17 @@
 
 package me.ahoo.wow.ops.server
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 
 /**
  * The ops service's roles, which a caller lists in its [Caller.roles]: from the identity the CoSec
  * gateway verified and forwarded (the `cosec` profile, its operators' roles listed in `wow.cosec.tenant-level.roles`),
- * or, in development, from the `Wow-Roles` header (the host's development callers). An entry is its tenant's, so no
- * caller's owner restricts its reads: these roles do ([ReaderRole]), and a caller with neither reads nothing.
+ * or, in development, from the `Wow-Roles` header (the host's development callers). The entries of every service and
+ * every tenant are in the platform's tenant, `(platform)`, so both are platform roles ([PLATFORM]), which count only
+ * for a caller of that tenant (#7346, #7510). An entry is a resource of that tenant, so no caller's owner restricts
+ * its reads: these roles do ([ReaderRole]), and a caller with neither reads nothing.
  */
 object OpsRoles {
     /** The role that acts on the entries: the ledger's system commands, `wow.ledger.*` ([OperatorRole]). */
@@ -31,4 +35,9 @@ object OpsRoles {
     /** The roles that read the entries ([ReaderRole]): an operator reads what it acts on. */
     @JvmField
     val READERS: Set<String> = setOf(VIEWER, OPERATOR)
+
+    /** The service's platform roles, both of its roles: the node's edge refuses them outside `(platform)`. */
+    @OptIn(ExperimentalWowApi::class)
+    @JvmField
+    val PLATFORM: PlatformRoles = PlatformRoles.of(READERS)
 }

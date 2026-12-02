@@ -39,6 +39,9 @@ enum class MongoSharding {
     /** Whether a store over [client] with [ddl] shards its collections: asks the server only when it may. */
     fun shards(client: MongoClient, ddl: Ddl): Boolean =
         this == AUTO && ddl.creates && MongoShards.isMongos(client)
+
+    /** Whether a store with [ddl] shards its collections, given whether the server is already known to be a [mongos]. */
+    internal fun shards(ddl: Ddl, mongos: Boolean): Boolean = this == AUTO && ddl.creates && mongos
 }
 
 /**

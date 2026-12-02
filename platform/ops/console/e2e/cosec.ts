@@ -51,8 +51,9 @@ function part(value: object): string {
 }
 
 /**
- * A CoSec access token of the person `sub` with `roles`, in CoSec's default
- * tenant, as the enterprise's CoSec issues it for an app: HS256-signed, valid
+ * A CoSec access token of the person `sub` with `roles`, in the platform's
+ * tenant, `(platform)`, where the ops roles count, as the enterprise's CoSec
+ * issues it for an app: HS256-signed, valid
  * for an hour, for the console's app, unless `options` says otherwise.
  */
 export function accessToken(
@@ -64,7 +65,7 @@ export function accessToken(
   const unsigned = `${part({ alg: "HS256", typ: "JWT" })}.${part({
     jti: jti ?? `e2e-${sub}-${now}`,
     sub,
-    tenantId: "(0)",
+    tenantId: "(platform)",
     roles,
     "cosec.kind": "person",
     ...(app === null ? {} : { aud: app }),

@@ -77,29 +77,10 @@
           ]
         }
       ]
-    },
-    {
-      "id": "ops",
-      "statements": [
-        {
-          "name": "the parked entries read",
-          "effect": "allow",
-          "action": "http:GET",
-          "resource": "http:path:/ops/parked/*/state"
-        },
-        {
-          "name": "the parked entries listed, retried and skipped (ops decides which role may)",
-          "effect": "allow",
-          "action": "http:POST",
-          "resource": ["http:path:/ops/parked/snapshot/query", "http:path:/ops/parked/*/retry", "http:path:/ops/parked/*/skip"]
-        }
-      ]
     }
   ],
   "bindings": [
     { "id": "buyer", "subject": "*", "app": "*", "space": "", "policy": "buyer" },
-    { "id": "employee", "subject": { "role": "employee" }, "app": "*", "space": "", "policy": "employee" },
-    { "id": "ops-operator", "subject": { "role": "ops.operator" }, "app": "*", "space": "", "policy": "ops" },
-    { "id": "ops-viewer", "subject": { "role": "ops.viewer" }, "app": "*", "space": "", "policy": "ops" }
+    { "id": "employee", "subject": { "role": "employee" }, "app": "*", "space": "", "policy": "employee" }
   ]
 }

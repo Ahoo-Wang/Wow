@@ -158,7 +158,7 @@ A rolling update from a pre-release runs its nodes beside this version's for a w
 
 - **Let its sagas, reactors and timers catch up.** Each saga and reactor that reads its own context's log reads `wow.subscription.backlog` 0 and `wow.subscription.parked.aggregates` 0, and no timer comes due within the update. One that reads another context's topic does not go on from the checkpoint it reached: it reads the topic created again as its start says ([Published streams on Kafka](#published-streams-on-kafka)). The request ids Wow derives for the commands its handlers, its decide functions' calls and its timers send changed with this version, and the ids Wow gives its own commands start with `wow:`: a commit or a timer handled before the upgrade and again after it would send its commands once more, under ids their targets do not recognize.
 - **Upgrade a called service before its callers.** Nodes are upgraded before their clients, and a service that calls another through its public port, in user mode, is a client of it ([HTTP API](../reference/http)). The internal port keeps reading what a peer of the next minor version sends.
-- **Upgrade the ops service with the services that publish to it.** A parked entry's last automatic retry is `lastRetryAt`, and each side refuses the other's record across the rename; a service publishes its entries again once both run this version ([Stores and formats](#stores-and-formats)).
+- **Upgrade the ops service with the services that publish to it.** A parked entry's last automatic retry is `lastRetryAt`, and each side refuses the other's record across the rename; a service publishes its entries again once both run this version ([Stores and formats](#stores-and-formats)). A pre-release's ledger also publishes to the default tenant, `(0)`, which this version's ops service refuses ([Security](#security)).
 - **Expect no forwards between a pre-release's nodes and this version's.** A node refuses a forward of a format it does not read (`refused: "unknown-format"`) and one it cannot read at all (`refused: "malformed"`, where it answered 400), so its sender runs the command itself. It answers 400 to wait signals of another format and to a `Wow-Call` of another (`wow.command.malformed`), and reads a forward's reply of another format as an unknown outcome. The cluster channel's forward and reply name their format `format`, where they named it `v`, and `Wow-Call` carries one. A batch of wait signals refused as too large is sent again in halves instead of dropped. Every structure is format 1, so nothing changes between nodes of this version.
 - **Kafka.** A service that publishes or reads a state topic, or takes commands from its command topic, follows [Published streams on Kafka](#published-streams-on-kafka).
 
@@ -171,6 +171,62 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 **PostgreSQL stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate_tenant_id`/`aggregate_id`, and a timer's scope and operator are flat columns; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate` and `last_retry_at`; stored enumerations are their lower-kebab names. A column Wow adds within the format later is added by `ddl: auto` and refused, named, by `validate`.
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
+
+**MongoDB snapshots store `accessNull` for declared null access attributes.** Each snapshot of a type that declares access attributes now stores `accessNull`, a sorted array of the declared attributes held as explicit `null` (unset when none is null), indexed by one partial multikey index `access_null_marker` (`{tenant_id: 1, accessNull: 1, _id: 1}`, partial on `{deleted: false, accessNull: {$exists: true}}`), so a policy's `isNull()` count answers index-only (`COUNT_SCAN`, 0 documents read). A pre-release store is not carried over; to keep an earlier MongoDB database anyway, **stop every node of the earlier version first** — an older node's snapshot `$set` leaves `accessNull` stale when an attribute changes from `null` to a value, which would grant more than the policy allows. Then either start once with `ddl: auto` (which runs the one-time in-place backfill, sets `nulls_marked: true` on `wow_snapshot_table` so later starts never re-scan, and builds `access_null_marker`), or under `ddl: validate` / `none` run the statements below in `mongosh` for each snapshot collection that declares access attributes (substituting its collection name for `wow_snapshot__shop__order`). Until `wow_snapshot_table` records `nulls_marked: true`, snapshot queries fall back to `$exists` + `null`, answering accurately without missing pre-marker snapshots:
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
+
+```js
+const collection = 'wow_snapshot__shop__order';
+db.getCollection(collection).updateMany(
+  { accessNull: { $exists: false } },
+  [
+    {
+      $set: {
+        accessNull: {
+          $let: {
+            vars: {
+              n: {
+                $sortArray: {
+                  input: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
+                          cond: {
+                            $and: [
+                              { $eq: ['$$this.v', null] },
+                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
+                            ],
+                          },
+                        },
+                      },
+                      in: '$$this.k',
+                    },
+                  },
+                  sortBy: 1,
+                },
+              },
+            },
+            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
+          },
+        },
+      },
+    },
+  ],
+);
+db.getCollection(collection).createIndex(
+  { tenant_id: 1, accessNull: 1, _id: 1 },
+  {
+    name: 'access_null_marker',
+    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
+  },
+);
+db.wow_snapshot_table.updateOne(
+  { _id: collection },
+  { $set: { nulls_marked: true } },
+);
+```
 
 **A lease or a checkpoint names its group `lease_group`.** `wow_lease` and `wow_checkpoint` name the group a lease or a checkpoint belongs to `lease_group`, on PostgreSQL and on MongoDB, where they named it `subscription_group`; a statement of an operator's over them (those of [Kafka](./kafka), for one) names `lease_group`. A store an earlier 10.0 beta wrote is not carried over, as the other stores of a pre-release are not. To keep one anyway, stop every node of every service whose leases it holds, then run the statements below and start this version. There is no rolling upgrade here: services that share a database share its leases and checkpoints, and a node of either version does not see the leases the other writes, so on MongoDB a partition would have two owners.
 
@@ -340,6 +396,8 @@ Declare the tenant column, declare `"lineage": "source"` (the default), and bind
 
 **A receipt a node cannot write parks its command.** A context's nodes write each receipt to the receipts topic of the context the command's record names. When the broker answers the node but that topic is missing, refuses the node's writes or has a partition that takes none, the command intake now retries the command, then parks it under `wow.commands` with a reason that names the topic; the aggregate's later commands on the topic wait behind it, and the partition's other aggregates go on. A pre-release paused the partition: for a missing or refused topic until someone created it or granted the write, and for a partition without a leader or with too few in-sync replicas until it took writes again, which it recovered from by itself; such commands are now parked, and their automatic retries take them once the topic takes the receipt. Grant each context's principal `Write` on the receipts topics of the contexts that send it commands ([Restrict the command topics](./security#restrict-the-command-topics)), and retry such a parked command once its topic takes it.
 
+**The ops roles are platform roles, and the parked entries are in `(platform)`.** The services' ledgers publish every tenant's parked entries to the platform's tenant, `(platform)`, where they went to the default tenant, `(0)`, and the ops service fixes its `ops.parked` type there. `ops.operator` and `ops.viewer` are platform roles: a principal of another tenant that holds one is refused 403 `wow.auth.forbidden` on every route ([Platform roles](./security#platform-roles)). Where CoSec decides the ops service's requests itself (`wow.cosec.authorizer.enabled: true`), a reader of the entries now needs `ops.viewer` or `ops.operator` beside CoSec's policies of the query routes, where those policies alone used to decide. Move the accounts of your operators and viewers to `(platform)`, in CoSec or whichever identity service issues them, bind the ops policies in the tenant document of `(platform)` (not CoSec's platform document), and upgrade the ops service with the services that publish to it. What an ops store kept in `(0)` is not carried over: each service's ledger publishes the entries still parked again at its next scan, each with a new history, and the resolved entries and every history recorded before stay in `(0)`, where no reader sees them.
+
 ### HTTP and problems {#http-and-problems}
 
 A service route's body is JSON, read as a command's is ([JSON Values](../reference/json-values)), and a route checks its request's types before its handler runs ([Service Routes](../guide/service-routes#bodies)). A body sent as another type than `application/json` or `application/<name>+json`, such as `text/plain`, is answered `415`, and so is one that names no `Content-Type`. A body that gives a property twice, or a property the route's request type does not have, is `400 wow.route.malformed`, where the last value was kept or the property ignored. A request whose `Accept` takes no JSON, such as `text/html` alone, is `406`; a wildcard is answered JSON, as before. Check your routes' clients: the likely one is a front end that posts a whole form object, with fields the request type lacks. Have it send the request's properties alone, or give the request type the properties it sends.
@@ -418,6 +476,10 @@ Still met after the start: a real storage's own facts, at the first query (or at
 **A `@Sensitive` value in a value type's shapes is marked, so masked.** The generator left these shapes unmarked, so every read, the published stream and the state view cache answered them raw: a property of a value class's type marked on its getter (`@get:Sensitive val phone: PhoneNumber`: its own, an interface's or a superclass's, also overriding a generic member); a value class marked on its own property, on a getter that property overrides or through an annotation class, and a type marked on its `@JsonValue` member, its own or an interface's getter; a value type whose member holds a sensitive one in a container (`value class Codes(val items: List<Code>)`); and a sensitive value type held through a type parameter (`Page<PhoneNumber>`), a Java field's generics, an `Optional` or a `Sequence`. Each is now marked as a plain property is: `checkWowManifest` reports each such property as a breaking change against a baseline recorded before, and its value is masked from then on. Record the baseline again with `updateWowManifestBaseline` ([The compatibility check](../guide/manifest#the-compatibility-check)). The build now stops, naming the declaration, on: a value type, or its member, that declares a looser level than the sensitive type it wraps or than a getter it overrides; a property that declares a looser level than its value type, now that the type is found sensitive; a value class and its property that declare different sensitivities, or a property that declares several; a `@Sensitive` on a member a value type is not written by; a generic value type that holds a sensitive one through its type parameter; a class that is no value type and carries `@Sensitive`, directly or through an annotation class, wherever it is now reached; and a member's mask with a negative count or a strategy that cannot be built. The annotations of a getter of a value class's type are now read, so `@get:QueryText`, `@get:QueryIndex`, `@get:QueryAlias` and a getter's semantic type meet the checks they meet on any other property ([Queries](../guide/queries#a-sensitive-value-type)).
 
 **A `@Sensitive` value no read can mask stops the build.** Four shapes passed the build: a sensitive value written as no string (a value class over a number), a list of maps of sensitive values, alternatives of one type (a sealed type's subtypes) that mask one path by two rules, and a sensitive value type as a map's key. The first three made every masked read of their payload, its published stream and its state view cache fail; the key was answered raw. The build now refuses each, naming the payload and the path or the property: hold the value as a string, alone, in a list, as a map's values or in an `Optional`; let the alternatives agree on each path; key the map by a value that is not sensitive, or hold its entries as a list of objects ([Queries](../guide/queries#a-sensitive-value-type)).
+
+**A sensitive value among an any-getter's entries stops the build.** Wow's JSON writes the entries of a `@JsonAnyGetter` map beside the class's properties, under keys its schema does not declare, which every read and the published stream answered as stored. A class whose any-getter's map can hold a `@Sensitive` value, by the declared type of its values at any depth (a sensitive value type, a class with a sensitive property, a recursive or a polymorphic type that holds one, a generic value class over one) or as its keys, now fails the build, naming the class, the any-getter and the sensitive type or property: hold such a value in a property of its own, which a read masks. So does a class whose any-getter's values the build cannot describe without a declared schema, as for a property of the map's type (a value class, a class written by a serializer of its own or as a `@JsonValue`, a `Map.Entry`): declare its schema in `wow { schemaOverrides }`. A reference among the values (an `Optional`, an `AtomicReference`, in their containers too) is refused as well: hold what it refers to, `X?`. A value declared `Any?`, an interface or an open class is read as declared.
+
+**A reference is described as what it refers to, or stops the build.** A property declared `AtomicReference<X>`, or as another reference whose one type argument is what it refers to, was described as an object of no properties while Wow's JSON writes its referent, so a masked read answered it empty; so was an `Optional` or such a reference in a list or as a map's value. It is now described as `X`, taking `null`, which an empty reference is written as: its schema changes, so record the Manifest baseline again (`updateWowManifestBaseline`) and regenerate the clients. Every other reference in a state, an event or a command now stops the build, naming the class and the property: a class extending `AtomicReference` that fixes or wraps what it refers to (`class CardRef : AtomicReference<Card>()`), one with a type parameter of its own that is not its referent, a reference of a reference, a class that is itself a reference, a reference as a map's key (key the map by what it refers to), and an unwrapped one (hold `X?` unwrapped). Declare the property as `Optional<X>` or `AtomicReference<X>`, or hold `X?`; a schema the module declares for the class or the property (`wow { schemaOverrides }`) stands instead. A reference to a value class, or to a platform class Wow's JSON writes as no object, stops as the class does until its schema is declared.
 
 ### Kotlin API {#kotlin-api}
 

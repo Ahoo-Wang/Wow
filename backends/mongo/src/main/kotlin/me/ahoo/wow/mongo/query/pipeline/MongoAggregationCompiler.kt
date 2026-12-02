@@ -49,10 +49,12 @@ internal object MongoAggregationCompiler {
         tieBreakers: List<String> = MongoSnapshotDocuments.edgeTieBreakers,
         /** The documents' scope ([me.ahoo.wow.mongo.query.MongoQueryDocuments.scope]). */
         scope: Bson? = null,
+        /** Whether snapshot declared-null pairs may read the `accessNull` marker (#7425). */
+        useNullMarker: Boolean = true,
     ): List<Bson> = buildList {
         val query = admitted.query
         requireNoMetricAliasedGroupKey(query)
-        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted), scope)))
+        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted, useNullMarker), scope)))
 
         query.elements.forEach { element ->
             add(Aggregates.unwind("\$${admitted.path(element.path)}"))
@@ -251,7 +253,9 @@ internal object MongoAggregationCompiler {
             return null
         }
         if (admitted.query.elements.isEmpty()) {
-            return MongoMatchCompiler.compile(filter, admitted)
+            // A metric filter is translated to a `$cond` expression (MongoMetricFilterGuards), where `$eq` over the
+            // array field `accessNull` would compare the whole array to a string rather than matching an element.
+            return MongoMatchCompiler.compile(filter, admitted, useNullMarker = false)
         }
         return MongoMatchCompiler.compileScoped(filter, admitted)
     }
