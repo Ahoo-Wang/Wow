@@ -19,7 +19,7 @@ import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 
 /**
- * Who reads the entries where the roles decide: a caller with one of [OpsRoles.READERS] reads every entry, and any
+ * Who reads the entries: a caller with one of [OpsRoles.READERS] reads every entry, and any
  * other caller's read of them, a query of any model, a state read or a trace, is refused as `wow.auth.forbidden`,
  * before anything is read; trusted in-process code, which reads with no caller, is not asked. Every aggregate this
  * service serves is an entry, and every entry is in the platform's tenant, `(platform)`, whose callers alone hold the

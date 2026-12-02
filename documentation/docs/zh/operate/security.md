@@ -222,7 +222,7 @@ CoSec Gateway（`cosec-gateway-server`，镜像 `ghcr.io/ahoo-wang/cosec-gateway
 - **它按自己 Redis 中的 CoSec 文档做决定。** 网关从 Redis 读取 CoSec 8 的文档（schema 2：平台文档，以及每个应用、每个租户各一份），这个 Redis 必须以 `maxmemory-policy noeviction` 运行：网关在启动时检查它，不满足就不启动。在流量到达之前用 `cosec-migrate publish --to-redis` 发布文档：平台文档存在之前，网关对每个路由的请求都回答 503，并报告自己未就绪。没有任何 Wow 服务连接这个 Redis。它在内存里保留多少文档，由它的堆（四分之一）决定，而不是由某个设置决定：2 GiB 堆约保留 14,500 份典型的租户文档，要保留更多就给它更大的堆；指标 `cosec.snapshot.bound` 和它的启动日志会说明算出的结果。Redis 启用了 ACL 用户时，给网关的用户授予 CoSec 的[存储](https://cosec.ahoo.me/operations/storage#redis-keys)一页为数据面列出的键；缺少它们，网关启动时以 `NOPERM` 失败。
 - **它只把身份转发给声明了的路由。** 只有指向已注册服务的路由（`lb://`），或元数据写了 `cosec-identity: true` 的路由，才会收到 `CoSec-Identity`。下面的路由指向 Kubernetes Service 的 URL，所以每条都带这个元数据；缺了它，路由后面的服务读不到调用方，以 401 回答。不要把它加到指向第三方的路由上。
 - **它不转发凭据。** 默认情况下，它会从转发的每个请求中去掉 `Authorization` 请求头、API Key 请求头、`authorization` 查询参数和 `authorization` Cookie。网关模式的服务不读取其中任何一个。
-- **探针在它自己的端口上，Actuator 在另一个端口上。** 镜像在 8080（客户端使用的端口）上提供 `/livez` 和 `/readyz`，在管理端口 8081 上提供 Actuator（`/actuator/health`、`/actuator/prometheus`），CoSec 不对 8081 做任何授权：把它留在集群内部。按文档做决定的网关，只要在应用端口上通过 HTTP 暴露了 `health` 以外的 Actuator 端点，就不会启动。端到端清单的探针用 `/livez` 和 `/readyz`；就绪要等平台文档和预热租户的文档装好。
+- **探针在它自己的端口上，Actuator 在另一个端口上。** 镜像在 8080（客户端使用的端口）上提供 `/livez` 和 `/readyz`，在管理端口 8081 上提供 Actuator（`/actuator/health`、`/actuator/prometheus`），CoSec 不对 8081 做任何授权：把它留在集群内部。按文档做决定的网关，只要在应用端口上通过 HTTP 暴露了 `health` 以外的 Actuator 端点，就不会启动。端到端清单的探针用 `/livez` 和 `/readyz`；就绪要等平台文档和各预热租户的文档装好。
 
 <!-- sample: .github/ga-e2e/gateway/gateway.yaml#settings -->
 

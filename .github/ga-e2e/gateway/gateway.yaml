@@ -184,7 +184,7 @@ spec:
               containerPort: 8080
           # Spring Boot's probe groups on the gateway's own port, /livez and /readyz (the image's defaults): the actuator
           # is on its management port, 8081, where /actuator/health/* answers instead. Readiness refuses traffic until
-          # the platform document and the prewarmed tenant's are installed.
+          # the platform document and the prewarmed tenants' are installed.
           startupProbe:
             httpGet:
               path: /livez

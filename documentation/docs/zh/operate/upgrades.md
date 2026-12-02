@@ -394,7 +394,7 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 请声明租户列，声明 `"lineage": "source"`（默认值），并以 `"id": "aggregate_id"` 绑定该表的聚合，由承载该聚合的节点提供。只有当数据集后端从 Manifest 读取 sink 的表时，节点才会检查：没有 Manifest，或使用应用自己的数据集绑定时，节点会记录一次日志，说明这样的数据集按声明提供而未经检查。基于其他表的数据集不受影响。
 
-**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在该租户的 CoSec 文档中；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，已解决的条目及其历史留在 `(0)` 中，没有读者看得到。
+**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在 `(platform)` 的租户文档中（不是 CoSec 的平台文档）；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，各自开始新的历史；已解决的条目和此前记录的全部历史留在 `(0)` 中，没有读者看得到。
 
 ### HTTP 与 problem {#http-and-problems}
 
