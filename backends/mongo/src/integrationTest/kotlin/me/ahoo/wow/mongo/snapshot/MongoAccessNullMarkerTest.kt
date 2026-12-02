@@ -193,15 +193,17 @@ class MongoAccessNullMarkerTest {
             MongoSnapshotTables.nullsMarked(database, collectionName).assert().isEqualTo(true)
             marker(collection, "d-1").assert().containsExactly("region")
 
-            // Count now answers index-only via `access_null_marker` (0 documents examined).
+            // Count now answers via `access_null_marker`: COUNT_SCAN on a replica set, or SHARDING_FILTER -> FETCH ->
+            // IXSCAN on a sharded collection where MongoDB filters orphans against the shard key.
             val countPlan = collection.aggregate(
                 listOf(
                     Aggregates.match(MongoMatchCompiler.compile(admittedCount.query.filter, admittedCount)),
                     Aggregates.group(null, Accumulators.sum("n", 1)),
                 ),
             ).explain().toJson()
+            val expectedStage = if (MongoLogFixture.sharded) "IXSCAN" else "COUNT_SCAN"
             countPlan.assert().contains("\"indexName\": \"${MongoQueryIndexes.ACCESS_NULL_INDEX}\"")
-                .contains("\"stage\": \"COUNT_SCAN\"")
+                .contains("\"stage\": \"$expectedStage\"")
 
             // Fresh storage instance sees `nulls_marked: true` and skips backfill on subsequent starts.
             collection.updateOne(
