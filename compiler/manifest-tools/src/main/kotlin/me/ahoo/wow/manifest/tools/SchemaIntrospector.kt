@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
-import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.CustomDefinition
 import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
 import com.github.victools.jsonschema.generator.FieldScope
@@ -31,7 +30,6 @@ import com.github.victools.jsonschema.generator.TypeScope
 import com.github.victools.jsonschema.generator.impl.DefinitionKey
 import com.github.victools.jsonschema.generator.naming.SchemaDefinitionNamingStrategy
 import com.github.victools.jsonschema.module.jackson.JacksonOption
-import com.github.victools.jsonschema.module.jackson.JacksonSchemaModule
 import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationModule
 import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationOption
 import me.ahoo.wow.manifest.AggregateManifest
@@ -41,12 +39,10 @@ import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.introspect.BeanPropertyDefinition
-import tools.jackson.databind.introspect.POJOPropertyBuilder
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
-import java.lang.reflect.Modifier
+import java.lang.reflect.Type
 
 /**
  * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the
@@ -102,6 +98,10 @@ import java.lang.reflect.Modifier
  *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail. So does one that holds a
  *   recursive type whose values hold a `@Sensitive` value, naming the cycle: no path reaches a value below the
  *   recursion, which a masked read would answer raw.
+ * - A class whose any-getter's map can hold a `@Sensitive` value, by its values' declared type at any depth or by its
+ *   keys, fails the generation, naming the class, the any-getter and the sensitive type or property, as does one whose
+ *   values' class the generator cannot describe ([AnyGetterValues]): Wow's JSON writes the entries under keys the
+ *   schema does not declare, which no read masks.
  * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
  *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
  *   writes the inner member's properties without the outer prefix and reads them with it.
@@ -148,14 +148,12 @@ internal class SchemaIntrospector(
         val reshaped = FormatShapes.problems(types.values + states, schemaOverrides.keys)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
         val queryKeywords = QueryFieldKeywords(states.toSet())
-        val builder = generator(queryKeywords).buildMultipleSchemaDefinitions()
-        val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
-        val definitions = builder.collectDefinitions(DEFS)
-        // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
-        val defined = definitions.properties().associate { it.key to it.value }
-        val inlined = references.filterKeys { !definitions.has(it) }
-        val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
-        val generated = NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
+        val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
+        val anyGetters = AnyGetterValues(queryKeywords, overrides)
+        val generator = generator(queryKeywords, overrides, anyGetters)
+        val generated = generated(generator, types)
+        // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
+        anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
         val defs = fragment.defs + described(generated, aggregates)
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
@@ -256,6 +254,21 @@ internal class SchemaIntrospector(
         }.toMap()
     }
 
+    /**
+     * The schemas [generator] writes of [types] and of the types they refer to: each of [types] under its key, or
+     * under its definition's where the generator defines it, the others under their definitions' keys.
+     */
+    private fun generated(generator: SchemaGenerator, types: Map<String, Type>): Map<String, Map<String, Any?>> {
+        val builder = generator.buildMultipleSchemaDefinitions()
+        val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
+        val definitions = builder.collectDefinitions(DEFS)
+        // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
+        val defined = definitions.properties().associate { it.key to it.value }
+        val inlined = references.filterKeys { !definitions.has(it) }
+        val restored = TypeArguments.restored((defined + inlined).mapValues { (_, schema) -> schemaMap(schema) })
+        return NullableReferences.respelled(restored).mapValues { (_, schema) -> SchemaWords.inPlace(schema) }
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun schemaMap(schema: Any): Map<String, Any?> =
         mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
@@ -265,10 +278,15 @@ internal class SchemaIntrospector(
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)
 
-    private fun generator(queryKeywords: QueryFieldKeywords): SchemaGenerator {
+    private fun generator(
+        queryKeywords: QueryFieldKeywords,
+        overrides: SchemaOverrides,
+        anyGetters: AnyGetterValues,
+    ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
-        val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
         val polymorphic = Polymorphic(schemaOverrides.keys)
+        // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
+        ReferenceTypes.applyTo(builder, overrides)
         // A polymorphic property is its type's definition ([Polymorphic]), not alternatives the generator writes per
         // property, which name no base class: ahead of the Jackson module's own resolution.
         builder.forFields().withTargetTypeOverridesResolver { polymorphic.declared(it) }
@@ -283,6 +301,7 @@ internal class SchemaIntrospector(
         SchemaWords.applyTo(builder)
         // No RESPECT_JSONPROPERTY_REQUIRED: Jackson holds `required` for a creator's property alone ([Requiredness]).
         val names = JacksonNames(
+            anyGetters,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )
@@ -298,7 +317,7 @@ internal class SchemaIntrospector(
         builder.forTypesInGeneral()
             .withDefinitionNamingStrategy(BinaryNames)
             .withCustomDefinitionProvider(overrides.types)
-            .withCustomDefinitionProvider(TypeArguments)
+            .withCustomDefinitionProvider(TypeArguments.definitionsOf(overrides::declares))
             .withTypeAttributeOverride(queryKeywords)
             .withTypeAttributeOverride(WireFormats)
         // A platform value class is the scalar Wow's JSON writes it as ([WireTypes.SCALARS]): after a declared schema,
@@ -311,7 +330,7 @@ internal class SchemaIntrospector(
             .withNullableCheck(requiredness::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
-            .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
+            .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<FieldScope>())
             .withInstanceAttributeOverride { attributes, field, _ ->
                 queryKeywords.overrideMemberAttributes(
@@ -326,7 +345,7 @@ internal class SchemaIntrospector(
             .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
             .withNullableCheck(requiredness::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
-            .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
+            .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
             .withInstanceAttributeOverride { attributes, method, _ ->
                 queryKeywords.overrideMemberAttributes(
@@ -386,96 +405,6 @@ internal class SchemaIntrospector(
             ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
                 otherThanSchemaIn(child as Map<*, *>, "$at.")
             }
-    }
-
-    /**
-     * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
-     * methods, the getters of the computed properties ([computed]), and naming an unwrapped member's properties as
-     * Jackson writes them ([UnwrappedMembers]).
-     */
-    private class JacksonNames(vararg options: JacksonOption) : JacksonSchemaModule(*options) {
-        override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
-            // A class's unwrapped members with their names as Jackson writes them, ahead of the module's own.
-            builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
-            super.applyToConfigBuilder(builder)
-            builder.forMethods().withIgnoreCheck { computed(it) == null }
-            // The property whose place an any-getter's entries take, a key Wow's JSON never writes (#7761).
-            builder.forFields().withIgnoreCheck(::anyGetterPlace)
-            // A write-only mark wherever Jackson reads it, a constructor's parameter or a setter among the places,
-            // not only on the field or the getter the module reads: no read answers such a property.
-            builder.forFields().withWriteOnlyCheck(::writeOnly)
-            // A class Jackson writes more of than its properties is open ([OpenClasses]).
-            builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
-                if (OpenClasses.isObject(attributes)) {
-                    val type = scope.type.erasedType
-                    val description = getBeanDescriptionForClass(scope.type)
-                    OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
-                }
-            }
-        }
-
-        /** What Wow's JSON writes of each class ([StateJson.mapper]). */
-        private val written = WrittenProperties()
-
-        /**
-         * The property Jackson writes by [method], a getter with no field behind it: a computed property, such as a
-         * Kotlin `val total: Int get() = ...`, which a snapshot of the state holds. Null for any other method: a
-         * function, a getter Jackson ignores (`@get:JsonIgnore`), the getter of a field, and a getter Wow's JSON
-         * does not write, of a class it writes with a serializer of its own (an `AggregateRef`'s `isAssigned`).
-         */
-        fun computed(method: MethodScope): BeanPropertyDefinition? {
-            // A getter takes no argument, so a function of arguments is no property's; nor is a static method, which
-            // the generator does not offer. A computed container's items are no member of their own: [Containers]
-            // writes the container whole, its items referring to their type, so no item scope is offered.
-            val raw = method.rawMember
-            if (raw.parameterCount != 0) return null
-            // The property Jackson writes by a getter of the method's name, of the declaring type or a supertype,
-            // and not by that very method: a class Kotlin compiles in its default mode (`-jvm-default=enable`)
-            // repeats each default getter of its interfaces as a bridge, which the generator offers and Jackson
-            // skips for the interface's getter.
-            val property = getBeanDescriptionForClass(method.declaringType).findProperties()
-                .firstOrNull { it.getter?.name == raw.name } ?: return null
-            val declaring = method.declaringType.erasedType
-            val backed = generateSequence(declaring) { it.superclass }.any { type ->
-                type.declaredFields.any { it.name == property.internalName && !Modifier.isStatic(it.modifiers) }
-            }
-            val writes = property.name in written.names(declaring)
-            return property.takeIf { !backed && writes }
-        }
-
-        /**
-         * Whether [field]'s property is the one whose place the entries of its class's any-getter take, which is no
-         * property of the schema ([OpenClasses.isAnyGetterPlace]). Asked of the class being described, whose any-getter
-         * may override the getter of a superclass's field.
-         */
-        private fun anyGetterPlace(field: FieldScope): Boolean {
-            val described = field.declaringTypeMembers.allTypesAndOverrides().first().type
-            return OpenClasses.isAnyGetterPlace(field.declaredName, getBeanDescriptionForClass(described)) {
-                written.anyGetterPlace(described.erasedType)
-            }
-        }
-
-        /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
-        private fun writeOnly(field: FieldScope): Boolean {
-            val property = getBeanDescriptionForClass(field.declaringType).findProperties()
-                .firstOrNull { it.internalName == field.declaredName }
-            return (property as? POJOPropertyBuilder)?.findAccess() == JsonProperty.Access.WRITE_ONLY
-        }
-
-        override fun getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member: MemberScope<*, *>): String? {
-            super.getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member)?.let { return it }
-            // A computed property is named as Jackson writes it: `total` of `getTotal()`.
-            if (member is MethodScope) {
-                return computed(member)?.name
-            }
-            if (member !is FieldScope) {
-                return null
-            }
-            // A Kotlin constructor parameter's @JsonProperty is seen by Jackson, not on the field victools reads.
-            val property = getBeanDescriptionForClass(member.declaringType).findProperties()
-                .firstOrNull { it.internalName == member.declaredName }
-            return property?.name?.takeIf { it != member.declaredName }
-        }
     }
 
     /**

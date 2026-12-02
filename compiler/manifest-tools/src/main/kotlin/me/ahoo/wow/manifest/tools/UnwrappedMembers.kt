@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
+import com.fasterxml.classmate.members.ResolvedField
 import com.fasterxml.classmate.members.ResolvedMember
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -57,6 +58,12 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
         val definition = context.createStandardDefinition(type, moduleProvider)
         val parts = definition.withArray(context.getKeyword(SchemaKeyword.TAG_ALLOF))
         unwrapped.forEach { (member, annotation) ->
+            // A reference unwrapped writes what it refers to in its place, which no reference's description is.
+            check(!ReferenceTypes.isReference(member.type)) {
+                ReferenceTypes.unwrappedStopOf(member.type, "${type.erasedType.name}#${propertyOf(member)}") {
+                    context.typeContext.resolve(it)
+                }
+            }
             val part = context.createStandardDefinition(member.type, null)
             if (annotation.prefix.isNotEmpty() || annotation.suffix.isNotEmpty()) {
                 rename(part, annotation.prefix, annotation.suffix, context)
@@ -64,6 +71,17 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
             parts.add(part)
         }
         return CustomDefinition(definition)
+    }
+
+    /** The name of the property [member] is: a field's own, a getter's without its `get` or `is`. */
+    private fun propertyOf(member: ResolvedMember<*>): String {
+        val name = member.name
+        val prefix = listOf(
+            "get",
+            "is"
+        ).firstOrNull { name.startsWith(it) && name.getOrNull(it.length)?.isUpperCase() == true }
+        if (member is ResolvedField || prefix == null) return name
+        return name.removePrefix(prefix).replaceFirstChar { it.lowercase() }
     }
 
     /** The member's enabled `@JsonUnwrapped`, declared on it or on an annotation it carries; null for none. */
