@@ -468,7 +468,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 - **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
 - **在代码中声明。** 服务以 `PlatformRoles` bean（`@ExperimentalWowApi`）声明它的平台角色，宿主把所有这样的 bean 合在一起；没有配置键指明它们。CoSec 的集成加上它配置的跨作用域角色：配置的名称只会增加拒绝。租户自己的角色仍属于租户，`view-store.shared-writer` 也是。
-- **平台租户是保留的。** `(platform)` 是平台自己的调用方的租户。固定在这个租户的聚合类型只接受该租户的调用方和服务自己的代码发出的命令：别的租户的调用方，其命令落在这里时，由内核以 403 `wow.auth.forbidden` 拒绝，不论它有什么角色，作为边缘规则之后的兜底。saga 派生的命令、定时器和作业的命令是服务自己的代码，不受此询问；服务模式客户端的命令属于它的调用方，要受此询问。
+- **平台租户是保留的。** `(platform)` 是平台自己的调用方的租户。固定在这个租户的聚合类型只接受该租户的调用方和服务自己的代码发出的命令：别的租户的调用方，其命令落在这里时，由内核以 403 `wow.auth.forbidden` 拒绝，不论它有什么角色，作为边缘规则之后的兜底。转换器由调用方的请求做出的命令属于这个调用方，按它变成的类型受此询问，所以转换器不能把别的租户的调用方带进来。saga 派生的命令、定时器和作业的命令是服务自己的代码，不受此询问；服务模式客户端的命令属于它的调用方，要受此询问。
 - **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
 - **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 

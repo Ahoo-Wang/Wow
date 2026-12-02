@@ -36,8 +36,10 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   command or an external callback in a provider's shape.
  *
  * At most one transformer takes an input type, and every mounted command needs exactly one: the gateway refuses to be
- * built otherwise. The gateway authorizes the result again when the type or the aggregate changed, and refuses it as
- * `wow.aggregate.not-found` when it names no aggregate and does not create one. The command's result
+ * built otherwise. The gateway admits the result as a request of its type: its tenant is decided for that type, and a
+ * caller of another tenant may not land it in the platform's tenant, `(platform)`, which only callers of that tenant
+ * and the service's own code write (#7745). It authorizes the result again when the type or the aggregate changed,
+ * and refuses it as `wow.aggregate.not-found` when it names no aggregate and does not create one. The command's result
  * ([me.ahoo.wow.api.result.CommandResult.transformedFrom]) and its event stream's headers ([TRANSFORMED_FROM],
  * [TRANSFORMED_FROM_ID]) record the input.
  *

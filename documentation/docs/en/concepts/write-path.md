@@ -33,7 +33,7 @@ Admission turns a request into a command the kernel can trust. In order, it:
 2. establishes the identity: which aggregate, in which tenant, for which owner and space. Each fact has one rule, and conflicting sources reject the request;
 3. checks that the caller may perform this action;
 4. decodes the body;
-5. lets a configured transformer rewrite the command: its type, its aggregate and its body, never its scope, request id, expected version or wait plan; a changed type or aggregate is authorized again;
+5. lets a configured transformer rewrite the command: its type, its aggregate and its body, never its scope, request id, expected version or wait plan. The result is admitted as a request of its type is, its tenant decided and refused alike (a tenant its type does not take, the platform's tenant from a caller of another), and a changed type or aggregate is authorized again;
 6. validates the result;
 7. builds the command, which nothing changes afterwards.
 

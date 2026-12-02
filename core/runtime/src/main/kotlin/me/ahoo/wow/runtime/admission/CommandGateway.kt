@@ -119,11 +119,11 @@ import kotlin.time.Duration
  *    not decoded: it must be of the command type, and is checked as the JSON [mapper] writes it as. A request whose
  *    ref names another tenant than the one decided ([ServerCommandRequest.tenantId]) is [FrameworkCodes.COMMAND_MALFORMED] too.
  * 5. Transform the command with the one of [transformers] that takes its type, if any ([CommandTransformer]). The
- *    command it becomes must be decided by an aggregate this node serves ([FrameworkCodes.COMMAND_UNHANDLED] otherwise); its
- *    tenant is decided again for that aggregate type, and its scope, request id, expected version and wait plan are
- *    the request's. When the type or the aggregate changed, [authorizer] authorizes the result again. A result that
- *    names no aggregate gets an id at step 7, as a creation without one does, when it creates its aggregate, and
- *    is [FrameworkCodes.AGGREGATE_NOT_FOUND] otherwise. The command's headers then name the input
+ *    command it becomes must be decided by an aggregate this node serves ([FrameworkCodes.COMMAND_UNHANDLED] otherwise)
+ *    and is admitted as a request of that type is (#7745), keeping the request's scope, request id, expected version
+ *    and wait plan; [authorizer] authorizes it again when the type or the aggregate changed. A result that names no
+ *    aggregate gets an id at step 7, as a creation without one does, when it creates its aggregate, and is
+ *    [FrameworkCodes.AGGREGATE_NOT_FOUND] otherwise. The command's headers then name the input
  *    ([CommandTransformer.TRANSFORMED_FROM]), and so does every result ([CommandResult.transformedFrom]). A
  *    transformer that throws a [RejectedException] refuses the command with its rejection, as the kernel answers a
  *    decide function's: its code qualified with the input's aggregate type, with its message and extensions.
