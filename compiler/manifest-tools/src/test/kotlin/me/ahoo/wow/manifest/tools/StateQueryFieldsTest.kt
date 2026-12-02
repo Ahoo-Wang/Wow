@@ -199,6 +199,13 @@ class StateQueryFieldsTest {
             JacksonDisabledAnyState::class.java to listOf("state.id", "state.extras"),
             JacksonNamedAnyState::class.java to listOf("state.id"),
             JavaExtrasByGetter::class.java to listOf("state.sku"),
+            // Of AnyGetterSchemasTest: a merged or bundled mark, and a renamed property.
+            JacksonInterfaceAnyState::class.java to listOf("state.id"),
+            JacksonBundledAnyState::class.java to listOf("state.id"),
+            JacksonRenamedFieldAnyState::class.java to listOf("state.id", "state.more"),
+            JacksonNamedFieldAnyState::class.java to listOf("state.id", "state.extra_fields"),
+            JacksonRenamedGetterAnyState::class.java to listOf("state.id"),
+            JavaAnyGetterOverride::class.java to listOf("state.sku"),
         ).forEach { (state, paths) ->
             val introspector = SchemaIntrospector(javaClass.classLoader)
             val completed = introspector.complete(SchemaIntrospectorFixtures.stateFragment(state))

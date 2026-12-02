@@ -409,7 +409,7 @@ internal class SchemaIntrospector(
                 if (OpenClasses.isObject(attributes)) {
                     val type = scope.type.erasedType
                     val description = getBeanDescriptionForClass(scope.type)
-                    OpenClasses.describe(attributes, type, description, written.anyGetterPlace(type))
+                    OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
                 }
             }
         }
@@ -450,11 +450,9 @@ internal class SchemaIntrospector(
          */
         private fun anyGetterPlace(field: FieldScope): Boolean {
             val described = field.declaringTypeMembers.allTypesAndOverrides().first().type
-            return OpenClasses.isAnyGetterPlace(
-                field.declaredName,
-                getBeanDescriptionForClass(described),
-                written.anyGetterPlace(described.erasedType),
-            )
+            return OpenClasses.isAnyGetterPlace(field.declaredName, getBeanDescriptionForClass(described)) {
+                written.anyGetterPlace(described.erasedType)
+            }
         }
 
         /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */

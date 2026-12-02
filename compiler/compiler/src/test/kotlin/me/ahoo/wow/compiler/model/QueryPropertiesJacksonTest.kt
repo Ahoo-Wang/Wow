@@ -42,6 +42,8 @@ class QueryPropertiesJacksonTest {
         import com.fasterxml.jackson.annotation.JsonInclude
         import com.fasterxml.jackson.annotation.JsonProperty
         import me.ahoo.wow.api.annotation.AggregateRoot
+        import tools.jackson.databind.PropertyNamingStrategies
+        import tools.jackson.databind.annotation.JsonNaming
 
         @Target(
             AnnotationTarget.PROPERTY_GETTER,
@@ -159,6 +161,49 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: DisabledAnyDone) = Unit
         }
 
+        interface SkuEntries {
+            @JsonAnyGetter
+            fun sku(): Map<String, Any?>
+        }
+
+        class InterfaceAnyState(val id: String, val sku: String) : SkuEntries {
+            override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: InterfaceAnyDone) = Unit
+        }
+
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @JsonAnyGetter
+        annotation class Entries
+
+        class BundledAnyState(val id: String) {
+            @get:Entries
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: BundledAnyDone) = Unit
+        }
+
+        class RenamedFieldAnyState(val id: String) {
+            @field:JsonAnyGetter
+            @field:JsonProperty("more")
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: RenamedFieldAnyDone) = Unit
+        }
+
+        @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+        class NamedFieldAnyState(val id: String) {
+            @field:JsonAnyGetter
+            val extraFields: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: NamedFieldAnyDone) = Unit
+        }
+
+        class RenamedGetterAnyState(val id: String) {
+            @get:JsonAnyGetter
+            @get:JsonProperty("more")
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: RenamedGetterAnyDone) = Unit
+        }
+
         class NamedAnyState(val id: String) {
             var seen: Int = 0
             @JsonAnyGetter
@@ -190,6 +235,16 @@ class QueryPropertiesJacksonTest {
         data class AnyFieldDone(val n: Int)
         data class DisabledAnyDo(val n: Int)
         data class DisabledAnyDone(val n: Int)
+        data class InterfaceAnyDo(val n: Int)
+        data class InterfaceAnyDone(val n: Int)
+        data class BundledAnyDo(val n: Int)
+        data class BundledAnyDone(val n: Int)
+        data class RenamedFieldAnyDo(val n: Int)
+        data class RenamedFieldAnyDone(val n: Int)
+        data class NamedFieldAnyDo(val n: Int)
+        data class NamedFieldAnyDone(val n: Int)
+        data class RenamedGetterAnyDo(val n: Int)
+        data class RenamedGetterAnyDone(val n: Int)
         data class NamedAnyDo(val n: Int)
         data class NamedAnyDone(val n: Int)
 
@@ -239,6 +294,31 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class DisabledAny(private val state: DisabledAnyState) {
             fun onCommand(command: DisabledAnyDo): DisabledAnyDone = DisabledAnyDone(1)
+        }
+
+        @AggregateRoot
+        class InterfaceAnyRoot(private val state: InterfaceAnyState) {
+            fun onCommand(command: InterfaceAnyDo): InterfaceAnyDone = InterfaceAnyDone(1)
+        }
+
+        @AggregateRoot
+        class BundledAnyRoot(private val state: BundledAnyState) {
+            fun onCommand(command: BundledAnyDo): BundledAnyDone = BundledAnyDone(1)
+        }
+
+        @AggregateRoot
+        class RenamedFieldAnyRoot(private val state: RenamedFieldAnyState) {
+            fun onCommand(command: RenamedFieldAnyDo): RenamedFieldAnyDone = RenamedFieldAnyDone(1)
+        }
+
+        @AggregateRoot
+        class NamedFieldAnyRoot(private val state: NamedFieldAnyState) {
+            fun onCommand(command: NamedFieldAnyDo): NamedFieldAnyDone = NamedFieldAnyDone(1)
+        }
+
+        @AggregateRoot
+        class RenamedGetterAnyRoot(private val state: RenamedGetterAnyState) {
+            fun onCommand(command: RenamedGetterAnyDo): RenamedGetterAnyDone = RenamedGetterAnyDone(1)
         }
 
         @AggregateRoot
@@ -293,6 +373,17 @@ class QueryPropertiesJacksonTest {
         paths("DisabledAnyState").assert().isEqualTo(listOf("state.id", "state.extras"))
         // A function of the any-getter, named as a property, takes that property's place.
         paths("NamedAnyState").assert().isEqualTo(listOf("state.id"))
+    }
+
+    @Test
+    fun `a mark merged from an overridden member or a bundle counts, and a field any-getter of another name is written`() {
+        paths("InterfaceAnyState").assert().isEqualTo(listOf("state.id"))
+        paths("BundledAnyState").assert().isEqualTo(listOf("state.id"))
+        // Jackson writes the renamed property, the field any-getter's entries beside it.
+        paths("RenamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.more"))
+        paths("NamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.extra_fields"))
+        // A getter any-getter takes its renamed property's place.
+        paths("RenamedGetterAnyState").assert().isEqualTo(listOf("state.id"))
     }
 
     /** The paths of the generated object's own constants, in declaration order. */

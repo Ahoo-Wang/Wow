@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.QueryAlias
+import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
@@ -52,6 +53,45 @@ class BundledSecretExtras(val sku: String) {
     val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
 }
 
+/** An interface whose property's getter is marked sensitive. */
+interface SensitiveExtrasHolder {
+    @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val extras: Map<String, String>
+}
+
+/** A state that implements its property as the any-getter, unmarked. */
+class InterfaceMarkedExtras(val sku: String) : SensitiveExtrasHolder {
+    @get:JsonAnyGetter
+    override val extras: Map<String, String> = mapOf("card" to "c-1")
+}
+
+/** A class whose property's field carries a query alias. */
+open class AliasedExtrasBase {
+    @field:QueryAlias("state.more")
+    open val extras: Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+/** A state that overrides the property as the any-getter, unmarked. */
+class SuperclassMarkedExtras(val sku: String) : AliasedExtrasBase() {
+    @get:JsonAnyGetter
+    override val extras: Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+/** A state whose any-getter method takes the place of a sensitive property of its name. */
+class ReplacedSecret(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val sku: String) {
+    @JsonAnyGetter
+    fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+}
+
+/** A state whose any-getter field carries a repeated query index. */
+class IndexedExtras(val sku: String) {
+    @field:QueryIndex(name = "a")
+    @field:QueryIndex(name = "b")
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
 /**
  * A query mark on the member Jackson takes as a class's any-getter, or on the property whose place its entries take,
  * fails the generation (#7761): Wow's JSON writes the entries under keys the schema does not declare, beside the
@@ -82,6 +122,34 @@ class MarkedAnyGettersTest {
     fun `an annotation carrying a sensitive mark on the any-getter's field fails, naming it`() {
         refusal(BundledSecretExtras::class.java).assert().isEqualTo(
             "Query marks on the any-getter of ${BundledSecretExtras::class.java.name}: @ExtrasSecret on extras. " +
+                OpenClasses.MARKS_REMEDY,
+        )
+    }
+
+    @Test
+    fun `a mark on a member the any-getter overrides fails, an interface's getter or a superclass's field`() {
+        refusal(InterfaceMarkedExtras::class.java).assert().isEqualTo(
+            "Query marks on the any-getter of ${InterfaceMarkedExtras::class.java.name}: @Sensitive on extras. " +
+                OpenClasses.MARKS_REMEDY,
+        )
+        refusal(SuperclassMarkedExtras::class.java).assert().isEqualTo(
+            "Query marks on the any-getter of ${SuperclassMarkedExtras::class.java.name}: @QueryAlias on extras. " +
+                OpenClasses.MARKS_REMEDY,
+        )
+    }
+
+    @Test
+    fun `a mark on the property an any-getter method takes the place of fails, saying its key is not written`() {
+        refusal(ReplacedSecret::class.java).assert().isEqualTo(
+            "Query marks on the any-getter of ${ReplacedSecret::class.java.name}: @Sensitive on sku, whose key " +
+                "Wow's JSON does not write, the any-getter's entries taking its place. " + OpenClasses.REPLACED_REMEDY,
+        )
+    }
+
+    @Test
+    fun `a repeated mark is named by its own name`() {
+        refusal(IndexedExtras::class.java).assert().isEqualTo(
+            "Query marks on the any-getter of ${IndexedExtras::class.java.name}: @QueryIndex on extras. " +
                 OpenClasses.MARKS_REMEDY,
         )
     }

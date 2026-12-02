@@ -33,12 +33,14 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
-import me.ahoo.wow.compiler.model.symbol.jsonAnyGetter
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterAt
+import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterByField
+import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterByGetter
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
+import me.ahoo.wow.compiler.model.symbol.overriddenChain
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -55,8 +57,9 @@ import tools.jackson.databind.PropertyNamingStrategies
  * A path follows what Jackson writes and the state schema of the Manifest describes: each public property, with a
  * backing field or computed (a getter alone, `val total: Int get() = ...`, which Jackson writes into the snapshot
  * too), under its `@JsonProperty` name or its name as the class's `@JsonNaming` translates it, without the `@JsonIgnore`d ones and those a class's `@JsonIgnoreProperties`
- * names, and without the one whose place an any-getter's entries take (`@JsonAnyGetter` on its field or its getter,
- * or a function of its name), whose key Jackson does not write.
+ * names, and without the one whose place an any-getter's entries take, whose key Jackson does not write: a property
+ * whose getter is the any-getter, one of its field's own name whose field is, and one of the name of an any-getter
+ * function, a mark merged from a member it overrides or bundled in an annotation counting as Jackson counts it.
  * It descends into a property of an application class or interface, an interface's properties being those its
  * getters give, a default one included, as the schema describes them, and into the element class of whatever Jackson
  * writes as an array, decided by the type's hierarchy: a collection in any shape (a list, a set, a `SortedSet`, a
@@ -223,8 +226,11 @@ internal object QueryPropertiesSource {
                 wireNameAt(property.simpleName.asString(), listOf(property, getter), problems, naming)
             }
             val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
-            // The any-getter's entries are written in its property's place, and no key of it (#7761).
-            val anyGetter = property.jsonAnyGetter(problems) || getter != null && jsonAnyGetterAt(listOf(getter), problems)
+            // The any-getter's entries are written in its property's place, and no key of it (#7761): a getter's under
+            // any name, a field's under its own alone.
+            val anyGetter = property.jsonAnyGetterByGetter(problems) ||
+                getter != null && jsonAnyGetterAt(getter.overriddenChain(), problems) ||
+                property.jsonAnyGetterByField(problems) && wireName == property.simpleName.asString()
             (wireName to property.type.resolve()).takeIf {
                 property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter
             }
@@ -243,7 +249,7 @@ internal object QueryPropertiesSource {
             (wireName to getter.returnType!!.resolve())
                 .takeIf {
                     name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) &&
-                        !jsonAnyGetterAt(listOf(getter), problems)
+                        !jsonAnyGetterAt(getter.overriddenChain(), problems)
                 }
         }
     }

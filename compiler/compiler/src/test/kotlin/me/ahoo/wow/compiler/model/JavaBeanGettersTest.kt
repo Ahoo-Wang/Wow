@@ -125,6 +125,45 @@ class JavaBeanGettersTest {
     }
 
     @Test
+    fun `an override of an any-getter should be no query field, the superclass's mark merged into it`() {
+        // The getter of a field the base declares, and a getter of no field of its name.
+        listOf("java.util.Map.of(\"card\", \"c-1\")" to "extras", "java.util.Map.of(\"card\", \"c-1\")" to "entries")
+            .forEach { (value, field) ->
+                val base = SourceFile.java(
+                    "CartBase.java",
+                    """
+                    package sample;
+
+                    import com.fasterxml.jackson.annotation.JsonAnyGetter;
+
+                    public class CartBase {
+                        private String owner = "alice";
+                        private final java.util.Map<String, Object> $field = $value;
+                        public String getOwner() { return owner; }
+                        @JsonAnyGetter
+                        public java.util.Map<String, Object> getExtras() { return $field; }
+                    }
+                    """.trimIndent(),
+                )
+                val state = SourceFile.java(
+                    "CartState.java",
+                    """
+                    package sample;
+
+                    public class CartState extends CartBase {
+                        @Override
+                        public java.util.Map<String, Object> getExtras() { return super.getExtras(); }
+                        public void onSourcing(Created event) { }
+                    }
+                    """.trimIndent(),
+                )
+                val (fields, written) = stateFieldsOf(base, state)
+                fields.assert().describedAs(field).containsExactly("owner")
+                written.assert().describedAs(field).containsExactlyInAnyOrder("owner", "card")
+            }
+    }
+
+    @Test
     fun `an is getter should read only a boolean, a Boolean or an AtomicBoolean`() {
         assertFields(
             """

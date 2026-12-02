@@ -23,6 +23,7 @@ import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.Modifier
 import tools.jackson.databind.PropertyNamingStrategies
@@ -124,23 +125,42 @@ internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<Strin
     sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
 
 /**
- * Whether Jackson takes this property as its class's any-getter (#7761): a `@JsonAnyGetter` on its field or its getter,
- * of it or of a declaration it overrides. Jackson writes the map's entries in the property's place, and no key of it.
+ * Whether a getter of this property, its own or one it overrides, is marked `@JsonAnyGetter` (#7761): Jackson writes
+ * the map's entries in the property's place, under whatever name the property has, and no key of it.
  */
-internal fun KSPropertyDeclaration.jsonAnyGetter(problems: MutableList<String>): Boolean =
-    jsonAnyGetterAt(jacksonHolders() + declarations().mapNotNull { it.getter }, problems)
-
-/** Whether one of [sites], a member's, is marked `@JsonAnyGetter`, and not disabled (`enabled = false`). */
-internal fun jsonAnyGetterAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
-    sites.any { it.argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED) == true }
+internal fun KSPropertyDeclaration.jsonAnyGetterByGetter(problems: MutableList<String>): Boolean =
+    jsonAnyGetterAt(declarations().mapNotNull { it.getter }.toList(), problems)
 
 /**
- * The names of the functions of this class marked `@JsonAnyGetter` that are no property's getter (a Kotlin `fun sku()`):
- * Jackson writes such an any-getter's entries in the place of the property of its name, `sku`, and no key of that
- * property (#7761).
+ * Whether this property's field is marked `@JsonAnyGetter`, on the property or its constructor parameter, of it or of
+ * a declaration it overrides (#7761). Jackson takes the property of the field's own name as the entries' place: one
+ * renamed (`@JsonProperty`, `@JsonNaming`) is written as any other, the entries beside it.
+ */
+internal fun KSPropertyDeclaration.jsonAnyGetterByField(problems: MutableList<String>): Boolean =
+    jsonAnyGetterAt(
+        declarations().flatMap { declaration -> declaration.ownHolders().filterNot { it == declaration.getter } }.toList(),
+        problems,
+    )
+
+/**
+ * Whether the nearest mark at one of [sites] makes the member an any-getter: a `@JsonAnyGetter` not disabled
+ * (`enabled = false`), or one an annotation bundles (`@JacksonAnnotationsInside`, at any depth).
+ */
+internal fun jsonAnyGetterAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
+    sites.firstNotNullOfOrNull { it.anyGetterMark(problems) } == true
+
+/** This function and the functions it overrides, nearest first, as Jackson merges a method's annotations. */
+internal fun KSFunctionDeclaration.overriddenChain(): List<KSFunctionDeclaration> =
+    generateSequence(this) { it.findOverridee() as? KSFunctionDeclaration }.toList()
+
+/**
+ * The names of the functions of this class Jackson takes as an any-getter, by a mark of theirs or of a function they
+ * override, that are no property's getter (a Kotlin `fun sku()`): Jackson writes such an any-getter's entries in the
+ * place of the property of its name, `sku`, and no key of that property (#7761).
  */
 internal fun KSClassDeclaration.jsonAnyGetterNames(problems: MutableList<String>): Set<String> =
-    getAllFunctions().filter { jsonAnyGetterAt(listOf(it), problems) }.mapTo(HashSet()) { it.simpleName.asString() }
+    getAllFunctions().filter { jsonAnyGetterAt(it.overriddenChain(), problems) }
+        .mapTo(HashSet()) { it.simpleName.asString() }
 
 /**
  * The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of: the class's own, else the
@@ -168,6 +188,19 @@ private const val ENABLED = "enabled"
 private fun KSPropertyDeclaration.declaresField(): Boolean =
     hasBackingField &&
         (findOverridee() == null || Modifier.OVERRIDE in modifiers && origin == parentDeclaration?.origin)
+
+/** The value of this declaration's `@JsonAnyGetter`'s `enabled`, else that of one an annotation of it bundles. */
+private fun KSAnnotated.anyGetterMark(problems: MutableList<String>): Boolean? =
+    argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED)
+        ?: annotations.firstNotNullOfOrNull { it.bundledAnyGetter(problems, emptySet()) }
+
+/** The `enabled` of the `@JsonAnyGetter` this annotation bundles, at any depth; null when it bundles none. */
+private fun KSAnnotation.bundledAnyGetter(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
+    val bundle = annotationType.resolve().declaration
+    if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
+    return bundle.argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED)
+        ?: bundle.annotations.firstNotNullOfOrNull { it.bundledAnyGetter(problems, seen + bundle) }
+}
 
 /** The value of this declaration's mark: its own `@JsonIgnore`'s, else that of one an annotation of it bundles. */
 private fun KSAnnotated.ignoreMark(problems: MutableList<String>): Boolean? =
