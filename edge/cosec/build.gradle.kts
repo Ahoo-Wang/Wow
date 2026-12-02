@@ -4,6 +4,8 @@ description = "Wow CoSec: the caller from CoSec's security context, and command 
 dependencies {
     // The guard of the hand-written equals (finding R5.B-13).
     testImplementation(project(":tck"))
+    // CoSecRelayedCallersTest: two nodes over in-memory topics, as the runtime's own relay rows run them.
+    testImplementation(testFixtures(project(":runtime")))
     api(project(":http"))
     // CoSec itself is the host's: its WebFilter authorizes by path and method, and this module reads what it resolved.
     compileOnly(libs.cosec.webflux)
