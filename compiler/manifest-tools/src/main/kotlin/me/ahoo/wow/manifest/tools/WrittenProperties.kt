@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.spi.json.StateJson
@@ -40,8 +39,9 @@ internal class WrittenProperties {
      * The name of the property of [type] whose place the entries of its any-getter (`@JsonAnyGetter`) take in what
      * Wow's JSON writes, which writes no key of it (#7761); null when it writes no any-getter's entries. The writer
      * decides which property that is, whichever member carries the mark: the property the any-getter is an accessor
-     * of (a field, or its getter), else one of the any-getter's own name (a method `sku()` takes the place of the
-     * property `sku`), else none.
+     * of (a field, or its getter), else the one of the any-getter's own name (a method `sku()` takes the place of the
+     * property `sku`). An any-getter that takes no property's place (a private one) has that name all the same, which
+     * no property of [type] has.
      */
     fun anyGetterPlace(type: Class<*>): String? = of(type).anyGetterPlace
 

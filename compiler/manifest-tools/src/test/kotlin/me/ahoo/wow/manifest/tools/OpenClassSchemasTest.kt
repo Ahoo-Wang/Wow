@@ -64,6 +64,13 @@ class ExtrasByGetterAndField(val sku: String) {
     val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
 }
 
+/** A state whose only property is its any-getter's. */
+class ExtrasAlone {
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
 /**
  * A state whose any-getter method is named as another property: Jackson writes its entries in that property's place,
  * and not the property.
@@ -160,6 +167,11 @@ class OpenClassSchemasTest {
         heldToWriter(ExtrasByField::class.java, ExtrasByField("s"), setOf("card"))
         heldToWriter(ExtrasByFieldSite::class.java, ExtrasByFieldSite("s"), setOf("card"))
         heldToWriter(ExtrasByGetterAndField::class.java, ExtrasByGetterAndField("s"), setOf("card"))
+    }
+
+    @Test
+    fun `a class whose only property is its any-getter's declares none and stays open`() {
+        heldToWriter(ExtrasAlone::class.java, ExtrasAlone(), setOf("card"))
     }
 
     @Test

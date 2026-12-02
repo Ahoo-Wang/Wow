@@ -41,7 +41,6 @@ import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.POJOPropertyBuilder
 import tools.jackson.databind.json.JsonMapper
@@ -400,29 +399,19 @@ internal class SchemaIntrospector(
             builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
             super.applyToConfigBuilder(builder)
             builder.forMethods().withIgnoreCheck { computed(it) == null }
+            // The property whose place an any-getter's entries take, a key Wow's JSON never writes (#7761).
             builder.forFields().withIgnoreCheck(::anyGetterPlace)
             // A write-only mark wherever Jackson reads it, a constructor's parameter or a setter among the places,
             // not only on the field or the getter the module reads: no read answers such a property.
             builder.forFields().withWriteOnlyCheck(::writeOnly)
+            // A class Jackson writes more of than its properties is open ([OpenClasses]).
             builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
-                if (attributes.has(SchemaShapes.PROPERTIES) && writesMore(scope.type)) {
-                    attributes.put(SchemaShapes.ADDITIONAL_PROPERTIES, true)
+                if (OpenClasses.isObject(attributes)) {
+                    val type = scope.type.erasedType
+                    val description = getBeanDescriptionForClass(scope.type)
+                    OpenClasses.describe(attributes, type, description, written.anyGetterPlace(type))
                 }
             }
-        }
-
-        /**
-         * Whether Jackson writes more of [type] than its properties: the entries of an any-getter's map
-         * (`@JsonAnyGetter`, on a method, a property's getter or its field) beside them, in the place of the
-         * property the any-getter is, which is no property of the schema ([anyGetterPlace]), or the attributes and
-         * virtual properties of `@JsonAppend`, which a writer supplies. Such a class's schema allows additional properties of any value
-         * (`additionalProperties: true`): Wow reads a class's schema without it as closed (`ManifestSchemaReader` of
-         * `wow-query`), which a masked read answers only the properties of, while JSON Schema reads it as it reads
-         * their absence, so the compatibility gate sees no change.
-         */
-        private fun writesMore(type: ResolvedType): Boolean {
-            val description = getBeanDescriptionForClass(type)
-            return description.findAnyGetter() != null || description.classInfo.hasAnnotation(JsonAppend::class.java)
         }
 
         /** What Wow's JSON writes of each class ([StateJson.mapper]). */
@@ -455,17 +444,17 @@ internal class SchemaIntrospector(
         }
 
         /**
-         * Whether [field]'s property is the one whose place the entries of its class's any-getter take in what Wow's
-         * JSON writes ([WrittenProperties.anyGetterPlace]): the field, its getter or a method of its name being the
-         * any-getter, Wow's JSON writes no key of it, so it is no property of the schema (#7761). Asked of the class
-         * being described, whose any-getter may override the getter of a superclass's field.
+         * Whether [field]'s property is the one whose place the entries of its class's any-getter take, which is no
+         * property of the schema ([OpenClasses.isAnyGetterPlace]). Asked of the class being described, whose any-getter
+         * may override the getter of a superclass's field.
          */
         private fun anyGetterPlace(field: FieldScope): Boolean {
             val described = field.declaringTypeMembers.allTypesAndOverrides().first().type
-            val place = written.anyGetterPlace(described.erasedType) ?: return false
-            val property = getBeanDescriptionForClass(described).findProperties()
-                .firstOrNull { it.internalName == field.declaredName }
-            return property?.name == place
+            return OpenClasses.isAnyGetterPlace(
+                field.declaredName,
+                getBeanDescriptionForClass(described),
+                written.anyGetterPlace(described.erasedType),
+            )
         }
 
         /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
