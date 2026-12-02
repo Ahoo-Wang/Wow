@@ -74,6 +74,7 @@ A saga records the schedule in its `SagaContext`, from any of its handlers: `con
 - A **technical failure** to send it is retried, `wow.timers.max-attempts` times (10 by default), then parked under `wow.timers.sends`, where an operator retries or skips it ([Parked aggregates](./failures#parked-aggregates)). A busy target is tried again a second later without spending an attempt ([How a command is retried](./failures#how-a-command-is-retried)).
 - It carries the scope of the commit that scheduled it, and that commit as its causation.
 - **Deleting an aggregate cancels its pending schedules.** A scheduled command is not part of the wait of the command that scheduled it.
+- It is **read as its context's stored data**, leniently: a property its class no longer has is dropped, so a schedule set before a release removed one still fires. A stored command carries no revision, so a property a later release added is dropped alike: during a rollout, a node of the earlier release that fires a schedule a newer node set decides the command without that value, and it commits. Finish the rollout before scheduling a command with a new property, or add the property in one release and schedule with it from the next ([Upgrades](../operate/upgrades#your-code-the-contract)).
 
 ## Run a recurring job
 
