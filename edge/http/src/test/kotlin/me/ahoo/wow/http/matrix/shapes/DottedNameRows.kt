@@ -80,7 +80,7 @@ object DottedNameRows {
             stored = contactStored,
             expected = mapOf(
                 ShapeColumn.BUILD to Refused(ShapePhrases.NO_QUERY_PATH),
-                ShapeColumn.START to Refused(ShapePhrases.ANY),
+                ShapeColumn.START to Refused(ShapePhrases.NO_QUERY_PATH),
             ) + ShapeColumn.READS.associateWith { NotStarted },
         )
     }
@@ -126,16 +126,13 @@ object DottedNameRows {
             stored = stored,
             expected = mapOf(
                 ShapeColumn.BUILD to Refused(ShapePhrases.NO_QUERY_PATH),
-                ShapeColumn.START to Refused(ShapePhrases.ANY),
+                ShapeColumn.START to Refused(ShapePhrases.NO_QUERY_PATH),
             ) + ShapeColumn.READS.associateWith { NotStarted },
         )
     }
 
-    /** The rows the start passes and every read then refuses (#7725), with what the reads say. */
-    val FAILING_CLOSED: Map<ShapeCase, String> = mapOf(
-        SENSITIVE to ShapePhrases.NO_QUERY_PATH,
-        CLASS_ID to ShapePhrases.NO_QUERY_PATH,
-    )
+    /** The rows of a fragment the start refuses (#7725). */
+    val REFUSED: List<ShapeCase> = listOf(SENSITIVE, CLASS_ID)
 
     val ALL: List<ShapeCase> = listOf(SENSITIVE, PLAIN, CLASS_ID)
 }

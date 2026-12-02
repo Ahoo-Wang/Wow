@@ -235,12 +235,16 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
             val fragment = ManifestTree.write(manifest.copyWith(defs = manifest.defs - dropped))
             Files.writeString(it.resolve("ninex-example.json"), WowJson.mapper.writeValueAsString(fragment))
         }.parent.parent.parent
-        assertThrows<MigrationException> { classpathManifests(listOf(lib.toString()), javaClass.classLoader) }
-            .message.assert().startsWith(
-                "The Manifest fragments of the modules in $lib do not assemble: The Manifest fragments could not be " +
-                    "read:\n- fragment META-INF/wow/manifest/ninex-example.json refers to schemas it does not hold: " +
-                    "${Manifest.schemaRef(dropped)}; ",
-            )
+        val failure = assertThrows<MigrationException> {
+            classpathManifests(listOf(lib.toString()), javaClass.classLoader)
+        }
+        failure.message.assert().startsWith(
+            "The Manifest fragments of the modules in $lib do not assemble: The Manifest fragments could not be " +
+                "read:\n- fragment META-INF/wow/manifest/ninex-example.json refers to schemas it does not hold: " +
+                "${Manifest.schemaRef(dropped)}; ",
+        )
+        // The assembly's own failure is kept, so a read side's defect it carries keeps its cause and stack.
+        failure.cause.assert().isInstanceOf(IllegalStateException::class.java)
     }
 
     @Test

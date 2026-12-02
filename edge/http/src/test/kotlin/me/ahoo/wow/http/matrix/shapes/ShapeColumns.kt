@@ -96,7 +96,7 @@ private fun built(case: ShapeCase): ShapeAnswer {
 }
 
 /** The fragment the build completes from [declaration]'s classes (`ManifestTools.completeFragment`). */
-private fun completed(declaration: Declaration): Manifest {
+internal fun completed(declaration: Declaration): Manifest {
     val input = Files.createTempFile("shape-fragment", ".json").toFile()
     val output = Files.createTempFile("shape-completed", ".json").toFile()
     ManifestJson.write(compilerFragment(declaration), input)
@@ -150,12 +150,17 @@ fun fragmentOf(state: String, event: String, defs: Map<String, Any?>): Manifest 
  * build did not write), else the one the build completed; null when there is none, the build having refused the
  * declaration and no other fragment holding it.
  */
-private fun started(case: ShapeCase): Manifest? {
+internal fun started(case: ShapeCase): Manifest? {
     val fragment = case.fragment ?: try {
         completed(checkNotNull(case.declaration))
     } catch (_: IllegalStateException) {
         return null
     }
+    return startedOn(fragment)
+}
+
+/** The node's start, `ManifestLoader` over [fragment], the one its class path holds. */
+internal fun startedOn(fragment: Manifest): Manifest {
     val loader = URLClassLoader(arrayOf(classPathOf(fragment).toURI().toURL()), ShapeCase::class.java.classLoader)
     return ManifestLoader(loader).load(ServiceInfo(SERVICE), listOf(PROVIDER))
 }
@@ -172,7 +177,7 @@ private fun classPathOf(fragment: Manifest): File {
 private const val SERVICE = "shape-service"
 
 /** The binding of the row's fragment, as a module's generated provider names it. */
-private val PROVIDER = object : ModelProvider {
+internal val PROVIDER = object : ModelProvider {
     override val binding: Int = ModelProvider.BINDING
     override val context: String = Shapes.CONTEXT
     override val fragment: String = "META-INF/wow/manifest/${Shapes.CONTEXT}.json"

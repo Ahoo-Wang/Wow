@@ -36,10 +36,9 @@ import tools.jackson.databind.node.ObjectNode
  *
  * **A removal below a union is undecided** ([requireDecided]): where the reader reads two or more alternatives that
  * are not null, a stored value does not say which it is, so no removal of a name below them is decided. The model of
- * such a schema is refused where it is compiled, before any value of it is answered: at the first query or read of the
- * payload, at the node's start where its index management or a CoCache view compiles it, or where its transport sink
- * is assembled (a state's mask) or writes an event's first record (that event's); a
- * scheduled command of one is answered null. The
+ * such a schema is refused where it is compiled, before any value of it is answered: a node's own state or event at
+ * its start, which asks the payload's compile of each ([PayloadSchemaCompiler], #7725), any other where the payload is
+ * first read; a scheduled command of one is answered null. The
  * one union this walk takes with a removal below it is the events model's, whose variants are its aggregate's events
  * ([QueryValueSchema.variant]): each event's body is masked by its own event's schema
  * ([me.ahoo.wow.query.mask.PayloadMasks.event]), and this walk removes a name any variant removes, failing closed.

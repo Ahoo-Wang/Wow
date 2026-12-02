@@ -108,7 +108,15 @@ internal class ManifestKeywords(private val schema: Map<*, *>, private val field
             }
         }
         val queryMask = mask?.let { declared(ManifestQueryKeywords.MASK) { QueryMask.ofKeyword(it) } } ?: QueryMask.FULL
-        return MaskRule(level, queryMask, strategies)
+        return try {
+            MaskRule(level, queryMask, strategies)
+        } catch (unregistered: QuerySchemaConflictException) {
+            // The rule names no property: say on which the strategy is asked.
+            throw QuerySchemaConflictException(
+                "Invalid ${ManifestQueryKeywords.MASK} on [$field]: ${unregistered.message}",
+                unregistered,
+            )
+        }
     }
 
     private fun keyword(name: String): Map<*, *>? = schema[name]?.let {

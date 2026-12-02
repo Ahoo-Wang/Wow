@@ -30,8 +30,8 @@ data class DeclaredCards(val a: String)
 /**
  * The rows of a `@Sensitive` value a declared schema holds where no walk reads, or behind a reference no walk follows
  * (#7691, #7696): the build refuses each, naming the payload, the path and the key; a fragment it did not write that
- * holds one is refused by the start, by the one predicate of the build and the reader (#7725). A key that holds values
- * and no schema passes, read as values.
+ * holds one is refused by the start, which asks the read side's own compile of each own payload (#7725). A key that
+ * holds values and no schema passes, read as values.
  */
 object UnreadKeyRows {
     private const val CARD = "conf-card"
@@ -76,7 +76,7 @@ object UnreadKeyRows {
         stored = stored,
         expected = mapOf(
             ShapeColumn.BUILD to Refused(says),
-            ShapeColumn.START to Refused(ShapePhrases.ANY),
+            ShapeColumn.START to Refused(says),
         ) + ShapeColumn.READS.associateWith { NotStarted },
     )
 
@@ -85,8 +85,11 @@ object UnreadKeyRows {
         "properties" to mapOf("note" to mapOf("type" to "string"), "cards" to cards),
     )
 
-    /** A row whose wallet's cards are [cards], which the build passes: every read gives the card as [leaf]. */
-    private fun passed(key: String, cards: Map<String, Any?>, leaf: Leaf): ShapeCase {
+    /**
+     * A row whose wallet's cards are [cards], which the build passes: every read gives the card as [leaf]. With
+     * [fragment], the node's class path holds a fragment the build did not write, of the same schema.
+     */
+    private fun passed(key: String, cards: Map<String, Any?>, leaf: Leaf, fragment: Boolean = false): ShapeCase {
         val wallet = DeclaredWallet::class.java.name
         return ShapeCase(
             key,
@@ -95,7 +98,7 @@ object UnreadKeyRows {
                 DeclaredWallet::class.java,
                 mapOf("$wallet#cards" to json(cards)),
             ),
-            fragment = null,
+            fragment = if (fragment) fragmentOf(wallet, wallet, mapOf(wallet to walletSchema(cards))) else null,
             stored = stored,
             expected = mapOf(ShapeColumn.BUILD to Accepted, ShapeColumn.START to Accepted) + reads(stored, leaf),
         )
@@ -108,6 +111,17 @@ object UnreadKeyRows {
         "walked-key",
         mapOf("type" to "object", "additionalProperties" to sensitive),
         Leaf.MASKED,
+    )
+
+    /**
+     * The control as a fragment the build did not write: the read side compiles it, so the start passes it and every
+     * read masks the card (#7725).
+     */
+    val WALKED_KEY_FRAGMENT = passed(
+        "walked-key-fragment",
+        mapOf("type" to "object", "additionalProperties" to sensitive),
+        Leaf.MASKED,
+        fragment = true,
     )
 
     /** U7: a key that holds values and no schema, holding what looks like a mark, is read as values: no card is masked. */
@@ -177,16 +191,16 @@ object UnreadKeyRows {
         )
     }
 
-    /** The rows the start passes and every read then refuses (#7725), with what the reads say. */
-    val FAILING_CLOSED: Map<ShapeCase, String> = mapOf(
-        KNOWN_KEY to ShapePhrases.UNREAD_KEY,
-        UNKNOWN_KEY to ShapePhrases.UNREAD_KEY,
-        ANOTHER_SHAPE to ShapePhrases.UNREAD_KEY,
-        OTHER_KIND to ShapePhrases.UNREAD_KEY,
-        DYNAMIC_REFERENCE to ShapePhrases.UNFOLLOWED_REFERENCE,
-        FOREIGN_REFERENCE to ShapePhrases.UNFOLLOWED_REFERENCE,
-        BEHIND_REFERENCE to ShapePhrases.UNREAD_KEY,
+    /** The rows of a fragment the start refuses (#7725). */
+    val REFUSED: List<ShapeCase> = listOf(
+        KNOWN_KEY,
+        UNKNOWN_KEY,
+        ANOTHER_SHAPE,
+        OTHER_KIND,
+        DYNAMIC_REFERENCE,
+        FOREIGN_REFERENCE,
+        BEHIND_REFERENCE,
     )
 
-    val ALL: List<ShapeCase> = listOf(WALKED_KEY, VALUE_KEY) + FAILING_CLOSED.keys
+    val ALL: List<ShapeCase> = listOf(WALKED_KEY, WALKED_KEY_FRAGMENT, VALUE_KEY) + REFUSED
 }

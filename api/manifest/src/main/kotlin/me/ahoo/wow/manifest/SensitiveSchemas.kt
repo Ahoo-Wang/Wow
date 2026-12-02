@@ -185,12 +185,13 @@ object SensitiveSchemas {
      * each by its keyword and its place below [place]: a `$dynamicRef`, a `$recursiveRef`, a `$ref` that is not
      * `#/$defs/<key>`. The build refuses each in the schemas it completes, and the reader in what it reads.
      */
-    fun unfollowed(schema: Any?, place: String = ""): List<String> = unfollowed(schema, place) { true }
+    fun unfollowed(schema: Any?, place: String = ""): List<String> = unfollowed(schema, place) { null }
 
     /**
      * The references no walk follows ([unfollowed]) in [schema] and in each definition of [defs] it reaches through the
-     * references a walk follows, the definition's named; a `$ref` of `#/$defs/<key>` whose key [defs] do not hold is
-     * one too, as no walk finds what it refers to.
+     * references a walk follows, the definition's named; a `$ref` of `#/$defs/<key>` whose key [defs] do not hold, or
+     * hold a value that is no object (a string, a number, a list, `null`, `true`), is one too, as no walk finds a schema
+     * where it refers, and it says which ([undefined]).
      */
     fun unfollowedFrom(schema: Map<*, *>, defs: Map<String, Any?>): List<String> {
         val reached = LinkedHashMap<String, Any?>()
@@ -207,26 +208,39 @@ object SensitiveSchemas {
             }
         }
         reach(schema)
-        val defined = { key: String -> defs[key] is Map<*, *> }
-        return unfollowed(schema, "", defined) +
-            reached.flatMap { (key, definition) -> unfollowed(definition, "", defined).map { "$it in $key" } }
+        val undefined = { key: String -> undefined(key, defs) }
+        return unfollowed(schema, "", undefined) +
+            reached.flatMap { (key, definition) -> unfollowed(definition, "", undefined).map { "$it in $key" } }
     }
 
-    /** [unfollowed], a `$ref` of `#/$defs/<key>` counted as followed only when the key is [defined]. */
-    private fun unfollowed(node: Any?, place: String, defined: (String) -> Boolean): List<String> = when (node) {
+    /** Why a `$ref` of `#/$defs/[key]` finds no schema in [defs]: it names none, or one that is no object; else null. */
+    private fun undefined(key: String, defs: Map<String, Any?>): String? = when (val definition = defs[key]) {
+        is Map<*, *> -> null
+        null -> if (key in defs) "whose definition is null, not a schema object" else "which names no definition"
+        is String -> "whose definition is a string, not a schema object"
+        is Number -> "whose definition is a number, not a schema object"
+        is List<*> -> "whose definition is a list, not a schema object"
+        else -> "whose definition is $definition, not a schema object"
+    }
+
+    /**
+     * [unfollowed], a `$ref` of `#/$defs/<key>` counted as followed only where [undefined] finds the key's schema (it
+     * says null), else said with its reason.
+     */
+    private fun unfollowed(node: Any?, place: String, undefined: (String) -> String?): List<String> = when (node) {
         is Map<*, *> -> node.entries.flatMap { (key, value) ->
             val name = key.toString()
             val at = place.ifEmpty { "the root" }
             when {
                 name in UNFOLLOWED || name == REF && !reads(node, name) -> listOf("$name $value at $at")
-                name == REF && !defined(Manifest.schemaKey(value as String)) ->
-                    listOf("$name $value at $at, which names no definition")
+                name == REF -> undefined(Manifest.schemaKey(value as String))
+                    ?.let { listOf("$name $value at $at, $it") }.orEmpty()
                 else -> held(name, value).flatMap { (suffix, below) ->
-                    unfollowed(below, if (place.isEmpty()) "$name$suffix" else "$place.$name$suffix", defined)
+                    unfollowed(below, if (place.isEmpty()) "$name$suffix" else "$place.$name$suffix", undefined)
                 }
             }
         }
-        is List<*> -> node.flatMapIndexed { index, item -> unfollowed(item, "$place[$index]", defined) }
+        is List<*> -> node.flatMapIndexed { index, item -> unfollowed(item, "$place[$index]", undefined) }
         else -> emptyList()
     }
 

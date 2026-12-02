@@ -18,35 +18,25 @@ import me.ahoo.wow.test.matrix.KnownDifference
 /** Every row of the shape matrix, by the fixes that pinned its shape (#7613). */
 object ShapeRows {
     val ALL: List<ShapeCase> =
-        UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL + QueryConstantRows.ALL + WrittenValueRows.ALL
+        UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL + QueryConstantRows.ALL + WrittenValueRows.ALL +
+            UnionRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
 object ShapeKnownDifferences {
-    /**
-     * #7725: the start checks a fragment of its own by its references alone, so it starts on one the build refuses for
-     * what the reader refuses too; each read of the payload then fails closed (the published state when the node
-     * assembles its sinks), saying [says].
-     */
-    private fun startsThenFailsClosed(row: ShapeCase, says: String): List<KnownDifference<ShapeAnswer>> =
-        listOf(KnownDifference(row.key, ShapeColumn.START.key, START_PASSES, ShapeAnswer.Accepted)) +
-            ShapeColumn.READS.map { KnownDifference(row.key, it.key, START_PASSES, ShapeAnswer.Refused(says)) }
-
-    private const val START_PASSES = 7725
-
     val ALL: List<KnownDifference<ShapeAnswer>> =
-        (UnreadKeyRows.FAILING_CLOSED + DottedNameRows.FAILING_CLOSED).flatMap { (row, says) ->
-            startsThenFailsClosed(row, says)
-        } +
-            // A `$defs` value that is no object: the build's merge passes it too, since it holds the fragment to the
-            // start's predicate, which counts the key as held; the reader takes it as no definition.
+        // A `$defs` value that is no object: the build's merge holds a fragment to its references alone, which count
+        // the key as held; the start refuses it by the read side's compile (#7725), which the merge cannot ask (#7764).
+        listOf(
             KnownDifference(
                 FragmentRows.NON_OBJECT_DEFINITION.key,
                 ShapeColumn.BUILD.key,
-                START_PASSES,
+                NON_OBJECT_MERGED,
                 ShapeAnswer.Accepted,
-            ) + startsThenFailsClosed(FragmentRows.NON_OBJECT_DEFINITION, ShapePhrases.UNFOLLOWED_REFERENCE) +
-            allowGetters()
+            ),
+        ) + allowGetters()
+
+    private const val NON_OBJECT_MERGED = 7764
 
     /**
      * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's

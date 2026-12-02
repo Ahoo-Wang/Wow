@@ -302,8 +302,9 @@ internal fun readManifests(paths: List<String>): Manifest {
  * the entry holds, over a class loader of that entry alone, so two services' entries that hold the same jars do not
  * meet. Without an entry, those of the modules on [parent], the tool's own class path. An entry without a module adds
  * nothing; a fragment that does not read, one that refers to a schema it does not hold (as a node refuses it at its
- * start: one an earlier version of the Wow Gradle plugin completed, whose module is rebuilt with this version), or
- * fragments that conflict, fail, naming the entry.
+ * start: one an earlier version of the Wow Gradle plugin completed, whose module is rebuilt with this version), one
+ * whose state or event body the read side refuses (the tool's stores bring the query side onto its class path, whose
+ * compile the node's start asks, #7725), or fragments that conflict, fail, naming the entry.
  */
 internal fun classpathManifests(classpath: List<String>, parent: ClassLoader): Manifest {
     val loaders = classpath.ifEmpty { listOf(null) }.map { entry ->
@@ -323,7 +324,7 @@ internal fun classpathManifests(classpath: List<String>, parent: ClassLoader): M
             throw MigrationException(
                 "The Manifest fragments of the modules in ${entry ?: "the tool's class path"} do not assemble: " +
                     invalid.message,
-            )
+            ).apply { initCause(invalid) }
         }
     }
     return Manifest(contexts = contexts)

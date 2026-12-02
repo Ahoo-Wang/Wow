@@ -129,6 +129,19 @@ fun interface MaskStrategyResolver {
 }
 
 /**
+ * This resolver, a failure of its own (not a refusal of a schema) said with its class and the strategy asked, so that
+ * the node's start that meets it says whose it is (#7725).
+ */
+internal fun MaskStrategyResolver.named(): MaskStrategyResolver = MaskStrategyResolver { name ->
+    @Suppress("TooGenericExceptionCaught") // Whatever the application's resolver throws, it is its failure.
+    try {
+        resolve(name)
+    } catch (failure: RuntimeException) {
+        throw IllegalStateException("The mask strategy resolver ${javaClass.name} failed on [$name]: $failure", failure)
+    }
+}
+
+/**
  * The sensitivity of one value: its [level] and how responses [mask] it, with the [compiled] strategy. Two rules are
  * equal when their level and mask are; the compiled instance is not part of the identity.
  */

@@ -151,4 +151,20 @@ class SensitiveWalksTest {
         SensitiveSchemas.unfollowedFrom(missing, defs).assert()
             .containsExactly("\$ref #/\$defs/a.Card/properties/number at properties.card, which names no definition")
     }
+
+    @Test
+    fun `a reference to a definition that is no object says which it is (#7725)`() {
+        val kinds = listOf(
+            "oops" to "a string",
+            7 to "a number",
+            listOf(1) to "a list",
+            null to "null",
+            true to "true",
+            false to "false",
+        )
+        kinds.forEach { (definition, kind) ->
+            SensitiveSchemas.unfollowedFrom(Manifest.refSchema("a.Card"), mapOf("a.Card" to definition)).assert()
+                .containsExactly("\$ref #/\$defs/a.Card at the root, whose definition is $kind, not a schema object")
+        }
+    }
 }

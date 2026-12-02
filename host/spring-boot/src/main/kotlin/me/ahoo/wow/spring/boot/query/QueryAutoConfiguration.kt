@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.query
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -314,6 +315,9 @@ class QueryAutoConfiguration {
                 }
             }
             .build()
+            // The models this engine's gateways compile, compiled now over the in-memory storage's facts: one no query
+            // could run on fails the start; a real storage's own facts are met at the first query (#7725).
+            .also { engine -> runBlocking { engine.requireModels() } }
 
         /**
          * How the queries of each store run: the bulkheads of the stores (`wow.stores.<name>.query.

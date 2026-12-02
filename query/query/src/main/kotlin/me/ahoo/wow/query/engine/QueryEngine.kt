@@ -40,6 +40,7 @@ import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.mask.StartRefusals
 import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.AccessPolicies
@@ -56,6 +57,7 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySensitivityPolicy
+import me.ahoo.wow.query.schema.named
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -136,6 +138,33 @@ class QueryEngine private constructor(
     val reads: ReadFacade = ReadFacade(::visibility, masks, observer, targets, readAuthorizer)
 
     /**
+     * Compiles, as a host with reads on starts, the models its query gateways compile (#7725): the snapshot model of
+     * each type with a snapshot or a policy gateway, the `events` model of each with an `events` gateway, over the
+     * in-memory storage's facts ([QuerySchemaCatalog.declaredSchema]); no other, so a declaration no query reads is not
+     * compiled. Of what a start compiles (the floor, `ManifestLoader`; every host, the payloads' masks,
+     * [PayloadMasks.requireCompiled]; a host with reads on, this), this is what a model adds from the Manifest and the
+     * application's sources (an alias, a deprecation, an `x-wow-index`, a root of several kinds). A refusal fails the
+     * start, an [IllegalStateException] listing each, naming the model, the aggregate and the read side's reason; a
+     * failure that is no refusal (a source that throws) fails it as itself, the refusals met beside it listed. Still
+     * met after the start: a real storage's own facts, at the first query, or at the start where the backend manages
+     * its indexes.
+     */
+    @Suppress("TooGenericExceptionCaught") // Each failure is asked whether it is a refusal; any other is thrown again.
+    suspend fun requireModels() {
+        val refusals = StartRefusals("The read side refuses query models of the node's Manifest:")
+        val models = (snapshotGateways.keys + policyGateways.keys).map { it to QueryModel.SNAPSHOT } +
+            eventGateways.keys.map { it to QueryModel.EVENTS }
+        models.forEach { (type, model) ->
+            try {
+                catalog.declaredSchema(type, model)
+            } catch (failure: RuntimeException) {
+                refusals.failed("the $model model of $type", failure)
+            }
+        }
+        refusals.complete()
+    }
+
+    /**
      * What a host gives the engine of [manifest], each from its configuration or the application: the [contexts] the
      * node hosts, the backends of the models, the schema sources and masks, the tenant options, the
      * application's policies, filters and observers, the count caches and how events are read.
@@ -204,7 +233,7 @@ class QueryEngine private constructor(
         fun schemaSources(sources: List<QuerySchemaSource>) = apply { this.sources = sources }
 
         /** The mask strategies the schemas and payload masks resolve. */
-        fun maskStrategies(strategies: MaskStrategyResolver) = apply { this.strategies = strategies }
+        fun maskStrategies(strategies: MaskStrategyResolver) = apply { this.strategies = strategies.named() }
 
         /** Whether a filter or sort may compare a `DISPLAY` value. */
         fun sensitivity(sensitivity: QuerySensitivityPolicy) = apply { this.sensitivity = sensitivity }
