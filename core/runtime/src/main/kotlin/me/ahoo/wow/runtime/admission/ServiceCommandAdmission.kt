@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.admission
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -32,8 +31,7 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.spi.StorageUnavailableException
-import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -136,18 +134,21 @@ internal class ServiceCommandAdmission(
      * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
      * transformer.
      *
-     * An authorizer that fails fails this request, never its aggregate, as it fails one request at the port: a
-     * [CallerRefusal.failed] refusal, [FrameworkCodes.STORAGE_UNAVAILABLE] with its own words for a store's outage, as
-     * the gateway answers one, and otherwise [FrameworkCodes.COMMAND_FAILED] naming the failure by its class alone
-     * (#6796), the [CallerRefusal.cause] kept for the log. A cancellation of the authorizer's own, the caller still
-     * active (a timeout of its own), is such a failure; the caller's own cancellation propagates. Nothing bounds a slow
-     * authorizer here but what bounds the intake's handling of an entry (the subscription's per-attempt timeout of
-     * `wow.commands`, none by default): meanwhile it holds its aggregate's lane, and its partition's checkpoint, while
-     * that partition's other aggregates go on, up to the subscription's `maxInFlight` entries.
+     * A failure of the authorizer is a [CallerRefusal.failed] refusal, [FrameworkCodes.COMMAND_FAILED] naming the
+     * failure by its class alone (#6796), the [CallerRefusal.cause] kept: the intake decides whose it is, the request's
+     * or the partition's (an outage, backpressure), by its subscription's classification. An `Error` is such a failure
+     * too, but a node's fatal one, which the subscription stops the lane for, is thrown; and so is the caller's own
+     * cancellation, checked whatever the failure is. A cancellation of the authorizer's own, the caller still active
+     * (a timeout of its own), is a failure. Nothing bounds a slow authorizer here but what bounds the intake's handling
+     * of an entry, the subscription's per-attempt timeout of `wow.commands` (none by default), which cancels the
+     * attempt and is the entry's failure, retried and then parked as any handler's: meanwhile it holds its aggregate's
+     * lane and its partition's checkpoint, while that partition's other aggregates go on, up to the subscription's
+     * `maxInFlight` entries. A lane cancelled after the check (a stop) may still settle the entry as failed; a
+     * redelivery of it asks the authorizer again and may commit under the original request id.
      *
      * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
      * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
-     * caller, which is no caller's request, and runs. A command with no caller is admitted: null.
+     * caller, which is no caller's request. A command with no caller is admitted: null.
      */
     suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
         val caller = wire.caller?.caller() ?: return null
@@ -165,14 +166,16 @@ internal class ServiceCommandAdmission(
     }
 
     /** [authorizer]'s answer for [caller] and [action], as [callerRefusalOf] says: a denial, a failure, or null. */
-    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws fails this request alone.
+    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws is a failure for the intake to place.
     private suspend fun authorizationOf(caller: Caller, action: CommandAction): CallerRefusal? {
         val denied = try {
             authorizer.refusalOf(caller, action)
-        } catch (cancelled: CancellationException) {
+        } catch (failure: Throwable) {
+            if (NodeFatals.isFatal(failure)) {
+                throw failure
+            }
+            // The caller's own cancellation propagates, whatever reached here.
             currentCoroutineContext().ensureActive()
-            return CallerRefusal.failed(cancelled)
-        } catch (failure: Exception) {
             return CallerRefusal.failed(failure)
         }
         return denied?.let { CallerRefusal(ErrorInfo(it.code, it.message)) }
@@ -252,25 +255,19 @@ internal class ServiceCommandAdmission(
 
 /**
  * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, when [failed],
- * the authorizer failed and the request failed with it (FAILED), its [cause] for the log.
+ * the authorizer failed with [cause], which the intake places: the request's failure (FAILED) or the partition's.
  */
 internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null) {
     val failed: Boolean get() = cause != null
 
     companion object {
-        /** The authorizer failed with [cause]: a store's outage in its own words, any other by its class alone. */
-        fun failed(cause: Throwable): CallerRefusal {
-            val unavailable = causesOf(cause).firstOrNull { it is StorageUnavailableException }
-            val error = if (unavailable != null) {
-                // A StorageUnavailableException always says what is down, as the gateway answers one.
-                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message!!)
-            } else {
-                ErrorInfo(
-                    FrameworkCodes.COMMAND_FAILED,
-                    "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
-                )
-            }
-            return CallerRefusal(error, cause)
-        }
+        /** The authorizer failed with [cause], named by its class alone. */
+        fun failed(cause: Throwable): CallerRefusal = CallerRefusal(
+            ErrorInfo(
+                FrameworkCodes.COMMAND_FAILED,
+                "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
+            ),
+            cause,
+        )
     }
 }
