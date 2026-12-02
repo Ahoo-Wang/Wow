@@ -18,7 +18,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.CommandResult
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -173,7 +172,9 @@ class RelayedAuthorizationTest {
     @Test
     fun `the relaying node's refusal is answered at once, and what both allow runs`(): Unit = runBlocking {
         stockNode(authorizer("stock") { _, _ -> Authorization.Allowed })
-        val sales = salesNode(authorizer("sales") { caller, _ -> if (caller == clerk) DENIAL else Authorization.Allowed })
+        val sales = salesNode(
+            authorizer("sales") { caller, _ -> if (caller == clerk) DENIAL else Authorization.Allowed },
+        )
         sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED)).assertRefused(DENIAL.code, DENIAL.message)
         topics.messages(COMMANDS).assert().isEmpty()
         asked.map { it.first }.assert().containsExactly("sales")

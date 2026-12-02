@@ -11,9 +11,12 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.cosec
+package me.ahoo.wow.spring.boot.security
 
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import me.ahoo.cosec.runtime.AuthorizationChecker
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -26,6 +29,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -55,7 +59,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * #7739: a caller's request another service relays through the command topic of a service whose CoSec command
  * authorizer is on is authorized there as a caller a calling service vouches for, which CoSec cannot evaluate: it is
- * denied, whatever CoSec's policies would say of the caller, and CoSec is not asked. Before #7739 the serving service's
+ * denied, whatever CoSec's policies would say of the caller, and CoSec's checker is not asked. In this module, which
+ * has wow-cosec and the runtime's in-memory nodes, since wow-cosec's own tests may not depend on the runtime. Before #7739 the serving service's
  * authorizer was not asked and the request ran. The relaying service as itself is no caller's request: its relay runs.
  */
 @OptIn(ExperimentalWowApi::class, InternalWowApi::class)
@@ -79,7 +84,8 @@ class CoSecRelayedCallersTest {
 
     private val counterModel: AggregateModel<Counter> = aggregate<Counter>(FRONT, "counter") { initial { Counter() } }
 
-    private val cosec = CoSecPipeline()
+    /** CoSec's checker, never asked about a vouched caller. */
+    private val checker = mockk<AuthorizationChecker>()
     private val topics = InMemoryTopics(PARTITIONS).also { it.create("wow.$TILL.commands", PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
@@ -124,7 +130,7 @@ class CoSecRelayedCallersTest {
             "till-1",
             drawerModel,
             till,
-            AdmissionPlugins(authorizer = CoSecCommandAuthorizer(cosec.checker)),
+            AdmissionPlugins(authorizer = CoSecCommandAuthorizer(checker)),
             ContractDirectory(till),
         )
         val front = manifestOf(FRONT_SERVICE, FRONT, "counter", emptyList(), null)
@@ -150,7 +156,7 @@ class CoSecRelayedCallersTest {
             denied.error!!.message.assert()
                 .startsWith("CoSec cannot authorize $TILL:OpenDrawer")
                 .contains("the caller is one a calling service vouches for")
-            cosec.asked.assert().isEmpty()
+            coVerify(exactly = 0) { checker.check(any(), any<String>(), any<String>()) }
             val itself = front.gateway.execute(open(Caller.ofService(FRONT_SERVICE, "acme"), "d-2"))
             itself.status.assert().describedAs(itself.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             drawers.assert().containsExactly("d-2")

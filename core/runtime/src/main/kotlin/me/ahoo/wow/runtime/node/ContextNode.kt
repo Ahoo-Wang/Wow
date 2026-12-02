@@ -139,7 +139,8 @@ class ContextNode internal constructor(
      * brings and those its timers send, each in its tenant by the node's tenants, checked by its validators and given
      * its id by [creations].
      */
-    internal val admission: ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants, authorizer)
+    internal val admission: ServiceCommandAdmission =
+        ServiceCommandAdmission(validators, creations, tenants, authorizer)
 
     /**
      * Reads the state after a commit as the state consumer [reader] of [views] ([SharedStateReader]), from the
