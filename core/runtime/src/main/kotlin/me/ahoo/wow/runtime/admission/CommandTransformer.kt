@@ -25,8 +25,8 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  * Turns the commands of one [input] type into the command that runs: one command into one command,
  * at admission, after the input is decoded and authorized and before the result is validated. A transformer may
  * change the command's type, the aggregate it is sent to, its body and its headers; it cannot change the request id
- * (retries stay idempotent), the tenant or the scope, or the wait plan, which [CommandTarget] has no field for. A
- * command that must become several is a saga's work.
+ * (retries stay idempotent), the scope or the wait plan, and names no tenant: [CommandTarget] has no field for them.
+ * The gateway decides the result's tenant again for its own type. A command that must become several is a saga's work.
  *
  * What it serves:
  *
@@ -36,8 +36,10 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   command or an external callback in a provider's shape.
  *
  * At most one transformer takes an input type, and every mounted command needs exactly one: the gateway refuses to be
- * built otherwise. The gateway authorizes the result again when the type or the aggregate changed, and refuses it as
- * `wow.aggregate.not-found` when it names no aggregate and does not create one. The command's result
+ * built otherwise. The gateway admits the result as a request of its type: its tenant is decided for that type, and a
+ * caller of another tenant may not land it in the platform's tenant, `(platform)`, which only callers of that tenant
+ * and the service's own code write (#7745). It authorizes the result again when the type or the aggregate changed,
+ * and refuses it as `wow.aggregate.not-found` when it names no aggregate and does not create one. The command's result
  * ([me.ahoo.wow.api.result.CommandResult.transformedFrom]) and its event stream's headers ([TRANSFORMED_FROM],
  * [TRANSFORMED_FROM_ID]) record the input.
  *
@@ -65,8 +67,9 @@ interface CommandTransformer {
 
 /**
  * A request as a transformer sees it: decoded, before the command is built. Its identity may be incomplete:
- * [aggregateId] is null when the request named none. The [requestId], the [caller] and the [tenantId] the command runs
- * in (the caller's, or the one the request targets) are only read: the command that runs keeps them.
+ * [aggregateId] is null when the request named none. The [requestId], the [caller] and the [tenantId] the request's
+ * command runs in (the caller's, or the one the request targets) are only read: the command that runs keeps the
+ * request id and the caller, and its tenant is decided again for its own type, which may fix another.
  */
 class CommandInput @InternalWowApi constructor(
     val type: CommandType,
@@ -118,8 +121,9 @@ class CommandInput @InternalWowApi constructor(
 /**
  * The command a transformer sends, and to which aggregate: a [body] of [type], decided by an aggregate the gateway
  * serves, to the aggregate [aggregateId] of that type, with [headers]. The gateway builds the [me.ahoo.wow.api.decide.Command]
- * from it by its usual rules: the tenant, the scope, the request id and the wait plan are the request's. A null
- * [aggregateId] is allowed only for a command that creates its aggregate, whose id the gateway then generates.
+ * from it by its usual rules: the scope, the request id and the wait plan are the request's, and the tenant is decided
+ * for [type] as for a request of that type ([CommandTransformer]). A null [aggregateId] is allowed only for a command
+ * that creates its aggregate, whose id the gateway then generates.
  */
 class CommandTarget @InternalWowApi constructor(
     val type: CommandType,
