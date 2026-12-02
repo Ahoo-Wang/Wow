@@ -86,13 +86,14 @@ class Manifest @InternalWowApi constructor(
 
     /**
      * The `#/$defs/` references this document makes whose schema its [defs] do not hold (#7294), distinct and sorted.
-     * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and a
-     * command's [CommandManifest.transformsTo] by class (a mounted command's, or a context's own in a hand-written
-     * fragment); and in a schema, of [defs] or a service route's inline one, by a keyword that holds a reference,
-     * wherever it sits ([keywordRefsIn]). Any other string in a schema is a value, though it reads like a reference:
-     * a `const`, an `enum` member, a `default`, an example, a `description`; and so is a member that names no schema,
-     * a description. A fragment the build completes and a contract it writes have none; the build holds each of them
-     * to it, and so does a node's start for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
+     * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and every
+     * command's [CommandManifest.transformsTo] by class, a context's own and its aggregates', mounted or not (the
+     * build writes it on a mounted one); and in a schema, of [defs] or a service route's inline one, by a keyword that
+     * holds a reference, wherever it sits ([keywordRefsIn]). Any other string in a schema is a value, though it reads
+     * like a reference: a `const`, an `enum` member, a `default`, an example, a `description`; and so is a member that
+     * names no schema, a description. A fragment the build completes and a contract it writes have none; the build
+     * holds each of them to it, and so does a node's start for its own fragments. [unresolvedSchemaRefs] is its part
+     * in [schemaRefs].
      */
     @InternalWowApi
     val danglingSchemaRefs: List<String>

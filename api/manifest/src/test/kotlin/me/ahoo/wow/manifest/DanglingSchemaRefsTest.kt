@@ -84,7 +84,7 @@ class DanglingSchemaRefsTest {
 
     @Test
     fun `a reference keyword below a key that holds values still counts, failing closed`() {
-        // The OpenAPI document, the TypeScript generator and a contract's definitions read it as a reference too.
+        // The OpenAPI document and the TypeScript generator read a $ref there as a reference too.
         listOf(
             "default" to ref,
             "const" to ref,
@@ -131,7 +131,7 @@ class DanglingSchemaRefsTest {
     }
 
     @Test
-    fun `a service route's inline schemas and a mounted command's transformsTo by class are read for references`() {
+    fun `a service route's inline schemas and a command's transformsTo by class are read for references`() {
         val kind = RouteParameterManifest(
             "kind",
             RouteParameterManifest.Location.QUERY,
