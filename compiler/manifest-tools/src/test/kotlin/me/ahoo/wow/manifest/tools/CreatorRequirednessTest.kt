@@ -47,6 +47,26 @@ class KotlinMarkedBody(val label: String) {
     var note: String? = null
 }
 
+/** A Kotlin class that marks `required` on a parameter with a default, which the Kotlin module gives first. */
+class KotlinMarkedDefault(@param:JsonProperty(required = true) val code: String = "c", val label: String)
+
+/** A Kotlin class Jackson reads through a factory of its companion, which takes `note` with a default. */
+class Coded private constructor(val code: String, val note: String) {
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun of(code: String, note: String = "none"): Coded = Coded(code, note)
+    }
+}
+
+/** A Kotlin class of no primary constructor: its properties are of its body, which Wow's JSON always writes. */
+class Unconstructed {
+    var code: String = "c"
+    var note: String? = null
+
+    constructor()
+}
+
 /**
  * Whether a property is required, and whether it takes `null`, is Jackson's answer for the class being described, read
  * as Wow's JSON reads it (#7728): the property its creator takes, the Kotlin module's answer for a Kotlin parameter,
@@ -100,6 +120,23 @@ class CreatorRequirednessTest {
     }
 
     @Test
+    fun `a Kotlin factory Jackson reads through decides, as a constructor does`() {
+        schemaOf(Coded::class.java).required().assert().containsExactly("code")
+        reads<Coded>("""{"code":"c"}""").note.assert().isEqualTo("none")
+        refuses<Coded>("""{"note":"n"}""")
+    }
+
+    @Test
+    fun `a property no creator takes is required only as a non-null Kotlin property of a class body`() {
+        // No primary constructor declares them: a body may leave them out, and Wow's JSON always writes them.
+        schemaOf(Unconstructed::class.java).required().assert().containsExactly("code")
+        reads<Unconstructed>("{}").code.assert().isEqualTo("c")
+        // A property Jackson writes and never reads is no creator's either, a primitive included.
+        schemaOf(JavaReadOnlyCreator::class.java).required().assert().containsExactly("count")
+        reads<JavaReadOnlyCreator>("""{"count":1,"total":5}""").total.assert().isEqualTo(2)
+    }
+
+    @Test
     fun `required on a bean's field or setter is not held, and on a creator's parameter it is`() {
         schemaOf(JavaMarkedBean::class.java).required().assert().isEmpty()
         reads<JavaMarkedBean>("{}").code.assert().isNull()
@@ -109,5 +146,8 @@ class CreatorRequirednessTest {
         schemaOf(JavaMarkedCreator::class.java).required().assert().containsExactly("code")
         reads<JavaMarkedCreator>("""{"code":"c"}""").note.assert().isNull()
         refuses<JavaMarkedCreator>("""{"note":"n"}""")
+        // Unless the Kotlin parameter has a default: the Kotlin module gives it to a body without the property.
+        schemaOf(KotlinMarkedDefault::class.java).required().assert().containsExactly("label")
+        reads<KotlinMarkedDefault>("""{"label":"l"}""").code.assert().isEqualTo("c")
     }
 }

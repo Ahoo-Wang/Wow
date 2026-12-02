@@ -53,9 +53,8 @@ class KotlinOptionalName(tag: String?) : KotlinNamed(tag ?: "none")
  * whatever marks it, since Wow's JSON reads one a body leaves out as `null` and writes it back so; a Java primitive
  * never does. A Kotlin property of a platform type does. And a primitive the described class's creator takes is
  * required, as Wow's JSON refuses a body without it. A Kotlin property is required as the constructor that takes it
- * says: the described class's, else, for one it does not take, the declaring class's. A Kotlin class over a Java one,
- * a Java class over a Kotlin one whose creator forwards a reference, a secondary constructor and `required = true`
- * are #7728's.
+ * says: the creator Jackson reads the described class through, and a property it does not take is required only as a
+ * non-null Kotlin property of a class body ([Requiredness]; the shapes of #7728 are [CreatorRequirednessTest]'s).
  */
 class JavaNullabilityTest {
     private fun defsOf(type: Class<*>): Map<String, Any?> =
