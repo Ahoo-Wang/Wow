@@ -85,24 +85,24 @@ class Manifest @InternalWowApi constructor(
         get() = schemaRefs.distinct().filter { schemaKey(it) !in defs }
 
     /**
-     * The `#/$defs/` references this document holds anywhere whose schema its [defs] do not (#7294), distinct and
-     * sorted: those of [schemaRefs], and every other one, a schema's own `$ref` included. A fragment the build
-     * completes and a contract it writes have none; the build holds each of them to it, and so does a node's start
-     * for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
+     * The `#/$defs/` references this document makes whose schema its [defs] do not hold (#7294), distinct and sorted.
+     * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and a
+     * mounted command's [CommandManifest.transformsTo] by class; and in a schema, of [defs] or a service route's
+     * inline one, by a keyword that holds a reference ([referencesIn]). A value that reads like one is none: a
+     * `const`, an `enum` member, a `default`, an example, a `description`. A fragment the build completes and a
+     * contract it writes have none; the build holds each of them to it, and so does a node's start for its own
+     * fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
      */
     @InternalWowApi
     val danglingSchemaRefs: List<String>
         get() {
-            val references = sortedSetOf<String>()
-            fun visit(node: Any?) {
-                when (node) {
-                    is Map<*, *> -> node.values.forEach(::visit)
-                    is List<*> -> node.forEach(::visit)
-                    is String -> if (isSchemaRef(node) && schemaKey(node) !in defs) references += node
-                }
+            val commands = contexts.flatMap { context -> context.commands + context.aggregates.flatMap { it.commands } }
+            val members = schemaRefs + commands.flatMap { it.transformsTo.orEmpty() }
+            val schemas = defs.values + contexts.flatMap { it.routes }.flatMap { route ->
+                listOfNotNull(route.request, route.response) + route.parameters.map { it.schema }
             }
-            visit(ManifestTree.write(this))
-            return references.toList()
+            return (members.filter(::isSchemaRef) + schemas.flatMap(::referencesIn))
+                .filterTo(sortedSetOf()) { schemaKey(it) !in defs }.toList()
         }
 
     override fun equals(other: Any?): Boolean =
@@ -146,6 +146,24 @@ class Manifest @InternalWowApi constructor(
             listOfNotNull(schema[ITEMS] as? Map<String, Any?>).plus(
                 (schema[ANY_OF] as? List<*>).orEmpty().filterIsInstance<Map<String, Any?>>(),
             ).forEach { addAll(refsOf(it)) }
+        }
+
+        /**
+         * The `#/$defs/` references the schema [schema] makes, in order: the value of each keyword that holds a
+         * reference ([SensitiveSchemas.REFERENCES]: `$ref`, `$dynamicRef`, `$recursiveRef`), of it and of each schema
+         * below it, read as the mask walks read a schema ([SensitiveSchemas.held]): a key that holds values (`const`,
+         * `enum`, `default`, `examples`, `x-wow-*`) holds none, and a name of `properties` is a name, so a property
+         * called `default` is walked. A string any other key holds, a `description` or a `title`, is a value (#7697).
+         */
+        internal fun referencesIn(schema: Any?): List<String> = when (schema) {
+            is Map<*, *> -> schema.entries.flatMap { (key, value) ->
+                val keyword = key.toString()
+                val reference = (value as? String)?.takeIf { keyword in SensitiveSchemas.REFERENCES && isSchemaRef(it) }
+                listOfNotNull(reference) +
+                    SensitiveSchemas.held(keyword, value).flatMap { (_, below) -> referencesIn(below) }
+            }
+            is List<*> -> schema.flatMap(::referencesIn)
+            else -> emptyList()
         }
 
         /** The inline schema of a reference to the schema [key] of `$defs`. */

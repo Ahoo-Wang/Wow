@@ -29,7 +29,10 @@ class PeerContractsTest {
             context,
             listOf(cart),
             defs = mapOf(
-                "sample.CartState" to mapOf("type" to "object", "\$defs" to mapOf("x" to "#/\$defs/sample.Item")),
+                "sample.CartState" to mapOf(
+                    "type" to "object",
+                    "\$defs" to mapOf("x" to mapOf("\$ref" to "#/\$defs/sample.Item")),
+                ),
                 "sample.Item" to mapOf("type" to "object"),
                 "sample.CreateCart" to mapOf("type" to "object"),
                 "sample.Import" to mapOf("type" to "object"),
@@ -134,6 +137,30 @@ class PeerContractsTest {
             ),
         )
         PeerContracts.contractOf(listOf(stateless)).defs.keys.assert().containsExactly("sample.CreateCart")
+    }
+
+    @Test
+    fun `a value that reads like a reference should reach no definition, a withheld state's included (#7697)`() {
+        // CreateCart's schema names the withheld state and an unreferenced definition in values, and refers to Item
+        // under a property called default.
+        val createCart = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "kind" to mapOf("type" to "string", "const" to Manifest.schemaRef("sample.CartState")),
+                "note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("sample.Unreferenced"))),
+                "default" to Manifest.refSchema("sample.Item"),
+            ),
+        )
+        val shop = fragment().contexts.single()
+        val stateless = fragment().let { fragment ->
+            fragment.copyWith(
+                contexts = listOf(shop.copyWith(published = shop.published.map { it.copyWith(includeState = false) })),
+                defs = fragment.defs + ("sample.CreateCart" to createCart),
+            )
+        }
+        val contract = PeerContracts.contractOf(listOf(stateless))
+        contract.defs["sample.CartState"].assert().isEqualTo(mapOf("type" to "object"))
+        contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart", "sample.Item")
     }
 
     @Test

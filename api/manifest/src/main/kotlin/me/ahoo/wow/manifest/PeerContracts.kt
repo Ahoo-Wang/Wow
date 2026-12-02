@@ -114,23 +114,20 @@ object PeerContracts {
         },
     )
 
-    /** The [defs] the schema references [refs] point to, and those their schemas point to, by key. */
+    /**
+     * The [defs] the schema references [refs] point to, and those their schemas refer to ([Manifest.referencesIn]), by
+     * key: a value that reads like a reference reaches none (#7697), so a withheld state stays withheld.
+     */
     internal fun referenced(refs: List<String>, defs: Map<String, Any?>): Map<String, Any?> {
         val reached = sortedMapOf<String, Any?>()
-        fun visit(node: Any?) {
-            when (node) {
-                is Map<*, *> -> node.values.forEach(::visit)
-                is List<*> -> node.forEach(::visit)
-                is String -> if (Manifest.isSchemaRef(node)) {
-                    val key = Manifest.schemaKey(node)
-                    if (key in defs && key !in reached) {
-                        reached[key] = defs[key]
-                        visit(defs[key])
-                    }
-                }
+        fun follow(ref: String) {
+            val key = Manifest.schemaKey(ref)
+            if (key in defs && key !in reached) {
+                reached[key] = defs[key]
+                Manifest.referencesIn(defs[key]).forEach(::follow)
             }
         }
-        refs.forEach(::visit)
+        refs.filter(Manifest::isSchemaRef).forEach(::follow)
         return reached
     }
 
