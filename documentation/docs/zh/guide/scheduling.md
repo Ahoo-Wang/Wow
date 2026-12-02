@@ -77,7 +77,7 @@ Saga 在它的任何处理函数中把定时记录到 `SagaContext`：`context.s
 
 ## 运行周期性任务 {#run-a-recurring-job}
 
-不针对某一个聚合的任务，例如每晚的一次导入，是 Saga 的一个 `@OnSchedule` 处理函数。它接收一个 `ScheduleTick`，需要时再接收 `SagaContext`，像 `@OnEvent` 处理函数一样返回它派生的命令。通过上下文，它也可以定时和调用。返回类型没有写出命令时，它像任何 Saga 处理函数一样在 `@Sends(derives = [...])` 里声明它们。每天早上，库存把供应商前一天的到货入库：
+不针对某一个聚合的任务，例如每晚的一次导入，是 Saga 的一个 `@OnSchedule` 处理函数。它接收一个 `ScheduleTick`，需要时再接收 `SagaContext`，像 `@OnEvent` 处理函数一样返回它派生的命令。通过上下文，它也可以定时和调用。返回类型没有写出命令时，它像任何 Saga 处理函数一样在 `@Sends(derives = [...])` 里声明它们。任务的处理函数只处理它的 tick：同时又是 `@OnEvent`、`@OnRejected` 或 `@OnCommitted` 的，无论注解写在它自己上还是写在它覆盖的函数上，都会让构建失败，并写明这两个注解。每天早上，库存把供应商前一天的到货入库：
 
 <!-- sample: examples/eshop/inventory/inventory-domain/src/main/kotlin/me/ahoo/wow/example/eshop/inventory/domain/stock/SupplierDeliverySaga.kt#job -->
 

@@ -77,7 +77,7 @@ A saga records the schedule in its `SagaContext`, from any of its handlers: `con
 
 ## Run a recurring job
 
-A job that is not about one aggregate, such as a nightly import, is an `@OnSchedule` handler of a saga. It takes a `ScheduleTick` and, if it needs it, the `SagaContext`, and returns the commands it derives, as an `@OnEvent` handler does. Through the context it may also schedule and call. When its return type does not name the commands, it declares them in `@Sends(derives = [...])`, as any saga handler does. Every morning, the inventory receives the suppliers' deliveries of the day before into stock:
+A job that is not about one aggregate, such as a nightly import, is an `@OnSchedule` handler of a saga. It takes a `ScheduleTick` and, if it needs it, the `SagaContext`, and returns the commands it derives, as an `@OnEvent` handler does. Through the context it may also schedule and call. When its return type does not name the commands, it declares them in `@Sends(derives = [...])`, as any saga handler does. A job's handler is a handler of its ticks only: one that is also `@OnEvent`, `@OnRejected` or `@OnCommitted`, written on it or on the function it overrides, fails the build, naming both annotations. Every morning, the inventory receives the suppliers' deliveries of the day before into stock:
 
 <!-- sample: examples/eshop/inventory/inventory-domain/src/main/kotlin/me/ahoo/wow/example/eshop/inventory/domain/stock/SupplierDeliverySaga.kt#job -->
 
