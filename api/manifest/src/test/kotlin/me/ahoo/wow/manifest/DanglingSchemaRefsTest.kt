@@ -16,7 +16,10 @@ package me.ahoo.wow.manifest
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 
-/** The references of a document whose schema it does not hold, anywhere in it (#7294, #7675). */
+/**
+ * The references of a document whose schema it does not hold (#7294, #7675): a member's that names a schema, and a
+ * reference keyword's wherever it sits in a schema; a string no reference keyword holds is a value (#7697).
+ */
 class DanglingSchemaRefsTest {
     private val missing = Manifest.schemaRef("Missing")
     private val ref = mapOf("\$ref" to missing)
@@ -58,22 +61,40 @@ class DanglingSchemaRefsTest {
     }
 
     @Test
-    fun `a value that reads like a reference is none, whichever key of a schema holds it (#7697)`() {
+    fun `a string that reads like a reference is a value, whichever key of a schema holds it (#7697)`() {
         listOf(
             "const" to missing,
             "enum" to listOf("open", missing),
             "default" to missing,
-            // A value shaped like a schema is a value still.
-            "default" to ref,
-            "examples" to listOf(missing, ref),
+            "examples" to listOf(missing),
             "description" to missing,
             "title" to missing,
             "x-wow-note" to missing,
-            "x-wow-alias" to listOf(ref),
+            "x-wow-alias" to listOf(missing),
             "dependentRequired" to mapOf("code" to listOf(missing)),
+            // A string where a schema belongs holds no keyword either.
+            "items" to missing,
+            "\$defs" to mapOf("x" to missing),
         ).filter { (key, value) ->
             val code = mapOf("type" to "string", key to value)
             holding(mapOf("type" to "object", "properties" to mapOf("code" to code))).danglingSchemaRefs.isNotEmpty()
+        }.assert().isEmpty()
+    }
+
+    @Test
+    fun `a reference keyword below a key that holds values still counts, failing closed`() {
+        // The OpenAPI document, the TypeScript generator and a contract's definitions read it as a reference too.
+        listOf(
+            "default" to ref,
+            "const" to ref,
+            "enum" to listOf("open", ref),
+            "examples" to listOf(ref),
+            "x-wow-alias" to listOf(ref),
+            "dependentRequired" to mapOf("code" to listOf(ref)),
+        ).filter { (key, value) ->
+            val code = mapOf("type" to "string", key to value)
+            holding(mapOf("type" to "object", "properties" to mapOf("code" to code))).danglingSchemaRefs !=
+                listOf(missing)
         }.assert().isEmpty()
     }
 
@@ -92,15 +113,17 @@ class DanglingSchemaRefsTest {
             mapOf("type" to "object", "patternProperties" to mapOf("^a" to ref)),
             mapOf("if" to mapOf("type" to "object"), "then" to ref),
             mapOf("\$defs" to mapOf("Inner" to ref)),
-            // A key no walk knows is read as a schema, as the mask walks read it.
             mapOf("x-vendor" to ref),
             mapOf("\$dynamicRef" to missing),
             mapOf("\$recursiveRef" to missing),
         ).filter { schema -> holding(schema).danglingSchemaRefs != listOf(missing) }.assert().isEmpty()
+        // A reference that does not point into $defs is no $defs reference: other checks refuse it (#7691).
+        holding(mapOf("\$ref" to "#/definitions/Other", "\$dynamicRef" to "#meta"))
+            .danglingSchemaRefs.assert().isEmpty()
     }
 
     @Test
-    fun `a property named like a keyword that holds values is a name, its schema's reference counted`() {
+    fun `a property named like a keyword that holds values has its schema's reference counted`() {
         listOf("default", "const", "enum", "examples", "description", "title", "x-wow-note", "\$ref").filter { name ->
             holding(mapOf("type" to "object", "properties" to mapOf(name to ref))).danglingSchemaRefs != listOf(missing)
         }.assert().isEmpty()
@@ -133,13 +156,20 @@ class DanglingSchemaRefsTest {
             transformsTo = listOf("shop.cart.Add", Manifest.schemaRef("Elsewhere")),
             description = missing,
         )
-        val context = ContextManifest("shop", description = missing, routes = listOf(audit))
+        // A context's own command is read too: a hand-written fragment may give it a transformsTo.
+        val job = CommandManifest(
+            "wow.job.Run",
+            schema = Manifest.schemaRef("Run"),
+            system = true,
+            transformsTo = listOf(Manifest.schemaRef("Ran")),
+        )
+        val context = ContextManifest("shop", description = missing, commands = listOf(job), routes = listOf(audit))
         val manifest = holding(mapOf("type" to "object"), context).let { manifest ->
             manifest.copyWith(
                 contexts = manifest.contexts.map { shop ->
                     shop.copyWith(aggregates = shop.aggregates.map { it.copyWith(commands = listOf(import)) })
                 },
-                defs = manifest.defs + ("Import" to mapOf("type" to "object")),
+                defs = manifest.defs + ("Import" to mapOf("type" to "object")) + ("Run" to mapOf("type" to "object")),
             )
         }
         // A description of the Manifest is a value too, and so is a parameter's enum member.
@@ -148,6 +178,7 @@ class DanglingSchemaRefsTest {
             Manifest.schemaRef("Elsewhere"),
             Manifest.schemaRef("Kind"),
             Manifest.schemaRef("Line"),
+            Manifest.schemaRef("Ran"),
         )
     }
 }

@@ -35,8 +35,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * (`manifest-tools`) and the reader's each call: a sensitive value below a key of a schema no walk reads in the shape
  * it holds there ([unread], by [reads]), and a reference no walk follows, wherever it sits ([unfollowed],
  * [unfollowedFrom]). A key that holds values and no schema is passed ([holdsValues]), and whether a key of an object is
- * a keyword or a name is told in one place, for every walk here and the walk of a schema's references
- * ([Manifest.referencesIn], #7697). The walks read by their own keywords, and a test holds
+ * a keyword or a name is told in one place, for every walk here. The walks read by their own keywords, and a test holds
  * the reader's reading to [WALKED], both ways. What kind a schema is, an object, an array or both ([structures]), is
  * said here as well, for [reads] and for the reader's reading of a schema without `type`.
  *
@@ -96,7 +95,7 @@ object SensitiveSchemas {
     /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
     private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
 
-    /** The keywords that hold a reference: `$ref`, and those no walk follows ([Manifest.referencesIn] counts each). */
+    /** The keywords that hold a reference: `$ref`, and those no walk follows (a Manifest's check counts each). */
     internal val REFERENCES: Set<String> = setOf(REF) + UNFOLLOWED
 
     /** The keys whose object maps names, not keywords, to schemas. */
@@ -150,8 +149,7 @@ object SensitiveSchemas {
 
     /**
      * Whether the key [key] holds values and no schema: `const`, `enum`, `default`, `examples`, `dependentRequired`
-     * (names) and Wow's `x-wow-*`. A key that holds a string (`description`, `title`, `pattern`) needs no entry: a
-     * string holds no schema, and is a reference only under a keyword that holds one ([REFERENCES]).
+     * (names) and Wow's `x-wow-*`.
      * Wow's keywords hold values, so a Wow keyword that held a schema would be passed by its prefix: one must be read
      * by a walk, added to [WALKED] and to the reader's reading, or a sensitive value below it is masked by none.
      */
@@ -162,10 +160,9 @@ object SensitiveSchemas {
      * here tells a keyword from a name. The object of a key that maps names to schemas (`properties`,
      * `patternProperties`, `dependentSchemas`, `$defs`, …) holds one at each name (`.name`), whatever it is, so a
      * property called `default` is a name, not a keyword; a key that holds values ([holdsValues]) holds none; any
-     * other key holds what it holds (`""`), an object a schema and a list schemas. The walk of a schema's references
-     * ([Manifest.referencesIn]) reads a schema by it too.
+     * other key holds what it holds (`""`), an object a schema and a list schemas.
      */
-    internal fun held(key: String, value: Any?): List<Pair<String, Any?>> = when {
+    private fun held(key: String, value: Any?): List<Pair<String, Any?>> = when {
         holdsValues(key) -> emptyList()
         key in NAMED && value is Map<*, *> -> value.entries.map { (name, schema) -> ".$name" to schema }
         else -> listOf("" to value)
