@@ -130,6 +130,9 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
     fun sensitiveTypeIn(type: ResolvedType): Class<*>? =
         valuesOf(type).let { values -> (values.keys + values.type).firstOrNull { it.sensitiveValueType() != null } }
 
+    /** The first class the maps [type] holds are keyed by that Wow's JSON writes by its toString ([MapKeys]). */
+    fun textlessKeyIn(type: ResolvedType): Class<*>? = valuesOf(type).keys.firstOrNull { !MapKeys.isText(it) }
+
     override fun overrideTypeAttributes(attributes: ObjectNode, scope: TypeScope, context: SchemaGenerationContext) {
         val type = scope.type.erasedType
         check(type in states || type.getAnnotationsByType(QueryIndex::class.java).isEmpty()) {
@@ -296,6 +299,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     "property."
             )
         }
+        MapKeys.stopOf(field, valuesOf(scope.type).keys, annotations)?.let { error(it) }
         val valueType = scope.valueType()
         val inherited = valueType.sensitiveValueType()
         val declared = sensitivityOf(annotations, overridden, field)

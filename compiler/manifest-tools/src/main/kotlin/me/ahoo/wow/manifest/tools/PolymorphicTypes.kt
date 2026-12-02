@@ -36,6 +36,9 @@ import java.lang.reflect.Modifier
  *   type whose type id no schema can name (a use other than `NAME` or `CLASS`, or an `EXTERNAL_PROPERTY`). So does a
  *   property that declares a type id itself and lists no subtypes, which the generator describes as its declared type
  *   alone.
+ *
+ * A type with no type id, whose class Jackson writes no id of, is not one: an interface, an abstract class or a sealed
+ * type held so stops the generation where the generator meets it ([SchemaOverrides]).
  */
 internal object PolymorphicTypes {
     private val NAMED_IDS = setOf(JsonTypeInfo.Id.NAME, JsonTypeInfo.Id.CLASS)
@@ -56,6 +59,9 @@ internal object PolymorphicTypes {
     /** The type id Jackson writes [type] with, its own or inherited; null when it has none, or `NONE`. */
     private fun typeIdOf(type: Class<*>): JsonTypeInfo? =
         idOwnerOf(type)?.getAnnotation(JsonTypeInfo::class.java)?.takeIf { it.use != JsonTypeInfo.Id.NONE }
+
+    /** Whether Jackson writes [type] with a type id, its own or inherited, of a use other than `NONE`. */
+    fun hasTypeId(type: Class<*>): Boolean = typeIdOf(type) != null
 
     /** Whether [type] lists its subtypes (`@JsonSubTypes`). */
     fun listsSubtypes(type: Class<*>): Boolean = type.isAnnotationPresent(JsonSubTypes::class.java)

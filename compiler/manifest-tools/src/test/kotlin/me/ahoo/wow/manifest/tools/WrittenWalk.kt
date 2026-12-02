@@ -18,8 +18,9 @@ import tools.jackson.databind.JsonNode
 
 /**
  * What is written against what [manifest]'s schemas say, at each path: each key written is declared, each kind
- * written is described, and each sensitive value written, the text [sensitive], is marked by an enclosing property;
- * [problems] each. The rows of [ReferenceShapesTest] and [ValueShapesTest] read their payloads with it.
+ * written is described, and each sensitive value written, the text [sensitive], is marked by an enclosing property
+ * and is in no key a schema does not declare; [problems] each. The rows of [ReferenceShapesTest], [ValueShapesTest] and
+ * [HolderShapesTest] read their payloads with it.
  */
 @Suppress("UNCHECKED_CAST")
 internal class WrittenWalk(private val manifest: Manifest, private val sensitive: String) {
@@ -78,6 +79,8 @@ internal class WrittenWalk(private val manifest: Manifest, private val sensitive
         val properties = schema["properties"] as? Map<String, Map<String, Any?>> ?: emptyMap()
         val additional = schema["additionalProperties"]
         written.properties().forEach { (name, value) ->
+            // A key is a name, which no mask reaches (#7833).
+            if (name !in properties && sensitive in name) problems += "$path: a sensitive value in the key $name"
             val child = properties[name] ?: (additional as? Map<String, Any?>)
             when {
                 child != null -> walk(value, child, "$path.$name", mark && name !in properties)

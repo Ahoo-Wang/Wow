@@ -13,14 +13,14 @@
 
 package me.ahoo.wow.manifest.tools;
 
-/** A Java command: no Kotlin nullability or defaults to read, an array, and a property of an interface type. */
+/** A Java command: no Kotlin nullability or defaults to read, an array, and a property of a class of its own. */
 public class JavaShipment {
     public String carrier;
     public int[] parcels;
     public Address address;
 
-    /** Jackson writes whichever implementation it is given. */
-    public interface Address {
-        String getLine();
+    /** An address: a class, since Jackson writes a value held as an interface as whichever class it is (#7833). */
+    public static class Address {
+        public String line;
     }
 }

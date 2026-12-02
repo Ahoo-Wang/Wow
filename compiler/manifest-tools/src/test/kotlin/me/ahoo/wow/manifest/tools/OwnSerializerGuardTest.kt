@@ -97,7 +97,7 @@ class OwnSerializerGuardTest {
 
     class PointState(val id: String, val point: Point)
 
-    /** Plain kinds the generator describes as Jackson writes them: no serializer of their own. */
+    /** Kinds of no serializer of their own: an enum is described; an interface and an abstract class stop as held types. */
     interface Named {
         val name: String
     }
@@ -108,7 +108,11 @@ class OwnSerializerGuardTest {
 
     enum class Color { RED, BLUE }
 
-    class PlainState(val id: String, val named: Named?, val base: Base?, val color: Color, val wire: Wire)
+    class PlainState(val id: String, val color: Color, val wire: Wire)
+
+    class NamedState(val id: String, val named: Named?)
+
+    class BaseState(val id: String, val base: Base?)
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
@@ -161,9 +165,16 @@ class OwnSerializerGuardTest {
     }
 
     @Test
-    fun `an interface, an abstract class and an enum without a serializer of their own should pass as before`() {
+    fun `an interface and an abstract class without a serializer of their own pass the guard to the stop on a held type`() {
         val properties = defOf(introspector.complete(stateFragment(PlainState::class.java)), PlainState::class.java)
-        (properties["properties"] as Map<*, *>).keys.assert()
-            .containsExactlyInAnyOrder("id", "named", "base", "color", "wire")
+        (properties["properties"] as Map<*, *>).keys.assert().containsExactlyInAnyOrder("id", "color", "wire")
+        // No serializer's: each stops as a type that does not say which class it holds (#7833).
+        mapOf(
+            NamedState::class.java to "${Named::class.java.name}, an interface",
+            BaseState::class.java to "${Base::class.java.name}, an abstract class",
+        ).forEach { (state, kind) ->
+            assertThrows<IllegalStateException> { introspector.complete(stateFragment(state)) }.message.assert()
+                .contains("$kind with no type id").doesNotContain("serializer of its own")
+        }
     }
 }
