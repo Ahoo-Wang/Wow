@@ -73,6 +73,25 @@ class QueryTargetsTest {
     }
 
     @Test
+    fun `a read refused another scope may not read there, and a route's call may not act there (#7630)`() {
+        val elsewhere = TargetScope.of("other", Scope("bob"))
+        val nobody = QueryCaller(null, QueryEntry.HTTP, targetScope = elsewhere)
+        listOf(
+            refusal { QueryTargets().of(cart, user, elsewhere) },
+            refusal { QueryTargets(crossTenant = true).of(cart, user, reads = CrossTenant.ALL) },
+            refusal { QueryTargets().admit(user, elsewhere) },
+            refusal { QueryTargets().recheck(cart, QueryCaller(user, QueryEntry.HTTP, targetScope = elsewhere)) },
+            refusal { QueryTargets().recheck(cart, nobody) },
+        ).forEach {
+            (it.errorCode to it.message).assert()
+                .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
+        }
+        // The service route's call reads and sends: refused as admission refuses a command's caller.
+        refusal { QueryTargets().acting(user, elsewhere) }.let { it.errorCode to it.message }.assert()
+            .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not act in another scope.")
+    }
+
+    @Test
     fun `a target the service reserves is named by any caller, and grants nothing else (#7333)`() {
         val shared = TargetScope.of(scope = Scope("(shared)"))
         val reserved = QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), crossTenant = true)

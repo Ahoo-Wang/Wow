@@ -144,7 +144,7 @@ class CallerAdmission private constructor(
             // A target only a cross-scope caller names: one the service does not reserve.
             val elsewhere = kept != null && !caller.crossScope && kept !in tenants.reservedTargets
             if (!called && elsewhere) {
-                return Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
+                return Refused(FrameworkCodes.AUTH_FORBIDDEN, TenantPolicy.CANNOT_ACT_ELSEWHERE)
             }
             val tenantId = try {
                 tenantOf(type, caller, kept, tenants, called, acting)

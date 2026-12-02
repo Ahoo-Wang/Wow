@@ -79,6 +79,18 @@ private val PUBLIC_PORT_TAKES_NO_SERVICE = ReadOutside(
 }
 
 /**
+ * A service route's call is admitted before its handler reads, as the command route admits a command (#7630): a target
+ * its caller may not name is refused because the call acts there, in admission's sentence, not a read's.
+ */
+private val ROUTE_CALL_ACTS_THERE = ReadOutside(
+    "a service route admits its call before the handler reads: a target the caller may not name is one it may " +
+        "not act in",
+) { case, column ->
+    readOf(case, column).assert()
+        .isEqualTo(Refused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope."))
+}
+
+/**
  * The rows of the read side: the write side's, less the application fact (a read records none), each with the answer
  * the read side's rule gives it, by hand (`QueryTargets.of`: a caller names another scope only with `crossScope` or
  * when the service reserves it, a target of its own tenant and scope is none, the scope it reads in is the target's,
@@ -98,7 +110,11 @@ object ReadRows {
         ReadCase(TargetRows.OTHER_TENANT_ONLY, Allowed("other", "admin", null)),
         ReadCase(TargetRows.OTHER_TENANT_NO_SCOPE, Allowed("other", null, null)),
         ReadCase(TargetRows.OWNER_DISPLAY_STRING, Allowed("acme", "张三", null)),
-        ReadCase(TargetRows.ELSEWHERE_WITHOUT_REACH, CANNOT_READ_THERE),
+        ReadCase(
+            TargetRows.ELSEWHERE_WITHOUT_REACH,
+            CANNOT_READ_THERE,
+            also = mapOf(ReadColumn.SERVICE_ROUTE_QUERIES to ROUTE_CALL_ACTS_THERE),
+        ),
     )
 
     /** A reserved target, which any caller names, read in as a cross-scope target is. */

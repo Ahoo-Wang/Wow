@@ -120,6 +120,16 @@ fun interface TenantPolicy {
         @JvmStatic
         fun confinedTo(caller: Caller): String? = caller.tenantId.takeUnless { caller.crossScope }
 
+        /**
+         * Why a caller is refused a target ([targetOf]) it names without [Caller.crossScope] that this service does not
+         * reserve ([reservedTargets]), where it was to act: the one sentence of every entry that acts there,
+         * admission's (`CallerAdmission`) and a service route's (`QueryTargets.acting`, #7630). A query, which only
+         * reads there, says so instead.
+         */
+        @Suppress("MayBeConst") // An interface's companion with a @JvmField property holds no const.
+        @JvmField
+        val CANNOT_ACT_ELSEWHERE: String = "The caller may not act in another scope."
+
         /** Every aggregate is in its caller's tenant. */
         @JvmField
         val CALLERS: TenantPolicy = TenantPolicy { null }

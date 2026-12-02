@@ -82,11 +82,12 @@ class QueryTargets(
     /**
      * The caller [caller] acts as on a route that reads no aggregate type of its own, such as a service route: in the
      * [target] scope and its tenant when it names one and may act across scopes, else in its own. Throws the
-     * [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
+     * [QueryErrors.FORBIDDEN] [QueryError] that refuses it, in admission's sentence
+     * ([TenantPolicy.CANNOT_ACT_ELSEWHERE], #7630): such a route's call reads and sends, so it acts there.
      */
     fun acting(caller: Caller, target: TargetScope? = null): Caller {
         val named = targetOf(caller, target)
-        check(caller, named, null)
+        check(caller, named, null, TenantPolicy.CANNOT_ACT_ELSEWHERE)
         return caller.copyWith(tenantId = named?.tenantId ?: caller.tenantId, scope = named?.scope ?: caller.scope)
     }
 
@@ -108,12 +109,18 @@ class QueryTargets(
     /**
      * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
      * and [recheck]'s, whose identity already acts in the target, which would take every target for that identity's
-     * own.
+     * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
+     * entry acts there ([acting]).
      */
-    private fun check(caller: Caller, target: TargetScope?, reads: CrossTenant?) {
+    private fun check(
+        caller: Caller,
+        target: TargetScope?,
+        reads: CrossTenant?,
+        elsewhere: String = CANNOT_READ_ELSEWHERE,
+    ) {
         val named = target != null && target !in tenants.reservedTargets
         if ((named || reads != null) && !caller.crossScope) {
-            throw QueryTargetException(QueryErrors.FORBIDDEN, "The caller may not read in another scope.")
+            throw QueryTargetException(QueryErrors.FORBIDDEN, elsewhere)
         }
         if (reads != null && !crossTenant) {
             throw QueryTargetException(
@@ -149,7 +156,7 @@ class QueryTargets(
         val identity = caller.caller
         if (identity == null) {
             if (target != null || reads != null) {
-                throw QueryTargetException(QueryErrors.FORBIDDEN, "The caller may not read in another scope.")
+                throw QueryTargetException(QueryErrors.FORBIDDEN, CANNOT_READ_ELSEWHERE)
             }
             return
         }
@@ -176,6 +183,9 @@ class QueryTargets(
 
     @InternalWowApi
     companion object {
+        /** Why a read is refused a target or tenants its caller may not name: it may not read there. */
+        private const val CANNOT_READ_ELSEWHERE = "The caller may not read in another scope."
+
         /** Every type in its caller's tenant, and no cross-tenant read. */
         @JvmField
         val DEFAULT: QueryTargets = QueryTargets()
