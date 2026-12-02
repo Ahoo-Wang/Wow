@@ -272,6 +272,45 @@ class PinExtras(val sku: String) {
 /** A state that holds the generic open class of a sensitive value type, once nullable and once not. */
 class NullableBoxedExtras(val sku: String, val maybe: ExtraBox<ExtraIban?>, val sure: ExtraBox<ExtraIban>)
 
+/** A state whose any-getter's map holds atomic references of a class with a sensitive property. */
+class CardReferenceExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, AtomicReference<ExtraCard>> = emptyMap()
+}
+
+/** A state whose any-getter's map holds optionals of a class with a sensitive property. */
+class CardOptionalExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Optional<ExtraCard>> = emptyMap()
+}
+
+/** A state whose any-getter's map holds lists of optionals of a class with a sensitive property. */
+class CardOptionalListExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, List<Optional<ExtraCard>>> = emptyMap()
+}
+
+/** A state whose any-getter's map holds iterables of optionals of a class with a sensitive property. */
+class CardOptionalIterableExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Iterable<Optional<ExtraCard>>> = emptyMap()
+}
+
+/** A list that holds lists of itself. */
+class ExtraChain : ArrayList<ExtraChain>()
+
+/** A state whose any-getter's map holds a list that holds itself, no reference among its values, which stops the generator. */
+class ChainExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, ExtraChain> = emptyMap()
+}
+
+/** A state whose any-getter's map holds a reference subclass that fixes its referent. */
+class CardRefExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, CardRef> = emptyMap()
+}
+
 /**
  * The shapes of an any-getter's values the build reads (#7771): through containers, a generic owner's bindings, a
  * generic value class, listed subtypes and a `Map` subtype; the values it cannot read; and the classes it leaves as they
@@ -295,11 +334,10 @@ class AnyGetterValueShapesTest {
     }
 
     @Test
-    fun `a sensitive value type in a nullable value, a set, an array, an optional or a nested map is refused`() {
+    fun `a sensitive value type in a nullable value, a set, an array or a nested map is refused`() {
         refusesIban(NullableIbanExtras::class.java)
         refusesIban(IbanSetExtras::class.java)
         refusesIban(IbanArrayExtras::class.java)
-        refusesIban(IbanOptionalExtras::class.java)
         refusesIban(IbanMapExtras::class.java)
     }
 
@@ -406,10 +444,30 @@ class AnyGetterValueShapesTest {
         )
     }
 
-    /** An atomic reference is described as what it refers to, as a property of it is ([ReferenceTypes]). */
     @Test
-    fun `values written through an atomic reference to a sensitive value are refused`() {
-        refusesIban(IbanReferenceExtras::class.java)
+    fun `a list that holds itself among the values holds no reference, and is read on as a property of it is`() {
+        refusal(ChainExtras::class.java).assert().startsWith(
+            "Values of an any-getter the build cannot read for sensitive values: ${ChainExtras::class.java.name}'s " +
+                "any-getter extras: Jackson does not write ${ExtraChain::class.java.name} as an object",
+        )
+    }
+
+    @Test
+    fun `a reference anywhere among the values is refused before anything is generated`() {
+        listOf(
+            IbanReferenceExtras::class.java,
+            IbanOptionalExtras::class.java,
+            CardReferenceExtras::class.java,
+            CardOptionalExtras::class.java,
+            CardOptionalListExtras::class.java,
+            CardOptionalIterableExtras::class.java,
+            CardRefExtras::class.java,
+        ).forEach { type ->
+            refusal(type).assert().startsWith(
+                "References among the entries of an any-getter, which the build does not read: ${type.name}'s " +
+                    "any-getter extras holds ",
+            )
+        }
     }
 
     @Test

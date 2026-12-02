@@ -105,7 +105,7 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
     ): CustomDefinition? {
         val value = nullableValue(type) ?: return null
         return CustomDefinition(
-            nullable(value, null, context),
+            nullable(value, null, context, "a value"),
             CustomDefinition.DefinitionType.INLINE,
             CustomDefinition.AttributeInclusion.NO,
         )
@@ -114,9 +114,15 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
     /**
      * The schema of a value of [type], of the Kotlin type [kotlinType] when known, or `null`, as a nullable property is
      * written: a container or a scalar by a type union, any other value by a `null` alternative beside its reference.
+     * [where] is where it is held, as a stop on a reference among its values names it.
      */
-    private fun nullable(type: ResolvedType, kotlinType: KType?, context: SchemaGenerationContext): ObjectNode {
-        Containers.container(type, kotlinType, context)?.let { return context.makeNullable(it) }
+    private fun nullable(
+        type: ResolvedType,
+        kotlinType: KType?,
+        context: SchemaGenerationContext,
+        where: String
+    ): ObjectNode {
+        Containers.container(type, kotlinType, context, where)?.let { return context.makeNullable(it) }
         if (isScalar(type.erasedType)) return context.makeNullable(context.createDefinition(type))
         // The reference is filled in, or replaced by a definition's reference, once the generation ends.
         return context.generatorConfig.createObjectNode().apply {
@@ -154,12 +160,20 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
         fun <M : MemberScope<*, *>> of(): CustomPropertyDefinitionProvider<M> =
             CustomPropertyDefinitionProvider { member, context ->
                 if (member.isFakeContainerItemScope) return@CustomPropertyDefinitionProvider null
-                container(member.type, KotlinMembers.typeOf(member), context)
+                container(member.type, KotlinMembers.typeOf(member), context, ReferenceTypes.where(member))
                     ?.let { CustomPropertyDefinition(it, CustomDefinition.AttributeInclusion.YES) }
             }
 
-        /** The schema of [type] when it is a container, an array's element typed by [kotlinType]'s, else null. */
-        fun container(type: ResolvedType, kotlinType: KType?, context: SchemaGenerationContext): ObjectNode? {
+        /**
+         * The schema of [type] when it is a container, an array's element typed by [kotlinType]'s, else null; [where]
+         * is where it is held, as a stop on a reference among its elements names it.
+         */
+        fun container(
+            type: ResolvedType,
+            kotlinType: KType?,
+            context: SchemaGenerationContext,
+            where: String
+        ): ObjectNode? {
             val erased = type.erasedType
             val (keyword, element) = when {
                 erased.isArray && !erased.componentType.isPrimitive -> ITEMS to type.arrayElementType
@@ -176,20 +190,25 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
                 put(TYPE, if (keyword == ITEMS) ARRAY else OBJECT)
                 // Any value at all, null included, is left unsaid, as the generator leaves it out of a free map.
                 element.takeIf { it.erasedType != Any::class.java }?.let {
-                    set(keyword, element(it, elementKotlinType, context))
+                    set(keyword, element(it, elementKotlinType, context, where))
                 }
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
             }
         }
 
-        private fun element(type: ResolvedType, kotlinType: KType?, context: SchemaGenerationContext): ObjectNode {
-            nullableValue(type)?.let { return nullable(it, kotlinType, context) }
-            // A reference is written as its referent, an empty one as null ([ReferenceTypes]).
-            ReferenceTypes.referentOf(type) { context.typeContext.resolve(it) }?.let { referent ->
-                return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context)
+        private fun element(
+            type: ResolvedType,
+            kotlinType: KType?,
+            context: SchemaGenerationContext,
+            where: String,
+        ): ObjectNode {
+            nullableValue(type)?.let { return nullable(it, kotlinType, context, where) }
+            // A reference is written as its referent, an empty one as null ([ReferenceTypes]), or stops.
+            ReferenceTypes.referentOf(type, where) { context.typeContext.resolve(it) }?.let { referent ->
+                return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, where)
             }
-            if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, context)
-            return container(type, kotlinType, context) ?: context.createDefinitionReference(type)
+            if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, context, where)
+            return container(type, kotlinType, context, where) ?: context.createDefinitionReference(type)
         }
     }
 }

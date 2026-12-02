@@ -449,16 +449,16 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                     current.isArray -> current.arrayElementType
                     map != null -> map.lastOrNull()
                     container != null -> current.typeParametersFor(container).singleOrNull()
-                    else -> ReferenceTypes.referentOf(current) { TYPES.resolve(it) }
+                    else -> ReferenceTypes.referentOf(current, "a value") { TYPES.resolve(it) }
                 } ?: break
                 current = TypeArguments.nullableValue(contained) ?: contained
             }
             return Values(current.erasedType, keys, current)
         }
 
-        /** Whether a value declared as [type] is written as its elements: a collection, a reference, or one of [CONTAINERS]. */
+        /** Whether a value declared as [type] is written as its elements: a collection, a reference of its argument, or one of [CONTAINERS]. */
         private fun isContainer(type: Class<*>): Boolean =
-            type in CONTAINERS || Collection::class.java.isAssignableFrom(type) || ReferenceTypes.isReference(type)
+            type in CONTAINERS || Collection::class.java.isAssignableFrom(type) || ReferenceTypes.refersToArgument(type)
 
         /**
          * Whether the property's values are a map's, at any depth of its collections: by its Kotlin type, else, for a

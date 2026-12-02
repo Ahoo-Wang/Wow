@@ -140,7 +140,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                     "kotlin.time.Duration.",
             )
         }
-        unwritten(member.type)?.let { type ->
+        unwritten(member.type, key)?.let { type ->
             error(
                 "Wow's JSON does not write ${type.name}, which $key holds, as an object, and it is no scalar Wow " +
                     "describes, so its schema would not be what is written: ${declaration(key)}, or hold it as a " +
@@ -170,7 +170,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * generation as a property of [type] does: a platform class among its values that Wow's JSON writes as no object
      * and that is no scalar Wow describes ([unwritten]); null when none is.
      */
-    fun unwrittenIn(type: ResolvedType): String? = unwritten(type)?.let {
+    fun unwrittenIn(type: ResolvedType): String? = unwritten(type, "an any-getter's values")?.let {
         "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, so " +
             "its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
     }
@@ -181,15 +181,15 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * describes it as one: no scalar of [WireTypes.SCALARS], no enumeration, no class of a declared schema. A `char[]`
      * is one: Jackson writes it as a string, though its format visitor calls it an array.
      */
-    private fun unwritten(type: ResolvedType): Class<*>? {
-        ReferenceTypes.referentOf(type, resolver::resolve)?.let { return unwritten(it) }
+    private fun unwritten(type: ResolvedType, where: String): Class<*>? {
+        ReferenceTypes.referentOf(type, where, resolver::resolve)?.let { return unwritten(it, where) }
         val rawClass = type.erasedType
         return when {
             rawClass == CharArray::class.java -> rawClass
-            rawClass.isArray -> type.arrayElementType?.let(::unwritten)
-            Map::class.java.isAssignableFrom(rawClass) -> type.typeParameters.getOrNull(1)?.let(::unwritten)
+            rawClass.isArray -> type.arrayElementType?.let { unwritten(it, where) }
+            Map::class.java.isAssignableFrom(rawClass) -> type.typeParameters.getOrNull(1)?.let { unwritten(it, where) }
             rawClass in CONTAINERS || Collection::class.java.isAssignableFrom(rawClass) ->
-                type.typeParameters.firstOrNull()?.let(::unwritten)
+                type.typeParameters.firstOrNull()?.let { unwritten(it, where) }
             else -> rawClass.takeUnless(::isDescribed)
         }
     }

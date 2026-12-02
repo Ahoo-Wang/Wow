@@ -21,6 +21,13 @@ public class JavaSecretCard {
     @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
     private String number;
 
+    /** A card of the given number. */
+    public static JavaSecretCard of(String number) {
+        JavaSecretCard card = new JavaSecretCard();
+        card.setNumber(number);
+        return card;
+    }
+
     public String getNumber() {
         return number;
     }
