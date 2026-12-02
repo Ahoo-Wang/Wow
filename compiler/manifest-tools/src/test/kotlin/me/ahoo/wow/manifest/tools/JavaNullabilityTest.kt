@@ -119,8 +119,8 @@ class JavaNullabilityTest {
     /**
      * What Wow's JSON does with a body without a primitive a Java creator takes, which the schema says is required: Boot's
      * Jackson (3.1, `test`) refuses it, and the Jackson springdoc lifts an application to (3.2, `testOnSpringdocJackson`)
-     * reads it as `0`. A `null` is refused by both. Asserted as each does it today (#7728's review); the schema keeps
-     * the answer above.
+     * reads it as `0`. A `null` is refused by both. Asserted as each does it today (#7760, found by #7728's review); the
+     * schema keeps the answer above.
      */
     @Test
     fun `a body without a primitive a Java creator takes is refused by Jackson 3_1 and read as 0 by 3_2`() {

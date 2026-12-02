@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.annotation.JsonAppend
 
@@ -103,6 +104,18 @@ class OpenClassSchemasTest {
         schema["additionalProperties"].assert().isEqualTo(true)
         // The getter's own name is listed as the generator wrote it before: Jackson never writes it.
         declared(schema).assert().contains("sku")
+    }
+
+    @Disabled(
+        "Found by #7728's review, not fixed there: the generator declares the any-getter field's own property " +
+            "(`extras`, through its getter) beside additionalProperties, though Wow's JSON never writes that key.",
+    )
+    @Test
+    fun `a class whose any-getter is a field is open, and the field is no property`() {
+        val schema = schemaOf(JavaExtrasByField::class.java)
+        written(JavaExtrasByField().apply { sku = "s" }).assert().containsExactlyInAnyOrder("sku", "card")
+        schema["additionalProperties"].assert().isEqualTo(true)
+        declared(schema).assert().containsExactly("sku")
     }
 
     @Test
