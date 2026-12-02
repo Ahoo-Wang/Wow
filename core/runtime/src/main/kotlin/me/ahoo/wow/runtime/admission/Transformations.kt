@@ -61,9 +61,10 @@ internal class Transformations(
      * the command it becomes, for the aggregate it names, in [scope]; or the refusal of [facts]' request. The result is
      * admitted as a request of its aggregate's type is ([CallerAdmission.admit]: [caller] in [target], or a saga's
      * [called] call acting for [acting]), which gives its tenant and refuses what admission refuses there: a tenant the
-     * type does not take, and the platform tenant from a caller of another tenant (#7745). [caller] and [target] are
-     * those admission admitted for the request: the request's caller, or the caller a service's call is made for
-     * ([CallContext.callerOf]), and the target admission kept.
+     * type does not take, and the platform tenant from a caller of another tenant (#7745). The result's type is known
+     * only once the transformer has run, so it has run, with whatever it read, before such a refusal. [caller] and
+     * [target] are those admission admitted for the request: the request's caller, or the caller a service's call is
+     * made for ([CallContext.callerOf]), and the target admission kept.
      */
     suspend fun transform(
         transformer: CommandTransformer,
@@ -100,12 +101,14 @@ internal class Transformations(
                 "${commandType.name} became ${result.type.name}, which no aggregate served here decides.",
             )
         val targetType = targetModel.type
-        facts.function = functionOf(targetType, result.type)
         // Admitted as a request of its type is: the backstop of the platform tenant with it (#7745). The caller and the
-        // target are those admission admitted for the request, so it refuses nothing else again.
+        // target are those admission admitted for the request, so it refuses nothing else again, for a tenant policy
+        // whose `targetOf` answers the same when asked twice, as the framework's does. A result not admitted is the
+        // request's refusal, its ref and function the request's.
         val answer = CallerAdmission.admit(targetType, caller, target, null, tenants, called, acting)
         if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
         val targetTenant = (answer as CallerAdmission).tenantId
+        facts.function = functionOf(targetType, result.type)
         val ownTarget = targetModel.idSource == AggregateIdSource.OWNER
         val owner = scope.ownerId
         // A creation that names no aggregate is authorized and validated as one: the gateway chooses its id last.
