@@ -229,11 +229,11 @@ internal class PeerRoots(
     /**
      * The root context [request] reads for, once it may read [model] (any service when null): its caller as the
      * calling service asserts it ([CallContext.callerOf]: of its tenant and scope, its operator as the subject, its
-     * application, its reach across scopes; a service identity only when it is the calling service itself), and the
-     * target its request names ([CallContext.request]), which the read side's admission decides as it decides a
-     * `Wow-Scope`, vouched for unless the call is the calling service's own ([CallContext.isOwn]), as a command's
-     * ([me.ahoo.wow.runtime.admission.CommandAction.vouched]). A `Wow-Scope` is refused: a peer's read names its target
-     * in its root alone.
+     * application, its reach across scopes; a service identity only when it is the calling service itself), vouched
+     * for unless the call is the calling service's own ([CallContext.isOwn]), as a command's caller is
+     * ([me.ahoo.wow.runtime.admission.CommandAction.vouched]); and the target its request names
+     * ([CallContext.request]), which the read side's admission decides as it decides a `Wow-Scope`. A `Wow-Scope` is
+     * refused: a peer's read names its target in its root alone.
      */
     @Suppress("ThrowsCount") // Each refusal of a read, answered with its own problem.
     suspend fun rootOf(request: ServerRequest, model: String?): Root {

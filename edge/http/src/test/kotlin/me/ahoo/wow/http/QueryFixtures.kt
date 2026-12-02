@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryGateway
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.engine.ReadFacade
@@ -223,6 +224,7 @@ class QueryNode(
                 ReadFacade(
                     { type -> if (type == cartType) gateway ?: policyGateway else null },
                     PayloadMasks(manifest),
+                    targets = QueryTargets(tenants, crossTenant),
                     authorizer = readAuthorizer,
                 )
             },

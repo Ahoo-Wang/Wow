@@ -85,9 +85,10 @@ fun interface ReadAuthorizer {
  *
  * [vouched] says whether a calling service stated the caller, and no credential of it was proved on this node: a
  * caller's read made through a service's call, a peer's read on the internal port in service mode (#7729), which
- * carries the caller's tenant, scope, subject, reach and application and no roles or other attribute. Its [entry] is
- * [QueryEntry.HTTP], as on the public port. The calling service's own read, as itself, is not vouched for: this node
- * resolved that service's identity. An authorizer that decides by what a credential proves denies such a caller; the
+ * carries the caller's tenant, scope, subject, reach across scopes and application and no roles or other attribute.
+ * Its [entry] is [QueryEntry.HTTP], as on the public port. The calling service's own read, as itself, is not vouched
+ * for: this node resolved that service's identity; nor is an in-process read as a caller (`QueryApi.of(caller)`),
+ * whoever stated that caller. An authorizer that decides by what a credential proves denies such a caller; the
  * command's authorizer is told the same by `CommandAction.vouched`.
  */
 class ReadAction @InternalWowApi constructor(

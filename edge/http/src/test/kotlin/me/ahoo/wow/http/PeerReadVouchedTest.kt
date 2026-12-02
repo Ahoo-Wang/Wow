@@ -131,6 +131,30 @@ class PeerReadVouchedTest {
     }
 
     @Test
+    fun `a caller's request whose operator is the calling service should be vouched for, as a command's is`() {
+        // The rule is the call's, not the caller's: a root that carries a request is not the service's own call, so
+        // its caller, the service identity here, is the calling service's word, as CommandAction.vouched has it.
+        val node = node()
+        val root = CallHeaders.format(
+            CallContext(
+                commandId = "c",
+                tenantId = TENANT,
+                scope = Scope.NONE,
+                causation = null,
+                operator = Operator.of(Caller.SERVICE_SUBJECT_PREFIX + SERVICE, TENANT),
+                request = CallRequest(),
+            ),
+        )
+        routes(node).readAll(root).forEach { it.status.assert().isEqualTo(200) }
+
+        asked.assert().isNotEmpty()
+        asked.forEach { (caller, read) ->
+            read.vouched.assert().describedAs("$read").isTrue()
+            caller.service.assert().isTrue()
+        }
+    }
+
+    @Test
     fun `a read on the public port should not be vouched for`() {
         val node = node()
         node.query("""{"kind":"list","filter":{"op":"match-all"}}""").status.assert().isEqualTo(200)
