@@ -127,6 +127,11 @@ class JacksonAnyFieldState(val id: String) {
     var seen: Int = 0
 }
 
+class JacksonDisabledAnyState(val id: String) {
+    @get:JsonAnyGetter(enabled = false)
+    val extras: Map<String, Int> = mapOf("count" to 1)
+}
+
 class JacksonNamedAnyState(val id: String) {
     var seen: Int = 0
 
@@ -191,6 +196,7 @@ class StateQueryFieldsTest {
             JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
             JacksonAnyGetterState::class.java to listOf("state.id", "state.seen"),
             JacksonAnyFieldState::class.java to listOf("state.id", "state.seen"),
+            JacksonDisabledAnyState::class.java to listOf("state.id", "state.extras"),
             JacksonNamedAnyState::class.java to listOf("state.id"),
             JavaExtrasByGetter::class.java to listOf("state.sku"),
         ).forEach { (state, paths) ->

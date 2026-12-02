@@ -67,8 +67,7 @@ internal object OpenClasses {
      */
     fun isAnyGetterPlace(declaredName: String, description: BeanDescription, anyGetterPlace: String?): Boolean {
         anyGetterPlace ?: return false
-        val property = description.findProperties().firstOrNull { it.internalName == declaredName }
-        return property?.name == anyGetterPlace
+        return description.findProperties().any { it.internalName == declaredName && it.name == anyGetterPlace }
     }
 
     /**

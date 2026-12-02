@@ -38,6 +38,20 @@ class AliasedExtras(val sku: String) {
     val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
 }
 
+/** An annotation that carries `@Sensitive`, a sensitivity wherever it is used. */
+@Target(AnnotationTarget.FIELD)
+@Retention(AnnotationRetention.RUNTIME)
+@Sensitive(SensitivityLevel.CONFIDENTIAL)
+annotation class ExtrasSecret
+
+/** A state whose any-getter and any-setter are a property's field, which carries an annotation carrying `@Sensitive`. */
+class BundledSecretExtras(val sku: String) {
+    @ExtrasSecret
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
 /**
  * A query mark on the member Jackson takes as a class's any-getter, or on the property whose place its entries take,
  * fails the generation (#7761): Wow's JSON writes the entries under keys the schema does not declare, beside the
@@ -60,6 +74,14 @@ class MarkedAnyGettersTest {
     fun `a query alias on the getter of a property whose field is the any-getter fails, naming it`() {
         refusal(AliasedExtras::class.java).assert().isEqualTo(
             "Query marks on the any-getter of ${AliasedExtras::class.java.name}: @QueryAlias on extras. " +
+                OpenClasses.MARKS_REMEDY,
+        )
+    }
+
+    @Test
+    fun `an annotation carrying a sensitive mark on the any-getter's field fails, naming it`() {
+        refusal(BundledSecretExtras::class.java).assert().isEqualTo(
+            "Query marks on the any-getter of ${BundledSecretExtras::class.java.name}: @ExtrasSecret on extras. " +
                 OpenClasses.MARKS_REMEDY,
         )
     }
