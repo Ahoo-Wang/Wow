@@ -53,9 +53,6 @@ import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.reflect.KParameter
-import kotlin.reflect.full.primaryConstructor
-import kotlin.reflect.jvm.kotlinProperty
 
 /**
  * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the
@@ -64,10 +61,10 @@ import kotlin.reflect.jvm.kotlinProperty
  *
  * - Schemas come from victools' generator with its Jackson module over a Kotlin-aware Jackson mapper, so they follow
  *   what Jackson writes: `@JsonProperty` names (also on a Kotlin constructor parameter, as Jackson reads them),
- *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. A Kotlin property accepts null when its
- *   type is nullable, and is required when it is not and no reader can leave it out: a constructor parameter without
- *   a default, or a property of the class body (a state's `var name: String = ""`), which Jackson always writes. A
- *   nullable property, and a constructor parameter with a default, are optional.
+ *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. Whether a property is required and whether
+ *   it takes null is Jackson's answer for the class being described, as Wow's JSON reads it ([Requiredness]): a
+ *   property its creator takes is required when Wow's JSON refuses a body without it, and a non-null Kotlin property
+ *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too.
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
@@ -290,8 +287,8 @@ internal class SchemaIntrospector(
         builder.forMethods().withTargetTypeOverridesResolver { TypeArguments.declared(it) }
         // Wow's own words of a type and of a property, ahead of the Jackson module's.
         SchemaWords.applyTo(builder)
+        // No RESPECT_JSONPROPERTY_REQUIRED: Jackson holds `required` for a creator's property alone ([Requiredness]).
         val names = JacksonNames(
-            JacksonOption.RESPECT_JSONPROPERTY_REQUIRED,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )
@@ -313,10 +310,11 @@ internal class SchemaIntrospector(
         // A platform value class is the scalar Wow's JSON writes it as ([WireTypes.SCALARS]): after a declared schema,
         // ahead of the generator's own simple types, which the options add when the configuration is built.
         builder.with(WireTypes.module())
-        // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706).
+        // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706, #7728).
+        val requiredness = Requiredness()
         builder.forFields()
-            .withRequiredCheck(names::required)
-            .withNullableCheck(names::takesNull)
+            .withRequiredCheck(requiredness::required)
+            .withNullableCheck(requiredness::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>())
@@ -332,7 +330,7 @@ internal class SchemaIntrospector(
         builder.forMethods()
             .withReadOnlyCheck { true }
             .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
-            .withNullableCheck(names::takesNull)
+            .withNullableCheck(requiredness::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>())
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
@@ -480,41 +478,6 @@ internal class SchemaIntrospector(
             return names
         }
 
-        /**
-         * The property Jackson takes [field] as, by its name, in the class being described, not the one that declares
-         * the field: its creator is the one Jackson uses.
-         */
-        private fun propertyOf(field: FieldScope): BeanPropertyDefinition? =
-            getBeanDescriptionForClass(field.declarationDetails.schemaTargetType).findProperties()
-                .firstOrNull { it.internalName == field.declaredName }
-
-        /**
-         * Whether [member]'s value takes `null` as Wow's JSON reads and writes it (#7706): a Kotlin property's by its
-         * type, a platform type (one inferred from Java's, `String!`) taking it; a Java property's unless it is a
-         * primitive. A Java reference takes `null` whatever marks it (Jakarta's `@NotNull`, JSpecify's `@NonNull` or
-         * `@NullMarked`, JetBrains'): Wow's JSON reads one a body leaves out, or gives `null`, as `null` and writes it
-         * back so, and nothing refuses it for an event or a state. A value never `null` is a primitive, or a Kotlin
-         * class's non-null property.
-         */
-        fun takesNull(member: MemberScope<*, *>): Boolean {
-            KotlinMembers.typeOf(member)?.let { type -> return type.isMarkedNullable || KotlinMembers.isPlatform(type) }
-            return !member.type.erasedType.isPrimitive
-        }
-
-        /**
-         * Whether a body may not leave [field] out, as the class being described reads it, wherever the field is
-         * declared: a Kotlin class's property as [isKotlinRequired] says; a Java class's primitive its creator takes (a
-         * record's component, a `@JsonCreator`'s parameter), which Wow's JSON refuses a body without.
-         */
-        fun required(field: FieldScope): Boolean {
-            val described = field.declarationDetails.schemaTargetType.erasedType
-            return if (described.isAnnotationPresent(Metadata::class.java)) {
-                isKotlinRequired(field)
-            } else {
-                field.type.erasedType.isPrimitive && propertyOf(field)?.constructorParameter != null
-            }
-        }
-
         /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
         private fun writeOnly(field: FieldScope): Boolean {
             val property = getBeanDescriptionForClass(field.declaringType).findProperties()
@@ -653,32 +616,5 @@ internal class SchemaIntrospector(
 
         /** The body classes of the system commands a fragment may list, by their full names. */
         val SYSTEM_BODIES: Map<String, Class<*>> = SystemCommandGroups.LISTED_BY_A_CONTRACT.commands
-
-        private fun kotlinProperty(field: FieldScope) =
-            if (field.declaringType.erasedType.isAnnotationPresent(Metadata::class.java)) {
-                runCatching { field.rawMember.kotlinProperty }.getOrNull()
-            } else {
-                null
-            }
-
-        /**
-         * A Kotlin property is required when it is non-null and no reader leaves it out: its constructor parameter has
-         * no default, or it is not a constructor parameter (a property of the class body, which Jackson always writes).
-         * The constructor is the described class's where it takes the property, else the declaring class's: a subclass
-         * that does not take an inherited property leaves it as its declaring class reads it. The cases of a class
-         * over one of the other language and of a secondary constructor are #7728's.
-         */
-        fun isKotlinRequired(field: FieldScope): Boolean {
-            val property = kotlinProperty(field) ?: return false
-            // The described class's constructor where it takes the property, else the declaring class's, as before.
-            val parameter = parameterOf(field.declarationDetails.schemaTargetType.erasedType, field.declaredName)
-                ?: parameterOf(field.declaringType.erasedType, field.declaredName)
-                ?: return !property.returnType.isMarkedNullable
-            return !parameter.isOptional && !parameter.type.isMarkedNullable
-        }
-
-        /** The parameter [name] of [type]'s primary constructor, or null when it has none of that name. */
-        private fun parameterOf(type: Class<*>, name: String): KParameter? =
-            runCatching { type.kotlin.primaryConstructor }.getOrNull()?.parameters?.firstOrNull { it.name == name }
     }
 }

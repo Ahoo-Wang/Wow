@@ -14,7 +14,11 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.cfg.PackageVersion
 
 /** A Kotlin class whose property's type is inferred from a Java method's: a platform type, which may hold `null`. */
 class PlatformTyped {
@@ -53,9 +57,8 @@ class KotlinOptionalName(tag: String?) : KotlinNamed(tag ?: "none")
  * whatever marks it, since Wow's JSON reads one a body leaves out as `null` and writes it back so; a Java primitive
  * never does. A Kotlin property of a platform type does. And a primitive the described class's creator takes is
  * required, as Wow's JSON refuses a body without it. A Kotlin property is required as the constructor that takes it
- * says: the described class's, else, for one it does not take, the declaring class's. A Kotlin class over a Java one,
- * a Java class over a Kotlin one whose creator forwards a reference, a secondary constructor and `required = true`
- * are #7728's.
+ * says: the creator Jackson reads the described class through, and a property it does not take is required only as a
+ * non-null Kotlin property of a class body ([Requiredness]; the shapes of #7728 are [CreatorRequirednessTest]'s).
  */
 class JavaNullabilityTest {
     private fun defsOf(type: Class<*>): Map<String, Any?> =
@@ -111,6 +114,24 @@ class JavaNullabilityTest {
         val bean = schemaOf(JavaNullsBean::class.java)
         bean.required().assert().containsExactly("count")
         takesNull(bean.property("tally")).assert().isFalse()
+    }
+
+    /**
+     * What Wow's JSON does with a body without a primitive a Java creator takes, which the schema says is required: Boot's
+     * Jackson (3.1, `test`) refuses it, and the Jackson springdoc lifts an application to (3.2, `testOnSpringdocJackson`)
+     * reads it as `0`. A `null` is refused by both. Asserted as each does it today (#7760, found by #7728's review); the
+     * schema keeps the answer above.
+     */
+    @Test
+    fun `a body without a primitive a Java creator takes is refused by Jackson 3_1 and read as 0 by 3_2`() {
+        schemaOf(JavaCountedSub::class.java).required().assert().containsExactly("count")
+        val nulled = """{"count":null,"label":"l"}"""
+        assertThrows<DatabindException> { WowJson.mapper.readValue(nulled, JavaCountedSub::class.java) }
+        val leftOut = """{"label":"l"}"""
+        when (PackageVersion.VERSION.minorVersion) {
+            1 -> assertThrows<DatabindException> { WowJson.mapper.readValue(leftOut, JavaCountedSub::class.java) }
+            else -> WowJson.mapper.readValue(leftOut, JavaCountedSub::class.java).count.assert().isZero()
+        }
     }
 
     @Test
