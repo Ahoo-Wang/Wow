@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.mask.written
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.QueryModel
@@ -129,7 +130,7 @@ class ScheduledCommandSchemasTest {
     /** The command a schedule [event] answers, read and published. */
     private fun answered(event: String): List<String> = listOf(
         masks.event(type, Schedules.SCHEDULE_SET, 1, WowJson.mapper.readTree(event))["command"].toString(),
-        checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(
+        checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false)).written(
             WowJson.mapper.readTree(event),
         )["command"].toString(),
     )

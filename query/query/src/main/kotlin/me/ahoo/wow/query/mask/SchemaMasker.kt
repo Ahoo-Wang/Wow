@@ -29,18 +29,29 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * Masks a response record of a schema in place: first removes what the schema marks write-only and what it does not
- * declare (its `declared` walk, [DeclaredOnly]), then replaces each sensitive value by its mask (its `definition`,
- * [QueryMaskDefinition]).
+ * Masks a response record of a schema in place: first removes what the schema marks write-only, what it does not
+ * declare and what is of another JSON kind than it admits (its `declared` walk, [DeclaredOnly]), then replaces each
+ * sensitive value by its mask (its `definition`, [QueryMaskDefinition]), checking the kind of each value on a mask's
+ * path against its schema: a value a mask lies at or below that is of another kind fails the read.
  */
 internal class SchemaMasker private constructor(
     private val definition: QueryMaskDefinition?,
-    private val declared: DeclaredOnly?,
+    private val declared: DeclaredOnly.Walk?,
 ) {
     fun mask(node: ObjectNode): ObjectNode {
-        declared?.prune(node)
-        definition?.let { visitSingle(node, it.root) }
+        changes(node)
         return node
+    }
+
+    /**
+     * [node] masked in place, as [mask] masks it: whether that changed it. The walk says whether it left something out
+     * ([DeclaredOnly.Walk.prune]); a schema that masks a value is taken to change every record, as a writer rewrote
+     * such a record before (#7827).
+     */
+    fun changes(node: ObjectNode): Boolean {
+        val leftOut = declared?.prune(node) == true
+        definition?.let { visitSingle(node, it.root) }
+        return leftOut || definition != null
     }
 
     private fun visit(node: JsonNode, group: QueryMaskDefinition.MaskGroup): JsonNode =
@@ -177,14 +188,19 @@ internal class SchemaMasker private constructor(
 
     companion object {
         /**
-         * The masker of [schema]'s responses, or `null` when they mask and remove nothing; with [revealsDisplay], of a
-         * query that reveals `DISPLAY` values, which masks `CONFIDENTIAL` ones alone. A read's masker answers only what
-         * the schema declares ([QueryModelSchema.declaredOnly]); a writer's, which stores or publishes the node's own
-         * serialisation, does not ([prunes] false). Both remove a write-only property ([QueryModelSchema.removalOnly]).
+         * The masker of [schema]'s responses, or `null` when they mask and leave out nothing; with [revealsDisplay], of
+         * a query that reveals `DISPLAY` values, which masks `CONFIDENTIAL` ones alone. A read's masker and a writer's,
+         * which stores or publishes what a reader takes as a read, are one (#7827): each answers only what the schema
+         * describes and removes a write-only property ([QueryModelSchema.declaredOnly]), telling [drops] what it leaves
+         * out (a [Drops.writer] tells of the undeclared names it leaves out too).
          */
-        fun create(schema: QueryModelSchema, revealsDisplay: Boolean = false, prunes: Boolean = true): SchemaMasker? {
+        fun create(
+            schema: QueryModelSchema,
+            revealsDisplay: Boolean = false,
+            drops: Drops = Drops("the ${schema.model} model", writer = false),
+        ): SchemaMasker? {
             val definition = if (revealsDisplay) schema.revealedMaskDefinition else schema.maskDefinition
-            val declared = if (prunes) schema.declaredOnly else schema.removalOnly
+            val declared = (if (revealsDisplay) schema.revealedDeclaredOnly else schema.declaredOnly)?.walk(drops)
             return if (definition == null && declared == null) null else SchemaMasker(definition, declared)
         }
     }

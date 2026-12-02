@@ -146,38 +146,55 @@ class PayloadMasksTest {
         // A revealing read is no exception, and the mask a writer takes is the same.
         masks.event(ManifestFixtures.ORDER, "OrderRefunded", 1, body, revealsDisplay = true).isNull.assert().isTrue()
         val published = masks.eventMaskOf(ManifestFixtures.ORDER, "OrderRefunded", revealsDisplay = true)!!
-        published(body).isNull.assert().isTrue()
+        published.written(body).isNull.assert().isTrue()
         // What masks nothing masks nothing it does not know either.
         PayloadMasks.NONE.event(ManifestFixtures.ORDER, "OrderRefunded", 1, body).assert().isSameAs(body)
         PayloadMasks.NONE.eventMaskOf(ManifestFixtures.ORDER, "OrderRefunded", revealsDisplay = false).assert().isNull()
     }
 
     @Test
-    fun `the state mask a writer takes should be the state read's, and none for a type that masks nothing`() {
+    fun `the state mask a writer takes should be the state read's, and none for a type whose schema says nothing`() {
         val raw = """{"password":"secret","phone":"13812345678","email":"a@b.c","address":{"street":"main"}}"""
         val mask = masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)!!
-        mask(tree(raw)).assert().isEqualTo(masks.state(ManifestFixtures.ORDER, tree(raw)))
-        mask(tree(raw))["email"].asString().assert().isEqualTo("[redacted]")
+        mask.written(tree(raw)).assert().isEqualTo(masks.state(ManifestFixtures.ORDER, tree(raw)))
+        mask.written(tree(raw))["email"].asString().assert().isEqualTo("[redacted]")
         val revealing = masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = true)!!
-        revealing(tree(raw)).assert().isEqualTo(masks.state(ManifestFixtures.ORDER, tree(raw), revealsDisplay = true))
-        revealing(tree(raw))["phone"].asString().assert().isEqualTo("13812345678")
+        revealing.written(
+            tree(raw)
+        ).assert().isEqualTo(masks.state(ManifestFixtures.ORDER, tree(raw), revealsDisplay = true))
+        revealing.written(tree(raw))["phone"].asString().assert().isEqualTo("13812345678")
         masks.stateMaskOf(AggregateType("shop", "other"), revealsDisplay = false).assert().isNull()
+        // A state of no structure says nothing to hold it to; one that is an object of nothing sensitive is walked
+        // as a read walks it, a value of another kind left out (#7827), where it once had no writer's mask.
+        val unstated = manifest.copyWith(
+            defs = manifest.defs + mapOf(ManifestFixtures.ORDER_STATE to emptyMap<String, Any?>())
+        )
+        PayloadMasks(unstated).stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false).assert().isNull()
         val unmarked = mapOf(ManifestFixtures.ORDER_STATE to mapOf("type" to "object"))
         val plain = manifest.copyWith(defs = manifest.defs + unmarked)
-        PayloadMasks(plain).stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false).assert().isNull()
+        checkNotNull(
+            PayloadMasks(plain).stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)
+        ).written(tree("[1]"))
+            .isNull.assert().isTrue()
     }
 
     @Test
-    fun `the event mask a writer takes should be the event read's, found by name or alias, none where nothing masks`() {
+    fun `the event mask a writer takes should be the event read's, found by name or alias`() {
         val raw = """{"phone":"13812345678","sku":"s"}"""
         listOf("OrderPlaced", "order_placed", "shop.order.OrderPlaced", "shop.order.order_placed").forEach { name ->
             val mask = masks.eventMaskOf(ManifestFixtures.ORDER, name, revealsDisplay = false)!!
-            mask(tree(raw)).assert().isEqualTo(masks.event(ManifestFixtures.ORDER, name, 1, tree(raw)))
-            mask(tree(raw))["phone"].asString().assert().isEqualTo("138****5678")
+            mask.written(tree(raw)).assert().isEqualTo(masks.event(ManifestFixtures.ORDER, name, 1, tree(raw)))
+            mask.written(tree(raw))["phone"].asString().assert().isEqualTo("138****5678")
         }
-        // Its one sensitive value is DISPLAY: the masks of a read that reveals DISPLAY values mask nothing of it.
-        masks.eventMaskOf(ManifestFixtures.ORDER, "shop.order.OrderPlaced", revealsDisplay = true).assert().isNull()
-        masks.eventMaskOf(ManifestFixtures.ORDER, "OrderNoted", revealsDisplay = false).assert().isNull()
+        // Its one sensitive value is DISPLAY: the masks of a read that reveals DISPLAY values leave it raw, and still
+        // leave out what its schema does not describe (#7827), as a schema of nothing sensitive does.
+        val revealing =
+            checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, "shop.order.OrderPlaced", revealsDisplay = true))
+        revealing.written(tree(raw))["phone"].asString().assert().isEqualTo("13812345678")
+        listOf(revealing, checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, "OrderNoted", revealsDisplay = false)))
+            .forEach { mask ->
+                mask.written(tree("""{"phone":{"raw":"13812345678"}}""")).toString().assert().isEqualTo("{}")
+            }
         PayloadMasks.NONE.eventMaskOf(ManifestFixtures.ORDER, "OrderPlaced", revealsDisplay = false).assert().isNull()
     }
 

@@ -19,7 +19,7 @@ import me.ahoo.wow.test.matrix.KnownDifference
 object ShapeRows {
     val ALL: List<ShapeCase> =
         UnreadKeyRows.ALL + DottedNameRows.ALL + FragmentRows.ALL + QueryConstantRows.ALL + WrittenValueRows.ALL +
-            UnionRows.ALL + AnyGetterRows.ALL
+            UnionRows.ALL + AnyGetterRows.ALL + UndescribedValueRows.ALL
 }
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
@@ -41,7 +41,7 @@ object ShapeKnownDifferences {
     /**
      * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's
      * JSON writes: the state and event reads drop it as undeclared, and a query naming it is refused. The published
-     * stream keeps it as written.
+     * stream drops it too, since a writer's mask answers only what the schema declares (#7827).
      */
     private fun allowGetters(): List<KnownDifference<ShapeAnswer>> {
         val row = QueryConstantRows.ALLOW_GETTERS.key
@@ -59,6 +59,12 @@ object ShapeKnownDifferences {
                 ShapeAnswer.Read(mapOf("event#/draft" to Leaf.ABSENT)),
             ),
             KnownDifference(row, ShapeColumn.QUERY.key, 7717, ShapeAnswer.Refused(ShapePhrases.UNKNOWN_FIELD)),
+            KnownDifference(
+                row,
+                ShapeColumn.PUBLISHED_STREAM.key,
+                7717,
+                ShapeAnswer.Read(mapOf("state#/draft" to Leaf.ABSENT, "event#/draft" to Leaf.ABSENT)),
+            ),
         )
     }
 }

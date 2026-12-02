@@ -38,6 +38,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.mask.Drops
 import me.ahoo.wow.query.memory.InMemoryFilters
 import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import me.ahoo.wow.query.memory.RecordScope
@@ -98,6 +99,9 @@ class QueryAdmission @InternalWowApi constructor(
     /** The model the queries read, which [authorizer] is told. */
     private val model: QueryModel = QueryModel.SNAPSHOT,
 ) {
+    /** Where a read of [model] tells what its masks leave out, naming the model and [aggregateType]. */
+    private val drops: Drops = Drops("the $model model of $aggregateType", writer = false)
+
     private val filters = filters.sortedBy(QueryFilter::order)
     private val policies = policies.sortedBy(QueryPolicy::order)
 
@@ -185,7 +189,9 @@ class QueryAdmission @InternalWowApi constructor(
         schema: QueryModelSchema,
         caller: QueryCaller,
     ): ObjectNode? =
-        record.takeIf(recordFilter(selection, schema, caller))?.let { schema.maskRecord(it, caller.revealsDisplay) }
+        record.takeIf(recordFilter(selection, schema, caller))?.let {
+            schema.maskRecord(it, caller.revealsDisplay, drops)
+        }
 
     /** The in-memory condition [admitRecord] evaluates on the record [selection] chooses. */
     private suspend fun recordFilter(

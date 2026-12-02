@@ -78,16 +78,22 @@ class ValueClassMasksTest {
         val masks = PayloadMasks(manifest)
         assertMasked(masks.state(type, sample()), revealsDisplay = false)
         assertMasked(masks.state(type, sample(), revealsDisplay = true), revealsDisplay = true)
-        assertMasked(checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(sample()), revealsDisplay = false)
-        assertMasked(checkNotNull(masks.stateMaskOf(type, revealsDisplay = true))(sample()), revealsDisplay = true)
+        assertMasked(
+            checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(sample()),
+            revealsDisplay = false
+        )
+        assertMasked(
+            checkNotNull(masks.stateMaskOf(type, revealsDisplay = true)).written(sample()),
+            revealsDisplay = true
+        )
         assertMasked(masks.event(type, "Changed", 1, sample()), revealsDisplay = false)
         assertMasked(masks.event(type, "Changed", 1, sample(), revealsDisplay = true), revealsDisplay = true)
         assertMasked(
-            checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = false))(sample()),
+            checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = false)).written(sample()),
             revealsDisplay = false,
         )
         assertMasked(
-            checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = true))(sample()),
+            checkNotNull(masks.eventMaskOf(type, "Changed", revealsDisplay = true)).written(sample()),
             revealsDisplay = true,
         )
     }

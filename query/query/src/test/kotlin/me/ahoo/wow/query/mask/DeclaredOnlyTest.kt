@@ -33,9 +33,8 @@ import tools.jackson.databind.JsonNode
 /**
  * A masked read answers only what its schema declares (#7243): a property of a closed object (a class, or a schema
  * of `properties` and no `additionalProperties`) that the schema does not declare is removed from a state, from an
- * event's body at a name and revision the node knows, and from a scheduled command, on the read paths, and on the
- * writer's for a scheduled command alone (#7403). An open object, a typed map's or a free one, keeps its properties;
- * a writer's mask of a state or an event's body removes nothing.
+ * event's body at a name and revision the node knows, and from a scheduled command, on the read paths and on the
+ * writer's alike (#7403, #7827). An open object, a typed map's or a free one, keeps its properties.
  */
 class DeclaredOnlyTest {
     private val type = ManifestFixtures.ORDER
@@ -125,20 +124,29 @@ class DeclaredOnlyTest {
     }
 
     @Test
-    fun `a writer's masks remove nothing but from a scheduled command, and a state of nothing sensitive has none`() {
+    fun `a writer's masks answer only what the schema declares, as a read's do, a state of nothing sensitive's too`() {
+        // Until #7827 a writer's mask of a state or an event's body removed nothing undeclared (`"card":"c"` was kept,
+        // an event of nothing sensitive had no mask, and a state of nothing sensitive was published as its text).
         val sensitive = checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))
-        sensitive(json("""{"phone":"13812345678","card":"c"}""")).toString()
-            .assert().isEqualTo("""{"phone":"***********","card":"c"}""")
-        masks.eventMaskOf(type, "Ordered", revealsDisplay = false).assert().isNull()
+        sensitive.written(json("""{"phone":"13812345678","card":"c"}""")).toString()
+            .assert().isEqualTo("""{"phone":"***********"}""")
+        checkNotNull(
+            masks.eventMaskOf(type, "Ordered", revealsDisplay = false)
+        ).written(json("""{"sku":"s","added":"x"}"""))
+            .toString().assert().isEqualTo("""{"sku":"s"}""")
         // A scheduled command is another node's serialisation, of a type with no revision: the writer, as a read, answers
         // only what its command type's schema declares (#7403).
         val scheduled = checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))
-        scheduled(json("""{"commandType":"${type.context}.${type.name}.Remind","command":{"note":"n","x":1}}"""))
+        scheduled.written(
+            json("""{"commandType":"${type.context}.${type.name}.Remind","command":{"note":"n","x":1}}""")
+        )
             .get("command").toString().assert().isEqualTo("""{"note":"n"}""")
-        // A state of nothing sensitive has no writer's mask: a sink publishes its text as it is.
-        PayloadMasks(manifest.withState("Plain")).stateMaskOf(type, revealsDisplay = false).assert().isNull()
-        PayloadMasks(manifest.withState("Plain")).state(type, json("""{"sku":"s","x":1}""")).toString()
-            .assert().isEqualTo("""{"sku":"s"}""")
+        val plain = PayloadMasks(manifest.withState("Plain"))
+        checkNotNull(
+            plain.stateMaskOf(type, revealsDisplay = false)
+        ).written(json("""{"sku":"s","x":1,"line":{"qty":1,"y":2}}"""))
+            .toString().assert().isEqualTo("""{"sku":"s","line":{"qty":1}}""")
+        plain.state(type, json("""{"sku":"s","x":1}""")).toString().assert().isEqualTo("""{"sku":"s"}""")
     }
 
     @Test

@@ -99,8 +99,9 @@ class StateViewMasksTest {
         }
 
     @Test
-    fun `a type without sensitive fields should have no mask, its states written unchanged`() = runBlocking<Unit> {
-        PayloadMasks(shopManifest()).stateMaskOf(ORDER, revealsDisplay = false).assert().isNull()
+    fun `a type without sensitive fields should have its states written unchanged`() = runBlocking<Unit> {
+        // Its state is an object: a mask holds a state to that kind (#7827), where once there was none.
+        PayloadMasks(shopManifest()).stateMaskOf(ORDER, revealsDisplay = false).assert().isNotNull()
         val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
         WowCoCacheAutoConfiguration.sinksOf(
             listOf("shop.order"),

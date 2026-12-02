@@ -136,6 +136,11 @@ class QueryFieldDeclaration @InternalWowApi constructor(
      * mask remove by their name, whatever they hold: never answered nor published.
      */
     internal val removed: Set<String> = emptySet(),
+    /**
+     * This object's properties whose names no query path takes (`名字`, `a.b`), by their declarations: no field of
+     * the model, each still held to its schema by a masked value's walk (`DeclaredOnly`, #7827).
+     */
+    internal val unqueried: Map<String, QueryFieldDeclaration> = emptyMap(),
 ) {
     /** This QueryFieldDeclaration with the given values replaced; for Wow's own query rewriting. */
     @InternalWowApi
@@ -205,6 +210,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         deprecated: DeclarationValue<QueryDeprecation?> = this.deprecated,
         text: DeclarationValue<Boolean> = this.text,
         closed: DeclarationValue<Set<String>> = this.closed,
+        unqueried: Map<String, QueryFieldDeclaration> = this.unqueried,
     ): QueryFieldDeclaration = QueryFieldDeclaration(
         title,
         description,
@@ -226,6 +232,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         text,
         closed,
         removed,
+        unqueried,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -239,7 +246,8 @@ class QueryFieldDeclaration @InternalWowApi constructor(
             "kind=$kind, properties=$properties, items=$items, additionalProperties=$additionalProperties, " +
             "alternatives=$alternatives, semanticType=$semanticType, maskRule=$maskRule, variant=$variant, " +
             "aliases=$aliases, deprecated=$deprecated, text=$text, closed=$closed" +
-            (if (removed.isEmpty()) ")" else ", removed=$removed)")
+            (if (removed.isEmpty()) "" else ", removed=$removed") +
+            (if (unqueried.isEmpty()) ")" else ", unqueried=$unqueried)")
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -262,6 +270,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         text,
         closed,
         removed,
+        unqueried,
     )
 
     companion object {
@@ -380,7 +389,18 @@ internal fun QueryFieldDeclaration.merge(
     deprecated = deprecated.merge(higher.deprecated, field, "deprecated", rejectDifferent),
     text = text.merge(higher.text, field, "text", rejectDifferent),
     closed = closed.mergeClosed(higher.closed),
-).copyRemoving(removed + higher.removed)
+).copyRemoving(removed + higher.removed, unqueried = mergeUnqueried(higher, field, rejectDifferent))
+
+/** The properties no query path takes of this declaration and [higher]'s, one of both names merged as a field is. */
+private fun QueryFieldDeclaration.mergeUnqueried(
+    higher: QueryFieldDeclaration,
+    field: String,
+    rejectDifferent: Boolean,
+): Map<String, QueryFieldDeclaration> = (unqueried.keys + higher.unqueried.keys).associateWith { name ->
+    listOfNotNull(unqueried[name], higher.unqueried[name]).reduce { lower, upper ->
+        lower.merge(upper, "$field.$name", rejectDifferent)
+    }
+}
 
 /**
  * The value types of this declaration merged over [lower]. A declaration of kind `OBJECT` over an opaque value
@@ -556,6 +576,7 @@ private fun QueryFieldDeclaration.preserveMasks(
     }
     return replacement.copyRemoving(
         removed + replacement.removed,
+        unqueried = unqueried + replacement.unqueried,
         closed = closed.mergeClosed(replacement.closed),
         maskRule = maskRule.mergeMaskRule(replacement.maskRule, field),
         properties = if (children.isEmpty()) replacement.properties else DeclarationValue.Set(children),

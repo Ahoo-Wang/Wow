@@ -54,16 +54,23 @@ import java.util.concurrent.ConcurrentHashMap
  * ([me.ahoo.wow.query.QueryCaller.revealsDisplay]) is masked by the schema's `CONFIDENTIAL` masks alone, compiled on
  * its first such read.
  *
- * **A read answers only what its schema declares** ([DeclaredOnly]): a property of a closed object that the schema
+ * **A read answers only what its schema describes** ([DeclaredOnly]): a property of a closed object that the schema
  * does not declare is removed from a state, from the body of an event the Manifest knows at its revision, and from a
- * scheduled command, such as one a newer node's version added, which could be sensitive there. An open object, a typed
- * map's or a free one, keeps its properties.
+ * scheduled command, such as one a newer node's version added, which could be sensitive there; and a value of another
+ * JSON kind than its schema admits is left out (a property removed, an array's element `null`, a payload's root `null`).
+ * An open object, a typed map's or a free one, keeps its properties, each held to its values' schema.
  *
  * They are the node's [StateMasks] too ([stateMaskOf], [eventMaskOf]): a writer that stores or publishes a state or an
  * event's body where a reader takes it as a read, the state view cache's sink or the transport sink, masks it by the
- * very masks a read applies, without removing what the schema does not declare: what it publishes is the node's own
- * serialisation, and a state of nothing sensitive is published as its text. An event is found by its name once, then
- * by the name it was asked by.
+ * very masks a read applies, what the schema does not describe left out as a read leaves it (#7827). The node's own
+ * serialisation is not trusted to be what its schema describes: wherever Wow's JSON writes a value otherwise than the
+ * generated schema says (a value class over a class, a `@JsonValue` member, a value held as an interface), a writer that
+ * kept it would publish and cache a value no read answers, a `CONFIDENTIAL` one among them. A writer's mask is not null
+ * wherever the schema describes a structure, so such a state is parsed and walked before it is written; it answers null
+ * for a payload it changed nothing of, one it left nothing out of whose schema masks no value, so the writer writes the
+ * codec's text as it is, its bytes kept ([StateMasks]). What a mask
+ * leaves out is told once per schema and path ([Drops]), a writer's undeclared names too. An event is found by its name
+ * once, then by the name it was asked by.
  *
  * A schedule's event, `wow.schedule.ScheduleSet`, holds the body of the command it will send: that `command` is masked
  * as a body of its command type (`commandType`, `context.aggregate.Command`) is, by its schema in [manifest] or, for a
@@ -140,7 +147,7 @@ class PayloadMasks(
             }.forEach { (payload, schema) ->
                 try {
                     masker(MaskKey(context.name, schema))
-                    masker(MaskKey(context.name, schema, prunes = false))
+                    masker(MaskKey(context.name, schema, writer = true))
                 } catch (failure: RuntimeException) {
                     refusals.failed("$payload, $schema", failure)
                 }
@@ -149,9 +156,9 @@ class PayloadMasks(
         refusals.complete()
     }
 
-    override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
+    override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         val aggregate = aggregate(type) ?: return null
-        return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))
+        return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, writer = true))
     }
 
     /** The masked fields of a state of [type], by their paths within the state: those [state] masks it at. */
@@ -217,28 +224,30 @@ class PayloadMasks(
 
     /**
      * The mask of the body of [type]'s event named [event], at its current revision, as [event] masks it: one that
-     * masks the body whole when the Manifest does not know the event; null when its schema masks nothing. A schedule's
-     * event is masked as a read masks it, its command answering only what its command type's schema declares.
+     * masks the body whole when the Manifest does not know the event; null when its schema masks and leaves out
+     * nothing. A schedule's event is masked as a read masks it, its command answering only what its command type's
+     * schema describes.
      */
-    override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
+    override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         if (event == Schedules.SCHEDULE_SET) {
-            return { body -> scheduled(body, revealsDisplay) }
+            return { body -> scheduledWritten(body, revealsDisplay) }
         }
         if (event in FRAMEWORK_EVENTS) {
             return null
         }
         val schema = eventSchema(type, event) ?: return if (masksUnknown) WHOLE else null
-        return maskOf(MaskKey(type.context, schema.ref, revealsDisplay, prunes = false))
+        return maskOf(MaskKey(type.context, schema.ref, revealsDisplay, writer = true))
     }
 
     /**
      * [body], a schedule's event, with the command it holds masked as a body of its command type, answering only what
-     * that schema declares; masked in place. A read and a writer alike: the command is another node's serialisation.
+     * that schema describes; masked in place. A read and a writer alike ([scheduledWritten]): the command is another
+     * node's serialisation.
      */
     private fun scheduled(body: JsonNode, revealsDisplay: Boolean): JsonNode {
         val event = body as? ObjectNode ?: return unknown(body)
         val command = event.get(COMMAND) ?: return event
-        val schema = event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
+        val schema = commandSchemaOf(event)
         if (schema == null || !command.isObject) {
             event.set(COMMAND, unknown(command))
             return event
@@ -246,6 +255,25 @@ class PayloadMasks(
         event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source), command))
         return event
     }
+
+    /** [body] masked as [scheduled] masks it, for a writer: null when that changed nothing ([written]). */
+    private fun scheduledWritten(body: JsonNode, revealsDisplay: Boolean): JsonNode? {
+        val event = body as? ObjectNode ?: return WHOLE(body)
+        val command = event.get(COMMAND) ?: return null
+        val schema = commandSchemaOf(event)
+        if (schema == null || !command.isObject) {
+            if (!masksUnknown) return null
+            event.set(COMMAND, WHOLE(command))
+            return event
+        }
+        val masker = masker(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source, writer = true))
+        event.set(COMMAND, written(masker ?: return null, command) ?: return null)
+        return event
+    }
+
+    /** The schema of the command a schedule's [event] holds, by its command type; null when the node holds none. */
+    private fun commandSchemaOf(event: ObjectNode): CommandSchema? =
+        event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
 
     /** [payload] masked whole, as what the node finds no schema for is; as it is for [NONE]. */
     private fun unknown(payload: JsonNode): JsonNode = if (masksUnknown) WHOLE(payload) else payload
@@ -277,12 +305,22 @@ class PayloadMasks(
         Manifest.isSchemaRef(ref) && Manifest.schemaKey(ref) in manifest.defs
 
     /**
-     * The mask of [key]'s schema, its masker compiled now: null when it masks and removes nothing. A writer's removes
-     * the write-only properties and masks, without trimming (#7711).
+     * The mask of [key]'s schema, its masker compiled now: null when it masks and leaves out nothing. A writer's is a
+     * read's: it removes the write-only properties (#7711) and leaves out what the schema does not describe (#7827). It
+     * answers null for a payload it changed nothing of ([written]).
      */
-    private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode)? {
+    private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode?)? {
         val masker = masker(key) ?: return null
-        return { payload -> mask(masker, payload) }
+        return { payload -> written(masker, payload) }
+    }
+
+    /**
+     * [payload] masked by [masker] in place for a writer: null when that changed nothing, so the writer writes the
+     * payload as it was given, its text kept ([StateMasks]); the masked payload, `null` for a root of another kind.
+     */
+    private fun written(masker: SchemaMasker, payload: JsonNode): JsonNode? {
+        val record = JsonNodeFactory.instance.objectNode().set(PAYLOAD.path, payload)
+        return if (masker.changes(record)) record.get(PAYLOAD.path) else null
     }
 
     /**
@@ -327,15 +365,20 @@ class PayloadMasks(
         return mask(masker, payload)
     }
 
+    /** [payload] masked by [masker]; `null` when its root is of another JSON kind than its schema admits. */
     private fun mask(masker: SchemaMasker, payload: JsonNode): JsonNode {
         val record = JsonNodeFactory.instance.objectNode().set(PAYLOAD.path, payload)
         return masker.mask(record).get(PAYLOAD.path)
     }
 
-    /** The masker of [key]'s schema ([schema]); null when it masks nothing. */
+    /**
+     * The masker of [key]'s schema ([schema]); null when it masks and leaves out nothing. What it leaves out is told
+     * naming the schema ([Drops]).
+     */
     private fun compile(key: MaskKey): SchemaMasker? {
         val schema = schema(SchemaKey(key.context, key.schema, key.source)) ?: return null
-        return SchemaMasker.create(schema, key.revealsDisplay, key.prunes)
+        val subject = "the payload of ${key.schema} in ${key.context}" + if (key.source > 0) ", a peer's contract" else ""
+        return SchemaMasker.create(schema, key.revealsDisplay, Drops(subject, key.writer, within = PAYLOAD.path))
     }
 
     private fun schema(key: SchemaKey): QueryModelSchema? =
@@ -353,15 +396,15 @@ class PayloadMasks(
     }
 
     /**
-     * A schema to mask by: [schema] of [context], in the Manifest [source] of [manifests] (the node's own: 0); a read's
-     * mask answers only what it declares, a writer's of a state or an event's body does not ([prunes] false).
+     * A schema to mask by: [schema] of [context], in the Manifest [source] of [manifests] (the node's own: 0), for a
+     * read or a [writer]: both answer only what it describes, and a writer's tells of the undeclared names it leaves out.
      */
     private data class MaskKey(
         val context: String,
         val schema: String,
         val revealsDisplay: Boolean = false,
         val source: Int = 0,
-        val prunes: Boolean = true,
+        val writer: Boolean = false,
     )
 
     /** A schema to compile: [schema] of [context], in the Manifest [source] of [manifests] (the node's own: 0). */

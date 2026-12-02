@@ -250,6 +250,8 @@ internal class ManifestSchemaReader(
         val properties = linkedMapOf<String, QueryFieldDeclaration>()
         // The names the schema declares that no query path names: a closed object holds them too.
         val unqueried = linkedSetOf<String>()
+        // Those of them it describes, which a masked value's walk holds to their schemas all the same (#7827).
+        val described = linkedMapOf<String, QueryFieldDeclaration>()
         val removed = linkedSetOf<String>()
         (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
             name as String
@@ -268,6 +270,7 @@ internal class ManifestSchemaReader(
                     )
                 }
                 unqueried += name
+                described[name] = read(property, "$field.$name", resolving)
                 return@forEach
             }
             // Only a listed property states it: the `required` of `allOf` is that of all its parts together.
@@ -283,6 +286,7 @@ internal class ManifestSchemaReader(
             additionalProperties = additional?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             closed = if (schema.closes()) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
             removed = removed,
+            unqueried = described,
         )
     }
 
@@ -447,8 +451,10 @@ private fun QueryFieldDeclaration.settled(field: String): QueryFieldDeclaration 
         }
         else -> DeclarationValue.Set(values.map { it.valueType() }.toCollection(linkedSetOf()))
     }
-    return copy(
+    return copyRemoving(
+        removed,
         valueTypes = types,
+        unqueried = unqueried.mapValues { (name, property) -> property.settled("$field.$name") },
         properties = properties.mapSet { it.mapValues { (name, property) -> property.settled("$field.$name") } },
         items = items.mapSet { it?.settled(field) },
         additionalProperties = additionalProperties.mapSet { it?.settled("$field.{key}") },

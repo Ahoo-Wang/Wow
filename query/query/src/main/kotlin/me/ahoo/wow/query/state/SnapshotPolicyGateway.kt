@@ -33,8 +33,10 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.maskRecord
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.mask.Drops
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import tools.jackson.databind.node.ObjectNode
@@ -57,11 +59,14 @@ class SnapshotPolicyGateway(
 ) : QueryGateway {
     private val admission = QueryAdmission(aggregateType, policies = policies, entryPolicy = entryPolicy)
 
+    /** Where a read of the snapshots tells what its masks leave out, naming [aggregateType]. */
+    private val drops = Drops("the ${QueryModel.SNAPSHOT} model of $aggregateType", writer = false)
+
     override suspend fun admitRecord(selection: FilterExpression, record: ObjectNode, caller: QueryCaller): ObjectNode? =
         admission.admitRecord(selection, record, schemaProvider.schema(), caller)
 
     override suspend fun maskRecord(record: ObjectNode, caller: QueryCaller): ObjectNode =
-        schemaProvider.schema().maskRecord(record, caller.revealsDisplay)
+        schemaProvider.schema().maskRecord(record, caller.revealsDisplay, drops)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 

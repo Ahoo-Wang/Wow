@@ -138,7 +138,7 @@ class EventsWriteOnlyFieldsTest {
             """{"events":[{"name":"shop.card.Issued","body":{"pin":"1234","holder":"a"}},""" +
                 """{"name":"shop.card.PinShown","body":{"pin":"5678","holder":"b"}}]}""",
         ) as ObjectNode
-        val events = checkNotNull(SchemaMasker.create(schema, prunes = false)).mask(record)["events"]
+        val events = checkNotNull(SchemaMasker.create(schema)).mask(record)["events"]
         val bodies: List<String> = events.values().map { it["body"].toString() }
         bodies.assert().containsExactly("""{"holder":"a"}""", """{"holder":"b"}""")
     }

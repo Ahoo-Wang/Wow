@@ -399,7 +399,7 @@ class WriteOnlyUnionTableTest {
         val event = """{"commandType":"${type.context}.${type.name}.Charge","command":{"v":$command}}"""
         return listOf(
             masks.event(type, Schedules.SCHEDULE_SET, 1, WowJson.mapper.readTree(event))["command"].toString(),
-            checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(
+            checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false)).written(
                 WowJson.mapper.readTree(event),
             )["command"].toString(),
         )
