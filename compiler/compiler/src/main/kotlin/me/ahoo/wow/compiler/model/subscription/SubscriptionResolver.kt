@@ -142,6 +142,17 @@ internal object SubscriptionResolver {
     /** Every handler context: none is a handler's first parameter. */
     private val CONTEXTS = setOf(SubscriptionContext::class.java.name, SAGA_CONTEXT)
 
+    /**
+     * The problems of the annotations on [processor]'s own functions ([AnnotationSet]): `@Name` names a handler in its
+     * subscription, and nothing on a function that is no handler.
+     */
+    private fun functionAnnotationProblems(processor: KSClassDeclaration, className: String): List<String> =
+        processor.getDeclaredFunctions().toList().flatMap { function ->
+            val handler = HANDLERS.any { function.isHandler(it) }
+            val named = if (handler) null else AnnotationSet.NameSites.PROCESSOR_FUNCTION
+            AnnotationSet.problemsOfFunction(function, "processor $className", named, processor = true)
+        }
+
     fun resolve(
         processor: KSClassDeclaration,
         reactorTypes: Set<String>,
@@ -170,11 +181,7 @@ internal object SubscriptionResolver {
         receiptFunctions.forEach { (receipt, receiptHandlers) ->
             problems += receiptProblems(className, name, kind, receipt, receiptHandlers)
         }
-        processor.getDeclaredFunctions().forEach { function ->
-            val handler = HANDLERS.any { function.isHandler(it) }
-            val named = if (handler) null else AnnotationSet.NameSites.PROCESSOR_FUNCTION
-            problems += AnnotationSet.problemsOfFunction(function, "processor $className", named, processor = true)
-        }
+        problems += functionAnnotationProblems(processor, className)
         problems += straySends(processor, className)
         problems += sameNames(className, name, functions + receiptFunctions.values.flatten() + jobFunctions)
         val jobs = ScheduleJobResolver.handlers(jobFunctions, className, name, kind?.name, reactorTypes, problems)

@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.compiler.model
 
 import com.tschuchort.compiletesting.KotlinCompilation
