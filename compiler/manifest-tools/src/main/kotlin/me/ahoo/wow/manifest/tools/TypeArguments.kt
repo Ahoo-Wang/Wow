@@ -184,6 +184,10 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
 
         private fun element(type: ResolvedType, kotlinType: KType?, context: SchemaGenerationContext): ObjectNode {
             nullableValue(type)?.let { return nullable(it, kotlinType, context) }
+            // A reference is written as its referent, an empty one as null ([ReferenceTypes]).
+            ReferenceTypes.referentOf(type) { context.typeContext.resolve(it) }?.let { referent ->
+                return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context)
+            }
             if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, context)
             return container(type, kotlinType, context) ?: context.createDefinitionReference(type)
         }

@@ -23,7 +23,6 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
@@ -365,6 +364,19 @@ class AnyGetterValueShapesTest {
     }
 
     @Test
+    fun `a Java any-getter of an upper-bounded wildcard is read by its bound`() {
+        refusal(JavaCardExtendsExtras::class.java).assert().contains(
+            "${JavaCardExtendsExtras::class.java.name}'s any-getter entries holds the @Sensitive value " +
+                "${JavaSecretCard::class.java.name}.number",
+        )
+    }
+
+    @Test
+    fun `a Java any-getter of its method's own type variable holds values of unknown kind and generates as before`() {
+        open(JavaMethodVariableExtras::class.java)
+    }
+
+    @Test
     fun `values of unknown kind, a JSON tree, are read as such and generate as before`() {
         open(TreeNodeExtras::class.java)
     }
@@ -394,16 +406,10 @@ class AnyGetterValueShapesTest {
         )
     }
 
-    /**
-     * Not yet refused: the generator describes an `AtomicReference<T>` as an object of no properties, for a property
-     * too, while Wow's JSON writes the value it refers to, so the walk finds nothing below it (#7771, "Found, not
-     * fixed"). Enabled once the generator describes a reference type as what it refers to.
-     */
-    @Disabled("An AtomicReference is described as an object of no properties, for a property too (#7771)")
+    /** An atomic reference is described as what it refers to, as a property of it is ([ReferenceTypes]). */
     @Test
     fun `values written through an atomic reference to a sensitive value are refused`() {
-        val type = IbanReferenceExtras::class.java
-        refusal(type).assert().contains("${type.name}'s any-getter extras")
+        refusesIban(IbanReferenceExtras::class.java)
     }
 
     @Test

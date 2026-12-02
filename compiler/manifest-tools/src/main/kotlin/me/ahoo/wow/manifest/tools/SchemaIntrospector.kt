@@ -285,6 +285,8 @@ internal class SchemaIntrospector(
     ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
         val polymorphic = Polymorphic(schemaOverrides.keys)
+        // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
+        ReferenceTypes.applyTo(builder)
         // A polymorphic property is its type's definition ([Polymorphic]), not alternatives the generator writes per
         // property, which name no base class: ahead of the Jackson module's own resolution.
         builder.forFields().withTargetTypeOverridesResolver { polymorphic.declared(it) }

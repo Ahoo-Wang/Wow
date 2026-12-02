@@ -46,7 +46,8 @@ import java.lang.reflect.WildcardType
  * the values is refused as well, though Wow's JSON does not write it: an entry is answered whole, with nothing removed
  * by name, so a value stored before the mark would be answered as stored.
  *
- * What is read is the values' declared type. A value declared exactly `Any?` (or `Object`) or as a JSON tree is not
+ * What is read is the values' declared type, so the check is as good as the generator's description of it (a reference
+ * is described as its referent, [ReferenceTypes]). A value declared exactly `Any?` (or `Object`) or as a JSON tree is not
  * looked into, as a property of that type is not; one declared as an interface, an abstract or open class with no
  * listed subtypes, or a sealed type with no type id is read as declared, so a sensitive value a subtype holds at run
  * time is not seen. Where the generator stops on the values, as it does on a property of their type (a value class,
