@@ -23,7 +23,6 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
-import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.OnEvent
 import me.ahoo.wow.api.annotation.Projection
@@ -135,6 +134,8 @@ internal object SubscriptionResolver {
     /** The context of every handler of a saga: its `@OnEvent`, receipt and job handlers alike. */
     private val SAGA_CONTEXT = SagaContext::class.java.name
 
+    private val EVENT_ONLY = setOf(ProcessorHandler.EVENT)
+
     /** Every handler context: none is a handler's first parameter. */
     private val CONTEXTS = setOf(SubscriptionContext::class.java.name, SAGA_CONTEXT)
 
@@ -155,7 +156,8 @@ internal object SubscriptionResolver {
         val receiptFunctions = Receipt.entries.associateWith { receipt ->
             processor.getAllFunctions().filter { it.isHandler(receipt.annotation) }.toList()
         }
-        val functions = processor.getAllFunctions().filter { isEventHandler(it) }.toList()
+        // @OnEvent alone declares an event handler, whatever the function's name; a pair is the job's or a receipt's.
+        val functions = processor.getAllFunctions().filter { ProcessorHandler.of(it) == EVENT_ONLY }.toList()
         // A saga's @OnSchedule jobs are handlers of their own.
         val jobFunctions = processor.getAllFunctions().filter { it.isHandler(ScheduleJobResolver.ON_SCHEDULE) }
             .toList()
@@ -244,10 +246,11 @@ internal object SubscriptionResolver {
 
     /** `@Sends` on a function of [processor] that is no handler: it declares what nothing sends. */
     private fun straySends(processor: KSClassDeclaration, className: String): List<String> =
-        processor.getAllFunctions().filter { it.isHandler(SendsResolver.SENDS) && !isHandlerOfAnyKind(it) }.map {
-            "processor $className's function ${it.simpleName.asString()} declares @Sends but is no handler: " +
-                "@Sends goes on a saga's @OnEvent, @OnRejected, @OnCommitted or @OnSchedule handler"
-        }.toList()
+        processor.getAllFunctions().filter { it.isHandler(SendsResolver.SENDS) && ProcessorHandler.of(it).isEmpty() }
+            .map {
+                "processor $className's function ${it.simpleName.asString()} declares @Sends but is no handler: " +
+                    "@Sends goes on a saga's @OnEvent, @OnRejected, @OnCommitted or @OnSchedule handler"
+            }.toList()
 
     /**
      * The problems of the name of the processor [className], its `@Name` [declared] or else its class's: one that
@@ -265,19 +268,7 @@ internal object SubscriptionResolver {
     }
 
     private fun kindProblems(processor: KSClassDeclaration, className: String, kinds: List<Kind>): List<String> = when {
-        // The plain refusal would have the author annotate a base: a processor beside its subclasses (#7520).
-        kinds.isEmpty() && isOpenBase(processor) -> listOf(
-            "processor $className is none of @Projection, @Reactor, @Saga and is neither final nor abstract, so it " +
-                "is read as a processor: only an abstract class or an interface is a base, read through the " +
-                "processors extending it. Make $className abstract if it is a base of processors, or annotate it " +
-                "with its kind if it is one itself; annotated, a base whose subclasses are processors is one more " +
-                "processor, and each event its handlers take is handled by it as well as by each processor " +
-                "extending it",
-        )
-
-        kinds.isEmpty() -> listOf(
-            "processor $className is none of @Projection, @Reactor, @Saga: its class says which kind its handlers are",
-        )
+        kinds.isEmpty() -> ProcessorBases.kindlessProblems(processor, className)
 
         kinds.size > 1 -> listOf(
             "processor $className is ${kinds.joinToString(" and ") { it.label }}: a processor is of exactly one kind",
@@ -319,48 +310,6 @@ internal object SubscriptionResolver {
         }
     }
 
-    /**
-     * Whether [function] is an `@OnEvent` handler (or overrides one), and no receipt handler: `@OnEvent` alone declares
-     * a handler, whatever the function's name.
-     */
-    private fun isEventHandler(function: KSFunctionDeclaration): Boolean =
-        Receipt.entries.none { function.isHandler(it.annotation) } &&
-            !function.isHandler(ScheduleJobResolver.ON_SCHEDULE) &&
-            function.isHandler(ON_EVENT)
-
-    /** Whether [function] is a handler of any kind: `@OnEvent`, `@OnRejected`, `@OnCommitted` or `@OnSchedule`. */
-    private fun isHandlerOfAnyKind(function: KSFunctionDeclaration): Boolean =
-        (Receipt.entries.map { it.annotation } + ON_EVENT + ScheduleJobResolver.ON_SCHEDULE).any {
-            function.isHandler(
-                it
-            )
-        }
-
-    /**
-     * Whether [declaration] is a base class of processors rather than one: an interface or an abstract class with
-     * none of the processor kinds. Its handlers are read through the processors extending it.
-     */
-    fun isProcessorBase(declaration: KSClassDeclaration): Boolean =
-        (declaration.classKind == ClassKind.INTERFACE || Modifier.ABSTRACT in declaration.modifiers) &&
-            isKindless(declaration)
-
-    /**
-     * Whether [declaration] would be a processor base if it were abstract: a class others may extend, Kotlin's `open`
-     * or Java's not `final`, with none of the processor kinds. Not being a base, it is read as a processor. A Java
-     * enum with a constant body is not final either, but no enum can be made abstract.
-     */
-    private fun isOpenBase(declaration: KSClassDeclaration): Boolean =
-        declaration.classKind == ClassKind.CLASS &&
-            (
-                Modifier.OPEN in declaration.modifiers ||
-                    (declaration.origin == Origin.JAVA && Modifier.FINAL !in declaration.modifiers)
-                ) &&
-            isKindless(declaration)
-
-    /** Whether [declaration] has none of the processor kinds, 9.x's included. */
-    private fun isKindless(declaration: KSClassDeclaration): Boolean =
-        (KIND_ANNOTATIONS + REMOVED_KIND_ANNOTATIONS).none { declaration.hasAnnotation(it) }
-
     /** Whether the generated binding can construct [processor], or use it when it [isObject]. */
     private fun constructionProblems(
         processor: KSClassDeclaration,
@@ -369,7 +318,8 @@ internal object SubscriptionResolver {
     ): List<String> =
         buildList {
             val concrete = processor.classKind == ClassKind.CLASS || isObject
-            if (!concrete || Modifier.ABSTRACT in processor.modifiers) {
+            // A sealed class is extended only, as an abstract one is: its constructor is protected (#7752).
+            if (!concrete || ProcessorBases.isBaseClass(processor)) {
                 add(
                     "processor $className is not a concrete class or an object: the generated subscriptions construct it"
                 )

@@ -46,6 +46,8 @@ import me.ahoo.wow.compiler.model.source.ModelSource
 import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
 import me.ahoo.wow.compiler.model.source.SubscriptionSource
 import me.ahoo.wow.compiler.model.subscription.ModuleEvent
+import me.ahoo.wow.compiler.model.subscription.ProcessorBases
+import me.ahoo.wow.compiler.model.subscription.ProcessorHandler
 import me.ahoo.wow.compiler.model.subscription.ScheduleJobResolver
 import me.ahoo.wow.compiler.model.subscription.SubscriptionBinding
 import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
@@ -377,17 +379,12 @@ internal class ModelSymbolProcessor(
 
     private fun processSubscriptions(resolver: Resolver): List<KSAnnotated> {
         // A class with an @OnSchedule job and no kind is a processor too, so its missing kind is refused (#6832).
-        val handlerClasses = listOf(
-            SubscriptionResolver.ON_EVENT,
-            SubscriptionResolver.ON_REJECTED,
-            SubscriptionResolver.ON_COMMITTED,
-            ScheduleJobResolver.ON_SCHEDULE,
-        ).asSequence()
-            .flatMap { resolver.getSymbolsWithAnnotation(it) }
+        val handlerClasses = ProcessorHandler.entries.asSequence()
+            .flatMap { resolver.getSymbolsWithAnnotation(it.annotation) }
             .filterIsInstance<KSFunctionDeclaration>()
             .mapNotNull { it.parentDeclaration as? KSClassDeclaration }
             // A processor base class is read through the processors extending it.
-            .filterNot { SubscriptionResolver.isProcessorBase(it) }
+            .filterNot { ProcessorBases.isProcessorBase(it) }
         val processors = (
             (SubscriptionResolver.KIND_ANNOTATIONS + SubscriptionResolver.REMOVED_KIND_ANNOTATIONS).asSequence()
                 .flatMap { resolver.getSymbolsWithAnnotation(it) }
