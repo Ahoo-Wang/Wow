@@ -218,6 +218,30 @@ class ManifestLoaderTest {
     }
 
     @Test
+    fun `a hand-written fragment whose schema holds a value that reads like a reference starts (#7697)`() {
+        // No definition is named Legacy: each value is a value, and the fragment holds every schema it refers to.
+        val legacy = "#/\$defs/Legacy"
+        val bank = accountManifest(null, "bank")
+        val classLoader = classLoader(BankModels::class.java)
+        listOf(
+            "const" to legacy,
+            "enum" to listOf(legacy),
+            "default" to legacy,
+            "examples" to listOf(legacy),
+            "description" to legacy,
+            "title" to legacy,
+            "x-wow-note" to legacy,
+        ).filterNot { (key, value) ->
+            val kind = mapOf("type" to "string", key to value)
+            val deposit = mapOf("type" to "object", "properties" to mapOf("kind" to kind))
+            fragment("bank", bank.copyWith(defs = bank.defs + ("Deposit" to deposit)))
+
+            runCatching { ManifestLoader(classLoader).load(NODE_SERVICE).defs["Deposit"] == deposit }
+                .getOrElse { false }
+        }.map { it.first }.assert().isEmpty()
+    }
+
+    @Test
     fun `a state's, a command's or an event's schema that is no reference into $defs fails the start, naming it`() {
         // The fragment holds a schema under each name; it refers to one of them by the name, not by #/$defs/<name>.
         val bank = accountManifest(null, "bank")

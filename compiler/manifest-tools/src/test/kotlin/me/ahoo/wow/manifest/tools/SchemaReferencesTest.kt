@@ -72,6 +72,33 @@ class SchemaReferencesTest {
     }
 
     @Test
+    fun `completing a fragment whose declared schema holds values that read like references should pass (#7697)`() {
+        val skeleton = File(directory, "ledger.json").also {
+            ManifestJson.write(
+                Manifest(
+                    contexts = listOf(
+                        ContextManifest(
+                            "ledger",
+                            aggregates = listOf(AggregateManifest("book", state = StateManifest(state))),
+                        ),
+                    ),
+                ),
+                it,
+            )
+        }
+        val output = File(directory, "out/ledger.json")
+        val legacy = "#/${'$'}defs/legacy"
+        val declared = """{"type":"object","properties":{"id":{"type":"string","const":"$legacy",""" +
+            """"enum":["$legacy"],"default":"$legacy","examples":["$legacy"],"description":"$legacy",""" +
+            """"title":"$legacy","x-wow-note":"$legacy"}}}"""
+        ManifestTools.completeFragment(skeleton, output, mapOf(LedgerState::class.java.name to declared))
+        val id = (ManifestJson.read(output).defs[LedgerState::class.java.name] as Map<*, *>)["properties"]
+            .let { (it as Map<*, *>)["id"] as Map<*, *> }
+        id["const"].assert().isEqualTo(legacy)
+        id["title"].assert().isEqualTo(legacy)
+    }
+
+    @Test
     fun `a contract of a fragment completed before the fix, its peer event without its schema, should fail, naming it`() {
         // The eShop payment domain's completed fragment on main: OrderPaymentSaga takes the ordering's event by type,
         // and Manifest.schemaRefs left the event references out, so its schema was never generated.
