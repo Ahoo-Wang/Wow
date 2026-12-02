@@ -33,6 +33,7 @@ import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.AccessAttributeName
 import me.ahoo.wow.manifest.QueryFieldNames
@@ -86,14 +87,25 @@ internal data class AccessBinding(
  * member that is `@Sensitive`, or overrides one that is, or whose values are of a `@Sensitive` type (a value class
  * or an enum, or one wrapping a `@Sensitive` property), is refused. What a getter or a function computes from a
  * sensitive field the compiler cannot see: deriving an attribute from one is the author's to avoid.
+ *
+ * Nor a write-only value (#7828), which no read answers and no published stream carries: a member that Wow's JSON or
+ * the state schema takes as write-only ([jsonWriteOnlyIn]: `@JsonProperty(access = WRITE_ONLY)` on its field, getter,
+ * setter or constructor parameter, or in an annotation that bundles one), or that overrides one so marked, is refused
+ * with the same way out. No type makes a value write-only: Jackson writes a value class by its value, a mark on the
+ * property it wraps unread, and a write-only mark stands on no class.
  */
 internal object AccessResolver {
     private val BLOCKING = Blocking::class.java.name
     private val ACCESS = Access::class.java.name
     private val SENSITIVE = Sensitive::class.java.name
+    private const val SENSITIVE_MARK = "@Sensitive"
+    private const val WRITE_ONLY = "write-only"
     private const val SENSITIVE_FIX = "an access attribute is answered raw on every read and published stream, " +
         "and queries compare and group it, so it holds no sensitive value: remove @Access, or derive the " +
         "attribute from a value that is not sensitive"
+    private const val WRITE_ONLY_FIX = "an access attribute is answered raw on every read and published stream, " +
+        "and queries compare and group it, so it holds no write-only value: remove @Access, or derive the " +
+        "attribute from a value that is not write-only"
     private const val WHERE = "@Access"
 
     /** The value types by qualified name, Kotlin's and Java's, to the Kotlin class and the Manifest type. */
@@ -153,6 +165,7 @@ internal object AccessResolver {
             "$where is protected: the generated model reads it from outside the state, so it is public or internal"
                 .takeIf { property.isKotlinProtected() },
             sensitivityOf(property)?.let { "$where $it: $SENSITIVE_FIX" },
+            said(property, property.jsonWriteOnlyIn(problems), WRITE_ONLY)?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
         return binding(annotated, member, true, where, property.type.resolve(), problems).takeIf { found.isEmpty() }
@@ -176,6 +189,7 @@ internal object AccessResolver {
             "$where is protected: the generated model calls it from outside the state, so it is public or internal"
                 .takeIf { function.isKotlinProtected() },
             sensitivityOf(function)?.let { "$where $it: $SENSITIVE_FIX" },
+            said(function, function.jsonWriteOnlyIn(problems), WRITE_ONLY)?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
         val returned = function.returnType?.resolve()
@@ -309,7 +323,7 @@ internal object AccessResolver {
      * none is.
      */
     private fun sensitivityOf(property: KSPropertyDeclaration): String? =
-        said(property, property.declarations().firstOrNull { it.isSensitive() })
+        said(property, property.declarations().firstOrNull { it.isSensitive() }, SENSITIVE_MARK)
 
     /**
      * What makes [function] `@Sensitive`, as [sensitivityOf] a property says it: its own annotation, a Java method's
@@ -318,18 +332,22 @@ internal object AccessResolver {
     private fun sensitivityOf(function: KSFunctionDeclaration): String? = said(
         function,
         generateSequence(function) { it.findOverridee() as? KSFunctionDeclaration }.firstOrNull { it.isSensitive() },
+        SENSITIVE_MARK,
     )
 
-    /** What makes [member] `@Sensitive`, [marked] being itself or a member it overrides; null when nothing is. */
-    private fun said(member: KSDeclaration, marked: KSDeclaration?): String? {
+    /**
+     * What makes [member] [what] (`@Sensitive`, write-only), said after its name, [marked] being itself or a member it
+     * overrides; null when nothing is.
+     */
+    private fun said(member: KSDeclaration, marked: KSDeclaration?, what: String): String? {
         if (marked == null) {
             return null
         }
         if (marked === member) {
-            return "is @Sensitive"
+            return "is $what"
         }
         val owner = marked.parentDeclaration?.simpleName?.asString()
-        return "overrides ${listOfNotNull(owner, marked.simpleName.asString()).joinToString(".")}, which is @Sensitive"
+        return "overrides ${listOfNotNull(owner, marked.simpleName.asString()).joinToString(".")}, which is $what"
     }
 
     /**

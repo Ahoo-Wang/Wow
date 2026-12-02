@@ -39,6 +39,9 @@ package me.ahoo.wow.api.annotation
  *   published stream, and queries compare and group it, so the compiler refuses a member that is `@Sensitive`,
  *   overrides one that is, or whose values are of a `@Sensitive` type. What a computed member derives from a sensitive
  *   field the compiler cannot see: derive an attribute from a value that is not sensitive.
+ * - **Never a write-only value**: no read answers a write-only property (`@JsonProperty(access = WRITE_ONLY)`) and no
+ *   published stream carries it, so the compiler refuses a member marked write-only, on its field, getter, setter or
+ *   constructor parameter, or that overrides a member so marked.
  * - **Its name**: [name], else the member's name (a function's name as written). It is how the Manifest, the
  *   generated attribute references and the stored records name the attribute: lower camel case, a lower-case letter
  *   then letters and digits, at most 40 characters (`me.ahoo.wow.manifest.AccessAttributeName`), unique within the

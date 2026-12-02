@@ -427,6 +427,68 @@ class AccessTest {
     }
 
     @Test
+    fun `an access attribute that is write-only, wherever Jackson or the schema takes its mark, is a compile error`() {
+        val json = "com.fasterxml.jackson.annotation"
+        val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
+        val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
+        val types = """
+            @$json.JacksonAnnotationsInside @$writeOnly
+            @Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Secret
+            @$json.JacksonAnnotationsInside @Secret @Target(AnnotationTarget.FIELD) annotation class Vaulted
+            interface Vault { @get:$writeOnly val key: String; @$writeOnly fun code(): String }
+            abstract class Safe { @get:$writeOnly abstract val pin: String; @Access @field:$writeOnly var kept: String = "" }
+        """.trimIndent()
+        val messages = failing(
+            """
+            @Access @field:$writeOnly var region: String = ""
+            @Access @get:$writeOnly val phone: String get() = department
+            @Access @set:$writeOnly var token: String = ""
+            @Access @$writeOnly var plain: String = ""
+            @Access @field:Secret var hidden: String = ""
+            @Access @field:Vaulted var deep: String = ""
+            @Access @get:$readWrite @field:$writeOnly var mixed: String = ""
+            @Access @get:$json.JsonProperty("cipherText") @set:$writeOnly var cipher: String = ""
+            @Access override val key: String get() = department
+            @Access override val pin: String get() = department
+            @Access override fun code(): String = department
+            @Access @$writeOnly fun secret(): String = department
+            """.trimIndent(),
+            extra = types,
+            supertypes = "(@param:$writeOnly @Access val given: String = \"\", @$writeOnly @Access val held: String = \"\")" +
+                " : Safe(), Vault",
+        )
+        listOf("region", "phone", "token", "plain", "hidden", "deep", "mixed", "cipher", "given", "held", "kept").forEach { member ->
+            messages.assert().contains("@Access property $member is write-only: $WRITE_ONLY_FIX")
+        }
+        messages.assert()
+            .contains("@Access property key overrides Vault.key, which is write-only: $WRITE_ONLY_FIX")
+            .contains("@Access property pin overrides Safe.pin, which is write-only: $WRITE_ONLY_FIX")
+            .contains("@Access function code overrides Vault.code, which is write-only: $WRITE_ONLY_FIX")
+            .contains("@Access function secret is write-only: $WRITE_ONLY_FIX")
+        // Written by Wow's JSON, and no schema marks them: a getter's mark that wins over a setter's, a field's over
+        // its parameter's, a field of its own over a supertype's marked one, and a value class's member, which
+        // Jackson writes the class by; a function whose mark says otherwise; and a bundle that bundles itself alone.
+        val compiled = compiled(
+            document(
+                """
+                @Access @get:$readWrite @set:$writeOnly var shown: String = ""
+                @Access override var moved: String = ""
+                @Access val badge: Pin get() = Pin(department)
+                @Access @$readWrite fun shared(): String = department
+                @Access @field:Loop var looped: String = ""
+                """.trimIndent(),
+                extra = "@JvmInline value class Pin(@$writeOnly val value: String)\n" +
+                    "open class Shelf { @field:$writeOnly open var moved: String = \"\" }\n" +
+                    "@$json.JacksonAnnotationsInside @Loop " +
+                    "@Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Loop",
+                supertypes = "(@param:$writeOnly @field:$readWrite @Access val listed: String = \"\") : Shelf()",
+            ),
+        )
+        compiled.fragment().contexts.single().aggregates.single().access.map { it.name }.assert()
+            .containsExactlyInAnyOrder("listed", "shown", "moved", "badge", "shared", "looped")
+    }
+
+    @Test
     fun `a misplaced or impure access member is a compile error`() {
         mapOf(
             "@Access fun withParameter(prefix: String): String = prefix" to
@@ -507,5 +569,8 @@ class AccessTest {
         const val SENSITIVE_FIX = "an access attribute is answered raw on every read and published stream, and " +
             "queries compare and group it, so it holds no sensitive value: remove @Access, or derive the attribute " +
             "from a value that is not sensitive"
+        const val WRITE_ONLY_FIX = "an access attribute is answered raw on every read and published stream, and " +
+            "queries compare and group it, so it holds no write-only value: remove @Access, or derive the " +
+            "attribute from a value that is not write-only"
     }
 }
