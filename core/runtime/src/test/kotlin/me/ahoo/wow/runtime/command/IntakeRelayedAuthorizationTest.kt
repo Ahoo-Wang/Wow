@@ -314,6 +314,17 @@ class IntakeRelayedAuthorizationTest {
             log.read(CART.ref("acme", "alice")).toList().single().commandId.assert().isEqualTo("c-next")
         }
 
+    /** An authorizer's failure with no wait, or with a wait that is over, signals nothing and parks nothing. */
+    @Test
+    fun `an authorizer's failure with no wait, or a wait that is over, signals nothing`(): Unit = runBlocking {
+        failure = IllegalStateException("The policy service is down.")
+        val intake = intake()
+        intake.execute(addItems(alice), null)
+        intake.execute(addItems(alice), waiting.copyWith(deadline = System.currentTimeMillis() - 1))
+        signalled.assert().isEmpty()
+        log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
+    }
+
     /** An authorizer that fails for a store's outage fails the request as the port does, `wow.storage.unavailable`. */
     @Test
     fun `an authorizer that fails for a store's outage fails the request as unavailable`(): Unit = runBlocking {

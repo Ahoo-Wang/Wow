@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -259,9 +260,10 @@ internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null)
     companion object {
         /** The authorizer failed with [cause]: a store's outage in its own words, any other by its class alone. */
         fun failed(cause: Throwable): CallerRefusal {
-            val unavailable = generateSequence(cause) { it.cause }.firstOrNull { it is StorageUnavailableException }
+            val unavailable = causesOf(cause).firstOrNull { it is StorageUnavailableException }
             val error = if (unavailable != null) {
-                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message.orEmpty())
+                // A StorageUnavailableException always says what is down, as the gateway answers one.
+                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message!!)
             } else {
                 ErrorInfo(
                     FrameworkCodes.COMMAND_FAILED,
