@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
@@ -22,6 +23,7 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
@@ -30,6 +32,7 @@ import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
 import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 
 /** A state whose any-getter's map holds nullable values of a sensitive value type. */
 class NullableIbanExtras(val sku: String) {
@@ -199,6 +202,77 @@ class DisabledCardExtras(val sku: String) {
     val extras: Map<String, ExtraCard> = emptyMap()
 }
 
+/** A state whose any-getter's map holds pairs of a sensitive value type and a string. */
+class IbanPairExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Pair<ExtraIban, String>> = emptyMap()
+}
+
+/** A state whose any-getter's map holds map entries of a sensitive value type. */
+class IbanEntryExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Map.Entry<String, ExtraIban>> = emptyMap()
+}
+
+/** A state whose any-getter's map holds atomic references of a sensitive value type. */
+class IbanReferenceExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, AtomicReference<ExtraIban>> = emptyMap()
+}
+
+/** A value class that wraps a class with a sensitive property, written as the card's object. */
+@JvmInline
+value class ExtraCardHolder(val card: ExtraCard)
+
+/** A state whose any-getter's map holds a value class that wraps a class with a sensitive property. */
+class CardHolderExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, ExtraCardHolder> = emptyMap()
+}
+
+/** A state whose any-getter's map holds pairs of an open class, whose own any-getter holds a sensitive value. */
+class BagPairExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Pair<IbanBag, String>> = emptyMap()
+}
+
+/** A generic class whose any-getter's map holds its type parameter. */
+abstract class TypedExtrasBase<T>(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, T> = emptyMap()
+}
+
+/** A state that binds the generic class's type parameter to a sensitive value type. */
+class IbanTypedExtras(sku: String) : TypedExtrasBase<ExtraIban>(sku)
+
+/** An interface whose getter is the any-getter, its map of its type parameter. */
+interface TypedMore<T> {
+    @get:JsonAnyGetter
+    val extras: Map<String, T>
+}
+
+/** A state that implements the interface's any-getter with a sensitive value type. */
+class IbanTypedMore(val sku: String) : TypedMore<ExtraIban> {
+    override val extras: Map<String, ExtraIban> = emptyMap()
+}
+
+/** A class with a write-only sensitive property, which Wow's JSON does not write. */
+data class ExtraPin(
+    val label: String,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val pin: String,
+)
+
+/** A state whose any-getter's map holds a class with a write-only sensitive property. */
+class PinExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, ExtraPin> = emptyMap()
+}
+
+/** A state that holds the generic open class of a sensitive value type, once nullable and once not. */
+class NullableBoxedExtras(val sku: String, val maybe: ExtraBox<ExtraIban?>, val sure: ExtraBox<ExtraIban>)
+
 /**
  * The shapes of an any-getter's values the build reads (#7771): through containers, a generic owner's bindings, a
  * generic value class, listed subtypes and a `Map` subtype; the values it cannot read; and the classes it leaves as they
@@ -296,19 +370,84 @@ class AnyGetterValueShapesTest {
     }
 
     @Test
-    fun `a value class with nothing sensitive is read whole, as one value, and generates as before`() {
-        open(CodeExtras::class.java)
+    fun `a value class with nothing sensitive is refused as a property of it is, unless its schema is declared`() {
+        refusal(CodeExtras::class.java).assert().startsWith(
+            "Values of an any-getter the build cannot read for sensitive values: ${CodeExtras::class.java.name}'s " +
+                "any-getter extras: Jackson does not write ${ExtraCode::class.java.name} as an object",
+        )
+        val declared = mapOf(ExtraCode::class.java.name to """{"type":"string"}""")
+        val introspector = SchemaIntrospector(javaClass.classLoader, declared)
+        val manifest = introspector.complete(stateFragment(CodeExtras::class.java))
+        defOf(manifest, CodeExtras::class.java)["additionalProperties"].assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `values written with a sensitive value inside a platform or value class are refused`() {
+        listOf(IbanPairExtras::class.java, IbanEntryExtras::class.java, CardHolderExtras::class.java)
+            .forEach { type -> refusal(type).assert().contains("${type.name}'s any-getter extras") }
+        refusal(IbanEntryExtras::class.java).assert().isEqualTo(
+            "Values of an any-getter the build cannot read for sensitive values: " +
+                "${IbanEntryExtras::class.java.name}'s any-getter extras: Wow's JSON does not write " +
+                "java.util.Map\$Entry, which they hold, as an object, and it is no scalar Wow describes, so its " +
+                "schema would not be what is written: declare it in wow { schemaOverrides.put(" +
+                "\"java.util.Map\$Entry\", \"<JSON Schema>\") }, or hold it as a String.",
+        )
+    }
+
+    /**
+     * Not yet refused: the generator describes an `AtomicReference<T>` as an object of no properties, for a property
+     * too, while Wow's JSON writes the value it refers to, so the walk finds nothing below it (#7771, "Found, not
+     * fixed"). Enabled once the generator describes a reference type as what it refers to.
+     */
+    @Disabled("An AtomicReference is described as an object of no properties, for a property too (#7771)")
+    @Test
+    fun `values written through an atomic reference to a sensitive value are refused`() {
+        val type = IbanReferenceExtras::class.java
+        refusal(type).assert().contains("${type.name}'s any-getter extras")
+    }
+
+    @Test
+    fun `an open class met only below a platform class is read for its own any-getter`() {
+        refusal(BagPairExtras::class.java).assert().contains(
+            "${IbanBag::class.java.name}'s any-getter more holds the @Sensitive value type ${ExtraIban::class.java.name}",
+        )
+    }
+
+    @Test
+    fun `a map of a type parameter is read by the use's argument, through a superclass or an interface's getter`() {
+        refusesIban(IbanTypedExtras::class.java)
+        refusesIban(IbanTypedMore::class.java)
+    }
+
+    @Test
+    fun `a raw map in a generic owner holds values of unknown kind and generates as before`() {
+        open(JavaRawBox::class.java)
+    }
+
+    @Test
+    fun `a write-only sensitive property among the values is refused, an entry being answered whole`() {
+        refusal(PinExtras::class.java).assert().contains(
+            "${PinExtras::class.java.name}'s any-getter extras holds the @Sensitive value ${ExtraPin::class.java.name}.pin",
+        )
+    }
+
+    @Test
+    fun `a use whose type argument is nullable is read once with the other, named as an author writes it`() {
+        val refused = refusal(NullableBoxedExtras::class.java)
+        val named = "${ExtraBox::class.java.name}<${ExtraIban::class.java.name}>'s any-getter more holds"
+        refused.assert().contains(named).doesNotContain("Nullable")
+        refused.split(named).size.assert().isEqualTo(2)
     }
 
     @Test
     fun `values the build cannot describe are refused, naming the class and its any-getter first`() {
         refusal(SerializedCodeExtras::class.java).assert().startsWith(
-            "Sensitive values among the entries of an any-getter: ${SerializedCodeExtras::class.java.name}'s " +
-                "any-getter extras holds values the build cannot read for sensitive ones: ",
+            "Values of an any-getter the build cannot read for sensitive values: " +
+                "${SerializedCodeExtras::class.java.name}'s any-getter extras: Jackson ",
         )
         refusal(ValueCodeExtras::class.java).assert().startsWith(
-            "Sensitive values among the entries of an any-getter: ${ValueCodeExtras::class.java.name}'s " +
-                "any-getter extras holds values the build cannot read for sensitive ones: ",
+            "Values of an any-getter the build cannot read for sensitive values: " +
+                "${ValueCodeExtras::class.java.name}'s any-getter extras: Jackson ",
         )
     }
 

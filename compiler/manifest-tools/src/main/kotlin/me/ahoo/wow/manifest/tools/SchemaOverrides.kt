@@ -167,6 +167,16 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * scalar of [WireTypes.SCALARS], no enumeration, no class of a declared schema. A `char[]` is one: Jackson writes
      * it as a string, though its format visitor calls it an array.
      */
+    /**
+     * Why a value declared as [type] that is no property of a class, an any-getter's map ([AnyGetterValues]), stops the
+     * generation as a property of [type] does: a platform class among its values that Wow's JSON writes as no object
+     * and that is no scalar Wow describes ([unwritten]); null when none is.
+     */
+    fun unwrittenIn(type: ResolvedType): String? = unwritten(type)?.let {
+        "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, so " +
+            "its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
+    }
+
     private fun unwritten(type: ResolvedType): Class<*>? {
         val rawClass = type.erasedType
         return when {

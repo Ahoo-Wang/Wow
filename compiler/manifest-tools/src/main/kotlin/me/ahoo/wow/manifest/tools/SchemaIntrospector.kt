@@ -148,8 +148,9 @@ internal class SchemaIntrospector(
         val reshaped = FormatShapes.problems(types.values + states, schemaOverrides.keys)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
         val queryKeywords = QueryFieldKeywords(states.toSet())
-        val anyGetters = AnyGetterValues(queryKeywords)
-        val generator = generator(queryKeywords, anyGetters)
+        val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
+        val anyGetters = AnyGetterValues(queryKeywords, overrides)
+        val generator = generator(queryKeywords, overrides, anyGetters)
         val generated = generated(generator, types)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
         anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
@@ -277,9 +278,12 @@ internal class SchemaIntrospector(
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)
 
-    private fun generator(queryKeywords: QueryFieldKeywords, anyGetters: AnyGetterValues): SchemaGenerator {
+    private fun generator(
+        queryKeywords: QueryFieldKeywords,
+        overrides: SchemaOverrides,
+        anyGetters: AnyGetterValues,
+    ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
-        val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
         val polymorphic = Polymorphic(schemaOverrides.keys)
         // A polymorphic property is its type's definition ([Polymorphic]), not alternatives the generator writes per
         // property, which name no base class: ahead of the Jackson module's own resolution.
