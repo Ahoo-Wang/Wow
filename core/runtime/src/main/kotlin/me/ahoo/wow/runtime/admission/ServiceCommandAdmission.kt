@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalCommand
@@ -29,6 +32,7 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -75,8 +79,9 @@ internal class ServiceCommandAdmission(
 ) {
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
-     * when it is admitted, to [assign] its tenant and its id next. It does not suspend: its caller answers a refusal
-     * before its first suspension, and keeps no more across it than before.
+     * when it is admitted, to [assign] its tenant and its id next. It does not suspend: a saga's and a timer's caller
+     * answers a refusal before its first suspension, and keeps no more across it than before. The intake has asked
+     * [callerRefusalOf] first, whose authorizer may have suspended.
      */
     fun refusalOf(model: AggregateModel<*>, command: Command<*>, acting: String?): ErrorInfo? {
         val ref = try {
@@ -124,14 +129,29 @@ internal class ServiceCommandAdmission(
      *    own code and words, as the port answers it. The relaying node authorized it too, by its own authorizer; its
      *    answer decides nothing here.
      *
+     * It differs from the port's authorization in three things. The aggregate id's length is checked after the
+     * authorizer here ([refusalOf], 2), before it at the port. A type whose body names its aggregate is authorized
+     * here on the id the record names, before the body is read, where the port reads the body first for it; the
+     * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
+     * transformer.
+     *
+     * An authorizer that fails fails this request, never its aggregate, as it fails one request at the port: a
+     * [CallerRefusal.failed] refusal, [FrameworkCodes.STORAGE_UNAVAILABLE] with its own words for a store's outage, as
+     * the gateway answers one, and otherwise [FrameworkCodes.COMMAND_FAILED] naming the failure by its class alone
+     * (#6796), the [CallerRefusal.cause] kept for the log. A cancellation of the authorizer's own, the caller still
+     * active (a timeout of its own), is such a failure; the caller's own cancellation propagates. Nothing bounds a slow
+     * authorizer here but what bounds the intake's handling of an entry (the subscription's per-attempt timeout of
+     * `wow.commands`, none by default): meanwhile it holds its aggregate's lane, and its partition's checkpoint, while
+     * that partition's other aggregates go on, up to the subscription's `maxInFlight` entries.
+     *
      * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
      * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
-     * caller, which is no caller's request. A command with no caller is admitted: null.
+     * caller, which is no caller's request, and runs. A command with no caller is admitted: null.
      */
-    suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): ErrorInfo? {
+    suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
         val caller = wire.caller?.caller() ?: return null
         val origin = when (val answer = callerAnswerOf(wire.ref, caller, wire.target, wire.actingTenant)) {
-            is CallerAdmission.Refused -> return ErrorInfo(answer.code, answer.message)
+            is CallerAdmission.Refused -> return CallerRefusal(ErrorInfo(answer.code, answer.message))
             is CallerAdmission -> answer
         }
         if (!wire.relayed) {
@@ -139,8 +159,22 @@ internal class ServiceCommandAdmission(
         }
         val ref = wire.ref.type.ref(origin.tenantId, wire.ref.id)
         val creation = model.decider(type.type)?.creation ?: Creation.NONE
-        return authorizer.refusalOf(caller, CommandAction(type, ref, origin.scope, creation, vouched = true))
-            ?.let { ErrorInfo(it.code, it.message) }
+        val action = CommandAction(type, ref, origin.scope, creation, vouched = true)
+        return authorizationOf(caller, action)
+    }
+
+    /** [authorizer]'s answer for [caller] and [action], as [callerRefusalOf] says: a denial, a failure, or null. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws fails this request alone.
+    private suspend fun authorizationOf(caller: Caller, action: CommandAction): CallerRefusal? {
+        val denied = try {
+            authorizer.refusalOf(caller, action)
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            return CallerRefusal.failed(cancelled)
+        } catch (failure: Exception) {
+            return CallerRefusal.failed(failure)
+        }
+        return denied?.let { CallerRefusal(ErrorInfo(it.code, it.message)) }
     }
 
     /**
@@ -211,6 +245,30 @@ internal class ServiceCommandAdmission(
                 "${type.name} is invalid.",
                 violations
             )
+        }
+    }
+}
+
+/**
+ * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, when [failed],
+ * the authorizer failed and the request failed with it (FAILED), its [cause] for the log.
+ */
+internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null) {
+    val failed: Boolean get() = cause != null
+
+    companion object {
+        /** The authorizer failed with [cause]: a store's outage in its own words, any other by its class alone. */
+        fun failed(cause: Throwable): CallerRefusal {
+            val unavailable = generateSequence(cause) { it.cause }.firstOrNull { it is StorageUnavailableException }
+            val error = if (unavailable != null) {
+                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message.orEmpty())
+            } else {
+                ErrorInfo(
+                    FrameworkCodes.COMMAND_FAILED,
+                    "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
+                )
+            }
+            return CallerRefusal(error, cause)
         }
     }
 }

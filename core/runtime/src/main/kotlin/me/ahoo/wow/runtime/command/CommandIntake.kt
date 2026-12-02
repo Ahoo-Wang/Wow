@@ -34,6 +34,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.admission.CallerRefusal
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -113,7 +114,8 @@ import kotlin.time.Duration.Companion.seconds
  * (`@InternalCommand`), decided from its command type before anything else (#7676). A command that carries a caller is
  * then admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
  * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of either
- * is answered the same way, with its own code and words, before the body is read. A command whose body is not of its command type, a property the type does not have among them, is
+ * is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
+ * request, FAILED through its wait, and never parks its aggregate ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
  * committed without what it gave. A command whose body the node's
@@ -192,7 +194,7 @@ class CommandIntake internal constructor(
             ?: return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
         // A caller's request is admitted as this node's port admits it, by its own policy (#7676), and one a relaying
         // node marked is authorized by this node's authorizer (#7739): before its body is read.
-        admission.callerRefusalOf(model, type, wire)?.let { return refuse(wire, wait, it) }
+        admission.callerRefusalOf(model, type, wire)?.let { return answer(wire, wait, it) }
         val received = when (val read = ClusterCodec.command(type, wire)) {
             is WireCommand.Of -> read.command
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
@@ -244,6 +246,26 @@ class CommandIntake internal constructor(
             )
         }?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
         reply(wire, error, null)
+    }
+
+    /**
+     * Answers [refusal] of [wire]: a refusal as [refuse] does; a failure of its authorizer ([CallerRefusal.failed],
+     * #7739) fails [wire] before any aggregate decides it: that request's failure, never its aggregate's. The entry is settled, so nothing is retried or parked and the
+     * aggregate's later commands go on; the waiting node is signalled FAILED at the command's COMMITTED hop while the
+     * wait lasts, as the port's caller is answered, the cause logged; no receipt is sent, as for any failure (a relayed
+     * caller's request asks for none).
+     */
+    private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal) {
+        if (!refusal.failed) {
+            return refuse(wire, wait, refusal.error)
+        }
+        val error = refusal.error
+        logger.warn(refusal.cause) {
+            "Command ${wire.id} (${wire.type}) on ${wire.ref} failed before it ran: ${error.code} ${error.message}"
+        }
+        wait?.takeUnless { it.expiredAt(clock.millis()) }?.let {
+            coordinator.signal(it, unhandledResult(wire, it, error).copyWith(status = CommandResult.Status.FAILED))
+        }
     }
 
     /**
