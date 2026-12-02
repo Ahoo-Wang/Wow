@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * The references of a document whose schema it does not hold (#7294, #7675): a member's that names a schema, and a
- * reference keyword's wherever it sits in a schema; a string no reference keyword holds is a value (#7697).
+ * reference keyword's wherever it sits in a schema; a string in a schema that no reference keyword holds is a value
+ * (#7697).
  */
 class DanglingSchemaRefsTest {
     private val missing = Manifest.schemaRef("Missing")
@@ -146,7 +147,8 @@ class DanglingSchemaRefsTest {
             RouteManifest("POST", "/shop/audit"),
             parameters = listOf(kind, status),
             request = mapOf("type" to "object", "properties" to mapOf("by" to Manifest.refSchema("By"))),
-            response = Manifest.arraySchema(Manifest.refSchema("Line")),
+            // Below properties, where the members' reading (refsOf) does not look.
+            response = mapOf("type" to "object", "properties" to mapOf("lines" to Manifest.refSchema("Line"))),
             description = missing,
         )
         val import = CommandManifest(

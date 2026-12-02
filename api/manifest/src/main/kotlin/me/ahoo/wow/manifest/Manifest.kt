@@ -87,11 +87,12 @@ class Manifest @InternalWowApi constructor(
     /**
      * The `#/$defs/` references this document makes whose schema its [defs] do not hold (#7294), distinct and sorted.
      * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and a
-     * mounted command's [CommandManifest.transformsTo] by class; and in a schema, of [defs] or a service route's
-     * inline one, by a keyword that holds a reference, wherever it sits ([keywordRefsIn]). Any other string is a
-     * value, though it reads like a reference: a `const`, an `enum` member, a `default`, an example, a `description`.
-     * A fragment the build completes and a contract it writes have none; the build holds each of them to it, and so
-     * does a node's start for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
+     * command's [CommandManifest.transformsTo] by class (a mounted command's, or a context's own in a hand-written
+     * fragment); and in a schema, of [defs] or a service route's inline one, by a keyword that holds a reference,
+     * wherever it sits ([keywordRefsIn]). Any other string in a schema is a value, though it reads like a reference:
+     * a `const`, an `enum` member, a `default`, an example, a `description`; and so is a member that names no schema,
+     * a description. A fragment the build completes and a contract it writes have none; the build holds each of them
+     * to it, and so does a node's start for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
      */
     @InternalWowApi
     val danglingSchemaRefs: List<String>
@@ -104,22 +105,6 @@ class Manifest @InternalWowApi constructor(
             return (members.filter(::isSchemaRef) + schemas.flatMap(::keywordRefsIn))
                 .filterTo(sortedSetOf()) { schemaKey(it) !in defs }.toList()
         }
-
-    /**
-     * The `#/$defs/` references [node] holds, at any depth: the string of each keyword that holds a reference
-     * ([SensitiveSchemas.REFERENCES]: `$ref`, `$dynamicRef`, `$recursiveRef`), below any key, one that holds values
-     * included (`default: {"$ref": …}`), as the OpenAPI document, the TypeScript generator and a contract's
-     * definitions read one; a string any other key holds is a value. Unlike [refsOf], which reads a route's inline
-     * schema for its members' references (its own `$ref`, its `items`, its `anyOf`), it reads every key.
-     */
-    private fun keywordRefsIn(node: Any?): List<String> = when (node) {
-        is Map<*, *> -> node.entries.flatMap { (key, value) ->
-            val reference = (value as? String)?.takeIf { "$key" in SensitiveSchemas.REFERENCES && isSchemaRef(it) }
-            listOfNotNull(reference) + keywordRefsIn(value)
-        }
-        is List<*> -> node.flatMap(::keywordRefsIn)
-        else -> emptyList()
-    }
 
     override fun equals(other: Any?): Boolean =
         this === other || other is Manifest && valueFields() == other.valueFields()
@@ -162,6 +147,23 @@ class Manifest @InternalWowApi constructor(
             listOfNotNull(schema[ITEMS] as? Map<String, Any?>).plus(
                 (schema[ANY_OF] as? List<*>).orEmpty().filterIsInstance<Map<String, Any?>>(),
             ).forEach { addAll(refsOf(it)) }
+        }
+
+        /**
+         * The `#/$defs/` references [node] holds, at any depth: the string of each keyword that holds a reference
+         * ([SensitiveSchemas.REFERENCES]: `$ref`, `$dynamicRef`, `$recursiveRef`), below any key, one that holds
+         * values included (`default: {"$ref": …}`), failing closed: the OpenAPI document and the TypeScript generator
+         * read a `$ref` there as a reference too, and no reader follows the other two. A string any other key holds is
+         * a value. Unlike [refsOf], which reads a route's inline schema for its members' references (its own `$ref`,
+         * its `items`, its `anyOf`), it reads every key.
+         */
+        private fun keywordRefsIn(node: Any?): List<String> = when (node) {
+            is Map<*, *> -> node.entries.flatMap { (key, value) ->
+                val reference = (value as? String)?.takeIf { "$key" in SensitiveSchemas.REFERENCES && isSchemaRef(it) }
+                listOfNotNull(reference) + keywordRefsIn(value)
+            }
+            is List<*> -> node.flatMap(::keywordRefsIn)
+            else -> emptyList()
         }
 
         /** The inline schema of a reference to the schema [key] of `$defs`. */
