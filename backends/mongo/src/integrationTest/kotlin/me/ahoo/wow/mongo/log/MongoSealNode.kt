@@ -36,6 +36,7 @@ internal class SealNode(
     name: String,
     doneGrace: Duration = DoneBlocks.GRACE,
     time: TimeSource = TimeSource.Monotonic,
+    mongos: Boolean = MongoLogFixture.sharded,
 ) {
     private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
     private val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
@@ -55,6 +56,7 @@ internal class SealNode(
         MongoEventLogOptions().appendTimeout.inWholeMilliseconds,
     )
     val reads = MongoTailReads(
+        client,
         committedCounters,
         collections,
         sequencer,
@@ -63,6 +65,7 @@ internal class SealNode(
         registry.withReadConcern(ReadConcern.MAJORITY),
         context,
         DoneBlocks(doneGrace, time),
+        mongos,
     )
     val placeholders = MongoLogPlaceholders(sequencer, collections)
 
