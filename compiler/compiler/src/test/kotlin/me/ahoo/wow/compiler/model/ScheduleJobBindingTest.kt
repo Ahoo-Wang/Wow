@@ -285,6 +285,65 @@ class ScheduleJobBindingTest {
     }
 
     @Test
+    fun `a job handler that reaches @OnEvent through an override should fail, as the declared pair does`() {
+        // Read where it is written, @OnEvent on the function overridden was bound to nothing: a job alone ran (#7749).
+        val overriding = SourceFile.kotlin(
+            "Overriding.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            abstract class Declared {
+                @OnSchedule(name = "declared", cron = "@daily")
+                @OnEvent
+                abstract fun declared(tick: ScheduleTick)
+            }
+
+            // The override leaves out both annotations of the function it overrides.
+            @Saga
+            class Inheriting : Declared() {
+                override fun declared(tick: ScheduleTick) = Unit
+            }
+
+            abstract class Handling {
+                @OnEvent
+                abstract fun handled(tick: ScheduleTick)
+            }
+
+            // The override adds @OnSchedule to a function whose @OnEvent it leaves out.
+            @Saga
+            class Scheduling : Handling() {
+                @OnSchedule(name = "handled", cron = "@daily")
+                override fun handled(tick: ScheduleTick) = Unit
+            }
+
+            abstract class Ticking {
+                @OnSchedule(name = "ticked", cron = "@daily")
+                abstract fun ticked(tick: ScheduleTick)
+            }
+
+            // The other way round was refused already: @OnEvent written on the override of a job.
+            @Saga
+            class Handled : Ticking() {
+                @OnEvent
+                override fun ticked(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, overriding)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "handler Inheriting.declared is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Scheduling.handled is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+            "handler Handled.ticked is both @OnSchedule and @OnEvent: a job's handler takes its ticks only",
+        )
+    }
+
+    @Test
     fun `a job in a class of no processor kind should fail the compilation, naming it`() {
         // Found by its @OnSchedule job, as a class of @OnEvent handlers is by them (#6832): never dropped in silence.
         val kindless = SourceFile.kotlin(
