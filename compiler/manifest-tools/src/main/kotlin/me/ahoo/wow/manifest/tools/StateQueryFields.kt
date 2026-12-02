@@ -90,7 +90,7 @@ internal object StateQueryFields {
         val segments = path.split('.').drop(1)
         var type = StateJson.mapper.constructType(state)
         segments.dropLast(1).forEach { segment ->
-            type = writersOf(type).firstOrNull { it !is AnyGetterWriter && it.name == segment }?.type ?: return null
+            type = writersOf(type).firstOrNull { it.name == segment }?.type ?: return null
             while (type.isContainerType || type.isReferenceType) {
                 type = type.contentType
             }

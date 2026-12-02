@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.Optional
 
 // The shapes of the compiler's AnyGetterShapesTest, each with the constants the compiler generates of it (#7779).
 @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
@@ -107,8 +108,8 @@ object AnyShapeDisabledThenBundleStateProperties : SnapshotProperties() {
     val STATE__EXTRAS: QueryField<Map<String, Any?>> = QueryField.of("state.extras")
 }
 
-// The two-paths shape below the state, in a property and in a list's elements, beside constants the mark explains,
-// one in the any-getter's class.
+// The two-paths shape below the state, in a property, a list's elements and an Optional's value, beside constants
+// the mark explains, one in the any-getter's class.
 class AnyShapeLine(val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
     @set:JsonIgnore
     var note: String = "n"
@@ -116,7 +117,12 @@ class AnyShapeLine(val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
     override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
 }
 
-class AnyShapeNestedState(val id: String, val line: AnyShapeLine, val lines: List<AnyShapeLine>) {
+class AnyShapeNestedState(
+    val id: String,
+    val line: AnyShapeLine,
+    val lines: List<AnyShapeLine>,
+    val maybe: Optional<AnyShapeLine>,
+) {
     @set:JsonIgnore
     var secret: String = "s"
 }
@@ -126,6 +132,7 @@ object AnyShapeNestedStateProperties : SnapshotProperties() {
     val STATE__LINE__SKU: QueryField<String> = QueryField.of("state.line.sku")
     val STATE__LINES__SKU: QueryField<String> = QueryField.of("state.lines.sku")
     val STATE__LINE__NOTE: QueryField<String> = QueryField.of("state.line.note")
+    val STATE__MAYBE__SKU: QueryField<String> = QueryField.of("state.maybe.sku")
     val STATE__GONE__SKU: QueryField<String> = QueryField.of("state.gone.sku")
     val STATE__SECRET: QueryField<String> = QueryField.of("state.secret")
 }
@@ -194,6 +201,8 @@ class AnyGetterShapesFieldsTest {
                 "state.lines.sku, the place of the entries of AnyShapeLine's any-getter; " +
                 "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINE__NOTE names " +
                 "state.line.note; " +
+                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__MAYBE__SKU names " +
+                "state.maybe.sku, the place of the entries of AnyShapeLine's any-getter; " +
                 "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__GONE__SKU names " +
                 "state.gone.sku; " +
                 "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__SECRET names " +
