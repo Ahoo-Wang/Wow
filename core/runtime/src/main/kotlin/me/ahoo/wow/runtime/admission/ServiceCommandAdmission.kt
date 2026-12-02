@@ -254,12 +254,10 @@ internal class ServiceCommandAdmission(
 }
 
 /**
- * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, when [failed],
- * the authorizer failed with [cause], which the intake places: the request's failure (FAILED) or the partition's.
+ * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, with a [cause],
+ * the authorizer failed with it, which the intake places: the request's failure (FAILED) or the partition's.
  */
 internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null) {
-    val failed: Boolean get() = cause != null
-
     companion object {
         /** The authorizer failed with [cause], named by its class alone. */
         fun failed(cause: Throwable): CallerRefusal = CallerRefusal(
