@@ -37,14 +37,14 @@ class VaultFragments(private val classPath: File) {
     /**
      * A class loader over the vault's module, the locker's state holding [locker] and `LockerRented` [rented] beside
      * their `owner` (which each may replace), the state's schema holding [lockerKeywords] too, [publishes] the
-     * locker's stream or not, and with [queriesEvents] its `events` model listed, so queried.
+     * locker's stream or not, and the query models its Manifest lists, [queries] (`snapshot`, `events`).
      */
     fun loader(
         locker: Map<String, Any?> = emptyMap(),
         lockerKeywords: Map<String, Any?> = emptyMap(),
         rented: Map<String, Any?> = emptyMap(),
         publishes: Boolean = false,
-        queriesEvents: Boolean = false,
+        queries: List<String> = emptyList(),
     ): ClassLoader {
         val source = File(checkNotNull(javaClass.getResource("/host-test-vault/")).toURI())
         source.copyRecursively(classPath, overwrite = true)
@@ -56,7 +56,7 @@ class VaultFragments(private val classPath: File) {
         val contexts = (tree.getValue("contexts") as List<*>).map { context ->
             val published = listOf(mapOf("aggregate" to "locker", "topic" to "wow.vault.locker.state"))
             val aggregates = ((context as Map<*, *>)["aggregates"] as List<*>).map { aggregate ->
-                (aggregate as Map<*, *>) + ("queries" to if (queriesEvents) listOf(EVENTS_QUERY) else emptyList())
+                (aggregate as Map<*, *>) + ("queries" to queries.map(::queryOf))
             }
             context + ("published" to if (publishes) published else emptyList()) + ("aggregates" to aggregates)
         }
@@ -65,27 +65,32 @@ class VaultFragments(private val classPath: File) {
         return URLClassLoader(arrayOf(classPath.toURI().toURL()), javaClass.classLoader)
     }
 
+    private fun queryOf(model: String): Map<String, Any?> = mapOf(
+        "model" to model,
+        "routes" to listOf("POST", "GET").map { mapOf("method" to it, "path" to "/vault/locker/$model/query") },
+    )
+
     private fun owned(properties: Map<String, Any?>): Map<String, Any?> =
         mapOf("type" to "object", "properties" to mapOf("owner" to mapOf("type" to "string")) + properties)
 
-    /** A host started over [loader], running as [running]. */
-    fun start(loader: ClassLoader, running: Running): Host = Host(
-        SpringApplicationBuilder(HostTestApp::class.java)
+    /** A host of the application [sources] started over [loader], running as [running]. */
+    fun start(loader: ClassLoader, running: Running, sources: List<Class<*>> = APPLICATION): Host = Host(
+        SpringApplicationBuilder(*sources.toTypedArray())
             .resourceLoader(DefaultResourceLoader(loader))
             .properties(hostProperties + running.properties)
             .run(),
     )
 
     /** The messages of the failure, and of its causes, a host's start over [loader] fails with; empty when it starts. */
-    fun failure(loader: ClassLoader, running: Running): String =
-        causes(loader, running).joinToString(" | ") { "${it.message}" }
+    fun failure(loader: ClassLoader, running: Running, sources: List<Class<*>> = APPLICATION): String =
+        causes(loader, running, sources).joinToString(" | ") { "${it.message}" }
 
     /** The message of the root cause of the failure a host's start over [loader] fails with; empty when it starts. */
     fun rootCause(loader: ClassLoader, running: Running): String =
         causes(loader, running).lastOrNull()?.message.orEmpty()
 
-    private fun causes(loader: ClassLoader, running: Running): List<Throwable> {
-        val failure = runCatching { start(loader, running).close() }.exceptionOrNull()
+    private fun causes(loader: ClassLoader, running: Running, sources: List<Class<*>> = APPLICATION): List<Throwable> {
+        val failure = runCatching { start(loader, running, sources).close() }.exceptionOrNull()
         return generateSequence(failure) { it.cause }.toList()
     }
 
@@ -94,9 +99,6 @@ class VaultFragments(private val classPath: File) {
         const val LOCKER = "me.ahoo.wow.spring.boot.Locker"
         const val RENTED = "me.ahoo.wow.spring.boot.LockerRented"
         val SENSITIVE = mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential"))
-        private val EVENTS_QUERY = mapOf(
-            "model" to "events",
-            "routes" to listOf("POST", "GET").map { mapOf("method" to it, "path" to "/vault/locker/events/query") },
-        )
+        val APPLICATION: List<Class<*>> = listOf(HostTestApp::class.java)
     }
 }

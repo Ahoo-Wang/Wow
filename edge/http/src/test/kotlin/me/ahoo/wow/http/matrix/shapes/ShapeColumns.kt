@@ -96,7 +96,7 @@ private fun built(case: ShapeCase): ShapeAnswer {
 }
 
 /** The fragment the build completes from [declaration]'s classes (`ManifestTools.completeFragment`). */
-private fun completed(declaration: Declaration): Manifest {
+internal fun completed(declaration: Declaration): Manifest {
     val input = Files.createTempFile("shape-fragment", ".json").toFile()
     val output = Files.createTempFile("shape-completed", ".json").toFile()
     ManifestJson.write(compilerFragment(declaration), input)
@@ -156,6 +156,11 @@ internal fun started(case: ShapeCase): Manifest? {
     } catch (_: IllegalStateException) {
         return null
     }
+    return startedOn(fragment)
+}
+
+/** The node's start, `ManifestLoader` over [fragment], the one its class path holds. */
+internal fun startedOn(fragment: Manifest): Manifest {
     val loader = URLClassLoader(arrayOf(classPathOf(fragment).toURI().toURL()), ShapeCase::class.java.classLoader)
     return ManifestLoader(loader).load(ServiceInfo(SERVICE), listOf(PROVIDER))
 }

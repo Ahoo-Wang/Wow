@@ -1,0 +1,123 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.engine
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.QueryManifest
+import me.ahoo.wow.manifest.QueryRoutes
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.MaskStrategyResolver
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaSource
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * The checks a host runs as the node starts (#7725): each own payload's masks with the application's strategies
+ * ([PayloadMasks.requireCompiled]) and the models this engine's gateways compile ([QueryEngine.requireModels]). Each
+ * lists every refusal it meets; a failure that is no refusal fails as itself and keeps the refusals met before it.
+ */
+class ReadSideStartChecksTest {
+    private val plain = mapOf("type" to "string")
+    private val badAlias = mapOf("type" to "string", "x-wow-alias" to "holder")
+    private val strategy = mapOf(
+        "type" to "string",
+        "x-wow-sensitive" to mapOf("level" to "confidential"),
+        "x-wow-mask" to mapOf("strategy" to "pin"),
+    )
+    private val unread = mapOf(
+        "type" to "object",
+        "patternProperties" to mapOf("^.+$" to strategy - "x-wow-mask"),
+    )
+
+    /** One context `v`: each aggregate of [aggregates] by its name, its state's `note` schema, and the models it lists. */
+    private fun manifest(vararg aggregates: Triple<String, Map<String, Any?>, List<String>>): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "v",
+                aggregates = aggregates.map { (name, _, queries) ->
+                    AggregateManifest(
+                        name,
+                        state = StateManifest(Manifest.schemaRef("v.$name")),
+                        events = listOf(EventManifest("Noted", schema = Manifest.schemaRef("v.Noted"))),
+                        queries = queries.map(::QueryManifest),
+                    )
+                },
+            ),
+        ),
+        defs = aggregates.associate { (name, note, _) ->
+            "v.$name" to mapOf("type" to "object", "properties" to mapOf("note" to note))
+        } + ("v.Noted" to mapOf("type" to "object", "properties" to mapOf("note" to plain))),
+    )
+
+    @Test
+    fun `a failure that is no refusal of the masks keeps the refusals met before it`() {
+        val manifest = manifest(Triple("a", unread, emptyList()), Triple("b", strategy, emptyList()))
+        val failing = MaskStrategyResolver { error("the strategies are down") }
+
+        val failure = assertThrows<IllegalStateException> { PayloadMasks(manifest, failing).requireCompiled() }
+        failure.message.assert().startsWith("The read side failed on the state of v.b, #/\$defs/v.b: ")
+            .contains(
+                "the strategies are down",
+                "The read side refuses payloads of the node's Manifest:\n- the state of v.a, #/\$defs/v.a: ",
+            )
+        generateSequence<Throwable>(failure) { it.cause }.last().message.assert().isEqualTo("the strategies are down")
+    }
+
+    @Test
+    fun `the engine compiles the models its gateways compile, and no other`() {
+        val manifest = manifest(
+            Triple("queried", badAlias, listOf(QueryRoutes.SNAPSHOT)),
+            Triple("unqueried", badAlias, emptyList()),
+        )
+        val engine = QueryEngine.Builder(manifest).snapshots(InMemoryQueryStorage()).build()
+
+        val failure = assertThrows<IllegalStateException> { runBlocking { engine.requireModels() } }
+        failure.message.assert().startsWith(
+            "The read side refuses query models of the node's Manifest:\n" +
+                "- the snapshot model of v.queried: Invalid x-wow-alias on [state.note]",
+        ).doesNotContain("v.unqueried")
+        failure.message!!.lines().filter { it.startsWith("- ") }.assert().hasSize(1)
+    }
+
+    @Test
+    fun `a failure that is no refusal of a model keeps the refusals met before it`() {
+        val failing = object : QuerySchemaSource {
+            override val priority: Int = 300
+
+            override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
+                check(context.aggregateType.name != "b") { "the source is down" }
+                return emptyList()
+            }
+        }
+        val manifest = manifest(
+            Triple("a", badAlias, listOf(QueryRoutes.SNAPSHOT)),
+            Triple("b", plain, listOf(QueryRoutes.SNAPSHOT)),
+        )
+        val engine = QueryEngine.Builder(manifest).snapshots(InMemoryQueryStorage()).schemaSources(listOf(failing))
+            .build()
+
+        val failure = assertThrows<IllegalStateException> { runBlocking { engine.requireModels() } }
+        failure.message.assert().startsWith("The read side failed on the snapshot model of v.b: ")
+            .contains("the source is down", "- the snapshot model of v.a: Invalid x-wow-alias on [state.note]")
+    }
+}

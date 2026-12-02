@@ -153,4 +153,29 @@ class ManifestLoaderReadSideTest {
         )
         failure.cause.assert().isSameAs(defect)
     }
+
+    @Test
+    fun `a read side's defect keeps the fragments' other problems in its failure`() {
+        val bank = accountManifest(null, "bank")
+        val ledger = accountManifest(null, "ledger")
+        val dangling = ManifestTree.write(ledger.copyWith(defs = ledger.defs - "Deposit"))
+        write("META-INF/wow/manifest/ledger.json", mapper.writeValueAsBytes(dangling))
+        val loader = classLoader(bank)
+        write(
+            "META-INF/services/${ModelProvider::class.java.name}",
+            listOf(BankModels::class.java, LedgerModels::class.java).joinToString("\n") { it.name }.toByteArray(),
+        )
+        val defect = ClassCastException("a defect of the read side")
+
+        val failure = assertThrows<IllegalStateException> {
+            ManifestLoader(loader, mapper, listOf(PayloadSchemaReader { _, _, _ -> throw defect })).load(NODE_SERVICE)
+        }
+        failure.message.assert().startsWith(
+            "fragment META-INF/wow/manifest/bank.json: the read side failed on the state of bank.account, ",
+        ).contains(
+            "The Manifest fragments could not be read:\n- fragment META-INF/wow/manifest/ledger.json refers to " +
+                "schemas it does not hold: #/\$defs/Deposit;",
+        )
+        failure.cause.assert().isSameAs(defect)
+    }
 }
