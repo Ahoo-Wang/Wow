@@ -18,6 +18,7 @@ import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
+import me.ahoo.wow.api.annotation.Name
 
 /**
  * The annotation set. Its annotations keep the package
@@ -63,8 +64,10 @@ internal object AnnotationSet {
         "Sends",
         "WowSpi",
         "Access",
-        // Not a domain annotation: it marks the framework's own internals.
+        // Not domain annotations: they mark the framework's own internals, and a surface a domain opts in to (whose
+        // opt-in the domain may pass on by marking its own declarations).
         "InternalWowApi",
+        "ExperimentalWowApi",
     )
 
     /** What replaces a removed 9.x annotation; the others are removed with no counterpart. */
@@ -92,6 +95,52 @@ internal object AnnotationSet {
      * the processor's resolver holds to a saga's handlers.
      */
     private val PROCESSOR_NAMES = setOf("Retry", "OnSchedule", "Sends")
+
+    /** `@Name`, which [nameProblems] takes only where something reads it. */
+    private val NAME: String = Name::class.java.name
+
+    /**
+     * What names the thing at each site that `@Name` names nothing at, which its refusal there says (#7777). `@Name` is
+     * read on the class of an aggregate root, a command, an event, a mounted command and a processor, and on a
+     * subscription handler's function (through the function it overrides); a caller passes null for such a site.
+     */
+    object NameSites {
+        const val COMMAND_FUNCTION =
+            "a command function has no name, and a command is named by its class, or by @Name on its class"
+        const val AFTER_HOOK =
+            "an after hook has no name, and a command is named by its class, or by @Name on its class"
+        const val SOURCING_FUNCTION =
+            "a sourcing function has no name, and an event is named by its class, or by @Name on its class"
+        const val AGGREGATE_FUNCTION = "a function of an aggregate that is no handler has no name"
+        const val STATE = "a state is named by its aggregate, and @Name on the aggregate root names it"
+        const val COMMAND_MEMBER =
+            "a command's function has no name, and the command is named by its class, or by @Name on its class"
+        const val EVENT_MEMBER =
+            "an event's function has no name, and the event is named by its class, or by @Name on its class"
+        const val PROCESSOR_FUNCTION = "a processor's function that is no handler has no name"
+        const val SERVICE_ROUTE = "a service route is named by its @ServiceRoute's name, else by its function's name"
+        const val UPGRADE =
+            "an upgrade has no name, and its @Upgrade's event and from say which payload it upgrades"
+    }
+
+    private const val NAMED_SITES = "@Name names an aggregate, a command, an event or a processor on its class, and " +
+        "a subscription handler (@OnEvent, @OnRejected, @OnCommitted, @OnSchedule) in its subscription, so remove it"
+
+    /**
+     * The refusal of `@Name` on [annotated], described as [where], at a site that [named] says what names instead
+     * ([NameSites]); none where [named] is null, a site that reads it. A function's `@Name` is the one on it or on the
+     * function it overrides, as a subscription handler's is read.
+     */
+    fun nameProblems(annotated: KSAnnotated, where: String, named: String?): List<String> {
+        named ?: return emptyList()
+        val marked = if (annotated is KSFunctionDeclaration) {
+            annotated.annotatedIn(NAME) != null
+        } else {
+            annotated.annotations.any { it.isOf(NAME) }
+        }
+        if (!marked) return emptyList()
+        return listOf("$where is annotated @Name, which names nothing there: $named; $NAMED_SITES")
+    }
 
     /**
      * The annotations of a service route, which Wow 10 has and only the route takes, by what each is refused with on
@@ -135,7 +184,8 @@ internal object AnnotationSet {
     /**
      * The problems of the annotations on [annotated], described as [where]. A command's identity annotations are
      * errors. Only a subscription [processor] or its handler takes `@Retry`, only a member of an aggregate's
-     * [state] takes `@Access`, and a service route's annotations are none of the model's.
+     * [state] takes `@Access`, and a service route's annotations are none of the model's. `@Name` is refused where
+     * [named] says what names the thing instead ([nameProblems]).
      */
     fun problems(
         annotated: KSAnnotated,
@@ -143,7 +193,8 @@ internal object AnnotationSet {
         processor: Boolean = false,
         state: Boolean = false,
         command: Boolean = false,
-    ): List<String> =
+        named: String? = null,
+    ): List<String> = nameProblems(annotated, where, named) +
         annotated.annotations.mapNotNull { annotation ->
             val declaration = annotation.annotationType.resolve().declaration
             val qualifiedName = declaration.qualifiedName?.asString() ?: return@mapNotNull null
@@ -177,11 +228,14 @@ internal object AnnotationSet {
     /**
      * The problems of the annotations on [type] and on its members: its fields (properties, constructor parameters,
      * getters) and its functions with their parameters. [role] says what the type is to the model, such as "command";
-     * an aggregate's [state] may mark a member `@Access`.
+     * an aggregate's [state] may mark a member `@Access`. `@Name` is refused on the type where [named] says what names
+     * it instead, and on a function where [functionNamed] says so of it ([NameSites]).
      */
     fun problemsOfType(
         type: KSClassDeclaration,
         role: String,
+        named: String?,
+        functionNamed: (KSFunctionDeclaration) -> String?,
         state: Boolean = false,
         command: Boolean = false,
     ): List<String> {
@@ -198,25 +252,34 @@ internal object AnnotationSet {
         // A Java record command's component takes @AggregateId, read from its constructor's parameter or accessor.
         val record = command && JavaRecords.isRecord(type)
         val functions = type.getDeclaredFunctions().flatMap {
-            problemsOfFunction(it, where, state = state, component = record && JavaRecords.isComponentSite(type, it))
+            problemsOfFunction(
+                it,
+                where,
+                functionNamed(it),
+                state = state,
+                component = record && JavaRecords.isComponentSite(type, it),
+            )
         }
-        return (problems(type, where) + constructorParameters + properties + functions).distinct()
+        return (problems(type, where, named = named) + constructorParameters + properties + functions).distinct()
     }
 
     /**
      * The problems of the annotations on [function] of the type described as [owner], and on its parameters; a
-     * [processor]'s function may take `@Retry`, and a [state]'s `@Access`.
+     * [processor]'s function may take `@Retry`, and a [state]'s `@Access`; `@Name` is refused where [named] says what
+     * names the function's thing instead.
      */
     fun problemsOfFunction(
         function: KSFunctionDeclaration,
         owner: String,
+        named: String?,
         processor: Boolean = false,
         state: Boolean = false,
         component: Boolean = false,
     ): List<String> {
         val where = "$owner's function ${function.simpleName.asString()}"
-        return problems(function, where, processor, state, command = component) + function.parameters.flatMap {
-            problems(it, "$where's parameter ${it.name?.asString()}", command = component)
-        }
+        return problems(function, where, processor, state, command = component, named = named) +
+            function.parameters.flatMap {
+                problems(it, "$where's parameter ${it.name?.asString()}", command = component)
+            }
     }
 }

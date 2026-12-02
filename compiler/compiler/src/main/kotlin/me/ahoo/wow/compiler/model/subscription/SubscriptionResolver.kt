@@ -101,6 +101,9 @@ internal object SubscriptionResolver {
     val ON_EVENT: String = OnEvent::class.java.name
     val ON_REJECTED: String = Receipt.REJECTED.annotation
     val ON_COMMITTED: String = Receipt.COMMITTED.annotation
+
+    /** The annotations of a processor's handlers, whose `@Name` names them in their subscription. */
+    private val HANDLERS = listOf(ON_EVENT, ON_REJECTED, ON_COMMITTED, ScheduleJobResolver.ON_SCHEDULE)
     private const val AGGREGATES = "aggregates"
     private const val START = "start"
 
@@ -167,8 +170,10 @@ internal object SubscriptionResolver {
         receiptFunctions.forEach { (receipt, receiptHandlers) ->
             problems += receiptProblems(className, name, kind, receipt, receiptHandlers)
         }
-        processor.getDeclaredFunctions().forEach {
-            problems += AnnotationSet.problemsOfFunction(it, "processor $className", processor = true)
+        processor.getDeclaredFunctions().forEach { function ->
+            val handler = HANDLERS.any { function.isHandler(it) }
+            val named = if (handler) null else AnnotationSet.NameSites.PROCESSOR_FUNCTION
+            problems += AnnotationSet.problemsOfFunction(function, "processor $className", named, processor = true)
         }
         problems += straySends(processor, className)
         problems += sameNames(className, name, functions + receiptFunctions.values.flatten() + jobFunctions)

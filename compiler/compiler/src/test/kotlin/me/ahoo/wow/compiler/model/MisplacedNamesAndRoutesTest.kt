@@ -104,8 +104,9 @@ class MisplacedNamesAndRoutesTest {
     fun `a command function's Name should fail, saying what names a command`() {
         failing(separateState("@OnCommand @Name(\"shut\") fun onClose(command: Close): Closed = Closed(command.id)"))
             .assert().contains(
-                "the aggregate root Account's command function onClose is annotated @Name, which names nothing on " +
-                    "an aggregate's handler: a command is named by its class, or by @Name on its class; $SUBSCRIPTION",
+                "aggregate root Account's function onClose is annotated @Name, which names nothing there: a command " +
+                    "function has no name, and a command is named by its class, or by @Name on its class; " +
+                    SUBSCRIPTION,
             )
     }
 
@@ -119,20 +120,20 @@ class MisplacedNamesAndRoutesTest {
                 """.trimIndent(),
             ),
         ).assert().contains(
-            "the aggregate root Account's after hook afterClose is annotated @Name, which names nothing on an " +
-                "aggregate's handler: an after hook has no name, and a command is named by its class, or by @Name " +
-                "on its class; $SUBSCRIPTION",
+            "aggregate root Account's function afterClose is annotated @Name, which names nothing there: an after " +
+                "hook has no name, and a command is named by its class, or by @Name on its class; $SUBSCRIPTION",
         )
     }
 
     @Test
     fun `a sourcing function's Name should fail on the state and on an own-state root, saying what names an event`() {
         failing(separateState("", state = "@Name(\"noted\") fun onSourcing(event: Noted) {}")).assert().contains(
-            "the state AccountState's sourcing function onSourcing is annotated @Name, which names nothing on an " +
-                "aggregate's handler: an event is named by its class, or by @Name on its class; $SUBSCRIPTION",
+            "state AccountState's function onSourcing is annotated @Name, which names nothing there: a sourcing " +
+                "function has no name, and an event is named by its class, or by @Name on its class; $SUBSCRIPTION",
         )
         failing(ownState("@Name(\"closed\") @OnSourcing fun onClosed(event: Closed) {}")).assert().contains(
-            "the aggregate root Account's sourcing function onClosed is annotated @Name, which names nothing ",
+            "aggregate root Account's function onClosed is annotated @Name, which names nothing there: a sourcing " +
+                "function has no name",
         )
     }
 
@@ -149,7 +150,10 @@ class MisplacedNamesAndRoutesTest {
                 before = base,
                 base = " : AccountBase()",
             ),
-        ).assert().contains("the aggregate root Account's command function onClose is annotated @Name, ")
+        ).assert().contains(
+            "aggregate root Account's function onClose is annotated @Name, which names nothing there: a command " +
+                "function has no name",
+        )
         val messages = failing(ownState("@Name(\"both\") @OnCommand @AfterCommand fun onClose(command: Close) {}"))
         messages.assert().contains("Account's function onClose is both @OnCommand and @AfterCommand: ")
         Regex("is annotated @Name").findAll(messages).count().assert().isEqualTo(1)
@@ -209,8 +213,8 @@ class MisplacedNamesAndRoutesTest {
     }
 
     private companion object {
-        const val SUBSCRIPTION = "@Name on a function names a subscription handler (@OnEvent, @OnRejected, " +
-            "@OnCommitted, @OnSchedule) in its subscription, so remove it"
+        const val SUBSCRIPTION = "@Name names an aggregate, a command, an event or a processor on its class, and a " +
+            "subscription handler (@OnEvent, @OnRejected, @OnCommitted, @OnSchedule) in its subscription, so remove it"
         const val ROUTE = "which only a service route takes: declare it on a suspend member of a class of its own " +
             "that the host provides (a bean), not on an aggregate, its state, a processor, a command or an event"
     }
