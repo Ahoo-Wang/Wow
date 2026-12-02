@@ -139,7 +139,7 @@ class LedgerNodeTest {
             parked.fromPosition.assert().isEqualTo(0L)
             val target = topics.messages(OPS_COMMANDS).first()
             target.key.assert().isEqualTo(
-                "ops.parked/(0)/" + Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, broken.ref)
+                "ops.parked/(platform)/" + Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, broken.ref)
             )
 
             // A ledger command another context's saga sends: the owning service refuses it, with a receipt to the

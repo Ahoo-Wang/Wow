@@ -33,6 +33,7 @@ import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.VirtualThreads
@@ -146,10 +147,11 @@ class MongoEventLog(
     private val database = MongoDatabases.of(client, databaseName, options.operationTimeout)
 
     /**
-     * Whether this log shards its collections: asked of the server once, as the log is built when its port opens,
-     * so a server that cannot answer fails the start, and no first write waits on the round trip under a lock.
+     * Whether the server is a mongos (asked once as the log is built under every DDL mode, #7619), and whether this
+     * log shards its collections: a server that cannot answer fails the start, never a first write under a lock.
      */
-    private val sharded: Boolean = options.sharding.shards(client, ddl)
+    private val mongos: Boolean = MongoShards.isMongos(client)
+    private val sharded: Boolean = options.sharding.shards(ddl, mongos)
     private val countersName = MongoNames.of(PREFIX, context, PARTITION_COUNTERS)
     private val counters: MongoCollection<Document> = database.getCollection(countersName)
 
@@ -184,6 +186,7 @@ class MongoEventLog(
 
     /** The reads of the partitions' tails. */
     private val tailReads = MongoTailReads(
+        client,
         committedCounters,
         collections,
         sequencer,
@@ -192,6 +195,7 @@ class MongoEventLog(
         committedRegistry,
         context,
         DoneBlocks(options.doneGrace),
+        mongos,
     )
 
     /** Where an aggregate's streams are found. */

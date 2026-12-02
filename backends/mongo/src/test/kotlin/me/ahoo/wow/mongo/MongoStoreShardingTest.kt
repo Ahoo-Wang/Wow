@@ -56,15 +56,20 @@ class MongoStoreShardingTest {
         every { getDatabase(DATABASE) } returns database
     }
 
-    /** Each store of a context, built with [sharding] and [ddl]. */
-    private val stores: List<(MongoSharding, Ddl) -> Any> = listOf(
-        { sharding, ddl ->
-            MongoEventLog(client, DATABASE, CONTEXT, 2, options = MongoEventLogOptions(ddl = ddl, sharding = sharding))
-        },
+    /** Stores that only need to know whether the server is a mongos when they shard collections they create. */
+    private val shardingOnlyStores: List<(MongoSharding, Ddl) -> Any> = listOf(
         { sharding, ddl -> MongoSnapshotStore(client, DATABASE, CONTEXT, ddl = ddl, sharding = sharding) },
         { sharding, ddl -> MongoTimerStore(client, DATABASE, CONTEXT, 2, ddl = ddl, sharding = sharding) },
         { sharding, ddl -> MongoReservationStore(client, DATABASE, ddl = ddl, sharding = sharding) },
     )
+
+    /** The event log, which asks whether the server is a mongos under every DDL and sharding mode (#7619). */
+    private val eventLog: (MongoSharding, Ddl) -> Any = { sharding, ddl ->
+        MongoEventLog(client, DATABASE, CONTEXT, 2, options = MongoEventLogOptions(ddl = ddl, sharding = sharding))
+    }
+
+    /** Each store of a context, built with [sharding] and [ddl]. */
+    private val stores: List<(MongoSharding, Ddl) -> Any> = listOf(eventLog) + shardingOnlyStores
 
     @Test
     fun `each store should ask the server once, as it is built`() {
@@ -76,8 +81,8 @@ class MongoStoreShardingTest {
     }
 
     @Test
-    fun `a store that does not shard, or creates no schema, should not ask`() {
-        stores.forEach { build ->
+    fun `a store other than the log that does not shard, or creates no schema, should not ask`() {
+        shardingOnlyStores.forEach { build ->
             build(MongoSharding.NONE, Ddl.AUTO)
             build(MongoSharding.AUTO, Ddl.VALIDATE)
             build(MongoSharding.AUTO, Ddl.NONE)
@@ -86,11 +91,24 @@ class MongoStoreShardingTest {
     }
 
     @Test
+    fun `the event log should ask once under every sharding and ddl mode`() {
+        MongoSharding.entries.forEach { sharding ->
+            Ddl.entries.forEach { ddl ->
+                hellos = 0
+                eventLog(sharding, ddl)
+                hellos.assert().describedAs("sharding=$sharding ddl=$ddl").isEqualTo(1)
+            }
+        }
+    }
+
+    @Test
     fun `a server that cannot answer should fail the store as it is built`() {
         unreachable = true
         stores.forEach { build ->
             assertThrownBy<MongoTimeoutException> { build(MongoSharding.AUTO, Ddl.AUTO) }
         }
+        assertThrownBy<MongoTimeoutException> { eventLog(MongoSharding.NONE, Ddl.NONE) }
+        assertThrownBy<MongoTimeoutException> { eventLog(MongoSharding.AUTO, Ddl.VALIDATE) }
     }
 
     private companion object {

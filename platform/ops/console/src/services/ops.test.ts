@@ -50,7 +50,7 @@ function sent(fetch: ReturnType<typeof service>): Record<string, string> {
   return (fetch.mock.calls[0][1].headers ?? {}) as Record<string, string>;
 }
 
-const VIEWER: OpsCaller = { user: "victor", tenant: "(0)", roles: [] };
+const VIEWER: OpsCaller = { user: "victor", tenant: "(platform)", roles: [] };
 
 describe("the ops services", () => {
   afterEach(() => {

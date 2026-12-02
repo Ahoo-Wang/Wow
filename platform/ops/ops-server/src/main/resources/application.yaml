@@ -15,6 +15,11 @@ wow:
   # One node, its data in memory, for trying the service out. The `mongo` profile keeps the entries on MongoDB, the
   # `postgres` profile on PostgreSQL, and either serves their snapshot queries (`POST /ops/parked/snapshot/query`); the
   # `kafka` profile connects the node to the services whose ledgers it shows.
+  aggregates:
+    # Every entry is the platform's, whatever the tenant of the aggregate that parked: the services' ledgers publish
+    # them to (platform), and only its callers, who alone hold the ops roles, act on them (#7510).
+    "[ops.parked]":
+      tenant: (platform)
   internal:
     port: 9098
   http:
@@ -38,8 +43,9 @@ wow:
     mode: gateway
     # The operators and viewers, tenant-level callers (their scope has no owner): an operator acts on the entries, a
     # viewer reads them, and a principal with neither role reads nothing (403 wow.auth.forbidden). An entry is its
-    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish to Wow's
-    # default tenant, (0), which a principal of CoSec's default tenant is in.
+    # tenant's, so no caller's owner restricts its reads: the roles do. The services' ledgers publish every tenant's
+    # entries to the platform's tenant, (platform), CoSec's too: the two roles are platform roles, which the edge
+    # refuses to a principal of any other tenant.
     tenant-level:
       roles: ops.operator, ops.viewer
 # endregion

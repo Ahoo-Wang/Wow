@@ -186,7 +186,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `body` | 命令的业务数据，按请求体的规则读取：给出命令类型没有的属性会被拒绝（`wow.command.malformed`，`unknown-property`）。重复给出的属性不会被拒绝：信封先被整体读取，保留最后一个值，命令主题的写入方被信任不会写出这种属性，Wow 自己的写入方从不会写出。 |
 | `expectedVersion` | 发送方期望聚合所处的版本，或 null。 |
 | `scope`、`operator`、`headers`、`causation` | 准入为根命令确定的值；Saga 的命令继承它们。 |
-| `replyTo` | 只出现在 Saga 发往另一个上下文的命令上：`{context, subscription, ref, version, committed}`，即要为之发回执的那次 Saga 提交；`committed` 要求成功时也发回执。 |
+| `replyTo` | 只出现在 Saga 发往另一个上下文的命令上：`{context, subscription, ref, version, committed}`，即要为之发回执的那次 Saga 提交；`committed` 要求成功时也发回执。目标照它所说的位置、为它指明的执行和聚合写回执，内容就是主题写入方写下的那样（[限制命令主题](../operate/security#restrict-the-command-topics)）。 |
 | `caller` | 不是由提交派生的命令的发送方，即准入解析出的调用方：`{tenantId, scope, subject, crossScope, attributes, service}`，目标的访问策略比较其中的声明，从不包含凭据或请求头。带 `causation` 的命令没有它。在访问策略下，两者都没有的命令被拒绝。目标的接收端按它自己的租户策略和保留目标准入带有它的命令，就像它的端口准入这个调用方一样，不论谁写入，生产者也一样：调用方不能指名的目标、类型不接受的租户、别的租户的调用方发往平台租户、指名了别的租户的 `ref`、框架保留的主体都被拒绝。只有带 `relayed` 标记的记录才询问它的命令授权器（见下）。没有 `target` 的命令按写入的 `caller` 准入，所以已移到行事之处的调用方（旧版本转发节点写的）或生产者写的调用方，它的跨作用域能力不再检查。它从不记入日志。 |
 | `actingTenant` | 发送方代行的租户：请求没有指名租户时是调用方的；saga 的命令是执行的租户；定时器的命令是设定计划的聚合的租户。目标根据它和 `ref` 所写的租户决定命令的租户：`ref` 在代行租户里时不算指名，所以目标固定了租户的类型会落在那个租户。发送方没有说明时为 null（请求指名了租户，或来自旧版本的写入方），此时 `ref` 的租户算作指名。 |
 | `target` | 另一个服务转发的调用方请求所指名的目标，照请求所写：`{tenantId, scope}`，请求没有指名的部分为 null。此时 `caller` 是转发节点认证的调用方，没有移到它行事的地方；目标服务按它自己的固定租户和保留目标准入命令，就像它的端口准入这个调用方一样，并按 `relayed` 所说为它授权。其他命令都为 null，来自旧版本写入方时也为 null，那时转发的 `caller` 已移到它行事的地方。`tenantId` 为空白的目标使记录无法解码，记录让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
@@ -284,6 +284,8 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 成功（应要求时） | `{commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`，其中 `result` 是 `COMMITTED` 那一跳的[命令结果](#command-result)，不含状态 |
 
 `executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。
+
+回执不签名。指明其主体的内容来自命令的记录（`id`、`type`、作为 `executionId` 的 `replyTo`、`causation`、`operator`、`scope`、`headers`）；只有结果是目标的（`error` 或 `result`、`version`，以及决策后的 `ref`）。所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条，每个 `id` 和种类一次：先被读到的、用了真实命令 `id` 的回执，会让真正的那条被当作它的副本丢弃。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失、拒绝目标写入，或某个分区不接受写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
 
 <!-- sample: core/runtime/src/test/resources/protocols/command-receipt.json -->
 

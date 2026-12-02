@@ -17,6 +17,7 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
+import me.ahoo.wow.runtime.command.UndeliverableReceiptException
 import me.ahoo.wow.runtime.contract.PeerRevisionException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
@@ -26,8 +27,8 @@ import me.ahoo.wow.spi.subscription.FailureDescription
 /**
  * How the subscriptions of a runtime classify their handlers' failures: the kernel's classification
  * ([FailureClassification], the one the test DSL classifies with too), the application's classifiers first, then the
- * modules' on the classpath ([FailureClassification.MODULES]), then what only the runtime throws ([ExecutorFailures]),
- * then the built-in rules.
+ * modules' on the classpath ([FailureClassification.MODULES]), then what only the runtime throws ([ExecutorFailures],
+ * [ReceiptFailures]), then the built-in rules.
  */
 internal object RuntimeFailures {
     /** The runtime's own classification, with no application classifier or describer. */
@@ -42,7 +43,7 @@ internal object RuntimeFailures {
         describers: List<FailureDescriber> = emptyList(),
     ): FailureClassification = FailureClassification.of(
         application,
-        own = listOf(ExecutorFailures),
+        own = listOf(ExecutorFailures, ReceiptFailures),
         reasons = FailureReasons.of(describers, own = listOf(RuntimeDescriptions)),
     )
 }
@@ -64,6 +65,11 @@ internal enum class RuntimePhrase {
     RETRY_ONCE_THE_CONSUMER_HOLDS_THE_CONTRACT_OF_THAT_REVISION,
     AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
     SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
+    RECEIPTS_TOPIC,
+    IS_MISSING_WHILE_THE_BROKER_ANSWERS,
+    CREATE_IT_THEN_RETRY,
+    DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS,
+    GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY,
 }
 
 /**
@@ -74,7 +80,11 @@ internal enum class RuntimePhrase {
  * target's context; and another context's event a typed handler takes at a revision its contract does not declare
  * ([PeerRevisionException], #7604), by the event's name, the revision found and the contract's, and what an operator
  * does: retry once the consumer holds the newer contract, or, for an earlier revision no later contract reads, skip
- * the entry or read it with a handler of the whole stream.
+ * the entry or read it with a handler of the whole stream; and a receipt the command intake could not write while the
+ * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic, whether the node's admin
+ * describes it as missing, and what an operator does: create it, or grant the node `Write` on it or wait until its
+ * partitions take writes again, then retry. A topic's name the description does not take (longer than a name) is left
+ * out.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -123,6 +133,21 @@ internal object RuntimeDescriptions : FailureDescriber {
             FailureDescription.of(*parts.toTypedArray())
         }
 
+        is UndeliverableReceiptException -> {
+            val (what, then) = if (failure.missing) {
+                RuntimePhrase.IS_MISSING_WHILE_THE_BROKER_ANSWERS to RuntimePhrase.CREATE_IT_THEN_RETRY
+            } else {
+                RuntimePhrase.DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS to
+                    RuntimePhrase.GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY
+            }
+            listOfNotNull(
+                FailureDescription.phrase(RuntimePhrase.RECEIPTS_TOPIC),
+                runCatching { FailureDescription.name(failure.topic) }.getOrNull(),
+                FailureDescription.phrase(what),
+                FailureDescription.phrase(then),
+            ).let { FailureDescription.of(*it.toTypedArray()) }
+        }
+
         else -> null
     }
 }
@@ -134,4 +159,15 @@ internal object RuntimeDescriptions : FailureDescriber {
 internal object ExecutorFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? =
         FailureClass.BACKPRESSURE.takeIf { failure is CommandBusyException }
+}
+
+/**
+ * A receipt the command intake could not write while the broker answers the node ([UndeliverableReceiptException]) is
+ * that command's own failure, [FailureClass.RECOVERABLE]: retried within its budget, then parked, and counted toward no
+ * pause ([AggregateOwnFailure]). It is classified before its cause, the transport's unavailability, which would pause
+ * the partition for an outage only the commands that reply to that topic meet (#7804).
+ */
+internal object ReceiptFailures : FailureClassifier {
+    override fun classify(failure: Throwable): FailureClass? =
+        FailureClass.RECOVERABLE.takeIf { failure is UndeliverableReceiptException }
 }

@@ -47,9 +47,6 @@ class MongoClosingClientTest {
         // and only then its cluster. A call in that window selects a server, then the pool refuses it its implicit
         // session, with the driver's other closed-client message.
         MongoClients.create(WowContainers.mongoUrl).use { client ->
-            // The pool is closed through the driver's internal MongoClientImpl, no public API. If a driver upgrade
-            // breaks this line, read the client's close() again and check MongoFailures.isClientClosed's messages.
-            (client as MongoClientImpl).serverSessionPool.close()
             val database = MongoLogFixture.DATABASE
             val log = MongoEventLog(
                 client,
@@ -59,6 +56,9 @@ class MongoClosingClientTest {
                 Dispatchers.IO,
                 MongoEventLogOptions(sharding = MongoSharding.NONE),
             )
+            // The pool is closed through the driver's internal MongoClientImpl, no public API. If a driver upgrade
+            // breaks this line, read the client's close() again and check MongoFailures.isClientClosed's messages.
+            (client as MongoClientImpl).serverSessionPool.close()
             val snapshots = MongoSnapshotStore(
                 client,
                 database,

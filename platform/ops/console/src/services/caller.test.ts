@@ -29,7 +29,7 @@ import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 const ALICE: OpsCaller = {
   user: "alice",
-  tenant: "(0)",
+  tenant: "(platform)",
   roles: ["viewer", "ops.operator"],
 };
 
@@ -94,7 +94,7 @@ describe("the caller", () => {
     interceptor.intercept(sent);
     expect(sent.headers).toEqual({
       [DevelopmentCallerHeaders.USER]: "alice",
-      [DevelopmentCallerHeaders.TENANT]: "(0)",
+      [DevelopmentCallerHeaders.TENANT]: "(platform)",
       [DevelopmentCallerHeaders.ROLES]: "viewer,ops.operator",
     });
     caller = { ...ALICE, roles: [] };
@@ -126,7 +126,8 @@ describe("the CoSec sign-in", () => {
     tokens.signIn({ accessToken: token, refreshToken: token });
     expect(tokenCaller(tokens)).toEqual({
       user: "alice",
-      tenant: DEFAULT_TENANT,
+      // A token that names no tenant is of CoSec's default one.
+      tenant: "(0)",
       roles: ["ops.operator"],
       via: "cosec",
       // When it runs out, to say so when the service refuses it then.

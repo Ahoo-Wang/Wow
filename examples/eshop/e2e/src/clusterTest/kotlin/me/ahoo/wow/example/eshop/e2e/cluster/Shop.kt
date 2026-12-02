@@ -30,17 +30,25 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Who sends a request: a CoSec principal ([id], [roles]) of the default tenant, whose token the gateway verifies,
- * decides with its documents (.github/ga-e2e/gateway/documents) and forwards as a CoSec-Identity header. Behind it, each
- * eShop service reads the caller from that header in CoSec's gateway mode: a principal with the role `employee` is an
- * employee (`wow.cosec.tenant-level.roles`), any other a buyer; ops reads its operators' roles the same way.
+ * Who sends a request: a CoSec principal ([id], [roles]) of [tenant], whose token the gateway verifies, decides with
+ * its documents (.github/ga-e2e/gateway/documents) and forwards as a CoSec-Identity header. Behind it, each eShop
+ * service reads the caller from that header in CoSec's gateway mode: a principal with the role `employee` is an
+ * employee (`wow.cosec.tenant-level.roles`), any other a buyer; ops reads its operators' roles the same way. The shop's
+ * principals are of CoSec's default tenant, whose document holds the shop's rules; the ops operators and viewers are of
+ * the platform's tenant, whose document holds ops's, since their roles are platform roles (#7510).
  */
-data class Who(val id: String, val roles: List<String> = emptyList()) {
+data class Who(val id: String, val roles: List<String> = emptyList(), val tenant: String = SHOP_TENANT) {
     companion object {
+        /** CoSec's default tenant, Wow's default tenant behind it, whose document holds the shop's rules. */
+        const val SHOP_TENANT = "(0)"
+
+        /** The platform's tenant, where every tenant's parked entries are and the ops roles count. */
+        const val PLATFORM_TENANT = "(platform)"
+
         fun buyer(id: String): Who = Who(id)
         val EMPLOYEE: Who = Who("erin-employee", roles = listOf("employee"))
-        val OPERATOR: Who = Who("olivia-operator", roles = listOf("ops.operator"))
-        val VIEWER: Who = Who("victor-viewer", roles = listOf("ops.viewer"))
+        val OPERATOR: Who = Who("olivia-operator", roles = listOf("ops.operator"), tenant = PLATFORM_TENANT)
+        val VIEWER: Who = Who("victor-viewer", roles = listOf("ops.viewer"), tenant = PLATFORM_TENANT)
     }
 }
 
@@ -56,7 +64,7 @@ class Tokens(private val secret: String) {
         val claims = linkedMapOf<String, Any>(
             "jti" to UUID.randomUUID().toString(),
             "sub" to who.id,
-            "tenantId" to TENANT,
+            "tenantId" to who.tenant,
             "cosec.kind" to "person",
             // Issued a little in the past: the gateway refuses an iat in its future, with no leeway, and its clock may
             // be a few milliseconds behind this one, which refused about one probe in fifty.
@@ -78,7 +86,7 @@ class Tokens(private val secret: String) {
      */
     @OptIn(ExperimentalWowApi::class) // wow-cosec is experimental in 10.0
     fun identity(who: Who, ttl: Duration = Duration.ofHours(2)): String =
-        CoSecIdentity(who.id, who.roles, tenant = TENANT, ttl = ttl).header()
+        CoSecIdentity(who.id, who.roles, tenant = who.tenant, ttl = ttl).header()
 
     private fun encode(text: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(
         text.toByteArray()
@@ -90,9 +98,6 @@ class Tokens(private val secret: String) {
 
         /** How far before now a token says it was issued, which the clocks' skew never reaches. */
         val ISSUED_BEFORE: Duration = Duration.ofSeconds(30)
-
-        /** CoSec's default tenant, Wow's default tenant behind it, whose document holds the shop's rules. */
-        const val TENANT = "(0)"
     }
 }
 

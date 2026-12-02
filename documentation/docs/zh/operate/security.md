@@ -18,11 +18,11 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 - 只按路由授权不够的地方，命令按动作授权。
 - 每个服务列出其他服务可以在它的内部端口上调用的系统命令；有助于发现错误时，也列出领域命令和模型。
 - `DISPLAY` 值不能到达对端的服务，关掉 `wow.query.sensitivity.display-shared`：否则能访问它内部端口的任何工作负载都能读到原值（[内部端口上的 `DISPLAY` 值](#display-values-on-the-internal-port)），它声明为揭示的事件流的每个读者也一样（[敏感值](../guide/published-streams#sensitive-values)）。
-- 只有服务自己的节点、给它发命令的服务和 ops 能写它的命令主题。
+- 只有服务自己的节点、给它发命令的服务和 ops 能写它的命令主题，也只有它的 Saga 给其发命令的上下文能写它的回执主题：命令主题的每个写入方，都能让该上下文往它能写的任何回执主题写一条回执（[限制命令主题](#restrict-the-command-topics)）。
 - 数据库和消息代理的密码是密钥。
 - 事件里没有你可能不得不删除的个人数据。
 - 公共端口前的 CORS 策略只允许你自己页面的来源，用于认证的 cookie 只在必须时才跨站发送（`SameSite=None`）（[跨站请求](#cross-site-requests)）。
-- 只有平台租户 `(platform)` 的主体持有平台角色：分析目录的角色、`view-store.system-writer` 和 `wow.cosec.cross-scope` 中的角色。只有一个租户的部署把它的运维人员移到那里（[平台角色](#platform-roles)）。
+- 只有平台租户 `(platform)` 的主体持有平台角色：分析目录的角色、`view-store.system-writer`、ops 服务的 `ops.operator` 与 `ops.viewer`，以及 `wow.cosec.cross-scope` 中的角色。只有一个租户的部署把它的运维人员移到那里（[平台角色](#platform-roles)）。
 
 ## 认证调用方 {#authenticate-callers}
 
@@ -222,7 +222,7 @@ CoSec Gateway（`cosec-gateway-server`，镜像 `ghcr.io/ahoo-wang/cosec-gateway
 - **它按自己 Redis 中的 CoSec 文档做决定。** 网关从 Redis 读取 CoSec 8 的文档（schema 2：平台文档，以及每个应用、每个租户各一份），这个 Redis 必须以 `maxmemory-policy noeviction` 运行：网关在启动时检查它，不满足就不启动。在流量到达之前用 `cosec-migrate publish --to-redis` 发布文档：平台文档存在之前，网关对每个路由的请求都回答 503，并报告自己未就绪。没有任何 Wow 服务连接这个 Redis。它在内存里保留多少文档，由它的堆（四分之一）决定，而不是由某个设置决定：2 GiB 堆约保留 14,500 份典型的租户文档，要保留更多就给它更大的堆；指标 `cosec.snapshot.bound` 和它的启动日志会说明算出的结果。Redis 启用了 ACL 用户时，给网关的用户授予 CoSec 的[存储](https://cosec.ahoo.me/operations/storage#redis-keys)一页为数据面列出的键；缺少它们，网关启动时以 `NOPERM` 失败。
 - **它只把身份转发给声明了的路由。** 只有指向已注册服务的路由（`lb://`），或元数据写了 `cosec-identity: true` 的路由，才会收到 `CoSec-Identity`。下面的路由指向 Kubernetes Service 的 URL，所以每条都带这个元数据；缺了它，路由后面的服务读不到调用方，以 401 回答。不要把它加到指向第三方的路由上。
 - **它不转发凭据。** 默认情况下，它会从转发的每个请求中去掉 `Authorization` 请求头、API Key 请求头、`authorization` 查询参数和 `authorization` Cookie。网关模式的服务不读取其中任何一个。
-- **探针在它自己的端口上，Actuator 在另一个端口上。** 镜像在 8080（客户端使用的端口）上提供 `/livez` 和 `/readyz`，在管理端口 8081 上提供 Actuator（`/actuator/health`、`/actuator/prometheus`），CoSec 不对 8081 做任何授权：把它留在集群内部。按文档做决定的网关，只要在应用端口上通过 HTTP 暴露了 `health` 以外的 Actuator 端点，就不会启动。端到端清单的探针用 `/livez` 和 `/readyz`；就绪要等平台文档和预热租户的文档装好。
+- **探针在它自己的端口上，Actuator 在另一个端口上。** 镜像在 8080（客户端使用的端口）上提供 `/livez` 和 `/readyz`，在管理端口 8081 上提供 Actuator（`/actuator/health`、`/actuator/prometheus`），CoSec 不对 8081 做任何授权：把它留在集群内部。按文档做决定的网关，只要在应用端口上通过 HTTP 暴露了 `health` 以外的 Actuator 端点，就不会启动。端到端清单的探针用 `/livez` 和 `/readyz`；就绪要等平台文档和各预热租户的文档装好。
 
 <!-- sample: .github/ga-e2e/gateway/gateway.yaml#settings -->
 
@@ -449,6 +449,27 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 其他主体在这个主题上都没有 `Write` ACL。启用授权器并且 `allow.everyone.if.no.acl.found=false`（代理的默认值）时，没有 ACL 的主体会被拒绝。[Kafka](kafka#topics) 列出了每个上下文拥有的主题以及谁写它们。
 
+**命令主题的写入方也在写回执。** 记录的 `replyTo` 指明回执要回到哪个上下文，以及回执针对的 Saga 执行和聚合。接收命令的上下文把回执（拒绝，或在记录要求时的提交）写到那个上下文的回执主题 `wow.<context>.receipts`，无论记录指明的是哪个上下文、哪次执行、哪个聚合。所以对一个上下文命令主题的 `Write` 权限，包含让这个上下文为任意执行和聚合写一条回执（拒绝或提交），写进它的主体能写的任何回执主题。
+
+回执不签名，读取它的上下文也分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执：指明回执主体的内容（命令的 id 和类型、Saga 执行、causation、操作者、作用域和请求头）都来自命令主题的写入方写下的记录；只有结果是服务方上下文自己的（错误或提交的结果、版本、它决策过的命令的聚合）。它的 Saga 像处理任何回执一样处理它：
+
+- `@OnRejected` 处理函数会做补偿，`@OnCommitted` 处理函数会继续往下走，都在执行所属聚合 `replyTo.ref` 的租户中（服务方的接收处不检查它），带着回执携带的操作者、作用域和请求头；
+- 一条拒绝如果指明了它的 Saga 没有的订阅，或指明的 Saga 不接收其拒绝的命令类，会停放它所指的聚合；命令类型不在它的契约中的回执也一样；
+- 回执按命令 id 和种类在内存中去重：一条伪造的回执若复用了 Saga 确实发出的命令的 id 并先被读到，真正的回执就会被当作它的副本丢弃。
+
+记录的等待上下文同样是写入方写的：服务方节点经内部端口把等待的信号发给它指明的节点（[关上内部端口](#close-the-internal-port)），提交回执还会把链条的其余部分带到接收方上下文的 `@OnCommitted` 一跳。台账操作也一样：只要记录带有 `causation`，且其 `replyTo` 指明 ops 上下文（两者都是写入方的一面之词），接收处就接收 `wow.ledger.*` 命令，即对其上下文某个停放条目的操作（重试、跳过、标为可恢复、重试规格）。所以一个上下文命令主题的写入方，可以像运维人员一样处置该上下文的停放条目，其中包括因回执而停放的命令（跳过会丢掉回执）。运维路由在没有授权器决定时拒绝这些操作；在主题上，唯一的检查是它的 ACL。
+
+划定这一点的是回执主题的 ACL。只给服务方上下文的主体授予给它发命令的那些上下文的回执主题的 `Write` 权限，其他的都不给。对 eShop 的 ordering 上下文，它接收 payment 上下文的 Saga 发来的命令，又因为发布失败台账，还接收 ops 上下文的操作：
+
+```bash
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.ops.receipts
+```
+
+命令主题的 `Write` 权限也只给信任到这一步的主体。这包括它们彼此信任：命令主题的每个写入方都能经由它触及该主题其他发送方的回执主题，因为服务方上下文能写其中每一个。上例中，`payment` 和 `ops` 都能经由 `wow.eshop-ordering.commands` 触及对方的回执。
+
+代理仍在应答上下文的节点、而节点写不了某条回执时（主题缺失、拒绝它写入，或某个分区不接受写入），接收处停放那条命令并写明该主题：该聚合在主题上的后续命令排在它后面，它们的等待以 `FAILED` 结束，直到它被重试或跳过；分区里的其他聚合继续处理（[Kafka](kafka#topics)）。命令主题的写入方可以对它选中的聚合这样做，只要指明一个该上下文写不了的回执主题。
+
 记录还说明命令是否由提交派生（`causation`）：写上它就是声称这是服务端派生的命令，像 Saga 的命令一样受信任。不是派生的，记录说明是谁发送的（`caller`），目标的访问策略比较其中的声明。能写这个主题的一方写这两者和写操作者一样容易，所以主题的 ACL 是唯一的边界。在访问策略下，两者都没有的记录被拒绝。记录还说明它是否由转发服务为调用方请求写入（`relayed`）：服务的命令授权器在接收处只询问这样的记录，不询问别的记录，所以不写这个标记或不写调用方的写入方在那里不被授权；和记录的其余部分一样，这个标记是写入方的一面之词。调用方的声明在主题保留期内留在主题的记录里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
 ## 写错的设置 {#mistyped-settings}
@@ -466,7 +487,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 ## 平台角色 {#platform-roles}
 
-平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
+平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），ops 服务的 `ops.operator` 与 `ops.viewer`（它们对每个服务、每个租户的停放条目执行操作和读取，见[运维控制台](./ops-console)），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
 
 - **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
 - **在代码中声明。** 服务以 `PlatformRoles` bean（`@ExperimentalWowApi`）声明它的平台角色，宿主把所有这样的 bean 合在一起；没有配置键指明它们。CoSec 的集成加上它配置的跨作用域角色：配置的名称只会增加拒绝。租户自己的角色仍属于租户，`view-store.shared-writer` 也是。

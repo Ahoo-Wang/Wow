@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.ClientSessionOptions
+import com.mongodb.client.ClientSession
+import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Field
@@ -44,6 +47,7 @@ import kotlin.time.TimeSource
  * context's aggregate collections ([collections]), with the partition's counter, as a majority committed them.
  */
 internal class MongoTailReads(
+    private val client: MongoClient,
     private val committedCounters: MongoCollection<Document>,
     private val collections: MongoLogCollections,
     private val sequencer: MongoSequencer,
@@ -54,6 +58,8 @@ internal class MongoTailReads(
     private val context: String,
     /** The done blocks this log's tails take out of the counter's list: a grace after a read went through them. */
     private val doneBlocks: DoneBlocks = DoneBlocks(),
+    /** Whether [client] talks to a mongos: a sharded cluster confirms before stepping over a final seal placeholder. */
+    private val mongos: Boolean = false,
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
@@ -85,15 +91,19 @@ internal class MongoTailReads(
      * and the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]). The
      * counter is this aggregation's first stage, and on a replica set each `$unionWith` branch is read after it at a
      * majority snapshot no older than the counter's, so a block that counter knew and no longer lists has every
-     * sequence held in every collection a branch reads (a sharded cluster after a shard's failover is #7619's). A
-     * closing's placeholder and a fill's are final as they are: their node wrote them for sequences none of its appends
-     * can still take. The check costs no round trip: the counter is this read's own.
+     * sequence held in every collection a branch reads. On a sharded cluster (`mongos`) the counter and a log
+     * collection may live on different shards, and right after a log shard's failover its new primary may serve a
+     * majority read at an older commit point than the counter's shard (#7619): the main read therefore runs in a
+     * causally consistent session, and when the run would step over a final seal placeholder that has no entry, a
+     * single confirming read of the collections runs in the same session (at `afterClusterTime` with majority) so any
+     * committed stream that shard missed is delivered instead of stepped over. A closing's placeholder and a fill's are
+     * final as they are: their node wrote them for sequences none of its appends can still take. On a replica set, or
+     * when no final seal placeholder is stepped over, the check costs no round trip: the counter is this read's own.
      */
     fun read(partition: Int, last: Long): TailBatch {
         val known = collections.known()
         val end = last + tailBatch
-        val found = window(partition, last, end, known)
-        val (run, next) = finalRun(found.entries, found.gaps, last, tailBatch)
+        val (found, run, next) = readWindow(partition, last, end, known)
         val pastRun = pastRun(next, found.entries, found.gaps, found.notFinal)
         val missing = next.takeIf { pastRun || pastWindow(found.counter, next, end, partition, known) }
         val again = again(partition, next, end, found.blocks, known.map { it.name }.toSet(), missing)
@@ -109,11 +119,114 @@ internal class MongoTailReads(
     }
 
     /**
-     * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, in one
-     * aggregation over the counters: the placeholders final by [read]'s rule are among its gaps, the seals' others
-     * apart ([Window.notFinal]).
+     * Reads the window `last + 1 .. end` and its final run: on a replica set in one aggregation, on a mongos inside a
+     * causally consistent session so that stepping over a final seal placeholder with no entry confirms first against
+     * the collections at `afterClusterTime` with majority (#7619).
      */
-    private fun window(partition: Int, last: Long, end: Long, known: List<AggregateCollection>): Window {
+    private fun readWindow(
+        partition: Int,
+        last: Long,
+        end: Long,
+        known: List<AggregateCollection>,
+    ): ReadRun {
+        if (!mongos) {
+            val found = window(partition, last, end, known, session = null)
+            val (run, next) = finalRun(found.entries, found.gaps, last, tailBatch)
+            return ReadRun(found, run, next)
+        }
+        return client.startSession(CAUSAL_SESSION).use { session ->
+            val found = window(partition, last, end, known, session)
+            var (run, next) = finalRun(found.entries, found.gaps, last, tailBatch)
+            val unconfirmed = unconfirmedSealed(found, last, next)
+            if (unconfirmed.isNotEmpty()) {
+                val recovered = confirm(partition, unconfirmed, known, session)
+                if (recovered.isNotEmpty()) {
+                    found.entries.putAll(recovered)
+                    val updated = finalRun(found.entries, found.gaps, last, tailBatch)
+                    run = updated.first
+                    next = updated.second
+                }
+            }
+            ReadRun(found, run, next)
+        }
+    }
+
+    /**
+     * The sequences of final seal placeholders that this run (`last + 1 until next`) would step over without an entry.
+     */
+    private fun unconfirmedSealed(found: Window, last: Long, next: Long): List<Long> =
+        if (found.finalSealed.isEmpty()) {
+            emptyList()
+        } else {
+            found.finalSealed.filter { it in (last + 1) until next && it !in found.entries }
+        }
+
+    /**
+     * One majority read of [known] in [session], causally after the main read (`afterClusterTime`), for streams at
+     * [sequences] alone: a stream a lagging shard missed in [window] is returned here and delivered instead of stepped
+     * over (#7619).
+     */
+    private fun confirm(
+        partition: Int,
+        sequences: List<Long>,
+        known: List<AggregateCollection>,
+        session: ClientSession,
+    ): Map<Long, LogEntry> {
+        if (known.isEmpty()) return emptyMap()
+        val filter = confirmFilter(partition, sequences)
+        val first = known.first()
+        val pipeline = listOf(
+            Aggregates.match(filter),
+            Aggregates.addFields(Field(BRANCH, 0)),
+        ) + known.drop(1).withIndex().map { (offset, collection) ->
+            Aggregates.unionWith(
+                collection.name,
+                listOf(Aggregates.match(filter), Aggregates.addFields(Field(BRANCH, offset + 1))),
+            )
+        }
+        val entries = HashMap<Long, LogEntry>()
+        first.committed.aggregate(session, pipeline).forEach { document ->
+            val branch = document.getInteger(BRANCH)
+            entries[document.getLong(SEQUENCE)] = documents.entryOf(known[branch].aggregate, document)
+        }
+        return entries
+    }
+
+    /**
+     * Filter matching only committed streams (`version` present) at [sequences] of [partition]: one `_id` range when
+     * [sequences] are contiguous (a sealed block's remainder), or `$in` otherwise so entries between them are not
+     * transferred again.
+     */
+    private fun confirmFilter(partition: Int, sequences: List<Long>): Bson {
+        val min = sequences.min()
+        val max = sequences.max()
+        val positions = if (sequences.size.toLong() == max - min + 1) {
+            Filters.and(
+                Filters.gte(ID, positionId(partition, min)),
+                Filters.lte(ID, positionId(partition, max)),
+            )
+        } else {
+            Filters.`in`(ID, sequences.map { positionId(partition, it) })
+        }
+        return Filters.and(
+            Filters.eq(PARTITION, partition),
+            positions,
+            Filters.exists(VERSION),
+        )
+    }
+
+    /**
+     * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, in one
+     * aggregation over the counters (within [session] when given): the placeholders final by [read]'s rule are among
+     * its gaps (and the seals' among [Window.finalSealed]), the seals' others apart ([Window.notFinal]).
+     */
+    private fun window(
+        partition: Int,
+        last: Long,
+        end: Long,
+        known: List<AggregateCollection>,
+        session: ClientSession? = null,
+    ): Window {
         val range = Filters.and(
             Filters.eq(PARTITION, partition),
             Filters.gt(ID, positionId(partition, last)),
@@ -131,7 +244,12 @@ internal class MongoTailReads(
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         var counter: Document? = null
-        committedCounters.aggregate(pipeline).forEach { document ->
+        val cursor = if (session != null) {
+            committedCounters.aggregate(session, pipeline)
+        } else {
+            committedCounters.aggregate(pipeline)
+        }
+        cursor.forEach { document ->
             val branch = document.getInteger(BRANCH)
             val sequence = document.getLong(SEQUENCE)
             when {
@@ -143,8 +261,9 @@ internal class MongoTailReads(
         }
         val blocks = sequencer.openBlocks(counter)
         val notFinal = notFinal(sealed, blocks, counter?.getLong(SEQUENCE) ?: 0L)
-        (sealed - notFinal).forEach { gaps.merge(it, it, ::maxOf) }
-        return Window(counter, blocks, entries, gaps, notFinal)
+        val finalSealed = sealed - notFinal
+        finalSealed.forEach { gaps.merge(it, it, ::maxOf) }
+        return Window(counter, blocks, entries, gaps, notFinal, finalSealed)
     }
 
     /**
@@ -422,16 +541,20 @@ internal class MongoTailReads(
 
 /**
  * What one aggregation of a tail's window read ([MongoTailReads.read]): the partition's [counter] and the [blocks] it
- * lists, the [entries], the final placeholders' [gaps] (each one's first sequence to its last), and the seals'
- * placeholders not final yet ([notFinal]).
+ * lists, the [entries], the final placeholders' [gaps] (each one's first sequence to its last), the seals'
+ * placeholders not final yet ([notFinal]), and the seals' final placeholders ([finalSealed]).
  */
 private class Window(
     val counter: Document?,
     val blocks: List<MongoSequencer.OpenBlock>,
-    val entries: Map<Long, LogEntry>,
+    val entries: MutableMap<Long, LogEntry>,
     val gaps: Map<Long, Long>,
     val notFinal: Set<Long>,
+    val finalSealed: Set<Long>,
 )
+
+/** A window read together with its final [run] and the first sequence [next] it did not reach. */
+private data class ReadRun(val found: Window, val run: List<LogEntry>, val next: Long)
 
 /**
  * One read of a tail: its [entries], the last sequence of its final run ([through], past placeholders), the first
@@ -458,3 +581,6 @@ private const val UNIONS = 500
 
 /** How often a log warns again of one collection an open block names that the registry does not list. */
 private val UNLISTED_REPEAT = 1.minutes
+
+/** Causally consistent session options used on a mongos to order a confirming read after its main read (#7619). */
+private val CAUSAL_SESSION: ClientSessionOptions = ClientSessionOptions.builder().causallyConsistent(true).build()

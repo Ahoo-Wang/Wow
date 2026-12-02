@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicProducer
 import org.junit.jupiter.api.AfterEach
 import java.util.concurrent.CopyOnWriteArrayList
@@ -68,6 +69,7 @@ abstract class CommandIntakeFixtures {
         options: ServiceNodeOptions = fastNodeOptions(),
         observer: Observer = Observer.NONE,
         models: List<AggregateModel<*>> = listOf(stock.model),
+        admin: TopicAdmin? = null,
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -79,7 +81,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(stockManifest()),
-        topics = SourceTopics(topics, PREFIX, producer, intake = true),
+        topics = SourceTopics(topics, PREFIX, producer, intake = true, admin = admin),
     ).also {
         nodes += it
         channel.bind(it.address, it.forwardHandler)
