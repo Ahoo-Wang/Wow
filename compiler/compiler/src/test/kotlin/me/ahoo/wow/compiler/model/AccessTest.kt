@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.compiler.model
 
-import com.tschuchort.compiletesting.JvmCompilationResult
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
@@ -21,59 +20,12 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AccessAttributeManifest.Type
 import me.ahoo.wow.manifest.AccessAttributeName
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ManifestTree
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
-import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /** `@Access`: the access attributes the model processor finds on a state, checks, generates and writes. */
 @OptIn(ExperimentalCompilerApi::class)
 class AccessTest {
-    /** A document whose state, of [supertypes], declares [members] (Kotlin source inside it), and [extra] beside it. */
-    private fun document(members: String, root: String = "", extra: String = "", supertypes: String = ""): SourceFile =
-        SourceFile.kotlin(
-            "Document.kt",
-            """
-            package sample
-
-            import me.ahoo.wow.api.annotation.Access
-            import me.ahoo.wow.api.annotation.AggregateRoot
-            import me.ahoo.wow.api.annotation.Blocking
-            import me.ahoo.wow.api.annotation.BoundedContext
-            import me.ahoo.wow.api.annotation.CreateAggregate
-
-            @BoundedContext(name = "office")
-            object OfficeContext
-
-            enum class Level { LOW, HIGH }
-
-            @CreateAggregate
-            data class Draft(val department: String, val sharedWith: Set<String>)
-            data class Drafted(val department: String, val sharedWith: Set<String>)
-
-            @AggregateRoot
-            class Document(private val state: DocumentState) {
-                fun onCommand(command: Draft): Drafted = Drafted(command.department, command.sharedWith)
-                $root
-            }
-
-            class DocumentState$supertypes {
-                var department: String = ""
-                var sharedWith: Set<String> = emptySet()
-                var orgPath: String? = null
-                var level: Level = Level.HIGH
-                fun onSourcing(event: Drafted) {
-                    department = event.department
-                    sharedWith = event.sharedWith
-                }
-                $members
-            }
-
-            $extra
-            """.trimIndent(),
-        )
-
     /** Runs the generated model: the access attributes of a document drafted for sales, shared with bob. */
     private fun scenario(): SourceFile = SourceFile.kotlin(
         "DocumentScenario.kt",
@@ -96,29 +48,6 @@ class AccessTest {
         }
         """.trimIndent(),
     )
-
-    private class Compiled(val compilation: KotlinCompilation, val result: JvmCompilationResult) {
-        fun source(name: String): String = compilation.workingDir.walkTopDown().single { it.name == name }.readText()
-
-        fun fragment(): Manifest {
-            val file = compilation.workingDir.walkTopDown()
-                .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
-                .single()
-            return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
-        }
-    }
-
-    private fun compiled(vararg sources: SourceFile): Compiled {
-        val (compilation, result) = compileModel("generate", *sources)
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        return Compiled(compilation, result)
-    }
-
-    private fun failing(members: String, root: String = "", extra: String = "", supertypes: String = ""): String {
-        val (_, result) = compileModel("generate", document(members, root, extra, supertypes))
-        result.exitCode.assert().withFailMessage { members }.isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-        return result.messages
-    }
 
     @Test
     fun `the access attributes are generated, derived by the model and written into the Manifest`() {
@@ -358,6 +287,8 @@ class AccessTest {
                 "@Access property card returns Card, whose values are @Sensitive (Card.value): $fix",
             "@Access fun phoneOf(): Phone = Phone(department)" to
                 "@Access function phoneOf returns Phone, whose values are @Sensitive (Phone): $fix",
+            "@field:$sensitive($level.DISPLAY) private var cell: String = \"\"\n@Access fun getCell(): String = cell" to
+                "@Access function getCell is the getter of DocumentState.cell, which is @Sensitive: $fix",
         ).forEach { (member, problem) ->
             val members = if ("mobile" in member) "$member\n" else "$member\noverride val mobile: String = \"\""
             failing(members, extra = types, supertypes = " : Contact").assert().contains(problem)
@@ -390,18 +321,32 @@ class AccessTest {
     }
 
     @Test
-    fun `an access function that is, or overrides, a Java method marked @Sensitive is a compile error`() {
-        // A Java supertype of the state: its getters carry @Sensitive as Java's METHOD target allows.
+    fun `a Java access method that is, overrides or gets a member marked @Sensitive or write-only is a compile error`() {
+        // A Java supertype of the state: its getters carry @Sensitive as Java's METHOD target allows, and a getter
+        // Jackson joins to a field takes the marks of the field and of its setter.
         val contactable = SourceFile.java(
             "Contactable.java",
             """
             package sample;
 
+            import com.fasterxml.jackson.annotation.JsonProperty;
             import me.ahoo.wow.api.annotation.Access;
             import me.ahoo.wow.api.query.annotation.Sensitive;
             import me.ahoo.wow.api.query.annotation.SensitivityLevel;
 
             public abstract class Contactable {
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private String code = "";
+                @Sensitive(level = SensitivityLevel.DISPLAY) private String mobile = "";
+                private String token = "";
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private boolean open;
+                @Access public boolean isOpen() { return open; }
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private String named = "";
+                @Access public String isNamed() { return named; }
+                @Access public String getCode() { return code; }
+                @Access public String getMobile() { return mobile; }
+                @Access public String getToken() { return token; }
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) public void setToken(String token) { this.token = token; }
+
                 @Access
                 @Sensitive(level = SensitivityLevel.DISPLAY)
                 public String phone() {
@@ -424,68 +369,18 @@ class AccessTest {
         result.messages.assert()
             .contains("@Access function phone is @Sensitive: $SENSITIVE_FIX")
             .contains("@Access function pin overrides Contactable.pin, which is @Sensitive: $SENSITIVE_FIX")
-    }
-
-    @Test
-    fun `an access attribute that is write-only, wherever Jackson or the schema takes its mark, is a compile error`() {
-        val json = "com.fasterxml.jackson.annotation"
-        val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
-        val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
-        val types = """
-            @$json.JacksonAnnotationsInside @$writeOnly
-            @Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Secret
-            @$json.JacksonAnnotationsInside @Secret @Target(AnnotationTarget.FIELD) annotation class Vaulted
-            interface Vault { @get:$writeOnly val key: String; @$writeOnly fun code(): String }
-            abstract class Safe { @get:$writeOnly abstract val pin: String; @Access @field:$writeOnly var kept: String = "" }
-        """.trimIndent()
-        val messages = failing(
-            """
-            @Access @field:$writeOnly var region: String = ""
-            @Access @get:$writeOnly val phone: String get() = department
-            @Access @set:$writeOnly var token: String = ""
-            @Access @$writeOnly var plain: String = ""
-            @Access @field:Secret var hidden: String = ""
-            @Access @field:Vaulted var deep: String = ""
-            @Access @get:$readWrite @field:$writeOnly var mixed: String = ""
-            @Access @get:$json.JsonProperty("cipherText") @set:$writeOnly var cipher: String = ""
-            @Access override val key: String get() = department
-            @Access override val pin: String get() = department
-            @Access override fun code(): String = department
-            @Access @$writeOnly fun secret(): String = department
-            """.trimIndent(),
-            extra = types,
-            supertypes = "(@param:$writeOnly @Access val given: String = \"\", @$writeOnly @Access val held: String = \"\")" +
-                " : Safe(), Vault",
-        )
-        listOf("region", "phone", "token", "plain", "hidden", "deep", "mixed", "cipher", "given", "held", "kept").forEach { member ->
-            messages.assert().contains("@Access property $member is write-only: $WRITE_ONLY_FIX")
-        }
-        messages.assert()
-            .contains("@Access property key overrides Vault.key, which is write-only: $WRITE_ONLY_FIX")
-            .contains("@Access property pin overrides Safe.pin, which is write-only: $WRITE_ONLY_FIX")
-            .contains("@Access function code overrides Vault.code, which is write-only: $WRITE_ONLY_FIX")
-            .contains("@Access function secret is write-only: $WRITE_ONLY_FIX")
-        // Written by Wow's JSON, and no schema marks them: a getter's mark that wins over a setter's, a field's over
-        // its parameter's, a field of its own over a supertype's marked one, and a value class's member, which
-        // Jackson writes the class by; a function whose mark says otherwise; and a bundle that bundles itself alone.
-        val compiled = compiled(
-            document(
-                """
-                @Access @get:$readWrite @set:$writeOnly var shown: String = ""
-                @Access override var moved: String = ""
-                @Access val badge: Pin get() = Pin(department)
-                @Access @$readWrite fun shared(): String = department
-                @Access @field:Loop var looped: String = ""
-                """.trimIndent(),
-                extra = "@JvmInline value class Pin(@$writeOnly val value: String)\n" +
-                    "open class Shelf { @field:$writeOnly open var moved: String = \"\" }\n" +
-                    "@$json.JacksonAnnotationsInside @Loop " +
-                    "@Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Loop",
-                supertypes = "(@param:$writeOnly @field:$readWrite @Access val listed: String = \"\") : Shelf()",
-            ),
-        )
-        compiled.fragment().contexts.single().aggregates.single().access.map { it.name }.assert()
-            .containsExactlyInAnyOrder("listed", "shown", "moved", "badge", "shared", "looped")
+            .contains(
+                "@Access function getMobile is the getter of Contactable.mobile, which is @Sensitive: $SENSITIVE_FIX"
+            )
+            .contains(
+                "@Access function getCode is the getter of Contactable.code, which is write-only: $WRITE_ONLY_FIX"
+            )
+            .contains(
+                "@Access function getToken is the getter of Contactable.token, which is write-only: $WRITE_ONLY_FIX"
+            )
+            .contains("@Access function isOpen is the getter of Contactable.open, which is write-only: $WRITE_ONLY_FIX")
+            // Jackson takes an `is` function as a getter only when it returns a boolean.
+            .doesNotContain("@Access function isNamed")
     }
 
     @Test
@@ -563,14 +458,5 @@ class AccessTest {
             "aggregate root Document's field rootDepartment is annotated @Access, which only a member of an " +
                 "aggregate's state takes",
         )
-    }
-
-    private companion object {
-        const val SENSITIVE_FIX = "an access attribute is answered raw on every read and published stream, and " +
-            "queries compare and group it, so it holds no sensitive value: remove @Access, or derive the attribute " +
-            "from a value that is not sensitive"
-        const val WRITE_ONLY_FIX = "an access attribute is answered raw on every read and published stream, and " +
-            "queries compare and group it, so it holds no write-only value: remove @Access, or derive the " +
-            "attribute from a value that is not write-only"
     }
 }
