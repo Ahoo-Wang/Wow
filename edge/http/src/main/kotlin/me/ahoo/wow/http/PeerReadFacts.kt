@@ -25,3 +25,13 @@ internal const val REVEALS_DISPLAY: String = "me.ahoo.wow.http.revealsDisplay"
 /** This caller of [request]'s read, revealing `DISPLAY` values when the peer read routes admitted it to. */
 internal fun QueryCaller.revealedFor(request: ServerRequest): QueryCaller =
     if (request.attribute(REVEALS_DISPLAY).orElse(false) == true) copy(revealsDisplay = true) else this
+
+/**
+ * The request attribute that marks a peer read the internal port admitted for a caller's request, whose caller the
+ * calling service vouches for ([QueryCaller.vouched], [PeerRoots], #7729); no other route sets it.
+ */
+internal const val VOUCHED_READER: String = "me.ahoo.wow.http.vouchedReader"
+
+/** This caller of [request]'s read, one a calling service vouches for when the peer read routes admitted it so. */
+internal fun QueryCaller.vouchedFor(request: ServerRequest): QueryCaller =
+    if (request.attribute(VOUCHED_READER).orElse(false) == true) copy(vouched = true) else this

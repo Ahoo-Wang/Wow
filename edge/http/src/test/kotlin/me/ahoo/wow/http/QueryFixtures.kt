@@ -26,6 +26,7 @@ import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
@@ -33,6 +34,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
@@ -96,6 +98,7 @@ fun cartEvents(
     masks: PayloadMasks = PayloadMasks.NONE,
     storage: QueryBindings<AggregateType> = InMemoryEventQueryStorage.of(log),
     crossTenant: Boolean = false,
+    authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
 ): QueryGateway {
     val schemas = EventsQuerySchemas(manifest)
     val catalog = QuerySchemaCatalog(
@@ -111,6 +114,7 @@ fun cartEvents(
         ),
         entryPolicy = entryPolicy,
         masks = masks,
+        authorizer = authorizer,
     )
 }
 
@@ -122,6 +126,7 @@ fun cartSnapshots(
     policies: List<QueryPolicy> = emptyList(),
     manifest: Manifest = queryManifest(),
     crossTenant: Boolean = false,
+    authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
 ): QueryGateway {
     val catalog = QuerySchemaCatalog(
         QueryBackendStorages(storage),
@@ -133,6 +138,7 @@ fun cartSnapshots(
         catalog.provider(cartType, QueryModel.SNAPSHOT),
         policies = listOf(ScopeQueryPolicy(tenants, crossTenant = crossTenant)) + policies,
         entryPolicy = entryPolicy,
+        authorizer = authorizer,
     )
 }
 
@@ -161,9 +167,17 @@ class QueryNode(
     displayShared: Boolean = true,
     /** The most streams a state read replays. */
     maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY,
+    /** The application's read authorizer, asked of the cart's queries, descriptors and state reads. */
+    readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
 ) {
-    private val cart =
-        cartSnapshots(storage, entryPolicy, policies = policies, manifest = manifest, crossTenant = crossTenant)
+    private val cart = cartSnapshots(
+        storage,
+        entryPolicy,
+        policies = policies,
+        manifest = manifest,
+        crossTenant = crossTenant,
+        authorizer = readAuthorizer,
+    )
     private val gateway = snapshots(cart)
 
     /** As the host builds one (review R3.3-3): the policies of a cart whose snapshots are not queried. */
@@ -193,6 +207,7 @@ class QueryNode(
                     manifest = manifest,
                     masks = PayloadMasks(manifest),
                     crossTenant = crossTenant,
+                    authorizer = readAuthorizer,
                 ),
             ),
             defaultListSize = defaultListSize,
@@ -201,6 +216,16 @@ class QueryNode(
             streams = streams,
             crossTenant = crossTenant,
             displayShared = displayShared,
+            // The state reads' facade, as the host's engine builds it, when the application has a read authorizer.
+            reads = if (readAuthorizer === ReadAuthorizer.ALLOW_ALL) {
+                null
+            } else {
+                ReadFacade(
+                    { type -> if (type == cartType) gateway ?: policyGateway else null },
+                    PayloadMasks(manifest),
+                    authorizer = readAuthorizer,
+                )
+            },
         )
     }
 

@@ -312,7 +312,7 @@ class ReadFacade(
                 try {
                     targets.recheck(type, caller)
                     authorizer.authorizeOrThrow(caller) {
-                        ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry)
+                        ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry, caller.vouched)
                     }
                     trail?.read(maskedFields(type, queryType))
                     Observed(caller, trail).read().also { result ->

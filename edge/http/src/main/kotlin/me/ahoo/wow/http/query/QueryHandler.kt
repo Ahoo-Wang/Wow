@@ -51,6 +51,7 @@ import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.receiveFirst
 import me.ahoo.wow.http.revealedFor
+import me.ahoo.wow.http.vouchedFor
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -142,7 +143,7 @@ internal class QueryHandler(
         answering(target.type.context) {
             // The caller in its own scope, which the read authorizers are asked about first: a descriptor reads no
             // Wow-Scope, since its content is the same in every scope.
-            val caller = targets.of(target.type, authenticator.authenticate(request))
+            val caller = targets.of(target.type, authenticator.authenticate(request)).vouchedFor(request)
             Negotiation.checkAcceptable(request, alsoEventStream = false)
             val gateway = checkNotNull(queries.gateway(target.type, target.model))
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
@@ -247,6 +248,7 @@ internal class QueryHandler(
         val caller = authenticator.authenticate(request)
         val named = named(request)
         return targets.of(type, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
+            .vouchedFor(request)
     }
 
     /** The position a resumed stream continues after: the request's `Last-Event-ID`. */

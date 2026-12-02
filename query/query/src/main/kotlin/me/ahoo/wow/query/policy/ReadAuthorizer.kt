@@ -37,9 +37,10 @@ import me.ahoo.wow.query.schema.QueryModel
  *
  * Every caller is asked, on every entry: the public port, a peer's read on the internal port, and in-process code
  * reading as a caller (`QueryApi.of(caller)`); a [service][Caller.service] is asked as any caller, and the authorizer
- * decides. Trusted in-process code, which reads with no caller, is not asked. A node's authorizers are all asked
- * ([allOf]): [ReadAuthorization.Allowed] means this authorizer has no objection, not that the read is allowed whatever
- * the others say. The host asks every bean of this type, in their order.
+ * decides. A peer's read for a caller's request is asked as the caller the calling service vouches for, and says so
+ * ([ReadAction.vouched]). Trusted in-process code, which reads with no caller, is not asked. A node's authorizers are
+ * all asked ([allOf]): [ReadAuthorization.Allowed] means this authorizer has no objection, not that the read is allowed
+ * whatever the others say. The host asks every bean of this type, in their order.
  *
  * A refusal is answered by its [code][ReadAuthorization.Denied.code], `403 wow.auth.forbidden` unless it says
  * otherwise: over HTTP as that problem, in process as the problem thrown.
@@ -81,27 +82,43 @@ fun interface ReadAuthorizer {
  * What a caller reads: the [model] of [type] (an aggregate type, or a dataset's context and name), by [operation],
  * from [entry]. A state read and a trace read the [snapshot][QueryModel.SNAPSHOT] model, by [QueryType.STATE] and
  * [QueryType.TRACE]: the names `wow.callers.<service>.reads` gives them are `<type>.state`.
+ *
+ * [vouched] says whether a calling service stated the caller, and no credential of it was proved on this node: a
+ * caller's read made through a service's call, a peer's read on the internal port in service mode (#7729), which
+ * carries the caller's tenant, scope, subject, reach and application and no roles or other attribute. Its [entry] is
+ * [QueryEntry.HTTP], as on the public port. The calling service's own read, as itself, is not vouched for: this node
+ * resolved that service's identity. An authorizer that decides by what a credential proves denies such a caller; the
+ * command's authorizer is told the same by `CommandAction.vouched`.
  */
 class ReadAction @InternalWowApi constructor(
     val type: AggregateType,
     val model: QueryModel,
     val operation: QueryType,
     val entry: QueryEntry,
+    /** Whether a calling service stated this caller, and no credential of it was proved on this node. */
+    val vouched: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is ReadAction && valueFields() == other.valueFields()
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "ReadAction(type=$type, model=$model, operation=$operation, entry=$entry)"
+    override fun toString(): String =
+        "ReadAction(type=$type, model=$model, operation=$operation, entry=$entry, vouched=$vouched)"
 
-    private fun valueFields(): List<Any?> = listOf(type, model, operation, entry)
+    private fun valueFields(): List<Any?> = listOf(type, model, operation, entry, vouched)
 
     companion object {
         /** A ReadAction of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(type: AggregateType, model: QueryModel, operation: QueryType, entry: QueryEntry): ReadAction =
-            ReadAction(type, model, operation, entry)
+        @JvmOverloads
+        fun of(
+            type: AggregateType,
+            model: QueryModel,
+            operation: QueryType,
+            entry: QueryEntry,
+            vouched: Boolean = false,
+        ): ReadAction = ReadAction(type, model, operation, entry, vouched)
     }
 }
 

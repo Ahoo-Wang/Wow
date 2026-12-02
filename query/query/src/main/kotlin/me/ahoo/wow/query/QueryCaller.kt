@@ -116,6 +116,9 @@ enum class QueryEntry {
  *   `revealed()`), and only for itself: a caller with an end caller is refused at construction, so a query on behalf
  *   of a user never reveals, whoever relays it. A `CONFIDENTIAL` value is masked whatever it says, and so is a
  *   query issued from inside one ([inProcess] drops it).
+ * - [vouched]: whether a calling service stated the [caller], and no credential of it was proved on this node: a
+ *   peer's read on the internal port for a caller's request (#7729). The read authorizers are told it
+ *   ([me.ahoo.wow.query.policy.ReadAction.vouched]); a nested lookup drops it with the caller ([inProcess]).
  *
  * An edge never decides the tenant, the scope or the cross-tenant reach itself: it builds the caller of a request
  * through [QueryTargets.of], the one home of those rules. The constructor that states the cross-tenant
@@ -132,12 +135,14 @@ class QueryCaller @InternalWowApi constructor(
     val crossTenant: CrossTenant? = null,
     val targetScope: TargetScope? = null,
     val revealsDisplay: Boolean = false,
+    val vouched: Boolean = false,
 ) {
     init {
         require(!revealsDisplay || caller == null || caller.service) {
             "A query that reveals DISPLAY values is trusted code's or a service's own: $caller is an end caller, " +
                 "whose queries are masked whoever relays them."
         }
+        require(!vouched || caller != null) { "A query a calling service vouches for has a caller." }
     }
 
     /** The [caller]'s subject, for policies and audit; null for an anonymous or in-process caller. */
@@ -164,9 +169,9 @@ class QueryCaller @InternalWowApi constructor(
 
     /**
      * The caller of a query issued from inside a query extension, a policy or a cache loader: trusted in-process code,
-     * [IN_PROCESS]. The caller, scope, route selection, cross-tenant reach, entry and [revealsDisplay] are all dropped,
-     * so an HTTP caller's budgets, tenant, scope and claims do not leak into a nested lookup, and a nested lookup masks
-     * what the query it serves reveals.
+     * [IN_PROCESS]. The caller, scope, route selection, cross-tenant reach, entry, [revealsDisplay] and [vouched] are
+     * all dropped, so an HTTP caller's budgets, tenant, scope and claims do not leak into a nested lookup, and a nested
+     * lookup masks what the query it serves reveals.
      */
     fun inProcess(): QueryCaller = IN_PROCESS
 
@@ -180,19 +185,20 @@ class QueryCaller @InternalWowApi constructor(
         crossTenant: CrossTenant? = this.crossTenant,
         targetScope: TargetScope? = this.targetScope,
         revealsDisplay: Boolean = this.revealsDisplay,
-    ): QueryCaller = QueryCaller(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay)
+        vouched: Boolean = this.vouched,
+    ): QueryCaller = QueryCaller(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched)
 
     override fun equals(other: Any?): Boolean = this === other ||
         other is QueryCaller && caller == other.caller && entry == other.entry && selection == other.selection &&
         scope == other.scope && crossTenant == other.crossTenant && targetScope == other.targetScope &&
-        revealsDisplay == other.revealsDisplay
+        revealsDisplay == other.revealsDisplay && vouched == other.vouched
 
     override fun hashCode(): Int =
-        listOf(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay).hashCode()
+        listOf(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched).hashCode()
 
     override fun toString(): String =
         "QueryCaller(caller=$caller, entry=$entry, selection=$selection, scope=$scope, crossTenant=$crossTenant, " +
-            "targetScope=$targetScope, revealsDisplay=$revealsDisplay)"
+            "targetScope=$targetScope, revealsDisplay=$revealsDisplay, vouched=$vouched)"
 
     companion object {
         /** Trusted in-process code with no caller and no scope. */
