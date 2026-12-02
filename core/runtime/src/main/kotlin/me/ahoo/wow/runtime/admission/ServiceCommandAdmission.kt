@@ -136,15 +136,17 @@ internal class ServiceCommandAdmission(
      * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
      * transformer.
      *
-     * A failure of the authorizer fails that request alone, as at the port ([CallerRefusal.failed]):
+     * A failure of the authorizer fails that request alone ([CallerRefusal.failed]):
      * [FrameworkCodes.STORAGE_UNAVAILABLE] for a store's outage (a [StorageUnavailableException], busy included, direct
-     * or among the causes), [FrameworkCodes.COMMAND_FAILED] naming its class alone (#6796) for anything else, an
-     * `Error` included; nothing is retried, paused or parked for it. A relayed request whose plan ends at ACCEPTED is
-     * not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own
-     * per-attempt timeout of `wow.commands`, where one is set, is the only thing that still retries and parks, for an
-     * authorizer that hangs; with none, a slow authorizer holds its aggregate's lane and its partition's checkpoint,
-     * while that partition's other aggregates go on, up to the subscription's `maxInFlight` entries. A redelivery of a
-     * record whose request was answered FAILED asks the authorizer again and may commit.
+     * or among the causes), as at the port; [FrameworkCodes.COMMAND_FAILED] naming its class alone (#6796) for anything
+     * else, an `Error` included, which the port answers as an unexpected error, a 500 with no Wow code (or an
+     * application mapper's). Nothing is retried, paused or parked for it. A relayed request whose plan ends at ACCEPTED
+     * is not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own
+     * per-attempt timeout of `wow.commands`, where one is set, is the only thing that retries and parks an entry for its
+     * authorizer, one that hangs; with none, a slow authorizer holds its aggregate's lane and its partition's checkpoint,
+     * while that partition's other aggregates go on, up to the subscription's `maxInFlight` entries. A stop of the lane
+     * and a node's fatal error (below) leave the entry for a redelivery. A redelivery of a record whose request was
+     * answered FAILED asks the authorizer again and may commit.
      *
      * Thrown instead, as the subscription does with them: a node's fatal error ([NodeFatals.isFatal]), which stops the
      * lane, and the caller's own cancellation, checked whatever reached the catch. A cancellation of the authorizer's
@@ -266,8 +268,9 @@ internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null)
     companion object {
         /**
          * The authorizer failed with [cause]: [FrameworkCodes.STORAGE_UNAVAILABLE] in the store's own words for an
-         * outage among its causes, as the gateway answers one at admission; [FrameworkCodes.COMMAND_FAILED] naming
-         * the class alone for anything else.
+         * outage among its causes, as the port answers one (the gateway a direct one at admission, the HTTP layer one
+         * among the causes); [FrameworkCodes.COMMAND_FAILED] naming the class alone for anything else, which the port
+         * answers as an unexpected error.
          */
         fun failed(cause: Throwable): CallerRefusal {
             val unavailable = causesOf(cause).firstOrNull { it is StorageUnavailableException }

@@ -253,9 +253,10 @@ class CommandIntake internal constructor(
      * #7739) fails that request alone, as [ServiceCommandAdmission.callerRefusalOf] says: the entry is settled, so
      * nothing is retried, paused or parked and the aggregate's later commands go on; the waiting node is signalled
      * FAILED at the command's COMMITTED hop while the wait lasts, with the refusal's code, the cause logged at WARN; no
-     * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers its authorizer's
-     * failure with the same codes, except that it answers at admission, before anything is accepted, so its caller
-     * whose plan ends at ACCEPTED sees the failure, where this one's does not.
+     * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers a store's outage
+     * of its authorizer with the same code, and any other failure of it as an unexpected error, a 500 with no Wow code
+     * (or an application mapper's), where this one is `wow.command.failed`; and it answers at admission, before
+     * anything is accepted, so its caller whose plan ends at ACCEPTED sees the failure, where this one's does not.
      */
     private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal) {
         val cause = refusal.cause ?: return refuse(wire, wait, refusal.error)
