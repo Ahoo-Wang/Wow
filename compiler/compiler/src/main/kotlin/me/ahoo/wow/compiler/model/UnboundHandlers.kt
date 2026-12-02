@@ -28,6 +28,7 @@ import me.ahoo.wow.api.annotation.OnRejected
 import me.ahoo.wow.api.annotation.OnSchedule
 import me.ahoo.wow.api.annotation.OnSourcing
 import me.ahoo.wow.compiler.model.aggregate.RootStateResolver
+import me.ahoo.wow.compiler.model.subscription.ProcessorBases
 import kotlin.reflect.KClass
 
 /**
@@ -38,10 +39,11 @@ import kotlin.reflect.KClass
  * Each is a compile error that names it and the class it belongs in ([report]): a function at the top level of a file,
  * a local or an extension one, one of a class that is no model, of an object, or of a model of the other kind.
  *
- * A function of an open or abstract class or of an interface, Java's non-final classes included, is not reported: a
- * root, a state or a processor of another module may extend it and bind it, which this module's compilation cannot
- * see. A class of processor handlers that is open but not abstract is no processor base, though: it is read as a
- * processor of its own ([me.ahoo.wow.compiler.model.subscription.SubscriptionResolver.isProcessorBase]).
+ * A function a class of another module may extend and bind, which this module's compilation cannot see, is not
+ * reported: an aggregate's handler of an open, abstract or sealed class or of an interface, Java's non-final classes
+ * included, which a root or a state may extend; a processor's handler of a processor base
+ * ([ProcessorBases.isProcessorBase]), the one answer the processor's reading of bases gives. Any other class of
+ * processor handlers is read as a processor of its own and binds them, an open one or an enum included.
  */
 internal class UnboundHandlers {
     /** A handler found: the function and its annotation, with the class it belongs in. */
@@ -60,10 +62,16 @@ internal class UnboundHandlers {
         (AGGREGATE + PROCESSOR).forEach { (annotation, owner) ->
             resolver.getSymbolsWithAnnotation(annotation.java.name, inDepth = true)
                 .filterIsInstance<KSFunctionDeclaration>()
-                .filterNot { (it.parentDeclaration as? KSClassDeclaration)?.isOpen() == true }
+                .filterNot { function ->
+                    (function.parentDeclaration as? KSClassDeclaration)?.let { isExtended(it, annotation) } == true
+                }
                 .forEach { found.putIfAbsent(keyOf(it, annotation), Found(it, annotation.simpleName!!, owner)) }
         }
     }
+
+    /** Whether a class of another module may extend [type] and bind its functions marked [annotation]. */
+    private fun isExtended(type: KSClassDeclaration, annotation: KClass<out Annotation>): Boolean =
+        if (annotation in PROCESSOR) ProcessorBases.isProcessorBase(type) else type.isOpen()
 
     /** Takes the functions of [root] and of its state as bound for the aggregate's annotations. */
     fun bindAggregate(root: KSClassDeclaration) {

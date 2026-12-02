@@ -74,10 +74,11 @@ Saga 在它的任何处理函数中把定时记录到 `SagaContext`：`context.s
 - 发送它时出现的**技术故障**会重试 `wow.timers.max-attempts` 次（默认 10 次），然后在 `wow.timers.sends` 下停放，由运维人员重试或跳过（[停放的聚合](./failures#parked-aggregates)）。目标繁忙时一秒后再试，不计入尝试次数（[命令怎样重试](./failures#how-a-command-is-retried)）。
 - 它带着定时它的那次提交的作用域，并以那次提交作为它的因果。
 - **删除聚合会取消它待执行的定时。** 定时命令不属于定时它的那条命令的等待。
+- 它**按所在上下文存储的数据读取**，是宽松的：类已经没有的属性被丢弃，所以某个发布移除属性之前设置的定时仍然会触发。存储的命令不带修订号，所以之后的发布新增的属性也同样被丢弃：滚动升级期间，旧版本的节点触发新节点设置的定时时，会在没有那个值的情况下决策该命令，命令照常提交。要等滚动升级结束再定时带新属性的命令，或者在一个发布里新增属性，从下一个发布起再带着它定时（[升级部署](../operate/upgrades#your-code-the-contract)）。
 
 ## 运行周期性任务 {#run-a-recurring-job}
 
-不针对某一个聚合的任务，例如每晚的一次导入，是 Saga 的一个 `@OnSchedule` 处理函数。它接收一个 `ScheduleTick`，需要时再接收 `SagaContext`，像 `@OnEvent` 处理函数一样返回它派生的命令。通过上下文，它也可以定时和调用。返回类型没有写出命令时，它像任何 Saga 处理函数一样在 `@Sends(derives = [...])` 里声明它们。每天早上，库存把供应商前一天的到货入库：
+不针对某一个聚合的任务，例如每晚的一次导入，是 Saga 的一个 `@OnSchedule` 处理函数。它接收一个 `ScheduleTick`，需要时再接收 `SagaContext`，像 `@OnEvent` 处理函数一样返回它派生的命令。通过上下文，它也可以定时和调用。返回类型没有写出命令时，它像任何 Saga 处理函数一样在 `@Sends(derives = [...])` 里声明它们。任务的处理函数只处理它的 tick：同时又是 `@OnEvent`、`@OnRejected` 或 `@OnCommitted` 的，无论注解写在它自己上还是写在它覆盖的函数上，都会让构建失败，并写明这两个注解。每天早上，库存把供应商前一天的到货入库：
 
 <!-- sample: examples/eshop/inventory/inventory-domain/src/main/kotlin/me/ahoo/wow/example/eshop/inventory/domain/stock/SupplierDeliverySaga.kt#job -->
 

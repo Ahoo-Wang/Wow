@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -112,6 +114,31 @@ class JacksonShownState(val id: String) {
     var hidden: String = "h"
 }
 
+class JacksonAnyGetterState(val id: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, Int> = mapOf("count" to 1)
+    var seen: Int = 0
+}
+
+class JacksonAnyFieldState(val id: String) {
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf()
+    var seen: Int = 0
+}
+
+class JacksonDisabledAnyState(val id: String) {
+    @get:JsonAnyGetter(enabled = false)
+    val extras: Map<String, Int> = mapOf("count" to 1)
+}
+
+class JacksonNamedAnyState(val id: String) {
+    var seen: Int = 0
+
+    @JsonAnyGetter
+    fun seen(): Map<String, Any?> = mapOf("count" to 1)
+}
+
 // A state and the constants the compiler would have generated for it by a reading that lets an ignored setter through.
 class LeakyState(val id: String) {
     @set:JsonIgnore
@@ -167,6 +194,19 @@ class StateQueryFieldsTest {
             JacksonShownState::class.java to listOf("state.id", "state.shown"),
             JacksonNestedState::class.java to listOf("state.id", "state.seen"),
             JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
+            JacksonAnyGetterState::class.java to listOf("state.id", "state.seen"),
+            JacksonAnyFieldState::class.java to listOf("state.id", "state.seen"),
+            JacksonDisabledAnyState::class.java to listOf("state.id", "state.extras"),
+            JacksonNamedAnyState::class.java to listOf("state.id"),
+            JavaExtrasByGetter::class.java to listOf("state.sku"),
+            // Of AnyGetterSchemasTest: a merged or bundled mark, and a renamed property.
+            JacksonInterfaceAnyState::class.java to listOf("state.id"),
+            JacksonBundledAnyState::class.java to listOf("state.id"),
+            JacksonNestedBundleAnyState::class.java to listOf("state.id"),
+            JacksonRenamedFieldAnyState::class.java to listOf("state.id", "state.more"),
+            JacksonNamedFieldAnyState::class.java to listOf("state.id", "state.extra_fields"),
+            JacksonRenamedGetterAnyState::class.java to listOf("state.id"),
+            JavaAnyGetterOverride::class.java to listOf("state.sku"),
         ).forEach { (state, paths) ->
             val introspector = SchemaIntrospector(javaClass.classLoader)
             val completed = introspector.complete(SchemaIntrospectorFixtures.stateFragment(state))

@@ -21,7 +21,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.StateJson
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.annotation.JsonAppend
 
@@ -42,6 +41,43 @@ class ExtrasByMethod(val sku: String) {
 class ExtrasByProperty(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, Int> = mapOf("count" to 1)
+}
+
+/** A state whose any-getter and any-setter are a property's field, as Kotlin puts the marks with no use-site. */
+class ExtrasByField(val sku: String) {
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
+/** The same, with the field named as the use-site. */
+class ExtrasByFieldSite(val sku: String) {
+    @field:JsonAnyGetter
+    @field:JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
+/** A state whose any-getter is a property's getter and its any-setter the property's field. */
+class ExtrasByGetterAndField(val sku: String) {
+    @get:JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
+/** A state whose only property is its any-getter's. */
+class ExtrasAlone {
+    @JsonAnyGetter
+    @JsonAnySetter
+    val extras: MutableMap<String, Any?> = linkedMapOf("card" to "c-1")
+}
+
+/**
+ * A state whose any-getter method is named as another property: Jackson writes its entries in that property's place,
+ * and not the property.
+ */
+class ExtrasNamedAsProperty(val sku: String, val note: String) {
+    @JsonAnyGetter
+    fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
 }
 
 /** A state a writer appends an attribute to. */
@@ -83,6 +119,18 @@ class OpenClassSchemasTest {
     private fun written(value: Any): Set<String> = StateJson.mapper.writer().withAttribute("appended", "a-1")
         .writeValueAsString(value).let { StateJson.mapper.readTree(it).propertyNames().toSet() }
 
+    /**
+     * The schema of [type] held to what Wow's JSON writes of [value]: open, and declaring each name it writes but the
+     * [entries] of its any-getter, and no other.
+     */
+    private fun heldToWriter(type: Class<*>, value: Any, entries: Set<String>) {
+        val schema = schemaOf(type)
+        val written = written(value)
+        written.assert().describedAs(type.name).containsAll(entries)
+        schema["additionalProperties"].assert().describedAs(type.name).isEqualTo(true)
+        declared(schema).assert().describedAs(type.name).containsExactlyInAnyOrderElementsOf(written - entries)
+    }
+
     /** The names [schema] declares: its properties' and those of each `allOf` part. */
     private fun declared(schema: Map<*, *>): Set<String> =
         (schema["properties"] as? Map<*, *>).orEmpty().keys.map { it as String }.toSet() +
@@ -102,20 +150,43 @@ class OpenClassSchemasTest {
         val schema = schemaOf(ExtrasByProperty::class.java)
         written(ExtrasByProperty("s")).assert().containsExactly("sku", "count")
         schema["additionalProperties"].assert().isEqualTo(true)
-        // The getter's own name is listed as the generator wrote it before: Jackson never writes it.
-        declared(schema).assert().contains("sku")
+        // The property whose getter is the any-getter is no property: Jackson writes its entries in its place.
+        declared(schema).assert().containsExactly("sku")
     }
 
-    @Disabled(
-        "Found by #7728's review, not fixed there: the generator declares the any-getter field's own property " +
-            "(`extras`, through its getter) beside additionalProperties, though Wow's JSON never writes that key.",
-    )
     @Test
     fun `a class whose any-getter is a field is open, and the field is no property`() {
         val schema = schemaOf(JavaExtrasByField::class.java)
         written(JavaExtrasByField().apply { sku = "s" }).assert().containsExactlyInAnyOrder("sku", "card")
         schema["additionalProperties"].assert().isEqualTo(true)
         declared(schema).assert().containsExactly("sku")
+    }
+
+    @Test
+    fun `a Kotlin property whose field or getter is the any-getter is no property`() {
+        heldToWriter(ExtrasByField::class.java, ExtrasByField("s"), setOf("card"))
+        heldToWriter(ExtrasByFieldSite::class.java, ExtrasByFieldSite("s"), setOf("card"))
+        heldToWriter(ExtrasByGetterAndField::class.java, ExtrasByGetterAndField("s"), setOf("card"))
+    }
+
+    @Test
+    fun `a class whose only property is its any-getter's declares none and stays open`() {
+        heldToWriter(ExtrasAlone::class.java, ExtrasAlone(), setOf("card"))
+    }
+
+    @Test
+    fun `a Java field whose getter is the any-getter is no property, its own class's or a superclass's`() {
+        heldToWriter(JavaExtrasByGetter::class.java, JavaExtrasByGetter().apply { sku = "s" }, setOf("card"))
+        heldToWriter(JavaExtrasInherited::class.java, JavaExtrasInherited().apply { sku = "s" }, setOf("card"))
+        // The superclass, which has no any-getter, writes and declares its extras.
+        val base = schemaOf(JavaExtrasBase::class.java)
+        declared(base).assert().containsExactlyInAnyOrderElementsOf(written(JavaExtrasBase().apply { sku = "s" }))
+        base.containsKey("additionalProperties").assert().isFalse()
+    }
+
+    @Test
+    fun `an any-getter named as another property takes that property's place, as Wow's JSON writes it`() {
+        heldToWriter(ExtrasNamedAsProperty::class.java, ExtrasNamedAsProperty("s", "n"), setOf("card"))
     }
 
     @Test

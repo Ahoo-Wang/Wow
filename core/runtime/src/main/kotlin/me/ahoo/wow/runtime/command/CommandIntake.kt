@@ -34,6 +34,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.admission.CallerRefusal
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -62,6 +63,23 @@ import kotlin.time.Duration.Companion.seconds
  * The command intake of one bounded [context]: the subscription [NAME] of its
  * command topic, run by the owners of the context's log partitions, each over the command partition of the same
  * number, so a command is executed where its aggregate's log partition is owned, with no forwarding.
+ *
+ * Before a command runs, in this order, the first step that refuses answering it as 2 says below, before any aggregate
+ * decides it and with nothing appended:
+ *
+ * - its aggregate type and its command type, resolved from the record ([unhandled]); a caller's request a relaying
+ *   node marked as one ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is a command type the
+ *   context does not have (#7676);
+ * - a command that carries a caller, admitted by this node's tenant policy and reserved targets, as its port admits
+ *   that caller ([ServiceCommandAdmission.callerRefusalOf], #7676);
+ * - a caller's request a relaying node marked as one, authorized by this node's command authorizer, told that the
+ *   caller is one a calling service vouches for ([me.ahoo.wow.runtime.admission.CommandAction.vouched]), in the tenant
+ *   and scope that admission decided (#7739). The relaying node's own authorizer decided it too; a record no relaying
+ *   node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an older relaying node's)
+ *   is not authorized here;
+ * - its body, read as its command type ([FrameworkCodes.COMMAND_MALFORMED]);
+ * - its tenant, its aggregate id and the node's validators ([ServiceCommandAdmission.refusalOf]);
+ * - a creation that names no aggregate given its id, the one store read of these steps ([ServiceCommandAdmission.assign]).
  *
  * For each command, in its aggregate's lane (one aggregate's commands in order, different aggregates in parallel):
  *
@@ -93,12 +111,14 @@ import kotlin.time.Duration.Companion.seconds
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
  * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt as in 2
  * ([unhandled]). So is a caller's request a relaying node marked as one ([CommandWire.relayed]) for an internal command
- * (`@InternalCommand`), decided from its command type before its body is read (#7676). A command whose body is not of its command type, a property the type does not have among them, is
+ * (`@InternalCommand`), decided from its command type before anything else (#7676). A command that carries a caller is
+ * then admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
+ * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of either
+ * is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
+ * request alone, FAILED through its wait ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. A command that carries a caller is then admitted by this node's tenant policy and
- * reserved targets, as its port admits that caller ([ServiceCommandAdmission.callerRefusalOf]; its authorizer is not
- * asked, #7739), and a refusal is answered the same way (#7676). A command whose body the node's
+ * committed without what it gave. A command whose body the node's
  * validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as
@@ -168,15 +188,18 @@ class CommandIntake internal constructor(
         }
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, "Context $context has no aggregate ${wire.ref.type}.")
-        val received = when (val read = readOf(wire, model)) {
+        // A caller's request a relaying node marked as one, for an internal command, is one this context does not have
+        // (#7676): decided from its command type first, so that no later answer says the command exists.
+        val type = model.findCommandType(wire.type)?.takeUnless { wire.relayed && admission.internal(it) }
+            ?: return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
+        // A caller's request is admitted as this node's port admits it, by its own policy (#7676), and one a relaying
+        // node marked is authorized by this node's authorizer (#7739): before its body is read.
+        admission.callerRefusalOf(model, type, wire)?.let { return answer(wire, wait, it) }
+        val received = when (val read = ClusterCodec.command(type, wire)) {
             is WireCommand.Of -> read.command
-            WireCommand.UnknownType ->
-                return unhandled(wire, wait, "${wire.ref.type} has no command type ${wire.type}.")
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave.
             is WireCommand.Malformed -> return refuse(wire, wait, read.error)
         }
-        // A caller's request is admitted as this node's port admits it, by its own policy (#7676).
-        admission.callerRefusalOf(received, wire.target, wire.actingTenant)?.let { return refuse(wire, wait, it) }
         val relayed = admission.asItsCallers(received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
         admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, it) }
@@ -197,19 +220,6 @@ class CommandIntake internal constructor(
         }
         replyCommitted(wire, settlement.committed, next)
     }
-
-    /**
-     * [wire]'s command, of [model], as [ClusterCodec.command] reads it, but a caller's request a relaying node relayed
-     * (and marked so) for an internal command is one this context does not have (#7676): an unknown command type,
-     * decided from its command type before its body is read, so that no answer says what the command holds. Who wrote
-     * the record decides, not its caller's kind: the service's own records are not marked.
-     */
-    private fun readOf(wire: CommandWire, model: AggregateModel<*>): WireCommand =
-        if (wire.relayed && admission.internal(model, wire.type)) {
-            WireCommand.UnknownType
-        } else {
-            ClusterCodec.command(model, wire)
-        }
 
     /**
      * Refuses [wire], of an aggregate type or a command type this context does not know, as
@@ -236,6 +246,27 @@ class CommandIntake internal constructor(
             )
         }?.let { coordinator.signal(it, unhandledResult(wire, it, error)) }
         reply(wire, error, null)
+    }
+
+    /**
+     * Answers [refusal] of [wire]: a refusal as [refuse] does. A failure of its authorizer ([CallerRefusal.failed],
+     * #7739) fails that request alone, as [ServiceCommandAdmission.callerRefusalOf] says: the entry is settled, so
+     * nothing is retried, paused or parked and the aggregate's later commands go on; the waiting node is signalled
+     * FAILED at the command's COMMITTED hop while the wait lasts, with the refusal's code, the cause logged at WARN; no
+     * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers a store's outage
+     * of its authorizer with the same code, and any other failure of it as an unexpected error, a 500 with no Wow code
+     * (or an application mapper's), where this one is `wow.command.failed`; and it answers at admission, before
+     * anything is accepted, so its caller whose plan ends at ACCEPTED sees the failure, where this one's does not.
+     */
+    private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal) {
+        val cause = refusal.cause ?: return refuse(wire, wait, refusal.error)
+        val error = refusal.error
+        logger.warn(cause) {
+            "Command ${wire.id} (${wire.type}) on ${wire.ref} failed before it ran: ${error.code} ${error.message}"
+        }
+        wait?.takeUnless { it.expiredAt(clock.millis()) }?.let {
+            coordinator.signal(it, unhandledResult(wire, it, error).copyWith(status = CommandResult.Status.FAILED))
+        }
     }
 
     /**

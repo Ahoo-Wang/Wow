@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
@@ -76,6 +77,7 @@ class TimerAdmissionTest {
         emptyList(),
         CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)),
         TenantPolicy.fixed(mapOf(CART to SHARED)),
+        CommandAuthorizer.ALLOW_ALL,
     )
     private val firer = ContextTimerFirer(listOf(cartModel(), wallet), coordinator, admission)
 
