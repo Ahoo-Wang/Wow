@@ -164,14 +164,22 @@ internal class AggregateAnalyzer(
         val ownership = AggregateRootArguments.ownership(rootArguments)
         // Its problem is the root's, which analyze reports.
         val idSource = AggregateRootArguments.idSource(rootArguments, ownership, mutableListOf())
-        val commandFunctions = root.functionsNamedOrAnnotated(ON_COMMAND, ON_COMMAND_ANNOTATION, problems)
+        fun KSClassDeclaration.kind(name: String, annotation: String) =
+            HandlerPairs.Kind(annotation, name, functionsNamedOrAnnotated(name, annotation, problems))
+        val kinds = listOf(
+            root.kind(ON_COMMAND, ON_COMMAND_ANNOTATION),
+            root.kind(AFTER_COMMAND, AFTER_COMMAND_ANNOTATION),
+            state.kind(ON_SOURCING, ON_SOURCING_ANNOTATION),
+        )
+        // A function of two kinds is bound as neither: its problem names both.
+        val paired = HandlerPairs.paired(root.simpleName.asString(), kinds, problems)
+        val (commandFunctions, afterFunctions, sourcingFunctions) = kinds.map { it.functions - paired }
         val commands = commandFunctions.mapNotNull { function ->
             commandBinding(function, dependencies, problems, warnings)
         }
         commands.groupBy { it.command }.filterValues { it.size > 1 }.keys.forEach {
             problems += "two command functions handle $it"
         }
-        val sourcingFunctions = state.functionsNamedOrAnnotated(ON_SOURCING, ON_SOURCING_ANNOTATION, problems)
         val sourcing = SourcingResolver.sourcingOf(sourcingFunctions, state, problems)
         val commandTypes = commandFunctions.mapNotNull { firstParameterClass(it, unwrapCommand = true) }
         // A command could name its aggregate where it is not @Unaddressed and its aggregate's id is not its owner's.
@@ -185,12 +193,11 @@ internal class AggregateAnalyzer(
                         ?.let { if (creates) problems += it else warnings += it }
                 }
         }
-        val afters = root.functionsNamedOrAnnotated(AFTER_COMMAND, AFTER_COMMAND_ANNOTATION, problems)
-            .mapNotNull { function ->
-                AfterHookResolver.afterBinding(function, commandTypes, problems, warnings) { name, parameter ->
-                    argument(name, parameter, dependencies, problems)
-                }
+        val afters = afterFunctions.mapNotNull { function ->
+            AfterHookResolver.afterBinding(function, commandTypes, problems, warnings) { name, parameter ->
+                argument(name, parameter, dependencies, problems)
             }
+        }
         problems += SourcingResolver.producesProblems(commands, sourcing)
         problems += SourcingResolver.yieldProblems(commands, afters, sourcing)
         problems += LifecycleCompositions.problems(commands, afters, ownership, idSource)
