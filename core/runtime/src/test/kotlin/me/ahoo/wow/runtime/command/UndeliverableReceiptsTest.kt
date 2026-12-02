@@ -17,14 +17,18 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SystemicFailureOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -37,22 +41,26 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * A receipt the stock intake cannot send because the receipts topic its command names is missing, or refuses the
- * stock node's writes, while the broker answers that node (#7804): only the commands that reply there meet it, so it
- * fails that command's entry alone, retried and then parked with a reason naming the topic, and the partition's other
- * aggregates go on; the operator's retry, once the topic is there, sends the receipt, handled once. A broker that does
- * not answer is the node's outage: the partition pauses, nothing is parked, and the receipt goes once it is back.
+ * A receipt the stock intake cannot send because the receipts topic its command names is missing, refuses the stock
+ * node's writes or has a partition that takes none, while the broker answers that node (#7804): only the commands that
+ * reply there meet it, so it fails that command's entry alone, retried and then parked with a reason naming the topic,
+ * however many aggregates fail so, and the partition's other commands go on; a retry, the operator's or an automatic
+ * one, once the topic takes it, sends the receipt, handled once. A broker that does not answer is the node's outage: the
+ * partition pauses, nothing is parked, and the receipt goes once it is back.
  */
 class UndeliverableReceiptsTest : CommandIntakeFixtures() {
     /**
      * The broker as the stock node's producer and admin see it, over [topics]: it does not create a topic a send names
      * ([missing] ones are left out of what it describes, as Kafka with `auto.create.topics.enable=false`), refuses the
-     * node's writes to the [refused] ones, and answers nothing while [down]; its admin's describe never returns while
-     * [describeHangs]. Each send it does not take is counted in [failed], refused as Kafka's are, unavailable.
+     * node's writes to the [refused] ones and their describe (no ACL on them, as Kafka refuses describing such a
+     * topic), takes no write on the [stalled] ones while describing them (a partition without a leader), and answers
+     * nothing while [down]; its admin's describe never returns while [describeHangs]. Each send it does not take is
+     * counted in [failed], refused as Kafka's are, unavailable.
      */
     private inner class Broker : TopicProducer, TopicAdmin {
         val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val refused: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        val stalled: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         @Volatile
         var down = false
@@ -63,7 +71,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         val failed = AtomicInteger()
 
         override suspend fun send(topic: String, messages: List<TopicMessage>) {
-            if (down || topic in missing || topic in refused) {
+            if (down || listOf(missing, refused, stalled).any { topic in it }) {
                 failed.incrementAndGet()
                 throw TransportUnavailableException("Kafka is unavailable; retry later.")
             }
@@ -73,6 +81,11 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         override suspend fun partitions(topics: Set<String>): Map<String, Int> {
             if (down) throw TransportUnavailableException("Kafka is unavailable; retry later.")
             if (describeHangs) awaitCancellation()
+            if (topics.any { it in refused }) {
+                throw TransportUnavailableException(
+                    "Kafka refused the node's permissions."
+                )
+            }
             return this@UndeliverableReceiptsTest.topics.partitions(topics - missing)
         }
 
@@ -86,6 +99,13 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
     private fun neighbourOf(ref: AggregateRef): AggregateRef = generateSequence(0) { it + 1 }
         .map { ITEM.ref(TENANT, "n-$it") }
         .first { it != ref && Partitioner.partitionOf(it, PARTITIONS) == Partitioner.partitionOf(ref, PARTITIONS) }
+
+    /** [count] stock items whose commands share one partition of the command topic. */
+    private fun sharingPartition(count: Int): List<AggregateRef> {
+        val items = generateSequence(0) { it + 1 }.map { ITEM.ref(TENANT, "m-$it") }
+        val partition = Partitioner.partitionOf(items.first(), PARTITIONS)
+        return items.filter { Partitioner.partitionOf(it, PARTITIONS) == partition }.take(count).toList()
+    }
 
     private suspend fun end(ref: AggregateRef): Long =
         topics.offsets(COMMANDS, Partitioner.partitionOf(ref, PARTITIONS)).end
@@ -112,8 +132,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
             sales.place("o-1", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             parkedAlone(node, item).assert()
                 .startsWith("me.ahoo.wow.runtime.command.UndeliverableReceiptException: ")
-                .contains("receipts topic '$RECEIPTS' cannot be written while the broker answers")
-                .contains("create it or grant this node write on it then retry")
+                .contains("receipts topic '$RECEIPTS' is missing while the broker answers create it then retry;")
             rejections.assert().isEmpty()
             // The operator creates the topic and retries: the command is decided again, rejected again, and its receipt
             // is sent, handled once.
@@ -133,7 +152,10 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         val sales = salesNode().also { it.start() }
         val item = ITEM.ref(TENANT, "o-2")
         sales.place("o-2", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' cannot be written")
+        parkedAlone(node, item).assert().contains(
+            "receipts topic '$RECEIPTS' does not take writes of this node while the broker answers grant this node " +
+                "write on it or wait until its partitions take writes again then retry;",
+        )
         rejections.assert().isEmpty()
         // Granted, the operator's retry sends it.
         broker.refused.clear()
@@ -151,7 +173,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         val sales = salesNode(saga = committingOrderSaga(commits, rejections)).also { it.start() }
         val item = ITEM.ref(TENANT, "o-3")
         sales.place("o-3", 2).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' cannot be written")
+        parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' is missing while the broker answers")
         // The reservation is in the log: decided once, whatever its receipt.
         val reservations = stock.decided.filterNot { it.endsWith("-neighbour") }
         reservations.size.assert().isEqualTo(1)
@@ -212,8 +234,70 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         eventually { checkpoint(node, item) == end }
     }
 
+    @Test
+    fun `rejections of several aggregates whose receipts topic is missing should each be parked, never pausing the partition`():
+        Unit = runBlocking {
+        broker.missing += RECEIPTS
+        val node = stockNode(producer = broker, admin = broker).also { it.start() }
+        val sales = salesNode().also { it.start() }
+        // More aggregates than pause a partition when they fail within the window with no success between, all in
+        // one partition, nothing else running there.
+        val items = sharingPartition(SystemicFailureOptions().failingAggregates + 1)
+        items.forEach {
+            sales.place(
+                it.id,
+                AVAILABLE + 1
+            ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        }
+        items.forEach { item -> eventually { ledger.isParked(INTAKE, item) } }
+        items.forEach {
+            ledger.parked(
+                INTAKE,
+                it
+            )!!.reason.assert().contains("is missing while the broker answers")
+        }
+        // A command of the partition that replies elsewhere is decided, and its receipt sent.
+        topics.create(ELSEWHERE)
+        val elsewhere = Command("c-elsewhere", "r-c-elsewhere", neighbourOf(items.first()), Reserve(AVAILABLE + 1))
+        sender.send(elsewhere, replyTo = ReplyTo.of("elsewhere", "Elsewhere.on", ORDER.ref(TENANT, "e-1"), 1))
+        eventually { topics.messages(ELSEWHERE).size == 1 }
+        elsewhere.id.assert().isIn(stock.decided)
+        val end = end(items.first())
+        eventually { checkpoint(node, items.first()) == end }
+        rejections.assert().isEmpty()
+    }
+
+    @Test
+    fun `a receipt whose topic takes no writes should be parked saying so, and taken by the automatic retries once it does`():
+        Unit = runBlocking {
+        broker.stalled += RECEIPTS
+        val base = fastNodeOptions()
+        val parked = ParkedRetryOptions(
+            ParkedRetrySpec(initialBackoff = 50.milliseconds),
+            scanInterval = 50.milliseconds
+        )
+        val options = base.copyWith(subscription = base.subscription.copyWith(parked = parked))
+        stockNode(producer = broker, admin = broker, options = options).start()
+        val sales = salesNode().also { it.start() }
+        val item = ITEM.ref(TENANT, "o-7")
+        sales.place("o-7", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { ledger.isParked(INTAKE, item) }
+        ledger.parked(INTAKE, item)!!.reason.assert()
+            .contains("does not take writes of this node while the broker answers")
+            .contains("or wait until its partitions take writes again then retry")
+        rejections.assert().isEmpty()
+        // Its partitions take writes again: an automatic retry of the parked command sends the receipt, no operator.
+        broker.stalled.clear()
+        eventually { cancelled.size == 1 }
+        eventually { !ledger.isParked(INTAKE, item) }
+        rejections.size.assert().isEqualTo(1)
+    }
+
     private companion object {
         /** The attempts of an entry before it is parked, `fastNodeOptions`'. */
         const val MAX_ATTEMPTS = 3
+
+        /** The receipts topic of a context the stock intake can write to. */
+        const val ELSEWHERE = PREFIX + "wow.elsewhere.receipts"
     }
 }

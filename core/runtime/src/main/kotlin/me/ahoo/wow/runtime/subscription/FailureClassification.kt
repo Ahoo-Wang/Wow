@@ -66,8 +66,10 @@ internal enum class RuntimePhrase {
     AN_EARLIER_REVISION_NO_LATER_CONTRACT_READS,
     SKIP_THE_ENTRY_OR_READ_IT_WITH_A_HANDLER_OF_THE_WHOLE_STREAM,
     RECEIPTS_TOPIC,
-    CANNOT_BE_WRITTEN_WHILE_THE_BROKER_ANSWERS,
-    CREATE_IT_OR_GRANT_THIS_NODE_WRITE_ON_IT_THEN_RETRY,
+    IS_MISSING_WHILE_THE_BROKER_ANSWERS,
+    CREATE_IT_THEN_RETRY,
+    DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS,
+    GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY,
 }
 
 /**
@@ -79,9 +81,10 @@ internal enum class RuntimePhrase {
  * ([PeerRevisionException], #7604), by the event's name, the revision found and the contract's, and what an operator
  * does: retry once the consumer holds the newer contract, or, for an earlier revision no later contract reads, skip
  * the entry or read it with a handler of the whole stream; and a receipt the command intake could not write while the
- * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic and what an operator does:
- * create it or grant the node `Write` on it, then retry. A topic's name the description does not take (longer than a
- * name) is left out.
+ * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic, whether the node's admin
+ * describes it as missing, and what an operator does: create it, or grant the node `Write` on it or wait until its
+ * partitions take writes again, then retry. A topic's name the description does not take (longer than a name) is left
+ * out.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -130,12 +133,20 @@ internal object RuntimeDescriptions : FailureDescriber {
             FailureDescription.of(*parts.toTypedArray())
         }
 
-        is UndeliverableReceiptException -> listOfNotNull(
-            FailureDescription.phrase(RuntimePhrase.RECEIPTS_TOPIC),
-            runCatching { FailureDescription.name(failure.topic) }.getOrNull(),
-            FailureDescription.phrase(RuntimePhrase.CANNOT_BE_WRITTEN_WHILE_THE_BROKER_ANSWERS),
-            FailureDescription.phrase(RuntimePhrase.CREATE_IT_OR_GRANT_THIS_NODE_WRITE_ON_IT_THEN_RETRY),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        is UndeliverableReceiptException -> {
+            val (what, then) = if (failure.missing) {
+                RuntimePhrase.IS_MISSING_WHILE_THE_BROKER_ANSWERS to RuntimePhrase.CREATE_IT_THEN_RETRY
+            } else {
+                RuntimePhrase.DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS to
+                    RuntimePhrase.GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY
+            }
+            listOfNotNull(
+                FailureDescription.phrase(RuntimePhrase.RECEIPTS_TOPIC),
+                runCatching { FailureDescription.name(failure.topic) }.getOrNull(),
+                FailureDescription.phrase(what),
+                FailureDescription.phrase(then),
+            ).let { FailureDescription.of(*it.toTypedArray()) }
+        }
 
         else -> null
     }
@@ -152,9 +163,9 @@ internal object ExecutorFailures : FailureClassifier {
 
 /**
  * A receipt the command intake could not write while the broker answers the node ([UndeliverableReceiptException]) is
- * that command's own failure, [FailureClass.RECOVERABLE]: retried within its budget, then parked. It is classified
- * before its cause, the transport's unavailability, which would pause the partition for an outage only the commands
- * that reply to that topic meet (#7804).
+ * that command's own failure, [FailureClass.RECOVERABLE]: retried within its budget, then parked, and counted toward no
+ * pause ([AggregateOwnFailure]). It is classified before its cause, the transport's unavailability, which would pause
+ * the partition for an outage only the commands that reply to that topic meet (#7804).
  */
 internal object ReceiptFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? =

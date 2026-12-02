@@ -32,7 +32,8 @@ import java.time.Clock
  * The partition pauses when an attempt fails with a [FailureClass.SYSTEMIC] failure, or when
  * [SystemicFailureOptions.failingAggregates] different aggregates failed with a [FailureClass.RECOVERABLE] one within
  * [SystemicFailureOptions.window] and no handling succeeded since: every aggregate would fail the same way, so none is
- * charged for it. While paused, the lanes take turns, first come first served, to run one attempt at a time (the
+ * charged for it. A recoverable failure the runtime has established is its aggregate's own ([AggregateOwnFailure]) counts
+ * toward no pause: it is retried within its budget and parked, however many aggregates fail so. While paused, the lanes take turns, first come first served, to run one attempt at a time (the
  * probe), each after the probe backoff ([SystemicFailureOptions.backoff], growing with each failed probe); the others
  * wait. Any failure meanwhile is the partition's: it spends no attempt of the aggregate's budget and parks nothing,
  * an unrecoverable one included, which parks once the partition runs again if it fails again. The first handling that
@@ -186,7 +187,7 @@ internal class PartitionPause(
                 FailureClass.UNRECOVERABLE, FailureClass.BACKPRESSURE -> return false
                 FailureClass.SYSTEMIC -> "a systemic failure: ${describe(failure)}"
                 FailureClass.RECOVERABLE -> {
-                    if (!countFailing(ref)) {
+                    if (failure is AggregateOwnFailure || !countFailing(ref)) {
                         return false
                     }
                     "${failing.size} aggregates failed within ${options.window}, the last ($ref) with " +
@@ -233,5 +234,14 @@ internal class PartitionPause(
         var probes = 0
     }
 }
+
+/**
+ * A recoverable failure the runtime has established is its aggregate's alone, never a sign that what every aggregate of
+ * the partition needs is down: [PartitionPause] counts it toward no pause, so it is retried within its budget and then
+ * parked, however many aggregates fail so within the window. The command intake's receipt that the receipts topic its
+ * record names does not take while the broker answers the node is one
+ * ([me.ahoo.wow.runtime.command.UndeliverableReceiptException], #7804).
+ */
+internal interface AggregateOwnFailure
 
 private val logger = KotlinLogging.logger {}

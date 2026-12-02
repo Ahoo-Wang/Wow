@@ -29,27 +29,32 @@ class UndeliverableReceiptFailureTest {
 
     @Test
     fun `it should be recoverable, though its cause alone pauses the partition`() {
-        val failure = UndeliverableReceiptException("wow.sales.receipts", "c-1", unavailable)
+        val failure = UndeliverableReceiptException("wow.sales.receipts", "c-1", missing = true, unavailable)
         RuntimeFailures.DEFAULT.classify(failure, null).assert().isEqualTo(FailureClass.RECOVERABLE)
         RuntimeFailures.DEFAULT.classify(unavailable, null).assert().isEqualTo(FailureClass.SYSTEMIC)
     }
 
     @Test
     fun `its reason should name the topic and what to do, not the command`() {
-        val failure = UndeliverableReceiptException("wow.sales.receipts", "c-1", unavailable)
+        val failure = UndeliverableReceiptException("wow.sales.receipts", "c-1", missing = true, unavailable)
         RuntimeFailures.DEFAULT.reasonOf(failure).assert().isEqualTo(
-            "${UndeliverableReceiptException::class.java.name}: receipts topic 'wow.sales.receipts' cannot be written " +
-                "while the broker answers create it or grant this node write on it then retry; caused by " +
-                TransportUnavailableException::class.java.name,
+            "${UndeliverableReceiptException::class.java.name}: receipts topic 'wow.sales.receipts' is missing while " +
+                "the broker answers create it then retry; caused by ${TransportUnavailableException::class.java.name}",
+        )
+        val refused = UndeliverableReceiptException("wow.sales.receipts", "c-1", missing = false, unavailable)
+        RuntimeFailures.DEFAULT.reasonOf(refused).assert().isEqualTo(
+            "${UndeliverableReceiptException::class.java.name}: receipts topic 'wow.sales.receipts' does not take " +
+                "writes of this node while the broker answers grant this node write on it or wait until its " +
+                "partitions take writes again then retry; caused by ${TransportUnavailableException::class.java.name}",
         )
     }
 
     @Test
     fun `a topic longer than a name should be left out of the reason, the rest kept`() {
         val topic = "wow." + "a".repeat(FailureDescription.MAX_NAME_LENGTH) + ".receipts"
-        val reason = RuntimeFailures.DEFAULT.reasonOf(UndeliverableReceiptException(topic, "c-1", unavailable))
-        reason.assert()
-            .contains("receipts topic cannot be written while the broker answers")
+        val failure = UndeliverableReceiptException(topic, "c-1", missing = true, unavailable)
+        RuntimeFailures.DEFAULT.reasonOf(failure).assert()
+            .contains("receipts topic is missing while the broker answers")
             .doesNotContain(topic)
     }
 }
