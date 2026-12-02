@@ -23,13 +23,12 @@ import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.cfg.PackageVersion
 
 /**
  * A command whose Java record takes a primitive, read from a wire that leaves it out (#7760): a forward from another
  * node or the command topic ([ClusterCodec.command]) refuses it as a port does, `wow.command.malformed` naming the
  * property, on every Jackson minor; a timer's command, stored by its own context ([ClusterCodec.storedCommand]), is read
- * as the context reads its stored events.
+ * as the context reads its stored events, and refused on every minor too: its timer is retried, then parked.
  */
 class LeftOutPrimitiveWiresTest {
     data class Restocked(val sku: String)
@@ -57,11 +56,9 @@ class LeftOutPrimitiveWiresTest {
     }
 
     @Test
-    fun `a timer's stored command that leaves out a primitive is refused on Boot's Jackson and read as 0 on 3_2`() {
-        val stored = wire("""{"sku":"s"}""")
-        when (PackageVersion.VERSION.minorVersion) {
-            1 -> assertThrows<DatabindException> { ClusterCodec.storedCommand(model, stored) }
-            else -> ClusterCodec.storedCommand(model, stored)!!.body.assert().isEqualTo(JavaRestock("s", 0))
-        }
+    fun `a timer's stored command that leaves out a primitive is refused on every Jackson minor`() {
+        val refused = assertThrows<DatabindException> { ClusterCodec.storedCommand(model, wire("""{"sku":"s"}""")) }
+
+        refused.pathReference.assert().endsWith("[\"quantity\"]")
     }
 }

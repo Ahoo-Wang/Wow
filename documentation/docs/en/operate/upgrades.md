@@ -131,6 +131,17 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 A dependency scope is never published, so the module's POM and Gradle metadata name no enforced platform. The version moves with `bootBom`, so the update that moves Spring Boot moves Jackson with it. Declared on `implementation` instead, the enforced platform would be published, and Gradle refuses to write a publication's metadata that holds one; declared on `testRuntimeClasspath`, it is refused at once, since no dependency is declared on a resolvable configuration.
 
+### A primitive a Java creator takes {#a-primitive-a-java-creator-takes}
+
+Wow's JSON refuses a body that leaves out a primitive (`int`, `long`, `boolean`, …) that a Java record's component or a `@JsonCreator` parameter takes, as it refuses one that gives it `null`, on Jackson 3.1 and 3.2 alike, at any depth: in a nested value, in a list's element. The schema has always said such a primitive is required, and 3.1 always refused it; 3.2 read it as `0` or `false` until this version. An application whose build resolves 3.2 (a Gradle build with springdoc on the class path) now sees what one on 3.1 sees:
+
+- **A request's body** that leaves it out is answered 400 `wow.command.malformed`, its violation naming the property (`wrong-kind`, "A value is required, given none."), where the command was decided with `0`. So is a command forwarded from another node or read from the command topic. On 3.1 a caller gets the same problem as before. Jackson's exception there is now `InvalidNullException`, a `MismatchedInputException`, so the one thing that changes is the exception a parked entry's reason names for a stored record that lacks the value.
+- **An event stored before its record took the primitive**, at the same revision, stops its aggregate loading (`UnreadableEventException`), as on 3.1.
+- **A timer's command stored before its class took the primitive** fails as it fires: the timer is retried `wow.timers.max-attempts` times, then parked under `wow.timers.sends`, its outcome naming the exception and the property (`tools.jackson.databind.exc.InvalidNullException: cannot read 'quantity' as int`), as on 3.1.
+- **A snapshot of a state** that took a primitive since it was written is not used; the log is replayed, as before, on either.
+
+To tell before upgrading, run `checkWowManifest`: it reports a primitive added to a Java creator as a required field added, which breaks an event's or the state's schema, records the service reads back, and a command's, whose earlier callers and stored schedules leave it out. To keep reading what was stored, give the event a new revision with an upgrade that writes the value ([Evolve Events](../guide/event-evolution#raise-the-revision)), or declare the property boxed (`Integer`) or nullable, in an event or a command. A timer parked meanwhile waits for an operator: skip it, or deploy the class that reads its stored command and retry it ([Parked aggregates](../guide/failures#parked-aggregates)).
+
 ## A major version
 
 A new major version may change formats and protocols. Its nodes do not run beside the previous major's: it comes with a migration, run before or during a cut-over, as V10 does from 9.x ([Migrating from 9.x](../migrate/)).

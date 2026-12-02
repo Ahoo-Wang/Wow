@@ -14,6 +14,8 @@
 package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
 import tools.jackson.core.exc.InputCoercionException
@@ -119,7 +121,30 @@ internal object StrictReads {
         .withCoercionConfig(LogicalType.Enum) {
             it.setCoercion(CoercionInputShape.Integer, CoercionAction.TryConvert)
         }
+        .apply { PRIMITIVES.forEach { type -> withConfigOverride(type) { it.nullHandling = FAIL_ON_NULL } } }
         .addModule(module)
+
+    /**
+     * The primitive types, whose properties refuse a `null` ([FAIL_ON_NULL]); every one, so that what holds for an
+     * `int` holds for a `char`.
+     */
+    private val PRIMITIVES: List<Class<*>> = listOf(
+        Boolean::class,
+        Byte::class,
+        Short::class,
+        Int::class,
+        Long::class,
+        Float::class,
+        Double::class,
+        Char::class,
+    ).map { it.javaPrimitiveType!! }
+
+    /**
+     * A primitive's property refuses `null`, and a creator's property a body leaves out with it: Jackson's reader of a
+     * primitive refuses `null` itself (`FAIL_ON_NULL_FOR_PRIMITIVES`), but from 3.2 gives `0` for a creator's property
+     * left out, which 3.1 refused.
+     */
+    private val FAIL_ON_NULL: JsonSetter.Value = JsonSetter.Value.forValueNulls(Nulls.FAIL)
 
     private fun MutableCoercionConfig.fail(vararg shapes: CoercionInputShape) {
         shapes.forEach { setCoercion(it, CoercionAction.Fail) }

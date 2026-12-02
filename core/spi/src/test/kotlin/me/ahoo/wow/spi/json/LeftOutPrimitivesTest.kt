@@ -51,7 +51,13 @@ class LeftOutPrimitivesTest {
     }
 
     /** A body, the class it is read as, and what it reads as on every Jackson minor. */
-    data class Read(val name: String, val json: String, val type: Class<*>, val expected: (Any) -> Any?, val value: Any?) {
+    data class Read(
+        val name: String,
+        val json: String,
+        val type: Class<*>,
+        val expected: (Any) -> Any?,
+        val value: Any?
+    ) {
         override fun toString(): String = name
     }
 
@@ -171,9 +177,21 @@ class LeftOutPrimitivesTest {
                 { it },
                 JavaPrimitivesRecord(true, 1, 1, 1, 1.5f, 1.5, 'm'),
             ),
-            Read("a Kotlin Int with a default, left out, is its default", """{}""", Defaulted::class.java, { it }, Defaulted(5)),
+            Read(
+                "a Kotlin Int with a default, left out, is its default",
+                """{}""",
+                Defaulted::class.java,
+                { it },
+                Defaulted(5)
+            ),
             Read("a Kotlin Int?, left out, is null", """{}""", Nullable::class.java, { it }, Nullable(null)),
-            Read("a Kotlin Int?, given null, is null", """{"count":null}""", Nullable::class.java, { it }, Nullable(null)),
+            Read(
+                "a Kotlin Int?, given null, is null",
+                """{"count":null}""",
+                Nullable::class.java,
+                { it },
+                Nullable(null)
+            ),
             Read(
                 "a Kotlin Int? with a default, left out, is its default",
                 """{}""",
