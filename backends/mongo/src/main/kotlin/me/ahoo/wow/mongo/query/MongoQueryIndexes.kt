@@ -19,6 +19,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.spi.Ddl
@@ -95,8 +97,11 @@ data class MongoQueryIndexReport(
 object MongoQueryIndexes {
     private val log = LoggerFactory.getLogger(MongoQueryIndexes::class.java)
 
+    /** The name of the partial multikey index over snapshots' declared-nulls marker (#7425). */
+    const val ACCESS_NULL_INDEX = "access_null_marker"
+
     /** The index names the store keeps for itself. */
-    private val RESERVED = setOf(MongoSnapshotDocuments.ID + "_")
+    private val RESERVED = setOf(MongoSnapshotDocuments.ID + "_", ACCESS_NULL_INDEX)
 
     /** The paths of the built-in access attributes in a log stream, which a stream leaves out without a value. */
     private val BUILT_IN_ACCESS = listOf(AccessValues.OWNER, AccessValues.SPACE).map { "${MongoEventLog.ACCESS}.$it" }
@@ -127,7 +132,25 @@ object MongoQueryIndexes {
             } + MongoSnapshotDocuments.tieBreakers
             MongoQueryIndex(context, aggregate, index.name, paths.distinct())
         }
-        return scope + declared
+        return scope + declared + markerOf(context, aggregate, plan)
+    }
+
+    /**
+     * The partial multikey index over [MongoSnapshotWrites.ACCESS_NULL] for a type that declares access attributes:
+     * a policy's `IS_NULL` of any declared attribute compiles to an equality on the marker and answers index-only via
+     * `COUNT_SCAN` (#7425).
+     */
+    private fun markerOf(context: String, aggregate: String, plan: QueryIndexPlan): List<MongoQueryIndex> {
+        val declares = plan.indexes.any { index ->
+            index.name.startsWith(QueryIndexDeclaration.ACCESS_PREFIX) &&
+                index.keys.singleOrNull()?.physicalField?.path?.startsWith("access.") == true
+        }
+        if (!declares) return emptyList()
+        val keys = listOf(MongoSnapshotDocuments.TENANT_ID, MongoSnapshotWrites.ACCESS_NULL) +
+            MongoSnapshotDocuments.tieBreakers
+        val partial = MongoSnapshotStore.notDeleted()
+            .append(MongoSnapshotWrites.ACCESS_NULL, Document("\$exists", true))
+        return listOf(MongoQueryIndex(context, aggregate, ACCESS_NULL_INDEX, keys, partial = partial))
     }
 
     /**

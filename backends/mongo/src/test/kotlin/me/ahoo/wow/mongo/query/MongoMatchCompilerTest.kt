@@ -280,6 +280,25 @@ class MongoMatchCompilerTest {
         violation { compile(NorFilter(listOf(SearchFilter("a"))), text) }.assert().isEqualTo(twice)
     }
 
+    @Test
+    fun `declared access null pair reads accessNull on snapshots when enabled, and falls back otherwise`() {
+        val region = QueryField("access.region")
+        val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
+        val admitted = QueryAdmission.Trusted.list(ListQuery(pair), schema)
+        MongoMatchCompiler.hasDeclaredNulls(admitted.query.filter, admitted).assert().isTrue()
+        MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = true).toBsonDocument().toJson()
+            .assert().isEqualTo("""{"${'$'}and": [{"accessNull": "region"}]}""")
+        MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = false).toBsonDocument().toJson()
+            .assert().isEqualTo(
+                """{"${'$'}and": [{"access.region": {"${'$'}exists": true}}, {"access.region": null}]}"""
+            )
+        // Scoped compilation (element scopes / metric filters) never reads the array `accessNull` marker.
+        MongoMatchCompiler.compileScoped(admitted.query.filter, admitted).toBsonDocument().toJson()
+            .assert().isEqualTo(
+                """{"${'$'}and": [{"access.region": {"${'$'}exists": true}}, {"access.region": null}]}"""
+            )
+    }
+
     private fun violation(block: () -> Unit): QueryViolation = when (val error = runCatching(block).exceptionOrNull()) {
         is QueryRequestException -> checkNotNull(error.violation)
         is QuerySchemaValidationException -> checkNotNull(error.violation)
