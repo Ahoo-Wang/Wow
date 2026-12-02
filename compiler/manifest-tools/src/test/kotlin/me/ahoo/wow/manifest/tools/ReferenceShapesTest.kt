@@ -35,6 +35,9 @@ import java.util.concurrent.atomic.AtomicReference
 /** A reference whose one type parameter is its referent. */
 open class Ref<T>(value: T?) : AtomicReference<T>(value)
 
+/** A reference that fixes its referent, a scalar. */
+class TextRef(value: String?) : AtomicReference<String>(value)
+
 /** A reference that fixes its referent, a card. */
 class CardRef(value: ExtraCard?) : AtomicReference<ExtraCard>(value)
 
@@ -61,6 +64,7 @@ data class NBox<T>(val value: T)
 
 class RsAtomic(val sku: String, val card: AtomicReference<ExtraCard>)
 class RsOptional(val sku: String, val card: Optional<ExtraCard>)
+class RsTextRef(val sku: String, val text: TextRef)
 class RsPrimitives(val sku: String, val count: OptionalInt, val total: OptionalLong, val rate: OptionalDouble)
 class RsRef(val sku: String, val card: Ref<ExtraCard>)
 class RsList(val sku: String, val cards: AtomicReference<List<ExtraCard>>)
@@ -71,6 +75,13 @@ class RsInList(val sku: String, val cards: List<AtomicReference<ExtraCard>>)
 class RsAsValue(val sku: String, val cards: Map<String, Optional<ExtraCard>>)
 class RsNullableBox(val sku: String, val box: Optional<NBox<String?>>)
 class RsNullableItems(val sku: String, val cards: AtomicReference<List<ExtraCard?>>)
+class RsNullableRefInList(val sku: String, val cards: List<AtomicReference<ExtraCard>?>)
+class RsNullableOptionalAsValue(val sku: String, val cards: Map<String, Optional<ExtraCard>?>)
+
+class RsOptionalListsAsValue(val sku: String, val cards: Map<String, List<Optional<ExtraCard>?>>)
+
+/** An event that is itself a reference: the generator meets it as a type on its own, the payload's root. */
+class RefEvent<T>(value: T?) : AtomicReference<T>(value)
 class RsCardRef(val sku: String, val card: CardRef)
 class RsCardsRef(val sku: String, val cards: CardsRef)
 class RsCardMapRef(val sku: String, val cards: CardMapRef)
@@ -108,6 +119,8 @@ class ReferenceShapesTest {
             RsPrimitives("s", OptionalInt.of(1), OptionalLong.empty(), OptionalDouble.of(0.5)),
             stops = false,
         ),
+        "TextRef : AtomicReference<String>, described as the string" to
+            Shape(RsTextRef::class.java, RsTextRef("s", TextRef("t")), stops = false),
         "Ref<T> : AtomicReference<T> as Ref<Card>" to Shape(RsRef::class.java, RsRef("s", Ref(card)), stops = false),
         "AtomicReference<List<Card>>" to Shape(RsList::class.java, RsList("s", AtomicReference(listOf(card))), stops = false),
         "AtomicReference<Map<String, Card>>" to
@@ -135,6 +148,47 @@ class ReferenceShapesTest {
             Shape(RsAtomic::class.java, RsAtomic("s", AtomicReference(card)), stops = false, payload = Payload.EVENT),
         "Optional<Card> in a command" to
             Shape(RsOptional::class.java, RsOptional("s", Optional.of(card)), stops = false, payload = Payload.COMMAND),
+        "List<AtomicReference<Card>?>, described as the card taking null" to Shape(
+            RsNullableRefInList::class.java,
+            RsNullableRefInList("s", listOf(AtomicReference(card), AtomicReference(null), null)),
+            stops = false,
+        ),
+        "List<AtomicReference<Card>?> in an event" to Shape(
+            RsNullableRefInList::class.java,
+            RsNullableRefInList("s", listOf(AtomicReference(card), null)),
+            stops = false,
+            payload = Payload.EVENT,
+        ),
+        "List<AtomicReference<Card>?> in a command" to Shape(
+            RsNullableRefInList::class.java,
+            RsNullableRefInList("s", listOf(AtomicReference(card), null)),
+            stops = false,
+            payload = Payload.COMMAND,
+        ),
+        "Map<String, Optional<Card>?>, described as the card taking null" to Shape(
+            RsNullableOptionalAsValue::class.java,
+            RsNullableOptionalAsValue("s", mapOf("a" to Optional.of(card), "b" to Optional.empty(), "c" to null)),
+            stops = false,
+        ),
+        "Map<String, Optional<Card>?> in an event" to Shape(
+            RsNullableOptionalAsValue::class.java,
+            RsNullableOptionalAsValue("s", mapOf("a" to Optional.of(card), "c" to null)),
+            stops = false,
+            payload = Payload.EVENT,
+        ),
+        "Map<String, Optional<Card>?> in a command" to Shape(
+            RsNullableOptionalAsValue::class.java,
+            RsNullableOptionalAsValue("s", mapOf("a" to Optional.of(card), "c" to null)),
+            stops = false,
+            payload = Payload.COMMAND,
+        ),
+        "Map<String, List<Optional<Card>?>>, described as cards taking null" to Shape(
+            RsOptionalListsAsValue::class.java,
+            RsOptionalListsAsValue("s", mapOf("a" to listOf(Optional.of(card), Optional.empty(), null))),
+            stops = false,
+        ),
+        "an event that is a reference, met as a type on its own" to
+            Shape(RefEvent::class.java, RefEvent(card), stops = true, payload = Payload.EVENT),
         "CardRef : AtomicReference<Card>" to Shape(RsCardRef::class.java, RsCardRef("s", CardRef(card)), stops = true),
         "CardsRef : AtomicReference<List<Card>>" to
             Shape(RsCardsRef::class.java, RsCardsRef("s", CardsRef(listOf(card))), stops = true),

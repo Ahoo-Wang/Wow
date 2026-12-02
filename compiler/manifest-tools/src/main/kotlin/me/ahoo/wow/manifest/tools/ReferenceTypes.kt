@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
-import com.github.victools.jsonschema.generator.CustomDefinition
 import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.Option
@@ -32,9 +31,10 @@ import tools.jackson.databind.JavaType
  * instead ([REMEDY]): a subclass that fixes or wraps its referent, one with a type parameter of its own that is not its
  * referent, a reference of a reference. Jackson decides, by the class's own type: no list of names.
  *
- * Each place the generator meets a reference asks it: a property ([targetsOf], [takesNull]), a container's element and
- * a map's value ([TypeArguments.Containers]), the type met on its own ([definitions]), and a property's reading of its
- * values ([QueryFieldKeywords], [SchemaOverrides]), which unwraps it as it does a list.
+ * A reference is described at two places only: as a property ([targetsOf], [takesNull]) and as a container's element or
+ * a map's value ([TypeArguments.Containers]). Met as a type on its own, it stops the generation ([definitions]). A
+ * property's reading of its values ([QueryFieldKeywords], [SchemaOverrides]) asks [referentOf] too, and unwraps it as
+ * it does a list.
  */
 internal object ReferenceTypes {
     /** What a stop says to do: X is what the reference refers to. */
@@ -74,11 +74,11 @@ internal object ReferenceTypes {
 
     /**
      * The first reference among the values a value declared as [type] holds through its containers (an array's items,
-     * a collection's or an `Iterable`'s elements, a map's values), [type] itself included; null when there is none.
-     * [type] is resolved from a member's declared Java type, which marks no argument as nullable.
+     * a collection's or an `Iterable`'s elements, a map's values), [type] itself included, a nullable argument as its
+     * own type ([TypeArguments.Nullable]); null when there is none.
      */
     fun firstAmongValues(type: ResolvedType): ResolvedType? {
-        var current = type
+        var current = TypeArguments.nullableValue(type) ?: type
         val seen = HashSet<ResolvedType>()
         while (seen.add(current)) {
             if (javaTypeOf(current).isReferenceType) return current
@@ -90,35 +90,43 @@ internal object ReferenceTypes {
                 TypeArguments.Containers.isIterated(current.erasedType) -> current.typeParameters.singleOrNull()
                 else -> null
             } ?: return null
-            current = contained
+            current = TypeArguments.nullableValue(contained) ?: contained
         }
         return null
     }
 
     /**
-     * Describes each property of a reference type as its referent, taking null ([targetsOf], [takesNull]), and the type
-     * itself as its referent ([definitions]): ahead of the target types and definitions [builder] is given after, and in
-     * place of the generator's own flattening of an `Optional` alone.
+     * Describes each property of a reference type as its referent, taking null ([targetsOf], [takesNull]), and stops on
+     * a reference met as a type on its own ([definitions]): ahead of the target types and definitions [builder] is
+     * given after, and in place of the generator's own flattening of an `Optional` alone.
      */
     fun applyTo(builder: SchemaGeneratorConfigBuilder) {
         builder.without(Option.FLATTENED_OPTIONALS)
         builder.forTypesInGeneral().withCustomDefinitionProvider(definitions)
+            .withAdditionalPropertiesResolver { scope, context ->
+                TypeArguments.Containers.referenceValuesOf(scope.type, context, "the values of a ${nameOf(scope.type)}")
+            }
         builder.forFields().withTargetTypeOverridesResolver(::targetsOf).withNullableCheck(::takesNull)
+            .withAdditionalPropertiesResolver { field, context ->
+                TypeArguments.Containers.referenceValuesOf(field.type, context, where(field))
+            }
         builder.forMethods().withTargetTypeOverridesResolver(::targetsOf).withNullableCheck(::takesNull)
+            .withAdditionalPropertiesResolver { method, context ->
+                TypeArguments.Containers.referenceValuesOf(method.type, context, where(method))
+            }
     }
 
     /**
-     * A reference's definition wherever the generator meets the type itself, not a property of it (a map's values, which
-     * the generator asks of the map's type): its referent's, in place, so no definition of the reference is written.
+     * A reference met as a type on its own, not as a property ([targetsOf]) nor as a container's element
+     * ([TypeArguments.Containers]), the two places a reference is described: the generation stops, naming the type,
+     * since no path here says what it is held as. No schema is written for it.
      */
-    private val definitions = CustomDefinitionProviderV2 { type, context ->
-        referentOf(type, "a value") { context.typeContext.resolve(it) }?.let { referent ->
-            CustomDefinition(
-                context.createDefinitionReference(referent),
-                CustomDefinition.DefinitionType.INLINE,
-                CustomDefinition.AttributeInclusion.NO,
-            )
+    private val definitions = CustomDefinitionProviderV2 { type, _ ->
+        check(!javaTypeOf(type).isReferenceType) {
+            "Wow's JSON writes a ${nameOf(type)} as what it refers to, and the build describes a reference only as a " +
+                "property or a container's element, not as a type met on its own: $REMEDY"
         }
+        null
     }
 
     /**
@@ -130,14 +138,11 @@ internal object ReferenceTypes {
         return referentOf(declared, where(member)) { member.context.resolve(it) }?.let(::listOf)
     }
 
-    /** That [member] takes null where its declared type, or its container's element, is a reference: empty. */
-    fun takesNull(member: MemberScope<*, *>): Boolean? {
-        var declared = member.declaredType
-        if (member.isFakeContainerItemScope && member.context.isContainerType(declared)) {
-            declared = member.context.getContainerItemType(declared)
-        }
-        return true.takeIf { javaTypeOf(declared).isReferenceType }
-    }
+    /**
+     * That [member] takes null where its declared type is a reference: empty. A container's element is described by
+     * [TypeArguments.Containers], a map's values included, so no item of a container is asked here.
+     */
+    fun takesNull(member: MemberScope<*, *>): Boolean? = true.takeIf { javaTypeOf(member.declaredType).isReferenceType }
 
     /** Where [member] is, as a stop names it: its class and its name. */
     fun where(member: MemberScope<*, *>): String = "${member.declaringType.erasedType.name}#${member.declaredName}"

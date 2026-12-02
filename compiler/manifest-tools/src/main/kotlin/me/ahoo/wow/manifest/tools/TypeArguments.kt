@@ -122,6 +122,10 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
         context: SchemaGenerationContext,
         where: String
     ): ObjectNode {
+        // A reference is described as its referent, taking null, or stops ([ReferenceTypes]), never as a type alone.
+        ReferenceTypes.referentOf(type, where) { context.typeContext.resolve(it) }?.let { referent ->
+            return nullable(referent, kotlinType?.arguments?.singleOrNull()?.type, context, where)
+        }
         Containers.container(type, kotlinType, context, where)?.let { return context.makeNullable(it) }
         if (isScalar(type.erasedType)) return context.makeNullable(context.createDefinition(type))
         // The reference is filled in, or replaced by a definition's reference, once the generation ends.
@@ -155,6 +159,19 @@ internal object TypeArguments : CustomDefinitionProviderV2 {
          * implementing one, which Jackson writes as a bean.
          */
         fun isIterated(type: Class<*>): Boolean = type == Iterable::class.java || type == Sequence::class.java
+
+        /**
+         * The values of a map, held at [where], when they hold a reference, through their containers: described as a
+         * container's element is ([element]), the referent taking null, or the stop. The generator resolves a map's
+         * values again when it collects a map property's attributes, and when it describes a map met as a type, asking
+         * the reference's definition on its own, which stops the generation ([ReferenceTypes]). Null for any other type.
+         */
+        fun referenceValuesOf(type: ResolvedType, context: SchemaGenerationContext, where: String): ObjectNode? {
+            if (!type.isInstanceOf(Map::class.java)) return null
+            val values = type.typeParametersFor(Map::class.java)[1]
+            ReferenceTypes.firstAmongValues(values) ?: return null
+            return element(values, null, context, where)
+        }
 
         /** The provider of the properties [M] are: fields, or the getters of computed properties. */
         fun <M : MemberScope<*, *>> of(): CustomPropertyDefinitionProvider<M> =
