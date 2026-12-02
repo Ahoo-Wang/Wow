@@ -36,7 +36,7 @@ import java.nio.file.Files
  * each row a change between version N and N+1 of a command, each column a path a command takes between the node that
  * admits it and the node that decides it, one way or the other ([CommandColumn]), each cell run end to end
  * ([CommandCell]). Every command is committed with every value its sender gave, or refused or parked visibly, never
- * committed without one, and never lost without a word.
+ * committed without one, and never lost without a word, but for a timer a rollout fires on a node of N (below).
  *
  * - A property N+1 adds is taken by a node of N while unset: nullable, it travels as `null`, which the forward and the
  *   topic read as absent; computed, it is not written. Given a value, or with a default that is not `null`, a node of
@@ -44,6 +44,10 @@ import java.nio.file.Files
  * - The Kotlin client's body reaches a port, which refuses an unknown `null` too: a client upgraded before its
  *   service has its command refused, never committed without a value.
  * - A schedule refuses a command holding a write-only value that is not null when it is set (#7596).
+ * - A timer's stored command is read leniently, as the context reads its stored events: a node of N fires a schedule a
+ *   node of N+1 stored, and the command commits without the value N+1 gave (#7722, the owner's decision). A stored
+ *   command carries no revision, so the reader cannot tell a property N+1 added from one its own class dropped since
+ *   the schedule was set, which must still fire. Upgrades and the schedules page say what a rollout loses.
  * - A command renamed on N+1, sent under its new name, is unknown to a node of N: refused, or, a timer's, parked.
  * - A class that reads a value no writer carries, or a stored time no forward carries, never reaches a node: the
  *   generation refuses it (#7684, #7705), which the out-of-contract cells assert.
@@ -73,18 +77,12 @@ class CommandMatrixTest {
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
-    /** What a cell is held to: [answer] exactly, or, where the contract leaves it open, any visible failure. */
+    /** What a cell is held to: [answer] exactly. */
     private sealed interface Expected {
         fun passes(answer: CommandAnswer): Boolean
 
         data class Exactly(val answer: CommandAnswer) : Expected {
             override fun passes(answer: CommandAnswer) = answer == this.answer
-        }
-
-        /** Refused or parked, never committed without a value, nor unanswered. */
-        data object Visible : Expected {
-            override fun passes(answer: CommandAnswer) =
-                answer is CommandAnswer.Refused || answer == CommandAnswer.Parked
         }
     }
 
@@ -94,22 +92,14 @@ class CommandMatrixTest {
         private val UNHANDLED = Expected.Exactly(CommandAnswer.Refused(FrameworkCodes.COMMAND_UNHANDLED))
         private val SCHEDULE_REFUSES = Expected.Exactly(CommandAnswer.Refused(CommandCell.SCHEDULE_REFUSAL))
 
+        /** A timer a node of N fires, its stored command read leniently, commits without the `note` N+1 gave. */
+        private val WITHOUT_NOTE = Expected.Exactly(CommandAnswer.CommittedWithout("note"))
+
         /** A forward the owner refused for a type it does not know degrades to running on the sender's node. */
         private val BY_SENDER = Expected.Exactly(CommandAnswer.CommittedBySender)
 
-        /**
-         * The cells that answer otherwise on `main`, each with the issue that holds it:
-         * - #7722: a node of N fires a schedule a node of N+1 stored to its own context, its body read leniently, as
-         *   the context reads its stored events, so the value N+1 gave is dropped and the command commits without it.
-         */
-        val KNOWN: List<KnownDifference<CommandAnswer>> = listOf(
-            KnownDifference(
-                CommandRow.ADDED_NULLABLE_GIVEN.key,
-                CommandColumn.SCHEDULE_N1_N.key,
-                7722,
-                CommandAnswer.CommittedWithout("note"),
-            ),
-        )
+        /** The cells that answer otherwise on `main`, each with the issue that holds it: none. */
+        val KNOWN: List<KnownDifference<CommandAnswer>> = emptyList()
 
         /** What the contract promises a cell. */
         private fun expected(row: CommandRow, column: CommandColumn): Expected {
@@ -124,9 +114,9 @@ class CommandMatrixTest {
         private fun onN(row: CommandRow, path: CommandPath): Expected =
             when (row) {
                 CommandRow.ADDED_NULLABLE -> if (path == CommandPath.CLIENT) MALFORMED else COMMITTED
-                // #7722 decides between a refusal and a park: either passes until it lands. Then this cell reads
-                // the answer #7722 names, refused with its code or parked, as Exactly, and Visible goes.
-                CommandRow.ADDED_NULLABLE_GIVEN -> if (path == CommandPath.SCHEDULE) Expected.Visible else MALFORMED
+                // A timer's stored command is read leniently: a stored command carries no revision, so a property
+                // N+1 added is ignored as one N's class dropped would be, and `note` is lost (#7722).
+                CommandRow.ADDED_NULLABLE_GIVEN -> if (path == CommandPath.SCHEDULE) WITHOUT_NOTE else MALFORMED
                 CommandRow.ADDED_DEFAULTED -> if (path == CommandPath.SCHEDULE) COMMITTED else MALFORMED
                 CommandRow.ADDED_COMPUTED -> COMMITTED
                 CommandRow.ADDED_WRITE_ONLY -> if (path == CommandPath.SCHEDULE) SCHEDULE_REFUSES else MALFORMED

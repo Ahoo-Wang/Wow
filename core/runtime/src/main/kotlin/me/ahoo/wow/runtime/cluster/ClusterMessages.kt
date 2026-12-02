@@ -547,9 +547,11 @@ object ClusterCodec {
      * object, perhaps by an earlier release. It is read as the context reads its stored events, a property the command
      * type no longer has dropped: nothing else could be meant by it, a stored schedule has no upgrade hook, and refusing
      * it would lose the scheduled work. A primitive a Java creator takes that the body leaves out is refused, on every
-     * Jackson minor, as a stored event's is (#7760): the timer is retried, then parked. A body from outside the context
-     * is input, read by [command]; a timer's command to another context is sent there and read by its intake. Null when
-     * the model has no command type of the name.
+     * Jackson minor, as a stored event's is (#7760): the timer is retried, then parked. The same read drops a property a
+     * later release added, since a stored command carries no revision: a node of the earlier release that fires a
+     * schedule a newer node stored decides the command without that value, and it commits (#7722). A body from outside
+     * the context is input, read by [command]; a timer's command to another context is sent there and read by its
+     * intake. Null when the model has no command type of the name.
      */
     fun storedCommand(model: AggregateModel<*>, wire: CommandWire): Command<*>? {
         val type = model.findCommandType(wire.type) ?: return null
