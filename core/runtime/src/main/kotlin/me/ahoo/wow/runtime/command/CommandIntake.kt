@@ -32,7 +32,6 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.CallerRefusal
@@ -44,7 +43,6 @@ import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.wait.ResultCodes
@@ -53,7 +51,6 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.runtime.wait.toError
 import me.ahoo.wow.spi.observation.trace
-import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.WaitContext
@@ -118,7 +115,7 @@ import kotlin.time.Duration.Companion.seconds
  * then admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
  * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of either
  * is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
- * request, FAILED through its wait, unless the subscription takes its failure as the partition's ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
+ * request alone, FAILED through its wait ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
  * committed without what it gave. A command whose body the node's
@@ -165,11 +162,6 @@ class CommandIntake internal constructor(
      * topic: an action sent before it first ran is not run long after, on an entry parked again since.
      */
     private val ledgerOnly: Boolean = false,
-    /**
-     * How the node's subscriptions classify a failure: the intake asks it whether a failure of the authorizer is the
-     * request's or its partition's ([answer]).
-     */
-    private val classification: FailureClassification = RuntimeFailures.DEFAULT,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val producer: TopicProducer = requireNotNull(topics.producer) { "An intake sends receipts." }
@@ -258,21 +250,15 @@ class CommandIntake internal constructor(
 
     /**
      * Answers [refusal] of [wire]: a refusal as [refuse] does. A failure of its authorizer ([CallerRefusal.failed],
-     * #7739) that the subscription takes as the partition's ([FailureClass.SYSTEMIC]: an outage of a store or a
-     * transport; [FailureClass.BACKPRESSURE]: a busy one), asked of its own [classification], is thrown, as any handler's:
-     * the partition pauses or throttles and the entry is tried again, nothing answered and nothing parked. Any other
-     * fails [wire] before any aggregate decides it: that request's failure, never its aggregate's. The entry is
-     * settled, so nothing is retried or parked and the aggregate's later commands go on; the waiting node is signalled
-     * FAILED at the command's COMMITTED hop while the wait lasts, `wow.command.failed`, the cause logged; no receipt is
-     * sent, as for any failure (a relayed caller's request asks for none); a plan that ended at ACCEPTED hears nothing.
-     * The port differs: it answers its authorizer's failure at admission, before anything is accepted, as a 500 with no
-     * Wow code (or an application mapper's), so its ACCEPTED-only caller sees it.
+     * #7739) fails that request alone, as [ServiceCommandAdmission.callerRefusalOf] says: the entry is settled, so
+     * nothing is retried, paused or parked and the aggregate's later commands go on; the waiting node is signalled
+     * FAILED at the command's COMMITTED hop while the wait lasts, with the refusal's code, the cause logged at WARN; no
+     * receipt is sent, as for any failure (a relayed caller's request asks for none). The port answers its authorizer's
+     * failure with the same codes, except that it answers at admission, before anything is accepted, so its caller
+     * whose plan ends at ACCEPTED sees the failure, where this one's does not.
      */
     private suspend fun answer(wire: CommandWire, wait: WaitContext?, refusal: CallerRefusal) {
         val cause = refusal.cause ?: return refuse(wire, wait, refusal.error)
-        if (classification.classify(cause, subscription.retry) in PARTITIONS_FAILURES) {
-            throw cause
-        }
         val error = refusal.error
         logger.warn(cause) {
             "Command ${wire.id} (${wire.type}) on ${wire.ref} failed before it ran: ${error.code} ${error.message}"
@@ -407,9 +393,6 @@ class CommandIntake internal constructor(
         const val LEDGER_NAME: String = "wow.ledger.commands"
 
         private const val LEDGER_PREFIX: String = "${Ledger.NAMESPACE}."
-
-        /** The classes of a failure that are its partition's, not its aggregate's: paused or throttled, never parked. */
-        private val PARTITIONS_FAILURES = setOf(FailureClass.SYSTEMIC, FailureClass.BACKPRESSURE)
 
         private val logger = KotlinLogging.logger {}
 

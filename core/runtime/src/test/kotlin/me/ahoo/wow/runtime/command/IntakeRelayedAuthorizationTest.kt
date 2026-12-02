@@ -94,6 +94,11 @@ class IntakeRelayedAuthorizationTest {
 
     data class Packed(val label: String)
 
+    /** An outage of a store that says nothing of itself: answered by its class's name. */
+    class SilentOutage : StorageUnavailableException("unsaid") {
+        override val message: String? get() = null
+    }
+
     /** A parcel's shipping, mounted under it: no decide function of the parcel takes it. */
     data class Ship(val carrier: String)
 
@@ -339,6 +344,7 @@ class IntakeRelayedAuthorizationTest {
             StorageBusyException("The policy store is busy.") to "The policy store is busy.",
             IllegalStateException("A check failed.", StorageUnavailableException("The store is down.")) to
                 "The store is down.",
+            SilentOutage() to SilentOutage::class.java.name,
         ).forEach { (thrown, words) ->
             failure = thrown
             signalled.clear()
@@ -354,7 +360,8 @@ class IntakeRelayedAuthorizationTest {
         signalled.clear()
         val fatal = InternalError("The node is broken.")
         failure = fatal
-        assertThrows<InternalError> { runBlocking { intake().execute(addItems(alice), waiting) } }.assert().isSameAs(fatal)
+        val thrown = assertThrows<InternalError> { runBlocking { intake().execute(addItems(alice), waiting) } }
+        thrown.assert().isSameAs(fatal)
         signalled.assert().isEmpty()
     }
 

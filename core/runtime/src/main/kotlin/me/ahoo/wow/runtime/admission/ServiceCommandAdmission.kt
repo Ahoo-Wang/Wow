@@ -32,6 +32,8 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -134,17 +136,20 @@ internal class ServiceCommandAdmission(
      * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
      * transformer.
      *
-     * A failure of the authorizer is a [CallerRefusal.failed] refusal, [FrameworkCodes.COMMAND_FAILED] naming the
-     * failure by its class alone (#6796), the [CallerRefusal.cause] kept: the intake decides whose it is, the request's
-     * or the partition's (an outage, backpressure), by its subscription's classification. An `Error` is such a failure
-     * too, but a node's fatal one, which the subscription stops the lane for, is thrown; and so is the caller's own
-     * cancellation, checked whatever the failure is. A cancellation of the authorizer's own, the caller still active
-     * (a timeout of its own), is a failure. Nothing bounds a slow authorizer here but what bounds the intake's handling
-     * of an entry, the subscription's per-attempt timeout of `wow.commands` (none by default), which cancels the
-     * attempt and is the entry's failure, retried and then parked as any handler's: meanwhile it holds its aggregate's
-     * lane and its partition's checkpoint, while that partition's other aggregates go on, up to the subscription's
-     * `maxInFlight` entries. A lane cancelled after the check (a stop) may still settle the entry as failed; a
-     * redelivery of it asks the authorizer again and may commit under the original request id.
+     * A failure of the authorizer fails that request alone, as at the port ([CallerRefusal.failed]):
+     * [FrameworkCodes.STORAGE_UNAVAILABLE] for a store's outage (a [StorageUnavailableException], busy included, direct
+     * or among the causes), [FrameworkCodes.COMMAND_FAILED] naming its class alone (#6796) for anything else, an
+     * `Error` included; nothing is retried, paused or parked for it. A relayed request whose plan ends at ACCEPTED is
+     * not run while the authorizer fails and leaves a WARN line, as a denial of one does. The subscription's own
+     * per-attempt timeout of `wow.commands`, where one is set, is the only thing that still retries and parks, for an
+     * authorizer that hangs; with none, a slow authorizer holds its aggregate's lane and its partition's checkpoint,
+     * while that partition's other aggregates go on, up to the subscription's `maxInFlight` entries. A redelivery of a
+     * record whose request was answered FAILED asks the authorizer again and may commit.
+     *
+     * Thrown instead, as the subscription does with them: a node's fatal error ([NodeFatals.isFatal]), which stops the
+     * lane, and the caller's own cancellation, checked whatever reached the catch. A cancellation of the authorizer's
+     * own, the caller still active (a timeout of its own), is a failure. A lane cancelled after that check (a stop) may
+     * still settle the entry as failed.
      *
      * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
      * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
@@ -166,7 +171,7 @@ internal class ServiceCommandAdmission(
     }
 
     /** [authorizer]'s answer for [caller] and [action], as [callerRefusalOf] says: a denial, a failure, or null. */
-    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws is a failure for the intake to place.
+    @Suppress("TooGenericExceptionCaught") // Whatever the authorizer throws fails this request alone.
     private suspend fun authorizationOf(caller: Caller, action: CommandAction): CallerRefusal? {
         val denied = try {
             authorizer.refusalOf(caller, action)
@@ -255,17 +260,26 @@ internal class ServiceCommandAdmission(
 
 /**
  * Why [ServiceCommandAdmission.callerRefusalOf] does not admit a command: [error], refused (REJECTED), or, with a [cause],
- * the authorizer failed with it, which the intake places: the request's failure (FAILED) or the partition's.
+ * the authorizer failed with it and so did the request (FAILED).
  */
 internal class CallerRefusal(val error: ErrorInfo, val cause: Throwable? = null) {
     companion object {
-        /** The authorizer failed with [cause], named by its class alone. */
-        fun failed(cause: Throwable): CallerRefusal = CallerRefusal(
-            ErrorInfo(
-                FrameworkCodes.COMMAND_FAILED,
-                "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
-            ),
-            cause,
-        )
+        /**
+         * The authorizer failed with [cause]: [FrameworkCodes.STORAGE_UNAVAILABLE] in the store's own words for an
+         * outage among its causes, as the gateway answers one at admission; [FrameworkCodes.COMMAND_FAILED] naming
+         * the class alone for anything else.
+         */
+        fun failed(cause: Throwable): CallerRefusal {
+            val unavailable = causesOf(cause).firstOrNull { it is StorageUnavailableException }
+            val error = if (unavailable != null) {
+                ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message ?: unavailable.javaClass.name)
+            } else {
+                ErrorInfo(
+                    FrameworkCodes.COMMAND_FAILED,
+                    "The command was not authorized: this node's authorizer failed (${cause.javaClass.name}).",
+                )
+            }
+            return CallerRefusal(error, cause)
+        }
     }
 }
