@@ -320,6 +320,20 @@ class IntakeRelayedAuthorizationTest {
     }
 
     /**
+     * What the authorizer sees of a relayed caller is what the record carries, as the relaying node resolved it: its
+     * attributes, roles included, travel on the topic (the access policies compare them), so unlike a call's caller in
+     * service mode, which carries none (#7692), a relayed one is told vouched for with the roles that service states.
+     */
+    @Test
+    fun `the authorizer sees the relayed caller's roles as the relaying node resolved them`(): Unit = runBlocking {
+        allows = true
+        val clerk = Caller.of("acme", Scope("clerk"), "clerk", roles = listOf("clerk"))
+        intake().execute(wire("shop.parcel.Pack", Pack("x"), parcel.ref("acme", "p-1"), clerk), null)
+        asked.single().let { (caller, action) -> caller.roles to action.vouched }.assert()
+            .isEqualTo(listOf("clerk") to true)
+    }
+
+    /**
      * D503 ⑬: a relayed caller's request for an internal command is answered as a command type the context does not
      * have, before the authorizer is asked, so that the authorizer's answer cannot say the command exists.
      */

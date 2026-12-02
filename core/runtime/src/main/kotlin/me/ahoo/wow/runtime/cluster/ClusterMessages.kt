@@ -76,7 +76,9 @@ import tools.jackson.databind.json.JsonMapper
  * ([me.ahoo.wow.runtime.admission.PeerCommands.relayOf] alone sets it): the target's intake answers such a record for
  * an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, from its
  * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
- * (#7676).
+ * (#7676). Any other command of such a record is authorized there by the target's command authorizers once its caller
+ * is admitted, before its body is read, the caller told to be one a calling service vouches for (#7739); a record
+ * without the mark is not authorized there.
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
  * carry, and neither is a relaying node's of an older version.
  */
