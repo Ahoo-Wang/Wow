@@ -449,6 +449,14 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 Every other principal gets no `Write` ACL on the topic. With an authorizer and `allow.everyone.if.no.acl.found=false`, the broker's default, a principal without an ACL is refused. [Kafka](kafka#topics) lists the topics each context owns and who writes them.
 
+A record's `replyTo` names the context its receipt goes back to, and the context that takes the command writes the receipt to that context's receipts topic, `wow.<context>.receipts`, whichever context the record names. So the writers of a receipts topic are the contexts that context's sagas send commands to: give their principals `Write` on it, and nobody else. For the eShop's payment context, whose sagas send the ordering context commands:
+
+```bash
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+```
+
+A receipt a context's node cannot write while the broker answers it, the topic missing or refusing its writes, parks that command at the intake, naming the topic, and stops nothing else ([Kafka](kafka#topics)).
+
 A record also says whether a commit derived the command (`causation`): writing one asserts a command the server derived, trusted as a saga's is. One no commit derived says who sent it (`caller`), whose claims the target's access policy compares. A writer of the topic writes either as easily as an operator, so the topic's ACLs are the only boundary. Under an access policy, a record with neither is refused. A record also says whether a relaying service wrote it for a caller's request (`relayed`): the service's command authorizers are asked about such a record at its intake, and about no other, so a writer that leaves the mark off, or writes no caller, is not authorized there; like the rest of the record, the mark is its writer's word. The callers' claims stay in the topic's records for its retention ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
 
 ## Mistyped settings

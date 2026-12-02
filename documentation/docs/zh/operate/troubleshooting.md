@@ -61,6 +61,7 @@ outline: deep
 - 先修复原因：部署修正后的处理函数，或者让它调用的外部系统恢复。
 - 然后重试这些聚合：订阅从每个聚合停下的地方重新读取它的流（[ops 服务与控制台](./ops-console)）。
 - Saga 派生的命令被拒绝，只要 Saga 没有对应的 `@OnRejected` 处理函数，或者处理函数不接受这个错误码，无论命令属于哪个上下文，都会停放 Saga 的源聚合。发往其他上下文的命令停放在回执订阅 `wow.receipts.<context>` 下，而不是 Saga 处理函数的名字下。Saga 调用的命令被拒绝时，只要 Saga 没有对应的处理函数，无论命令属于哪个上下文，都会停放聚合（[失败与重试](../guide/failures)）。
+- 命令接收处 `wow.commands` 停放代理仍在应答、节点却写不了回执的命令：原因写明该回执主题（`receipts topic '…' cannot be written while the broker answers`），在 Kafka 上，其起因还说明主题是缺失还是拒绝该节点。创建该主题，或授予节点的主体在其上的 `Write` 权限，然后重试这条命令：被拒绝的命令会重新决策，已提交的命令按重复请求应答，各自发出回执。跳过它就丢掉了回执，发送方上下文的 Saga 永远得不到这条命令的消息（[Kafka](./kafka#topics)）。
 
 ## 部署之后订阅重新开始了 {#a-subscription-starts-over-after-a-deploy}
 

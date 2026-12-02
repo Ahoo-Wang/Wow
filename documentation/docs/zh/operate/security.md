@@ -449,6 +449,14 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 
 其他主体在这个主题上都没有 `Write` ACL。启用授权器并且 `allow.everyone.if.no.acl.found=false`（代理的默认值）时，没有 ACL 的主体会被拒绝。[Kafka](kafka#topics) 列出了每个上下文拥有的主题以及谁写它们。
 
+记录的 `replyTo` 指明回执要回到哪个上下文，接收命令的上下文就把回执写到那个上下文的回执主题 `wow.<context>.receipts`，无论记录指明的是哪个上下文。所以一个回执主题的写入方，是该上下文的 Saga 给其发命令的那些上下文：给它们的主体授予该主题的 `Write` 权限，不给其他任何人。对 eShop 的 payment 上下文，它的 Saga 会给 ordering 上下文发命令：
+
+```bash
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+```
+
+代理仍在应答上下文的节点、而节点写不了某条回执时（主题缺失，或拒绝它写入），接收处停放那条命令并写明该主题，不会因此停下别的东西（[Kafka](kafka#topics)）。
+
 记录还说明命令是否由提交派生（`causation`）：写上它就是声称这是服务端派生的命令，像 Saga 的命令一样受信任。不是派生的，记录说明是谁发送的（`caller`），目标的访问策略比较其中的声明。能写这个主题的一方写这两者和写操作者一样容易，所以主题的 ACL 是唯一的边界。在访问策略下，两者都没有的记录被拒绝。记录还说明它是否由转发服务为调用方请求写入（`relayed`）：服务的命令授权器在接收处只询问这样的记录，不询问别的记录，所以不写这个标记或不写调用方的写入方在那里不被授权；和记录的其余部分一样，这个标记是写入方的一面之词。调用方的声明在主题保留期内留在主题的记录里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
 ## 写错的设置 {#mistyped-settings}

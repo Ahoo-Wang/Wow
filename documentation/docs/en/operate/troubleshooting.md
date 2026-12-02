@@ -61,6 +61,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 - Fix the cause first: deploy the corrected handler, or bring back the outside system it calls.
 - Then retry the aggregates: the subscription reads each one's stream again from where it stopped ([The Ops Service and Console](./ops-console)).
 - A rejection of a command a saga derived parks the saga's source aggregate when the saga has no `@OnRejected` handler for it, or one that does not accept its code, whatever the command's context. A command to another context parks it under the receipts subscription, `wow.receipts.<context>`, not the saga handler's name. A rejection of a command the saga called parks the aggregate when the saga has no handler for it, whatever the command's context ([Failures and Retries](../guide/failures)).
+- The command intake, `wow.commands`, parks a command whose receipt its node could not write while the broker answered it: the reason names the receipts topic (`receipts topic '…' cannot be written while the broker answers`), and on Kafka its causes say whether the topic is missing or refuses the node. Create the topic, or grant the node's principal `Write` on it, then retry the command: a rejection is decided again and a commit is answered as the duplicate it is, each sending its receipt. Skipping it drops the receipt, and the sending context's saga never hears of the command ([Kafka](./kafka#topics)).
 
 ## A subscription starts over after a deploy
 
