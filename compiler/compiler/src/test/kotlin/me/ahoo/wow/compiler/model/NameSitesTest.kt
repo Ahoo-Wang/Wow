@@ -46,7 +46,7 @@ class NameSitesTest {
 
     /**
      * An aggregate built from its state, with [command], [event], [root] and [state] as their further members, the
-     * state marked [stateMark], the root extending [base], [upgrade] the event's second upgrade, and [after] after it.
+     * state marked [stateMark] and extending [stateBase], the root extending [base], [upgrade] the event's second upgrade, and [after] after it.
      */
     private fun model(
         command: String = "",
@@ -54,6 +54,7 @@ class NameSitesTest {
         root: String = "",
         state: String = "",
         stateMark: String = "",
+        stateBase: String = "",
         base: String = "",
         upgrade: String = "@Upgrade(event = Opened::class, from = 2)\nfun addTag(node: ObjectNode): ObjectNode = node",
         after: String = "",
@@ -79,7 +80,7 @@ class NameSitesTest {
         |}
         |
         |$stateMark
-        |class AccountState {
+        |class AccountState$stateBase {
         |    @OnSourcing fun onOpened(event: Opened) {}
         |    $state
         |}
@@ -206,6 +207,30 @@ class NameSitesTest {
         failing(model(base = " : AccountBase()", after = base)).assert().contains(
             "aggregate root Account's function onTag is annotated @Name, which names nothing there: a command " +
                 "function has no name, and a command is named by its class, or by @Name on its class; $TAIL",
+        )
+    }
+
+    @Test
+    fun `a sourcing function the state inherits from a base class with its Name should fail as the state's`() {
+        val base = """
+            open class AccountStateBase {
+                @Name("tagged")
+                @OnSourcing
+                fun onTagged(event: Tagged) {}
+            }
+
+            data class Tag(@AggregateId val id: String)
+            data class Tagged(val id: String)
+        """.trimIndent()
+        failing(
+            model(
+                root = "@OnCommand fun onTag(command: Tag): Tagged = Tagged(command.id)",
+                stateBase = " : AccountStateBase()",
+                after = base,
+            ),
+        ).assert().contains(
+            "state AccountState's function onTagged is annotated @Name, which names nothing there: a sourcing " +
+                "function has no name, and an event is named by its class, or by @Name on its class; $TAIL",
         )
     }
 

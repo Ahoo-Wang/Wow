@@ -277,9 +277,9 @@ internal object AnnotationSet {
         component: Boolean = false,
     ): List<String> {
         val where = "$owner's function ${function.simpleName.asString()}"
-        return problems(function, where, processor, state, command = component, named = named) +
-            function.parameters.flatMap {
-                problems(it, "$where's parameter ${it.name?.asString()}", command = component)
-            }
+        val own = problems(function, where, processor, state, command = component, named = named)
+        return own + function.parameters.flatMap {
+            problems(it, "$where's parameter ${it.name?.asString()}", command = component)
+        }
     }
 }
