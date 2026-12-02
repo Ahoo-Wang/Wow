@@ -78,7 +78,11 @@ import java.lang.reflect.Type
  *   each element or value nullable as its Kotlin type argument is ([TypeArguments]).
  * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
  *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
- *   stops for one until it has it ([SchemaOverrides]).
+ *   stops for one until it has it ([SchemaOverrides]). So it does for a value type (a Kotlin value class, a class or
+ *   an enumeration with a `@JsonValue` member) wherever it is met as a type of its own, whatever its member writes, an
+ *   enumeration's being no scalar, for a value class held as a property the JVM holds as another value than is written
+ *   ([ValueClassProperties]), and for a value type unwrapped: Jackson writes its member's value, which the class's own
+ *   properties do not describe.
  * - A member's Jakarta Bean Validation constraints become the validation keywords of its schema, as victools' Jakarta
  *   module maps them: `@NotBlank` is `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is
  *   `minLength`/`maxLength` (`minItems`/`maxItems` on a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the
@@ -287,13 +291,11 @@ internal class SchemaIntrospector(
         val polymorphic = Polymorphic(schemaOverrides.keys)
         // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
         ReferenceTypes.applyTo(builder, overrides)
-        // A polymorphic property is its type's definition ([Polymorphic]), not alternatives the generator writes per
-        // property, which name no base class: ahead of the Jackson module's own resolution.
-        builder.forFields().withTargetTypeOverridesResolver { polymorphic.declared(it) }
-        builder.forMethods().withTargetTypeOverridesResolver { polymorphic.declared(it) }
-        // Ahead of the Jackson module's subtype definitions, which would take a sealed type of a type id for a subtype
-        // of its own: its alternatives are [Polymorphic]'s.
-        builder.forTypesInGeneral().withCustomDefinitionProvider(polymorphic)
+        // A polymorphic type is [Polymorphic]'s, as a property and as a definition, ahead of the Jackson module's.
+        polymorphic.applyTo(builder)
+        // Ahead of the Jackson module's enumerations by their @JsonValue values, which would call one whose value is no
+        // scalar a string ([SchemaOverrides.enums]).
+        builder.forTypesInGeneral().withCustomDefinitionProvider(overrides.enums)
         // A type argument nullable where the type is used is a definition apart ([TypeArguments]).
         builder.forFields().withTargetTypeOverridesResolver { TypeArguments.declared(it) }
         builder.forMethods().withTargetTypeOverridesResolver { TypeArguments.declared(it) }
@@ -461,6 +463,18 @@ internal class SchemaIntrospector(
         /** The type of [member] as its own target when it is polymorphic, so its definition is [Polymorphic]'s. */
         fun declared(member: MemberScope<*, *>): List<ResolvedType>? =
             listOf(member.type).takeIf { isPolymorphic(member.type.erasedType) }
+
+        /**
+         * Registers this with [builder], ahead of the Jackson module's own resolution: a polymorphic property is its
+         * type's definition, not alternatives the generator writes per property, which name no base class; and the
+         * definition is this, ahead of the module's subtype definitions, which would take a sealed type of a type id
+         * for a subtype of its own: its alternatives are this one's.
+         */
+        fun applyTo(builder: SchemaGeneratorConfigBuilder) {
+            builder.forFields().withTargetTypeOverridesResolver { declared(it) }
+            builder.forMethods().withTargetTypeOverridesResolver { declared(it) }
+            builder.forTypesInGeneral().withCustomDefinitionProvider(this)
+        }
 
         override fun provideCustomSchemaDefinition(type: ResolvedType, context: SchemaGenerationContext): CustomDefinition? {
             if (!isPolymorphic(type.erasedType)) {

@@ -19,6 +19,7 @@ import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
+import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
@@ -27,12 +28,14 @@ import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 
 /**
- * The member a value type is written by, as Jackson writes it, one value: a Kotlin value class's property, or a
- * `@JsonValue` field or method, of the type or a superclass, or the type's method implementing an interface's
- * `@JsonValue` getter, whose annotations Jackson reads as the method's own. Its field and its getter, wherever Kotlin
- * puts an annotation of the property; the members of supertypes its getter overrides ([OverriddenMembers]), whose
- * `@Sensitive` it carries as a property does; and its type, which may be a container (`List<Code>`): its Kotlin type,
- * which keeps a value class the JVM erases, and its JVM type with its generics.
+ * The member a value type is written by, as Jackson writes it, one value: a `@JsonValue` field or method, of the type
+ * or a superclass, or the type's method implementing an interface's `@JsonValue` getter, whose annotations Jackson
+ * reads as the method's own; else a Kotlin value class's property. A value class's `@JsonValue` function wins over its
+ * property, as the Kotlin module writes it. A `@JsonValue(false)` disables the member it is on and the ones it
+ * overrides: the nearest declaration of a method decides, as Jackson merges a method's annotations. Its field and its
+ * getter, wherever Kotlin puts an annotation of the property; the members of supertypes its getter overrides
+ * ([OverriddenMembers]), whose `@Sensitive` it carries as a property does; and its type, which may be a container
+ * (`List<Code>`): its Kotlin type, which keeps a value class the JVM erases, and its JVM type with its generics.
  */
 internal class ValueMember private constructor(
     /** The value type the member writes. */
@@ -46,7 +49,16 @@ internal class ValueMember private constructor(
     val kotlinType: KType?,
     /** The member's JVM type, with its generics. */
     val javaType: Type,
+    /** Whether the member is a `@JsonValue` member, not a value class's property. */
+    val byJsonValue: Boolean,
 ) {
+    /** The class of the member's JVM type: its raw class, or `Object` for a type variable or a wildcard. */
+    val rawType: Class<*> = when (javaType) {
+        is Class<*> -> javaType
+        is ParameterizedType -> javaType.rawType as Class<*>
+        else -> Any::class.java
+    }
+
     /** The annotations on the member's field and getter, or on its method. */
     val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
 
@@ -64,12 +76,15 @@ internal class ValueMember private constructor(
         }?.let { "${it.declaringClass.name}.${nameOf(it)}" }
     }
 
+    /** The member's type as a failure names it: its Kotlin type, else its JVM type. */
+    val typeName: String get() = kotlinType?.toString() ?: javaType.typeName
+
     /** The member as a failure names it: `<class>.<property>`, or `<class>.<method>()`. */
     override fun toString(): String = "${owner.name}.$name"
 
     companion object {
         /** The member [type] is written by; null for a type that is no value class and has no `@JsonValue` member. */
-        fun of(type: Class<*>): ValueMember? = valueClassMember(type) ?: jsonValueMember(type)
+        fun of(type: Class<*>): ValueMember? = jsonValueMember(type) ?: valueClassMember(type)
 
         private fun valueClassMember(type: Class<*>): ValueMember? {
             if (!type.isValueClass()) return null
@@ -85,6 +100,7 @@ internal class ValueMember private constructor(
                 overridden = getter?.let { OverriddenMembers.of(type, it, field.name, property.name) }.orEmpty(),
                 kotlinType = property.returnType,
                 javaType = field.genericType,
+                byJsonValue = false,
             )
         }
 
@@ -105,35 +121,51 @@ internal class ValueMember private constructor(
                     .orEmpty(),
                 kotlinType = property?.returnType,
                 javaType = (written as? Method)?.genericReturnType ?: (written as Field).genericType,
+                byJsonValue = true,
             )
         }
 
         /**
          * The `@JsonValue` method or field of [type] or of the nearest superclass that declares one; else the method
-         * of [type] implementing a getter that an interface of it declares `@JsonValue` on, or that getter itself.
+         * of [type] implementing a getter that an interface of it declares `@JsonValue` on, or that getter itself. A
+         * method a subclass declares `@JsonValue(false)` is none, nor are the ones of superclasses and interfaces it
+         * overrides, by name and parameters.
          */
         private fun writtenMemberOf(type: Class<*>): Member? {
-            val classes = generateSequence(type) { it.superclass }
-            classes.firstNotNullOfOrNull { owner ->
-                jsonValueMethodAmong(owner.declaredMethods.asList())
-                    ?: owner.declaredFields.firstOrNull { it.isAnnotationPresent(JsonValue::class.java) }
-            }?.let { return it }
+            val classes = generateSequence(type) { it.superclass }.toList()
+            val disabled = HashSet<String>()
+            classes.forEach { owner ->
+                val methods = owner.declaredMethods.filterNot { it.isBridge }
+                jsonValueMethodAmong(methods.filter { signatureOf(it) !in disabled })?.let { return it }
+                methods.filter { it.getAnnotation(JsonValue::class.java)?.value == false }
+                    .mapTo(disabled) { signatureOf(it) }
+                owner.declaredFields.firstOrNull { it.getAnnotation(JsonValue::class.java)?.value == true }?.let { return it }
+            }
             val declared = OverriddenMembers.supertypes(type).filter { it.isInterface }
                 .firstNotNullOfOrNull { jsonValueMethodAmong(it.declaredMethods.asList()) } ?: return null
+            if (signatureOf(declared) in disabled) return null
             return classes.firstNotNullOfOrNull { OverriddenMembers.getterAmong(it.declaredMethods.asList(), declared.name) }
                 ?: declared
         }
 
+        /** A method's name and parameter types, by which one overrides another. */
+        private fun signatureOf(method: Method): String =
+            method.name + method.parameterTypes.joinToString(separator = ",", prefix = "(", postfix = ")")
+
         /**
-         * The `@JsonValue` method among [methods], the declared methods of one type, in any order: not a bridge. A
-         * Java method that implements a generic one also declares the bridge of the erased signature, which javac gives
-         * the method's annotations; the order in which the JVM lists the two is unspecified.
+         * The enabled `@JsonValue` method among [methods], the declared methods of one type, in any order: not a
+         * bridge. A Java method that implements a generic one also declares the bridge of the erased signature, which
+         * javac gives the method's annotations; the order in which the JVM lists the two is unspecified.
          */
         fun jsonValueMethodAmong(methods: List<Method>): Method? =
-            methods.firstOrNull { !it.isBridge && it.isAnnotationPresent(JsonValue::class.java) }
+            methods.firstOrNull { !it.isBridge && it.getAnnotation(JsonValue::class.java)?.value == true }
 
-        /** A field's name, or a method's with `()`. */
-        private fun nameOf(member: Member): String = if (member is Method) "${member.name}()" else member.name
+        /**
+         * A field's name, or a method's with `()`: a value class's function by its name in Kotlin, without the suffix
+         * of the static method the JVM holds it in (`card-impl`).
+         */
+        private fun nameOf(member: Member): String =
+            if (member is Method) "${member.name.substringBefore('-')}()" else member.name
 
         /** The properties a Kotlin class declares; none for a Java class. */
         private fun Class<*>.kotlinProperties(): Collection<KProperty<*>> =
