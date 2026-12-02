@@ -35,11 +35,15 @@ class QueryPropertiesJacksonTest {
         package sample
 
         import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+        import com.fasterxml.jackson.annotation.JsonAnyGetter
+        import com.fasterxml.jackson.annotation.JsonAnySetter
         import com.fasterxml.jackson.annotation.JsonIgnore
         import com.fasterxml.jackson.annotation.JsonIgnoreProperties
         import com.fasterxml.jackson.annotation.JsonInclude
         import com.fasterxml.jackson.annotation.JsonProperty
         import me.ahoo.wow.api.annotation.AggregateRoot
+        import tools.jackson.databind.PropertyNamingStrategies
+        import tools.jackson.databind.annotation.JsonNaming
 
         @Target(
             AnnotationTarget.PROPERTY_GETTER,
@@ -136,6 +140,90 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: ShownDone) = Unit
         }
 
+        class AnyGetterState(val id: String) {
+            @get:JsonAnyGetter
+            val extras: Map<String, Int> = mapOf("count" to 1)
+            var seen: Int = 0
+            fun onSourcing(event: AnyGetterDone) = Unit
+        }
+
+        class AnyFieldState(val id: String) {
+            @JsonAnyGetter
+            @JsonAnySetter
+            val extras: MutableMap<String, Any?> = linkedMapOf()
+            var seen: Int = 0
+            fun onSourcing(event: AnyFieldDone) = Unit
+        }
+
+        class DisabledAnyState(val id: String) {
+            @get:JsonAnyGetter(enabled = false)
+            val extras: Map<String, Int> = mapOf("count" to 1)
+            fun onSourcing(event: DisabledAnyDone) = Unit
+        }
+
+        interface SkuEntries {
+            @JsonAnyGetter
+            fun sku(): Map<String, Any?>
+        }
+
+        class InterfaceAnyState(val id: String, val sku: String) : SkuEntries {
+            override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: InterfaceAnyDone) = Unit
+        }
+
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @JsonAnyGetter
+        annotation class Entries
+
+        // A bundle of a bundle.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @Entries
+        annotation class MoreEntries
+
+        class NestedBundleAnyState(val id: String) {
+            @get:MoreEntries
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: NestedBundleAnyDone) = Unit
+        }
+
+        class BundledAnyState(val id: String) {
+            @get:Entries
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: BundledAnyDone) = Unit
+        }
+
+        class RenamedFieldAnyState(val id: String) {
+            @field:JsonAnyGetter
+            @field:JsonProperty("more")
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: RenamedFieldAnyDone) = Unit
+        }
+
+        @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+        class NamedFieldAnyState(val id: String) {
+            @field:JsonAnyGetter
+            val extraFields: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: NamedFieldAnyDone) = Unit
+        }
+
+        class RenamedGetterAnyState(val id: String) {
+            @get:JsonAnyGetter
+            @get:JsonProperty("more")
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: RenamedGetterAnyDone) = Unit
+        }
+
+        class NamedAnyState(val id: String) {
+            var seen: Int = 0
+            @JsonAnyGetter
+            fun seen(): Map<String, Any?> = mapOf("count" to 1)
+            fun onSourcing(event: NamedAnyDone) = Unit
+        }
+
         data class SetterDo(val n: Int)
         data class SetterDone(val n: Int)
         data class BundleDo(val n: Int)
@@ -154,6 +242,26 @@ class QueryPropertiesJacksonTest {
         data class NestedDone(val n: Int)
         data class LenientDo(val n: Int)
         data class LenientDone(val n: Int)
+        data class AnyGetterDo(val n: Int)
+        data class AnyGetterDone(val n: Int)
+        data class AnyFieldDo(val n: Int)
+        data class AnyFieldDone(val n: Int)
+        data class DisabledAnyDo(val n: Int)
+        data class DisabledAnyDone(val n: Int)
+        data class NestedBundleAnyDo(val n: Int)
+        data class NestedBundleAnyDone(val n: Int)
+        data class InterfaceAnyDo(val n: Int)
+        data class InterfaceAnyDone(val n: Int)
+        data class BundledAnyDo(val n: Int)
+        data class BundledAnyDone(val n: Int)
+        data class RenamedFieldAnyDo(val n: Int)
+        data class RenamedFieldAnyDone(val n: Int)
+        data class NamedFieldAnyDo(val n: Int)
+        data class NamedFieldAnyDone(val n: Int)
+        data class RenamedGetterAnyDo(val n: Int)
+        data class RenamedGetterAnyDone(val n: Int)
+        data class NamedAnyDo(val n: Int)
+        data class NamedAnyDone(val n: Int)
 
         @AggregateRoot
         class Setter(private val state: SetterState) { fun onCommand(command: SetterDo): SetterDone = SetterDone(1) }
@@ -186,6 +294,56 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class Lax(private val state: LenientState) {
             fun onCommand(command: LenientDo): LenientDone = LenientDone(1)
+        }
+
+        @AggregateRoot
+        class AnyGetter(private val state: AnyGetterState) {
+            fun onCommand(command: AnyGetterDo): AnyGetterDone = AnyGetterDone(1)
+        }
+
+        @AggregateRoot
+        class AnyField(private val state: AnyFieldState) {
+            fun onCommand(command: AnyFieldDo): AnyFieldDone = AnyFieldDone(1)
+        }
+
+        @AggregateRoot
+        class DisabledAny(private val state: DisabledAnyState) {
+            fun onCommand(command: DisabledAnyDo): DisabledAnyDone = DisabledAnyDone(1)
+        }
+
+        @AggregateRoot
+        class NestedBundleAnyRoot(private val state: NestedBundleAnyState) {
+            fun onCommand(command: NestedBundleAnyDo): NestedBundleAnyDone = NestedBundleAnyDone(1)
+        }
+
+        @AggregateRoot
+        class InterfaceAnyRoot(private val state: InterfaceAnyState) {
+            fun onCommand(command: InterfaceAnyDo): InterfaceAnyDone = InterfaceAnyDone(1)
+        }
+
+        @AggregateRoot
+        class BundledAnyRoot(private val state: BundledAnyState) {
+            fun onCommand(command: BundledAnyDo): BundledAnyDone = BundledAnyDone(1)
+        }
+
+        @AggregateRoot
+        class RenamedFieldAnyRoot(private val state: RenamedFieldAnyState) {
+            fun onCommand(command: RenamedFieldAnyDo): RenamedFieldAnyDone = RenamedFieldAnyDone(1)
+        }
+
+        @AggregateRoot
+        class NamedFieldAnyRoot(private val state: NamedFieldAnyState) {
+            fun onCommand(command: NamedFieldAnyDo): NamedFieldAnyDone = NamedFieldAnyDone(1)
+        }
+
+        @AggregateRoot
+        class RenamedGetterAnyRoot(private val state: RenamedGetterAnyState) {
+            fun onCommand(command: RenamedGetterAnyDo): RenamedGetterAnyDone = RenamedGetterAnyDone(1)
+        }
+
+        @AggregateRoot
+        class NamedAny(private val state: NamedAnyState) {
+            fun onCommand(command: NamedAnyDo): NamedAnyDone = NamedAnyDone(1)
         }
         """.trimIndent(),
     )
@@ -225,6 +383,28 @@ class QueryPropertiesJacksonTest {
     @Test
     fun `an ignored setter beside a named getter leaves the property written, under the getter's name`() {
         paths("ShownState").assert().isEqualTo(listOf("state.id", "state.shown"))
+    }
+
+    @Test
+    fun `a property whose getter or field is the any-getter is left out, as Jackson writes its entries in its place`() {
+        paths("AnyGetterState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("AnyFieldState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        // A disabled any-getter is a property as any other.
+        paths("DisabledAnyState").assert().isEqualTo(listOf("state.id", "state.extras"))
+        // A function of the any-getter, named as a property, takes that property's place.
+        paths("NamedAnyState").assert().isEqualTo(listOf("state.id"))
+    }
+
+    @Test
+    fun `a mark merged from an overridden member or a bundle counts, and a field any-getter of another name is written`() {
+        paths("InterfaceAnyState").assert().isEqualTo(listOf("state.id"))
+        paths("BundledAnyState").assert().isEqualTo(listOf("state.id"))
+        paths("NestedBundleAnyState").assert().isEqualTo(listOf("state.id"))
+        // Jackson writes the renamed property, the field any-getter's entries beside it.
+        paths("RenamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.more"))
+        paths("NamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.extra_fields"))
+        // A getter any-getter takes its renamed property's place.
+        paths("RenamedGetterAnyState").assert().isEqualTo(listOf("state.id"))
     }
 
     /** The paths of the generated object's own constants, in declaration order. */
