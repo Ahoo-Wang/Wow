@@ -16,6 +16,15 @@ package me.ahoo.wow.http.matrix.shapes
 import me.ahoo.wow.http.matrix.shapes.ShapeAnswer.Accepted
 import me.ahoo.wow.manifest.Manifest
 
+/** A state of Kotlin properties named in Chinese, which no query path takes: a tag, and a name. */
+@Suppress("ConstructorParameterNaming") // The names are the row: a property no query path takes.
+data class CnState(val note: String, val 名牌: CnTag, val 名字: String)
+
+data class CnTag(val a: String)
+
+/** A state whose ratio Wow's JSON writes as the string `"NaN"` when it is no number. */
+data class RatioState(val note: String, val ratio: Double)
+
 /**
  * The rows of a value Wow's JSON writes otherwise than its schema describes (#7827): each shape of #7819, of #7831's
  * review and of #7833, its schema the one the generator gave before those fixes (written by hand where the generator
@@ -143,7 +152,42 @@ object UndescribedValueRows {
         mapOf("/contact/phone" to SECRET, "/address" to "$SECRET-2"),
     )
 
+    /**
+     * Properties whose names no query path takes, as the generator describes a Kotlin class of them: what is below
+     * each is walked by its schema all the same, a name the tag does not declare and a value of another kind left out.
+     */
+    val UNDER_A_NAME_NO_QUERY_PATH_TAKES: ShapeCase = run {
+        val text = """{"note":"${Shapes.PLAIN}","名牌":{"a":"x","extra":"$SECRET"},"名字":{"secret":"$SECRET-2"}}"""
+        val stored = Stored(
+            state = text,
+            event = text,
+            leaves = mapOf("/名牌/extra" to SECRET, "/名字/secret" to "$SECRET-2")
+        )
+        ShapeCase(
+            "undescribed-under-a-name-no-query-path-takes",
+            declaration = Declaration(CnState::class.java, CnState::class.java),
+            fragment = null,
+            stored = stored,
+            expected = mapOf(ShapeColumn.BUILD to Accepted, ShapeColumn.START to Accepted) + reads(stored, Leaf.ABSENT),
+        )
+    }
+
+    /** A `Double` that is no number, which Wow's JSON writes as `"NaN"` under the generator's `{type: number}`: kept. */
+    val NOT_A_NUMBER: ShapeCase = run {
+        val text = """{"note":"${Shapes.PLAIN}","ratio":"NaN"}"""
+        val stored = Stored(state = text, event = text, leaves = mapOf("/ratio" to "NaN"))
+        ShapeCase(
+            "described-not-a-number",
+            declaration = Declaration(RatioState::class.java, RatioState::class.java),
+            fragment = null,
+            stored = stored,
+            expected = mapOf(ShapeColumn.BUILD to Accepted, ShapeColumn.START to Accepted) + reads(stored, Leaf.RAW),
+        )
+    }
+
     val ALL: List<ShapeCase> = listOf(
+        UNDER_A_NAME_NO_QUERY_PATH_TAKES,
+        NOT_A_NUMBER,
         VALUE_CLASS_OVER_A_CLASS,
         JSON_VALUE_RETURNING_A_CLASS,
         INTERFACE_HOLDING_A_WIDER_CLASS,

@@ -50,7 +50,8 @@ class ValueKindsTest {
     /** What a read and a writer answer of [stored]: the same text, asserted so. */
     private fun PayloadMasks.answered(stored: String, revealsDisplay: Boolean = false): String {
         val read = state(type, json(stored), revealsDisplay).toString()
-        val written = checkNotNull(stateMaskOf(type, revealsDisplay)).invoke(json(stored)).toString()
+        // A writer's mask answers null when it changes nothing: the writer writes what it was given.
+        val written = (checkNotNull(stateMaskOf(type, revealsDisplay)).invoke(json(stored)) ?: json(stored)).toString()
         written.assert().describedAs("a writer's answer of $stored").isEqualTo(read)
         return read
     }
@@ -91,12 +92,18 @@ class ValueKindsTest {
         )
         val masks = PayloadMasks(manifest)
         masks.state(type, json("\"s3cr3t\"")).isNull.assert().isTrue()
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json("[\"s3cr3t\"]")).isNull.assert().isTrue()
+        checkNotNull(
+            masks.stateMaskOf(type, revealsDisplay = false)
+        ).written(json("[\"s3cr3t\"]")).isNull.assert().isTrue()
         masks.event(type, "Ordered", 1, json("\"s3cr3t\"")).isNull.assert().isTrue()
-        checkNotNull(masks.eventMaskOf(type, "Ordered", revealsDisplay = false))(json("1")).isNull.assert().isTrue()
+        checkNotNull(
+            masks.eventMaskOf(type, "Ordered", revealsDisplay = false)
+        ).written(json("1")).isNull.assert().isTrue()
         val schedule = """{"commandType":"${type.context}.${type.name}.Remind","command":{"note":["s3cr3t"]}}"""
         masks.event(type, Schedules.SCHEDULE_SET, 1, json(schedule))["command"].toString().assert().isEqualTo("{}")
-        checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(json(schedule))["command"]
+        checkNotNull(
+            masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false)
+        ).written(json(schedule))["command"]
             .toString().assert().isEqualTo("{}")
     }
 
@@ -183,7 +190,7 @@ class ValueKindsTest {
             assertThrows<QueryExecutionException>(it) { masks.state(type, json(it)) }
             assertThrows<QueryExecutionException>(
                 it
-            ) { checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(it)) }
+            ) { checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(it)) }
         }
         // A value beside the masked one is held to its own schema.
         masks.answered("""{"card":{"number":"4111111111111111","holder":{"name":"A"}}}""")
@@ -211,7 +218,7 @@ class ValueKindsTest {
         masks.answered("""{"card":[]}""").assert().isEqualTo("{}")
         assertThrows<QueryExecutionException> { masks.state(type, json("""{"card":[{"pin":"1234"}]}""")) }
         assertThrows<QueryExecutionException> {
-            checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json("""{"card":[{"pin":"1234"}]}"""))
+            checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json("""{"card":[{"pin":"1234"}]}"""))
         }
     }
 
@@ -239,6 +246,35 @@ class ValueKindsTest {
     }
 
     @Test
+    fun `a number admits the three strings Wow's JSON writes for a double that is no finite number, and no other`() {
+        WowJson.mapper.writeValueAsString(listOf(Double.NaN, Double.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY))
+            .assert().isEqualTo("""["NaN","Infinity","-Infinity"]""")
+        val number = mapOf("type" to "number")
+        val masks = masksOf(mapOf("r" to number, "s" to number, "t" to number))
+        val written = """{"r":"NaN","s":"Infinity","t":"-Infinity"}"""
+        masks.answered(written).assert().isEqualTo(written)
+        masks.answered("""{"r":"nan","s":"1.5","t":"x"}""").assert().isEqualTo("{}")
+    }
+
+    @Test
+    fun `an object schema that allows no property is closed, and holds none`() {
+        val masks = masksOf(mapOf("none" to mapOf("type" to "object", "additionalProperties" to false)))
+        masks.answered("""{"none":{"x":"s3cr3t"}}""").assert().isEqualTo("""{"none":{}}""")
+    }
+
+    @Test
+    fun `a snapshot record's payload of another kind is null, as the payload's own mask answers it`() {
+        val schema = PayloadSchemaCompiler.compile(
+            mapOf("S" to mapOf("type" to "object", "properties" to mapOf("note" to STRING))),
+            type.context,
+            Manifest.schemaRef("S"),
+            me.ahoo.wow.query.schema.MaskStrategyResolver.NONE,
+        )
+        val record = json("""{"state":"s3cr3t"}""") as tools.jackson.databind.node.ObjectNode
+        checkNotNull(SchemaMasker.create(schema)).mask(record).toString().assert().isEqualTo("""{"state":null}""")
+    }
+
+    @Test
     fun `a value is told once per schema and path, a writer's undeclared names too, a read's not, and no value`() {
         val masks =
             masksOf(
@@ -247,7 +283,7 @@ class ValueKindsTest {
         val lines = logged {
             repeat(3) {
                 masks.state(type, json("""{"note":{"pin":"s3cr3t-1"},"line":{"qty":1,"pin":"s3cr3t-2"}}"""))
-                checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(
+                checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(
                     json("""{"note":["s3cr3t-3"],"line":{"qty":1,"pin":"s3cr3t-4"}}"""),
                 )
             }

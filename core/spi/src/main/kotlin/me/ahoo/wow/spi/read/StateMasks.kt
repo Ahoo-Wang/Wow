@@ -37,10 +37,11 @@ interface StateMasks {
      * The mask of a state of [type], a state's JSON as `StateEventRecord.state` carries it: it masks the tree it is
      * given in place where it can and returns the masked state, so a writer gives it a tree of its own; it removes the
      * properties the schema marks write-only too, never answered nor published (#7711), and leaves out what the schema
-     * does not describe. Null when [type]'s state schema masks and leaves out nothing (a schema of no structure), so
-     * such a state is written as it is.
+     * does not describe. It answers null when it changed nothing of the tree it was given, so a writer writes the
+     * state as it had it, the codec's text kept, bytes and all (#7827). Null when [type]'s state schema masks and
+     * leaves out nothing (a schema of no structure), so such a state is written as it is.
      */
-    fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)?
+    fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)?
 
     /**
      * The mask of the body of [type]'s event named [event], its name in the log (`<context>.<aggregate>.<Name>`) or
@@ -50,5 +51,5 @@ interface StateMasks {
      * will send, the serialisation of whichever node scheduled it: its mask leaves of the command only what the
      * node's schema of its command type declares.
      */
-    fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)?
+    fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)?
 }

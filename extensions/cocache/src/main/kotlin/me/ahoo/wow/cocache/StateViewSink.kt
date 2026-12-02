@@ -32,19 +32,21 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The cache holds what a read of the owner returns, as a miss loads it: each state is masked by [mask], the node's
  * mask of the type's states ([me.ahoo.wow.spi.read.StateMasks]), on a copy of the record's tree, which other
  * subscriptions of the record read too: a write-only property removed, and what the schema does not describe left out
- * as a read leaves it (#7827). A type whose schema masks and leaves out nothing has none, and its states are written as
- * they are, with no copy.
+ * as a read leaves it (#7827). A state its mask changed nothing of is read from the record's tree; a type whose schema
+ * masks and leaves out nothing has no mask, and its states are written as they are, with no copy.
  *
- * A masked state the view no longer reads, where the stored state reads into it, is one the mask left a value out of
- * that the view requires (a value Wow's JSON writes otherwise than the schema describes): a read of the owner leaves
- * the same value out, so a miss fails as that read does. The sink evicts the key ([StateViewWriter.evict]) rather than
- * cache the stored value or park, one WARN line saying so for the type, and goes on with the type's other states. Any
- * other failure to read the view fails the write as before.
+ * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
+ * still masked), holds a value the mask left out that the view requires: Wow's JSON writes it otherwise than the
+ * schema describes. A read of the owner leaves the same value out, so a miss fails as that read does. The sink evicts
+ * the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then loads from
+ * the owner, never an earlier state, which the evicted version fences out. One WARN line says so for the view; each
+ * read that misses fails at the owner, and the masks' own WARN line names the path once.
+ * Any other failure to read the view fails the write as before, a value the view cannot hold once masked among them.
  */
 internal class StateViewSink<V : Any>(
     private val viewType: Class<V>,
     private val writer: StateViewWriter<V>,
-    private val mask: ((JsonNode) -> JsonNode)?,
+    private val mask: ((JsonNode) -> JsonNode?)?,
 ) : Sink {
     private val codec = StateViewCodec(viewType)
 
@@ -58,7 +60,8 @@ internal class StateViewSink<V : Any>(
                 writer.delete(key, record.version)
             } else {
                 val state = checkNotNull(record.state) { "The state of ${record.id} is left out of its record." }.state
-                val view = if (mask == null) codec.viewOf(state) else masked(state, mask(state.deepCopy()))
+                val tree = mask?.invoke(state.deepCopy())
+                val view = if (tree == null) codec.viewOf(state) else masked(state, tree)
                 if (view == null) writer.evict(key) else writer.write(key, view, record.version)
             }
         }
@@ -66,17 +69,25 @@ internal class StateViewSink<V : Any>(
 
     /**
      * The view of [masked], [state] masked; null when the mask left out a value the view requires (see the class), its
-     * root among them. A view [state] does not read either fails as it did.
+     * root among them. A view [state] does not read either fails as it did, and so does one that what was left out does
+     * not explain.
      */
     private fun masked(state: JsonNode, masked: JsonNode): V? {
-        if (!masked.isNull) {
+        if (masked.isNull) {
+            codec.viewOf(state)
+        } else {
             try {
                 return codec.viewOf(masked)
             } catch (failure: DatabindException) {
-                if (!leftOut(state, masked)) throw failure
+                val restored = masked.deepCopy()
+                if (!restore(state, restored)) throw failure
+                try {
+                    codec.viewOf(restored)
+                } catch (_: DatabindException) {
+                    throw failure
+                }
             }
         }
-        codec.viewOf(state)
         if (told.compareAndSet(false, true)) {
             log.warn {
                 "The state view cache of ${viewType.name} evicts a state its mask left a value out of that the view " +
@@ -91,14 +102,38 @@ internal class StateViewSink<V : Any>(
     private companion object {
         private val log = KotlinLogging.logger(StateViewSink::class.java.name)
 
-        /** Whether [masked] lacks a value [stored] holds: a property, an element (or one masked whole), the root. */
-        fun leftOut(stored: JsonNode, masked: JsonNode): Boolean = when {
-            masked.isNull -> !stored.isNull
-            stored is ObjectNode && masked is ObjectNode ->
-                stored.properties().any { (name, value) -> masked.get(name)?.let { leftOut(value, it) } ?: true }
-            stored is ArrayNode && masked is ArrayNode ->
-                stored.size() != masked.size() || (0 until stored.size()).any { leftOut(stored[it], masked[it]) }
+        /**
+         * [masked] with each value [stored] holds that it lacks put back: a property, an element answered `null`;
+         * whether it put one back. A value it masked stays masked.
+         */
+        fun restore(stored: JsonNode, masked: JsonNode): Boolean = when {
+            stored is ObjectNode && masked is ObjectNode -> restoreProperties(stored, masked)
+            stored is ArrayNode && masked is ArrayNode && stored.size() == masked.size() -> restoreElements(
+                stored,
+                masked
+            )
             else -> false
+        }
+
+        private fun restoreProperties(stored: ObjectNode, masked: ObjectNode): Boolean {
+            var restored = false
+            for ((name, value) in stored.properties()) {
+                val left = masked.get(name)
+                if (left == null) masked.set(name, value.deepCopy())
+                restored = left == null || restore(value, left) || restored
+            }
+            return restored
+        }
+
+        private fun restoreElements(stored: ArrayNode, masked: ArrayNode): Boolean {
+            var restored = false
+            for (index in 0 until stored.size()) {
+                val left = masked[index]
+                val nulled = left.isNull && !stored[index].isNull
+                if (nulled) masked.set(index, stored[index].deepCopy())
+                restored = nulled || restore(stored[index], left) || restored
+            }
+            return restored
         }
     }
 }

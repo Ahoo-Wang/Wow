@@ -70,9 +70,9 @@ class GeneratedSamplesSweepTest {
             listOf(false, true).forEach { reveals ->
                 val answers = mapOf(
                     "state read" to masks.state(type, stored.deepCopy(), reveals),
-                    "state writer" to checkNotNull(masks.stateMaskOf(type, reveals))(stored.deepCopy()),
+                    "state writer" to checkNotNull(masks.stateMaskOf(type, reveals)).written(stored.deepCopy()),
                     "event read" to masks.event(type, "Changed", 1, stored.deepCopy(), reveals),
-                    "event writer" to checkNotNull(masks.eventMaskOf(type, "Changed", reveals))(stored.deepCopy()),
+                    "event writer" to checkNotNull(masks.eventMaskOf(type, "Changed", reveals)).written(stored.deepCopy()),
                 )
                 answers.forEach { (answer, masked) ->
                     leftOut(stored, masked, "").assert().describedAs("$state, $answer, revealing $reveals").isEmpty()

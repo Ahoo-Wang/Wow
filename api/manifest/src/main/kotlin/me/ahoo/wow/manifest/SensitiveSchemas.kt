@@ -390,10 +390,11 @@ object SensitiveSchemas {
     /**
      * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
      * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
-     * `false`). A `data object` of a sealed type, a class of no property, is closed.
+     * `false`), and one that says it allows no other (`additionalProperties: false`) whatever else it says. A `data
+     * object` of a sealed type, a class of no property, is closed.
      */
-    fun closes(schema: Map<*, *>): Boolean =
-        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL].let { it == null || it == false }
+    fun closes(schema: Map<*, *>): Boolean = schema[ADDITIONAL] == false ||
+        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL] == null
 
     /**
      * Where the [alternatives] of one value, whose `$ref`s point into [defs], mask one path by two rules, said after

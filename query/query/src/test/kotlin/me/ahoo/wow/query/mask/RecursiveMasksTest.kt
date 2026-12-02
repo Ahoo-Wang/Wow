@@ -80,7 +80,7 @@ class RecursiveMasksTest {
         val masks = PayloadMasks(own(ManifestFixtures.RECURSIVE_DEFS))
         masks.state(ManifestFixtures.ORDER, tree(value)).assert().isEqualTo(tree(value))
         // A writer's mask is a read's (#7827): there is one, for what the schema describes above the recursion.
-        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))(tree(value))
+        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)).written(tree(value))
             .assert().isEqualTo(tree(value))
     }
 
@@ -123,7 +123,7 @@ class RecursiveMasksTest {
         val masks = PayloadMasks(own(ManifestFixtures.RECURSIVE_DEFS), peers = listOf(peer))
         masks.state(ManifestFixtures.ORDER, tree(value)).assert().isEqualTo(tree(value))
         // A writer's mask is a read's (#7827): there is one, for what the schema describes above the recursion.
-        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))(tree(value))
+        checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)).written(tree(value))
             .assert().isEqualTo(tree(value))
         val publish = checkNotNull(
             masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
@@ -132,6 +132,6 @@ class RecursiveMasksTest {
         // A command schema the read side cannot compile masks the command whole, as one it holds no schema of (#7711).
         val read = masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, tree(schedule))
         read["command"].isNull.assert().isTrue()
-        publish(tree(schedule))["command"].isNull.assert().isTrue()
+        publish.written(tree(schedule))["command"].isNull.assert().isTrue()
     }
 }

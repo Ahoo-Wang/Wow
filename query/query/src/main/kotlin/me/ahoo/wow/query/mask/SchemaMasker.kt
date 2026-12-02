@@ -39,9 +39,19 @@ internal class SchemaMasker private constructor(
     private val declared: DeclaredOnly.Walk?,
 ) {
     fun mask(node: ObjectNode): ObjectNode {
-        declared?.prune(node)
-        definition?.let { visitSingle(node, it.root) }
+        changes(node)
         return node
+    }
+
+    /**
+     * [node] masked in place, as [mask] masks it: whether that changed it. The walk says whether it left something out
+     * ([DeclaredOnly.Walk.prune]); a schema that masks a value is taken to change every record, as a writer rewrote
+     * such a record before (#7827).
+     */
+    fun changes(node: ObjectNode): Boolean {
+        val leftOut = declared?.prune(node) == true
+        definition?.let { visitSingle(node, it.root) }
+        return leftOut || definition != null
     }
 
     private fun visit(node: JsonNode, group: QueryMaskDefinition.MaskGroup): JsonNode =

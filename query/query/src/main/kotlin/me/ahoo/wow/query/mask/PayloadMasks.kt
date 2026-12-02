@@ -66,7 +66,9 @@ import java.util.concurrent.ConcurrentHashMap
  * serialisation is not trusted to be what its schema describes: wherever Wow's JSON writes a value otherwise than the
  * generated schema says (a value class over a class, a `@JsonValue` member, a value held as an interface), a writer that
  * kept it would publish and cache a value no read answers, a `CONFIDENTIAL` one among them. A writer's mask is not null
- * wherever the schema describes a structure, so such a state is parsed and walked before it is written. What a mask
+ * wherever the schema describes a structure, so such a state is parsed and walked before it is written; it answers null
+ * for a payload it changed nothing of, one it left nothing out of whose schema masks no value, so the writer writes the
+ * codec's text as it is, its bytes kept ([StateMasks]). What a mask
  * leaves out is told once per schema and path ([Drops]), a writer's undeclared names too. An event is found by its name
  * once, then by the name it was asked by.
  *
@@ -154,7 +156,7 @@ class PayloadMasks(
         refusals.complete()
     }
 
-    override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
+    override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         val aggregate = aggregate(type) ?: return null
         return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, writer = true))
     }
@@ -226,9 +228,9 @@ class PayloadMasks(
      * nothing. A schedule's event is masked as a read masks it, its command answering only what its command type's
      * schema describes.
      */
-    override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
+    override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         if (event == Schedules.SCHEDULE_SET) {
-            return { body -> scheduled(body, revealsDisplay, writer = true) }
+            return { body -> scheduledWritten(body, revealsDisplay) }
         }
         if (event in FRAMEWORK_EVENTS) {
             return null
@@ -239,19 +241,39 @@ class PayloadMasks(
 
     /**
      * [body], a schedule's event, with the command it holds masked as a body of its command type, answering only what
-     * that schema describes; masked in place. A read and a [writer] alike: the command is another node's serialisation.
+     * that schema describes; masked in place. A read and a writer alike ([scheduledWritten]): the command is another
+     * node's serialisation.
      */
-    private fun scheduled(body: JsonNode, revealsDisplay: Boolean, writer: Boolean = false): JsonNode {
+    private fun scheduled(body: JsonNode, revealsDisplay: Boolean): JsonNode {
         val event = body as? ObjectNode ?: return unknown(body)
         val command = event.get(COMMAND) ?: return event
-        val schema = event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
+        val schema = commandSchemaOf(event)
         if (schema == null || !command.isObject) {
             event.set(COMMAND, unknown(command))
             return event
         }
-        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source, writer), command))
+        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source), command))
         return event
     }
+
+    /** [body] masked as [scheduled] masks it, for a writer: null when that changed nothing ([written]). */
+    private fun scheduledWritten(body: JsonNode, revealsDisplay: Boolean): JsonNode? {
+        val event = body as? ObjectNode ?: return WHOLE(body)
+        val command = event.get(COMMAND) ?: return null
+        val schema = commandSchemaOf(event)
+        if (schema == null || !command.isObject) {
+            if (!masksUnknown) return null
+            event.set(COMMAND, WHOLE(command))
+            return event
+        }
+        val masker = masker(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source, writer = true))
+        event.set(COMMAND, written(masker ?: return null, command) ?: return null)
+        return event
+    }
+
+    /** The schema of the command a schedule's [event] holds, by its command type; null when the node holds none. */
+    private fun commandSchemaOf(event: ObjectNode): CommandSchema? =
+        event.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
 
     /** [payload] masked whole, as what the node finds no schema for is; as it is for [NONE]. */
     private fun unknown(payload: JsonNode): JsonNode = if (masksUnknown) WHOLE(payload) else payload
@@ -284,11 +306,21 @@ class PayloadMasks(
 
     /**
      * The mask of [key]'s schema, its masker compiled now: null when it masks and leaves out nothing. A writer's is a
-     * read's: it removes the write-only properties (#7711) and leaves out what the schema does not describe (#7827).
+     * read's: it removes the write-only properties (#7711) and leaves out what the schema does not describe (#7827). It
+     * answers null for a payload it changed nothing of ([written]).
      */
-    private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode)? {
+    private fun maskOf(key: MaskKey): ((JsonNode) -> JsonNode?)? {
         val masker = masker(key) ?: return null
-        return { payload -> mask(masker, payload) }
+        return { payload -> written(masker, payload) }
+    }
+
+    /**
+     * [payload] masked by [masker] in place for a writer: null when that changed nothing, so the writer writes the
+     * payload as it was given, its text kept ([StateMasks]); the masked payload, `null` for a root of another kind.
+     */
+    private fun written(masker: SchemaMasker, payload: JsonNode): JsonNode? {
+        val record = JsonNodeFactory.instance.objectNode().set(PAYLOAD.path, payload)
+        return if (masker.changes(record)) record.get(PAYLOAD.path) else null
     }
 
     /**
@@ -336,7 +368,7 @@ class PayloadMasks(
     /** [payload] masked by [masker]; `null` when its root is of another JSON kind than its schema admits. */
     private fun mask(masker: SchemaMasker, payload: JsonNode): JsonNode {
         val record = JsonNodeFactory.instance.objectNode().set(PAYLOAD.path, payload)
-        return masker.mask(record).get(PAYLOAD.path) ?: JsonNodeFactory.instance.nullNode()
+        return masker.mask(record).get(PAYLOAD.path)
     }
 
     /**

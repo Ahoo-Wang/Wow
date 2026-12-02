@@ -152,10 +152,10 @@ class WriteOnlyMasksTest {
     fun `a writer's mask of a state and of an event's body leaves it out, as a read does`() {
         // A writer's mask is a read's (#7827): an undeclared name is left out too, where it once was kept.
         val state = checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))
-        state(json(stored.replace("\"note\":\"n\"", "\"note\":\"n\",\"added\":1"))).toString().assert()
+        state.written(json(stored.replace("\"note\":\"n\"", "\"note\":\"n\",\"added\":1"))).toString().assert()
             .isEqualTo(answered)
         val event = checkNotNull(masks.eventMaskOf(type, "Paid", revealsDisplay = false))
-        event(json("""{"pan":"4111111111111111","sku":"s","added":1}""")).toString()
+        event.written(json("""{"pan":"4111111111111111","sku":"s","added":1}""")).toString()
             .assert().isEqualTo("""{"sku":"s"}""")
     }
 
@@ -169,7 +169,7 @@ class WriteOnlyMasksTest {
         val masks = PayloadMasks(shapes)
         val stored = """{"maybe":{"number":"1","last4":"x"}}"""
         masks.state(type, json(stored)).toString().assert().isEqualTo("""{"maybe":{"last4":"x"}}""")
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored)).toString().assert()
             .isEqualTo("""{"maybe":{"last4":"x"}}""")
     }
 
@@ -201,7 +201,9 @@ class WriteOnlyMasksTest {
             """{"commandType":"${type.context}.${type.name}.Charge","command":{"payment":{"pin":"1234"}}}""",
         )
         masks.event(type, Schedules.SCHEDULE_SET, 1, schedule)["command"].isNull.assert().isTrue()
-        checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))(schedule)["command"]
+        checkNotNull(
+            masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false)
+        ).written(schedule)["command"]
             .isNull.assert().isTrue()
     }
 
@@ -352,7 +354,7 @@ class WriteOnlyMasksTest {
         val answered = """{"open":{"a":"x","extra":"e"},"box":{"note":{"cvv":"1"},"k":{}}}"""
         val masks = PayloadMasks(shapes)
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored)).toString().assert()
             .isEqualTo(answered)
     }
 
@@ -370,7 +372,7 @@ class WriteOnlyMasksTest {
         val answered = """{"note":"n"}"""
         val masks = PayloadMasks(shapes)
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored)).toString().assert()
             .isEqualTo(answered)
     }
 
@@ -443,7 +445,7 @@ class WriteOnlyMasksTest {
         val answered = """{"parts":{"a":"x"},"siblings":{"a":"x"}}"""
         val masks = PayloadMasks(shapes)
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored)).toString().assert()
             .isEqualTo(answered)
     }
 
@@ -462,12 +464,12 @@ class WriteOnlyMasksTest {
         listOf("""{"card":[{"number":"1"}]}""", """{"cards":{"number":"1"}}""").forEach { stored ->
             assertThrows<QueryExecutionException>(stored) { masks.state(type, json(stored)) }
             assertThrows<QueryExecutionException>(stored) {
-                checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored))
+                checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored))
             }
         }
         // Of another kind with no removal below it: left out, read and written (#7827), where it was answered as stored.
         masks.state(type, json("""{"note":[1]}""")).toString().assert().isEqualTo("{}")
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json("""{"note":[1]}""")).toString()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json("""{"note":[1]}""")).toString()
             .assert().isEqualTo("{}")
     }
 
@@ -480,7 +482,7 @@ class WriteOnlyMasksTest {
         val stored = """{"card":[]}"""
         val answered = "{}"
         masks.state(type, json(stored)).toString().assert().isEqualTo(answered)
-        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))(json(stored)).toString().assert()
+        checkNotNull(masks.stateMaskOf(type, revealsDisplay = false)).written(json(stored)).toString().assert()
             .isEqualTo(answered)
     }
 

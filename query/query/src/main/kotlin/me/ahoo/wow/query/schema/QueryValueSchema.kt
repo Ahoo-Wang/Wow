@@ -56,7 +56,16 @@ class QueryValueSchema @InternalWowApi constructor(
     val text: Boolean = false,
     declaredNames: Set<String>? = null,
     removedNames: Set<String> = emptySet(),
+    unqueried: Map<String, QueryValueSchema> = emptyMap(),
 ) {
+    /**
+     * This object's properties whose names no query path takes (`名字`, `a.b`), by their schemas: no field of the
+     * model, each held to its schema by a masked value's walk (`DeclaredOnly`, #7827) as a named property is.
+     */
+    internal val unqueried: Map<String, QueryValueSchema> = java.util.Collections.unmodifiableMap(
+        LinkedHashMap(unqueried)
+    )
+
     /**
      * The names of this object's properties its schema marks write-only (#7711): a masked read and a writer's mask
      * remove them by their name (`DeclaredOnly`), whatever they hold, the object closed or open.
@@ -92,7 +101,9 @@ class QueryValueSchema @InternalWowApi constructor(
 
     init {
         require((kind == QueryValueKind.ARRAY) == (items != null)) { "Only an array value must have items." }
-        require(kind == QueryValueKind.OBJECT || this.properties.isEmpty() && additionalProperties == null) {
+        require(
+            kind == QueryValueKind.OBJECT || this.properties.isEmpty() && this.unqueried.isEmpty() && additionalProperties == null
+        ) {
             "Only an object value can have named or dynamic properties."
         }
         require(this.declaredNames == null || kind == QueryValueKind.OBJECT && additionalProperties == null) {

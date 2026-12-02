@@ -115,7 +115,7 @@ class UnreadKeysMasksTest {
             // A command schema the read side cannot compile masks the command whole, as one it holds no schema of (#7711).
             masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, scheduled.deepCopy())["command"].isNull
                 .assert().describedAs(refusal).isTrue()
-            publish(scheduled)["command"].isNull.assert().describedAs(refusal).isTrue()
+            publish.written(scheduled)["command"].isNull.assert().describedAs(refusal).isTrue()
         }
     }
 

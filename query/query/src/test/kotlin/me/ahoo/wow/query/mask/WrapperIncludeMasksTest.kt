@@ -76,10 +76,12 @@ class WrapperIncludeMasksTest {
         val masks = PayloadMasks(arrays)
         assertArraysMasked(masks.state(ManifestFixtures.ORDER, tree(arrayState)))
         val writer = checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))
-        assertArraysMasked(writer(tree(arrayState)))
+        assertArraysMasked(writer.written(tree(arrayState)))
         assertArraysMasked(masks.event(ManifestFixtures.ORDER, "Drawn", 1, tree(arrayState)))
         assertArraysMasked(
-            checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, "Drawn", revealsDisplay = false))(tree(arrayState)),
+            checkNotNull(
+                masks.eventMaskOf(ManifestFixtures.ORDER, "Drawn", revealsDisplay = false)
+            ).written(tree(arrayState)),
         )
     }
 
@@ -100,7 +102,7 @@ class WrapperIncludeMasksTest {
         val masks = PayloadMasks(objects)
         for (masked in listOf(
             masks.state(ManifestFixtures.ORDER, tree(objectState)),
-            checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))(tree(objectState)),
+            checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false)).written(tree(objectState)),
             masks.event(ManifestFixtures.ORDER, "Drawn", 1, tree(objectState)),
         )) {
             masked["main"]["pin"]["code"].asString().assert().isNotEqualTo("1234")

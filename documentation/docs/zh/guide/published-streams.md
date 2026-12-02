@@ -102,7 +102,7 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 
 发布的记录里，状态和各事件体中的 [`@Sensitive`](./queries#where-masking-stops) 值都按读取时的方式脱敏：每个 `CONFIDENTIAL` 值，以及每个 `DISPLAY` 值，除非订单声明这个事件流揭示它们。订单的 transport sink 在写记录时脱敏。所以订单状态里的密码哈希或手机号既不会到达支付的处理函数，也不会到达主题的任何其他读者，主题里也不保存它。订单自己的订阅读它的日志，拿到的是提交时的值。
 
-记录只带 schema 描述的内容，与读取的应答一样：封闭对象里 schema 没有声明的属性，以及 JSON 种类不是 schema 所允许的值，都会被略去（[脱敏止步之处](./queries#where-masking-stops)）。所以 Wow 的 JSON 写法与生成的 schema 不符的值，比如包着类的值类、`@JsonValue` 成员、以接口持有的值，无论里面是什么，任何节点都不会发布；节点对每个这样的路径记一行 WARN 日志，只记一次。
+记录只带 schema 描述的内容，与读取的应答一样：封闭对象里 schema 没有声明的属性，以及 JSON 种类不是 schema 所允许的值，都会被略去（[脱敏止步之处](./queries#where-masking-stops)）。所以 Wow 的 JSON 写法与生成的 schema 不符的值，比如包着类的值类、`@JsonValue` 成员、以接口持有的值，无论里面是什么，任何节点都不会发布；节点对每个这样的路径记一行 WARN 日志，只记一次。没有任何内容被略去、其 schema 也不遮盖任何值的记录，按编解码器的文本逐字节发出。被掩码改动的记录，或其 schema 遮盖某个值的记录，从解析后的树写出：值不变，数字写成十进制数的记号（`1.0E20` 写成 `1.0E+20`，`1.2345678E7` 写成 `12345678`，`-0.0` 写成 `0.0`），写了两次的键取最后一个值。
 
 - **读者拿到什么：** schema 描述的字段和不变的 schema 指纹，每个敏感值换成了掩码。掩码仍是字符串，但契约里在构造时校验内容的值类型可能拒绝它。
 - **揭示 `DISPLAY` 值的事件流：** 对端需要原值时，比如支付要给这个手机号发短信，订单在聚合上声明 `@AggregateRoot(revealsDisplay = true)`。它的 `CONFIDENTIAL` 值仍然脱敏。Manifest 的 `published` 和对端契约都带着这个声明，消费者由此知道它拿到的是什么；以后关掉它是契约的破坏性变更。发布的状态和事件里没有 `DISPLAY` 值的聚合，构建会拒绝这个声明；没有发布的聚合，编译器会拒绝。

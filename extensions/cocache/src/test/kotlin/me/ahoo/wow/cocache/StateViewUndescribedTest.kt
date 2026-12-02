@@ -44,6 +44,10 @@ data class LinesView(val note: String, val lines: List<LineView> = emptyList())
 
 data class LineView(val code: String)
 
+/** A view of `shop.wallet` whose id is a UUID. */
+@StateView("shop.wallet")
+data class IdView(val note: String, val id: java.util.UUID)
+
 /** A view of `shop.wallet` whose count is a number. */
 @StateView("shop.wallet")
 data class CountView(val note: String, val count: Int? = null)
@@ -136,6 +140,44 @@ class StateViewUndescribedTest {
             .write(listOf(recordOf(wallet.ref("t", "w-1"), 1, """{"note":"n","lines":[{"code":"s3cr3t"}]}""")))
         assertThrows<IllegalStateException> { caches.of<LinesView>().get(key) }
     }
+
+    @Test
+    fun `an evicted key that held an earlier state is read from the owner, never as that earlier state`() =
+        runBlocking<Unit> {
+            val manifest = manifestOf(
+                mapOf("lines" to mapOf("type" to "array", "items" to ref("shop.Line"))),
+                mapOf("shop.Line" to classOf("Line", "label" to STRING)),
+            )
+            var misses = 0
+            val caches = StateViewCaches(CoCacheFactory(runtime)) {
+                misses++
+                error("the owner's read leaves the code out too")
+            }
+            val sink = sinkOf(LinesView::class.java, manifest, caches)
+            val first = recordOf(wallet.ref("t", "w-1"), 1, """{"note":"first","lines":[]}""")
+            sink.write(listOf(first))
+            caches.of<LinesView>().get(key).assert().isEqualTo(LinesView("first"))
+            sink.write(listOf(recordOf(wallet.ref("t", "w-1"), 2, """{"note":"n","lines":[{"code":"s3cr3t"}]}""")))
+            // Every read is the owner's, which fails as the owner's read of that state does.
+            repeat(2) { assertThrows<IllegalStateException> { caches.of<LinesView>().get(key) } }
+            misses.assert().isEqualTo(2)
+            // The earlier state delivered again is not taken back as current.
+            sink.write(listOf(first))
+            assertThrows<IllegalStateException> { caches.of<LinesView>().get(key) }
+        }
+
+    @Test
+    fun `a state the view does not read for a cause other than what the mask left out fails the write as before`() =
+        runBlocking<Unit> {
+            // The mask leaves out `extra`, which the view does not hold, and masks the id, which no UUID reads.
+            val manifest = manifestOf(mapOf("id" to SECRET))
+            val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
+            val sink = sinkOf(IdView::class.java, manifest, caches)
+            val id = java.util.UUID.randomUUID()
+            assertThrows<DatabindException> {
+                sink.write(listOf(recordOf(wallet.ref("t", "w-1"), 1, """{"note":"n","id":"$id","extra":1}""")))
+            }
+        }
 
     @Test
     fun `a state the view does not read, masked or not, fails the write as before`() = runBlocking<Unit> {

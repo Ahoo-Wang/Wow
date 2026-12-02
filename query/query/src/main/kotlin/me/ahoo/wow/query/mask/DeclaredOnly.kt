@@ -33,21 +33,26 @@ import java.util.concurrent.ConcurrentHashMap
  * removes, in place, each property of a closed object ([QueryValueSchema.declaredNames]) that its schema does not
  * declare, such as one a newer node's state holds and this node's schema does not know, or one Wow's JSON writes where
  * the generated schema says otherwise; either could be sensitive. An open object, a typed map's or a free one, keeps
- * every property, its values walked by their schema. A value of a union is walked by its alternatives together: an
+ * every property, its values walked by their schema. A property is walked by its schema whatever its name, one no query
+ * path takes (`名字`, `a.b`, [QueryValueSchema.unqueried]) as any other: the walk goes by the payload's schema, not by
+ * what a query can name. A value of a union is walked by its alternatives together: an
  * object keeps every name one of them declares, and every property when one of them is open.
  *
  * **A value of another JSON kind than its schema admits is not answered** ([Shape.kinds]), below the model's payload
  * ([of]'s `payload`: a snapshot's `state`, which a state, an event's body and a scheduled command are compiled as): a
  * string where an object is declared, an object where a string is. Its kinds are those of its `type` (a list of them;
- * `integer` and `number` are one kind, a JSON number), of its `enum` or `const` values, of whatever a `$ref` names, of
- * any alternative of `anyOf` or `oneOf`; an array's elements and an object's values are each held to their own schema.
+ * `integer` and `number` are one kind, a JSON number, which also admits the strings `NaN`, `Infinity` and `-Infinity`
+ * Wow's JSON writes a `Double` that is no finite number as), of its `enum` or `const` values, of whatever a `$ref`
+ * names, of any alternative of `anyOf` or `oneOf`; an array's elements and an object's values are each held to their own
+ * schema.
  * A JSON `null` is admitted everywhere: it carries no value. A schema of no structure (no keywords, `x-wow-class` alone,
  * `additionalProperties: true`'s values, a recursive reference) admits any value, as JSON Schema reads it: the
  * generator writes one exactly where a type admits any value (`Any`, `JsonNode`), and a reader has nothing else to
  * hold it to. Such a value is left out where it stands: a property of an object (a map's entry too) is removed, as an
  * undeclared name is; an array's element is replaced by `null`, so that the array keeps its count and every other
- * element its position (a tuple's positions say what each holds); the payload's root is `null`
- * ([PayloadMasks] answers it so, as it answers what it knows no schema for). Where a mask the masker that follows
+ * element its position (a tuple's positions say what each holds); the payload's root is `null` in its record, a
+ * snapshot's `state` as a payload [PayloadMasks] answers (as it answers what it knows no schema for). A walk says
+ * whether it changed anything ([Walk.prune]), so a writer writes a payload it left nothing out of as its text. Where a mask the masker that follows
  * applies lies at or below the value, that masker checks its kind instead, against the same schema, and fails as it
  * always did ([SchemaMasker]): so a walk is compiled for the masker of a read that does or does not reveal `DISPLAY`
  * values (`revealsDisplay`), which applies the `CONFIDENTIAL` masks alone or every mask. A container the schema
@@ -96,93 +101,125 @@ internal class DeclaredOnly private constructor(
     inner class Walk internal constructor(private val drops: Drops) {
         /**
          * [node] with every property its schema marks write-only removed and, when it [prunes], every one its schema
-         * does not declare and every value of another kind than its schema admits left out: in place, the same node.
+         * does not declare and every value of another kind than its schema admits left out, in place: whether that
+         * changed it.
          */
-        fun prune(node: JsonNode): JsonNode {
-            visit(root, node)
-            return node
-        }
+        fun prune(node: JsonNode): Boolean = visit(root, node) == CHANGED
 
-        /** Walks [node], a value of [shape]: false when its kind is one [shape] does not admit, for its holder to drop. */
-        private fun visit(shape: Shape, node: JsonNode): Boolean {
+        /**
+         * Walks [node], a value of [shape]: [DROPPED] when its kind is one [shape] does not admit, for its holder to
+         * leave it out; else [CHANGED] or [KEPT], whether the walk changed something below it.
+         */
+        private fun visit(shape: Shape, node: JsonNode): Int {
             if (!shape.admits(node)) {
                 if (shape.removes && node.isContainer && !node.isEmpty) undeclaredContainer()
                 if (told.kinds.add(shape.path)) drops.kind(shape.path)
-                return false
+                return DROPPED
             }
-            when (node) {
-                is ObjectNode -> when {
-                    shape.members != null -> members(shape.members, node)
-                    !node.isEmpty -> undeclared(shape.items)
-                }
-                is ArrayNode -> when {
-                    shape.items != null -> node.forEachIndexed { index, child ->
-                        if (!visit(shape.items, child)) node.set(index, NullNode.instance)
-                    }
-                    !node.isEmpty -> undeclared(shape.members)
-                }
-                else -> Unit
+            val changed = when (node) {
+                is ObjectNode -> shape.members?.let { members(it, node) } ?: undeclared(node, shape.items)
+                is ArrayNode -> shape.items?.let { elements(it, node) } ?: undeclared(node, shape.members)
+                else -> false
             }
-            return true
+            return if (changed) CHANGED else KEPT
         }
 
-        private fun members(members: Members, node: ObjectNode) {
-            members.removed.forEach(node::remove)
-            if (prunes) declaredOnly(members, node)
-            val named = properties(members, node)
-            val dropped = members.values?.let { values(members, it, node, named) } ?: named
-            dropped?.forEach(node::remove)
+        /** [node]'s elements walked by [items], one of another kind answered `null` in its place: whether any changed. */
+        private fun elements(items: Shape, node: ArrayNode): Boolean {
+            var changed = false
+            for (index in 0 until node.size()) {
+                val visited = visit(items, node[index])
+                if (visited == DROPPED) node.set(index, NullNode.instance)
+                changed = changed || visited != KEPT
+            }
+            return changed
+        }
+
+        /** [node] walked by [members]: whether a name was removed or left out, or a value below changed. */
+        private fun members(members: Members, node: ObjectNode): Boolean {
+            var changed = false
+            for (name in members.removed) changed = node.remove(name) != null || changed
+            if (prunes) changed = declaredOnly(members, node) || changed
+            val named = named(members, node)
+            val others = members.values?.let { others(members, it, node) }
+            return named || others == true || changed
         }
 
         /**
-         * Walks [node]'s properties [members] name by their shapes: those of another kind removed, or, when it walks
-         * [node]'s entries, their names returned for its caller to remove after the walk; null for none.
+         * [node]'s properties [members] name, walked by their shapes, by [members]' names or, when it holds fewer, by its
+         * own: whether any changed or was left out.
          */
-        private fun properties(members: Members, node: ObjectNode): MutableList<String>? {
-            if (members.properties.size <= node.size()) {
-                members.properties.forEach { (name, shape) ->
-                    node.get(name)?.let { if (!visit(shape, it)) node.remove(name) }
-                }
-                return null
+        private fun named(members: Members, node: ObjectNode): Boolean {
+            if (members.properties.size > node.size()) return held(members, node)
+            var changed = false
+            for ((name, shape) in members.properties) {
+                val child = node.get(name) ?: continue
+                changed = settle(node, name, shape, visit(shape, child)) || changed
             }
+            return changed
+        }
+
+        /** [node]'s properties [members] name, walked by its own entries: whether any changed or was left out. */
+        private fun held(members: Members, node: ObjectNode): Boolean {
+            var changed = false
             var dropped: MutableList<String>? = null
-            node.forEachEntry { name, child ->
-                val shape = members.properties[name]
-                if (shape != null && !visit(shape, child)) dropped = (dropped ?: mutableListOf()).apply { add(name) }
+            for ((name, child) in node.properties()) {
+                val shape = members.properties[name] ?: continue
+                val visited = visit(shape, child)
+                if (visited == DROPPED) dropped = (dropped ?: mutableListOf()).apply { add(name) }
+                changed = changed || visited == CHANGED
             }
-            return dropped
+            dropped?.forEach { settle(node, it, members.properties.getValue(it), DROPPED) }
+            return changed || dropped != null
         }
 
-        /** Walks [node]'s properties [members] do not name by [shape], the values': [dropped] and those of another kind. */
-        private fun values(
-            members: Members,
-            shape: Shape,
-            node: ObjectNode,
-            dropped: MutableList<String>?
-        ): MutableList<String>? {
-            var left = dropped
-            node.forEachEntry { name, child ->
-                if (name !in members.named && !visit(shape, child)) left = (left ?: mutableListOf()).apply { add(name) }
+        /** [node]'s properties [members] do not name, walked by [shape], the values': whether any changed or was left out. */
+        private fun others(members: Members, shape: Shape, node: ObjectNode): Boolean {
+            var changed = false
+            var dropped: MutableList<String>? = null
+            for ((name, child) in node.properties()) {
+                if (name in members.named) continue
+                val visited = visit(shape, child)
+                if (visited == DROPPED) dropped = (dropped ?: mutableListOf()).apply { add(name) }
+                changed = changed || visited == CHANGED
             }
-            return left
+            dropped?.forEach(node::remove)
+            return changed || dropped != null
         }
 
-        /** [node] without the properties [members] do not declare when they close it, a writer's told once. */
-        private fun declaredOnly(members: Members, node: ObjectNode) {
-            val names = members.declared ?: return
-            if (node.propertyNames().none { it !in names }) return
+        /**
+         * [node]'s property [name] of [shape] as its walk [visited] it: left out when of another kind, removed or, the
+         * payload's own, `null`; whether it changed.
+         */
+        private fun settle(node: ObjectNode, name: String, shape: Shape, visited: Int): Boolean {
+            if (visited == DROPPED) {
+                if (shape.nulled) node.set(name, NullNode.instance) else node.remove(name)
+            }
+            return visited != KEPT
+        }
+
+        /**
+         * [node] without the properties [members] do not declare when they close it, a writer's told once: whether it
+         * held one.
+         */
+        private fun declaredOnly(members: Members, node: ObjectNode): Boolean {
+            val names = members.declared ?: return false
+            if (node.propertyNames().none { it !in names }) return false
             node.retain(names)
             if (drops.writer && told.names.add(members.path)) drops.undeclared(members.path)
+            return true
         }
 
         /**
          * A stored container, not empty, of another kind than an object or an array position's, where the schema
          * removes a name at or below [other]: the read fails, as a masked path's does ([SchemaMasker]), since a
-         * write-only value may be in it (#7711). No removal lies below a union, so a position is one kind.
+         * write-only value may be in it (#7711). No removal lies below a union, so a position is one kind. Changes
+         * nothing.
          */
-        private fun undeclared(other: Any?) {
+        private fun undeclared(node: JsonNode, other: Any?): Boolean {
             val removes = (other as? Shape)?.removes ?: (other as? Members)?.removes
-            if (removes == true) undeclaredContainer()
+            if (removes == true && !node.isEmpty) undeclaredContainer()
+            return false
         }
 
         private fun undeclaredContainer(): Nothing =
@@ -200,6 +237,8 @@ internal class DeclaredOnly private constructor(
         val masked: Boolean,
         val members: Members?,
         val items: Shape?,
+        /** Whether a value of another kind is answered `null` where it stands, the payload's own, not removed. */
+        val nulled: Boolean = false,
     ) {
         /** The kinds checked here: none where the masker checks them. */
         val kinds: Set<JsonNodeType>? = kinds.takeUnless { masked }
@@ -210,8 +249,15 @@ internal class DeclaredOnly private constructor(
         /** Whether a value of this shape may hold a write-only property, so a walk that only removes descends. */
         val removes: Boolean = members?.removes == true || items?.removes == true
 
-        /** Whether [node] is of a kind this shape admits: any kind, `null`, or one of [kinds]. */
-        fun admits(node: JsonNode): Boolean = kinds == null || node.nodeType in kinds || node.isNull
+        /**
+         * Whether [node] is of a kind this shape admits: any kind, `null`, one of [kinds], or, where a number is, one of
+         * the strings Wow's JSON writes a `Double` or a `Float` that is no finite number as ([NOT_FINITE]).
+         */
+        fun admits(node: JsonNode): Boolean = kinds == null || node.nodeType in kinds || node.isNull ||
+            node.isString && JsonNodeType.NUMBER in kinds && node.stringValue() in NOT_FINITE
+
+        /** This shape as the payload's own: one of another kind is `null`, as [PayloadMasks] answers it. */
+        fun asPayload(): Shape = Shape(path, kinds, masked, members, items, nulled = true)
 
         /** This shape and [other]'s together, the shape of a value of either: a union's. */
         fun merge(other: Shape): Shape = Shape(
@@ -304,6 +350,14 @@ internal class DeclaredOnly private constructor(
         private val ARRAY: Set<JsonNodeType> = EnumSet.of(JsonNodeType.ARRAY)
         private val NONE: Set<JsonNodeType> = EnumSet.noneOf(JsonNodeType::class.java)
 
+        /** What a walk of a value answers: it changed nothing, it changed something below, or the value is to drop. */
+        private const val KEPT = 0
+        private const val CHANGED = 1
+        private const val DROPPED = 2
+
+        /** The strings Wow's JSON writes a `Double` or a `Float` that is no finite number as, under `type: number`. */
+        private val NOT_FINITE: Set<String> = setOf("NaN", "Infinity", "-Infinity")
+
         /**
          * The JSON kinds a scalar of [types] is written as; null, any, for a type the read side does not know. A string
          * read as bytes is one too.
@@ -366,9 +420,10 @@ internal class DeclaredOnly private constructor(
 
         private fun objectOf(schema: QueryValueSchema, path: String, checks: Boolean): Shape {
             var masked = false
-            val properties = schema.properties.mapNotNull { (name, value) ->
+            val properties = (schema.properties + schema.unqueried).mapNotNull { (name, value) ->
                 val child = if (path.isEmpty()) name else "$path.$name"
-                val shape = shapeOf(value, child, checks || path.isEmpty() && name == payload)
+                val own = path.isEmpty() && name == payload
+                val shape = shapeOf(value, child, checks || own).let { if (own) it.asPayload() else it }
                 masked = masked || shape.masked
                 shape.takeIf(::kept)?.let { name to it }
             }.toMap()
@@ -378,7 +433,7 @@ internal class DeclaredOnly private constructor(
                 path = path,
                 declared = schema.declaredNames,
                 properties = properties,
-                named = schema.properties.keys,
+                named = schema.properties.keys + schema.unqueried.keys,
                 values = values?.takeIf(::kept),
                 removed = schema.removedNames,
             )

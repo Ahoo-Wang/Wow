@@ -128,19 +128,23 @@ class DeclaredOnlyTest {
         // Until #7827 a writer's mask of a state or an event's body removed nothing undeclared (`"card":"c"` was kept,
         // an event of nothing sensitive had no mask, and a state of nothing sensitive was published as its text).
         val sensitive = checkNotNull(masks.stateMaskOf(type, revealsDisplay = false))
-        sensitive(json("""{"phone":"13812345678","card":"c"}""")).toString()
+        sensitive.written(json("""{"phone":"13812345678","card":"c"}""")).toString()
             .assert().isEqualTo("""{"phone":"***********"}""")
-        checkNotNull(masks.eventMaskOf(type, "Ordered", revealsDisplay = false))(json("""{"sku":"s","added":"x"}"""))
+        checkNotNull(
+            masks.eventMaskOf(type, "Ordered", revealsDisplay = false)
+        ).written(json("""{"sku":"s","added":"x"}"""))
             .toString().assert().isEqualTo("""{"sku":"s"}""")
         // A scheduled command is another node's serialisation, of a type with no revision: the writer, as a read, answers
         // only what its command type's schema declares (#7403).
         val scheduled = checkNotNull(masks.eventMaskOf(type, Schedules.SCHEDULE_SET, revealsDisplay = false))
-        scheduled(json("""{"commandType":"${type.context}.${type.name}.Remind","command":{"note":"n","x":1}}"""))
+        scheduled.written(
+            json("""{"commandType":"${type.context}.${type.name}.Remind","command":{"note":"n","x":1}}""")
+        )
             .get("command").toString().assert().isEqualTo("""{"note":"n"}""")
         val plain = PayloadMasks(manifest.withState("Plain"))
         checkNotNull(
             plain.stateMaskOf(type, revealsDisplay = false)
-        )(json("""{"sku":"s","x":1,"line":{"qty":1,"y":2}}"""))
+        ).written(json("""{"sku":"s","x":1,"line":{"qty":1,"y":2}}"""))
             .toString().assert().isEqualTo("""{"sku":"s","line":{"qty":1}}""")
         plain.state(type, json("""{"sku":"s","x":1}""")).toString().assert().isEqualTo("""{"sku":"s"}""")
     }

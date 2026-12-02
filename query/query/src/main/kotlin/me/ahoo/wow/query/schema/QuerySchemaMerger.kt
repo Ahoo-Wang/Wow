@@ -190,6 +190,7 @@ private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
             alternatives = branches,
             declaredNames = closed.valueOr(null)?.takeIf { closes }?.let { names + it },
             removedNames = removed,
+            unqueried = unqueried.filterKeys { it !in removed }.mapValues { (_, child) -> child.materialize() },
         )
     } catch (error: IllegalArgumentException) {
         throw QuerySchemaConflictException("Invalid query schema value structure: ${error.message}", error)

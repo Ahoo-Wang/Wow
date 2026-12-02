@@ -125,7 +125,7 @@ class ScheduledCommandMasksTest {
     @Test
     fun `the command a schedule holds is masked where it is published`() {
         val mask = masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)
-        checkNotNull(mask)(scheduleSet("shop.order.RemindBuyer"))["command"]["phone"].asString().assert()
+        checkNotNull(mask).written(scheduleSet("shop.order.RemindBuyer"))["command"]["phone"].asString().assert()
             .isNotEqualTo("13812345678")
     }
 
@@ -143,7 +143,7 @@ class ScheduledCommandMasksTest {
                 scheduleSet("shop.order.Nudge", added = card),
                 scheduleSet("notice.letter.SendLetter", peer, added = card),
             ).forEach { body ->
-                val command = published(body)["command"]
+                val command = published.written(body)["command"]
                 command.has("card").assert().isFalse()
                 command["note"].asString().assert().isEqualTo("call")
                 command.properties().map { it.key }.assert().containsExactly("phone", "note")
@@ -181,7 +181,7 @@ class ScheduledCommandMasksTest {
             read(scheduleSet(type)).isNull.assert().isTrue()
             read(scheduleSet(type), revealsDisplay = true).isNull.assert().isTrue()
             val published = masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = false)!!
-            published(scheduleSet(type))["command"].isNull.assert().isTrue()
+            published.written(scheduleSet(type))["command"].isNull.assert().isTrue()
         }
         // A command that is not an object, or of a type that is not a name, or none.
         val scalar = WowJson.mapper.readTree("""{"commandType":"shop.order.RemindBuyer","command":"13812345678"}""")
@@ -208,7 +208,7 @@ class ScheduledCommandMasksTest {
         ).forEach { body ->
             read(body()).isNull.assert().isTrue()
             read(body(), revealsDisplay = true).isNull.assert().isTrue()
-            published(body())["command"].isNull.assert().isTrue()
+            published.written(body())["command"].isNull.assert().isTrue()
             masks.heldFields(Schedules.SCHEDULE_SET, body()).masked.assert().isEmpty()
         }
     }
@@ -219,7 +219,7 @@ class ScheduledCommandMasksTest {
         val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
         val answered = listOf(
             read(scheduleSet("shop.order.Quiet", added = extra)),
-            published(scheduleSet("shop.order.Quiet", added = extra))["command"],
+            published.written(scheduleSet("shop.order.Quiet", added = extra))["command"],
         )
         answered.forEach { command ->
             command["phone"].asString().assert().isEqualTo("13812345678")
@@ -264,7 +264,7 @@ class ScheduledCommandMasksTest {
         val published = checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, false))
         listOf("wow.schedule.SetSchedule", "wow.lifecycle.TransferOwner").forEach { type ->
             read(scheduleSet(type, added = inner)).isNull.assert().isTrue()
-            published(scheduleSet(type, added = inner))["command"].isNull.assert().isTrue()
+            published.written(scheduleSet(type, added = inner))["command"].isNull.assert().isTrue()
         }
     }
 
