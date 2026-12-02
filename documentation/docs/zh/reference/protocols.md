@@ -285,7 +285,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 
 `executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。
 
-回执不签名。它的每个字段都来自命令的记录（`id`、`type`、`ref`、`replyTo`、`causation`、`operator`、`scope`、`headers`），所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失或拒绝目标写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
+回执不签名。指明其主体的内容来自命令的记录（`id`、`type`、作为 `executionId` 的 `replyTo`、`causation`、`operator`、`scope`、`headers`）；只有结果是目标的（`error` 或 `result`、`version`，以及决策后的 `ref`）。所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条，每个 `id` 和种类一次：先被读到的、用了真实命令 `id` 的回执，会让真正的那条被当作它的副本丢弃。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失、拒绝目标写入，或某个分区不接受写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
 
 <!-- sample: core/runtime/src/test/resources/protocols/command-receipt.json -->
 
