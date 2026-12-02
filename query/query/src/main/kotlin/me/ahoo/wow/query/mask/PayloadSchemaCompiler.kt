@@ -1,0 +1,80 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.mask
+
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.annotation.KeepMaskStrategy
+import me.ahoo.wow.query.schema.ManifestSchemaReader
+import me.ahoo.wow.query.schema.MaskStrategyResolver
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaMerger
+import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.spi.read.PayloadSchemaReader
+
+/**
+ * The read side's compile of a payload's schema (#7725): the one function [PayloadMasks] compiles a state, an event's
+ * body or a scheduled command by at its first read, and the node's start asks of each own state and event's body
+ * through [PayloadSchemaReader] ([refusal]), found on the class path
+ * (`META-INF/services/me.ahoo.wow.spi.read.PayloadSchemaReader`). What it refuses (a `@Sensitive` value below a key no
+ * read walks, a reference no walk follows or that names no schema, a sensitive value under a name no query path takes,
+ * a write-only property below a union, ...) fails the start, rather than the payload's first read.
+ *
+ * The start compiles with every custom mask strategy resolved ([ANY_STRATEGY]): the strategies are the application's,
+ * registered where the node builds its masks, not the fragment's; one no resolver supplies is refused there, as before.
+ */
+@InternalWowApi
+class PayloadSchemaCompiler : PayloadSchemaReader {
+    @Suppress("TooGenericExceptionCaught") // Whatever the compile refuses, the start says it.
+    override fun refusal(defs: Map<String, Any?>, context: String, schema: String): String? = try {
+        compile(defs, context, schema, ANY_STRATEGY)
+        null
+    } catch (refused: RuntimeException) {
+        "${refused.message}"
+    }
+
+    internal companion object {
+        /** Resolves every name, to the built-in mask: the start compiles a schema, and masks nothing. */
+        private val ANY_STRATEGY = KeepMaskStrategy().let { strategy -> MaskStrategyResolver { strategy } }
+        private const val REF = "\$ref"
+
+        /** The root every payload is compiled below, a snapshot's `state`. */
+        val PAYLOAD = QueryField(SnapshotFields.STATE)
+
+        /**
+         * The model of the payload whose schema [ref] of [context] [defs] hold, declared as a snapshot's `state` is
+         * ([me.ahoo.wow.query.schema.ManifestQuerySchemaSource]), whatever the payload, below `state`: what a masked
+         * read answers of it and how. A mask names nothing: it reads no alias nor deprecation, which only a query
+         * model's paths need. It throws what it refuses, naming the place below `state`, an event's body's too: the
+         * snapshot model's payload root is not a name alone (a mask needs its declared domain there).
+         */
+        fun compile(
+            defs: Map<String, Any?>,
+            context: String,
+            ref: String,
+            strategies: MaskStrategyResolver,
+        ): QueryModelSchema {
+            val declaration = ManifestSchemaReader(defs, context, strategies, queryFacts = false)
+                .declaration(mapOf(REF to ref), PAYLOAD)
+            val logical = QuerySchemaMerger().merge(
+                QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),
+                emptyList(),
+                extensionRoots = null,
+            )
+            return QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical, emptyMap())
+        }
+    }
+}

@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.read.PayloadSchemaReader
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
 
@@ -45,11 +46,24 @@ import tools.jackson.databind.json.JsonMapper
  * reference dangles, every schema the Manifest's members reach is held, and the assembled Manifest is not checked
  * again. The peer contracts are not held to it: a contract may list a command without its definition, and a
  * scheduled command of such a type is masked whole.
+ *
+ * A fragment whose references all hold is held to what the read side compiles too (#7725): each state and each event's
+ * body it names is asked of [readers], the read side's compile of a payload as its first read runs it, and one a reader
+ * refuses fails the start, a [ManifestLoadException] line naming the fragment, the payload and the read side's reason,
+ * which names the place, listed with the others. So a fragment the read side refuses fails every node's start, whether
+ * it serves reads or publishes its stream, rather than the first read of the payload or the sinks' assembly. A command
+ * is not asked: a stored scheduled command whose schema the read side does not compile is answered `null`, and its
+ * schedule still fires. The build refuses the same shapes in what it completes, so only a fragment it did not write
+ * holds one.
+ *
+ * @param readers the read side's compile ([PayloadSchemaReader]), by default the readers on [classLoader]: the query
+ * side's, where the node has one; a node without one has no read side, and its start asks nothing.
  */
 @InternalWowApi
 class ManifestLoader(
     private val classLoader: ClassLoader = Thread.currentThread().contextClassLoader,
     private val mapper: JsonMapper = JsonMapper.builder().build(),
+    private val readers: List<PayloadSchemaReader> = PayloadSchemaReader.load(classLoader),
 ) {
     /** The Manifest of [service], merged from the fragments of [providers] (by default, those on [classLoader]). */
     fun load(service: ServiceInfo, providers: List<ModelProvider> = ModelProvider.load(classLoader)): Manifest {
@@ -62,7 +76,7 @@ class ManifestLoader(
                 null
             }
         }
-        problems += fragments.mapNotNull(::dangling)
+        fragments.forEach { fragment -> problems += dangling(fragment)?.let(::listOf) ?: unread(fragment) }
         if (problems.isNotEmpty()) {
             throw ManifestLoadException(problems)
         }
@@ -90,6 +104,26 @@ class ManifestLoader(
         fragment.manifest.danglingSchemaRefs.takeIf { it.isNotEmpty() }?.let { references ->
             "fragment ${fragment.source} refers to schemas it does not hold: ${references.joinToString()}; generate " +
                 "the fragment with the Wow Gradle plugin, which writes every schema it names, or give it these schemas"
+        }
+
+    /**
+     * The problems of [fragment]'s states and events' bodies the read side refuses ([readers]), one for each, naming
+     * the fragment, the payload, its schema and the read side's reason; none when every one compiles.
+     */
+    private fun unread(fragment: ManifestFragment): List<String> =
+        fragment.manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { aggregate ->
+                val owner = "${context.name}.${aggregate.name}"
+                listOf("the state of $owner" to aggregate.state.schema) +
+                    aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
+            }.mapNotNull { (payload, schema) ->
+                readers.firstNotNullOfOrNull { it.refusal(fragment.manifest.defs, context.name, schema) }
+                    ?.let { reason ->
+                        "fragment ${fragment.source}: the read side refuses $payload, $schema: " +
+                            "${reason.removeSuffix(".")}; generate the fragment with the Wow Gradle plugin, which " +
+                            "refuses such a schema saying what to change, or change the schema as the read side says"
+                    }
+            }
         }
 
     /** The Manifest of the service named [service]; see [load]. */
@@ -139,3 +173,4 @@ internal class ManifestLoadException(val problems: List<String>) :
     IllegalStateException("The Manifest fragments could not be read:\n" + problems.joinToString("\n") { "- $it" })
 
 private val manifestLogger = KotlinLogging.logger {}
+

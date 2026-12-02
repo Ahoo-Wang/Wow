@@ -17,19 +17,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.lifecycle.Lifecycle
-import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.aggregate
-import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
-import me.ahoo.wow.query.schema.QuerySchemaDeclaration
-import me.ahoo.wow.query.schema.QuerySchemaMerger
-import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.read.StateMasks
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
@@ -313,22 +307,14 @@ class PayloadMasks(
         schemas.computeIfAbsent(key) { Optional.ofNullable(declared(it)) }.orElse(null)
 
     /**
-     * [key]'s schema declared as a snapshot's `state` is ([me.ahoo.wow.query.schema.ManifestQuerySchemaSource]),
-     * whatever the payload: the snapshot model is the one whose payload masks are compiled; null when its Manifest
-     * has none.
+     * [key]'s schema declared as a snapshot's `state` is, whatever the payload, by the read side's one compile of a
+     * payload ([PayloadSchemaCompiler.compile]), which the node's start asks of its own states and events too; null
+     * when its Manifest has none.
      */
     private fun declared(key: SchemaKey): QueryModelSchema? {
         val source = manifests[key.source]
         if (!holds(source, key.schema)) return null
-        // A mask names nothing: it reads no alias nor deprecation, which only a query model's paths need.
-        val declaration = ManifestSchemaReader(source.defs, key.context, strategies, queryFacts = false)
-            .declaration(mapOf(REF to key.schema), PAYLOAD)
-        val logical = QuerySchemaMerger().merge(
-            QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),
-            emptyList(),
-            extensionRoots = null,
-        )
-        return QueryModelSchema(QueryModel.SNAPSHOT, emptySet(), logical, emptyMap())
+        return PayloadSchemaCompiler.compile(source.defs, key.context, key.schema, strategies)
     }
 
     /**
@@ -369,9 +355,8 @@ class PayloadMasks(
         /** What the node finds no schema for, masked whole: `null`, whatever it was. */
         private val WHOLE: (JsonNode) -> JsonNode = { JsonNodeFactory.instance.nullNode() }
 
-        private const val REF = "\$ref"
         private const val COMMAND = "command"
         private const val COMMAND_TYPE = "commandType"
-        private val PAYLOAD = QueryField(SnapshotFields.STATE)
+        private val PAYLOAD = PayloadSchemaCompiler.PAYLOAD
     }
 }

@@ -19,11 +19,12 @@ import org.junit.jupiter.api.TestFactory
 
 /**
  * What the start says of each fragment the read side refuses (#7725), as it says a dangling reference: one line for
- * each refused payload of the fragment, naming the fragment, the payload, and the place the read side names, a state's
- * below `state` and an event's body below `body`. A payload the read side compiles has no line.
+ * each refused payload of the fragment, naming the fragment, the payload, and the place in the words of the payload's
+ * first read, which names a state's and an event's body's places alike below `state`. A payload the read side compiles
+ * has no line.
  */
 class ShapeStartRefusalTest {
-    /** Each refused row with the places its state's line names, `{}` the payload's root; [eventToo] its event's too. */
+    /** Each refused row with the places its state's line names, and with [eventToo] its event's body's line too. */
     private class Expected(val row: ShapeCase, val places: List<String>, val eventToo: Boolean = true)
 
     private val expected = listOf(
@@ -51,9 +52,9 @@ class ShapeStartRefusalTest {
                 val event = lines.filter { EVENT in it }
                 state.assert().describedAs("$lines").hasSize(1)
                 event.assert().describedAs("$lines").hasSize(if (case.eventToo) 1 else 0)
-                (state.map { it to "state" } + event.map { it to "body" }).forEach { (line, root) ->
+                (state + event).forEach { line ->
                     line.assert().startsWith("- fragment ${PROVIDER.fragment}: the read side refuses ")
-                    case.places.forEach { line.assert().contains(it.replace("{}", root)) }
+                    case.places.forEach { line.assert().contains(it.replace("{}", "state")) }
                 }
             }
         }
