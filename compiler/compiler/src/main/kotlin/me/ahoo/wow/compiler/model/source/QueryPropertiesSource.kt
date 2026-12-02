@@ -33,6 +33,9 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
+import me.ahoo.wow.compiler.model.symbol.jsonAnyGetter
+import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterAt
+import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
@@ -52,7 +55,9 @@ import tools.jackson.databind.PropertyNamingStrategies
  * A path follows what Jackson writes and the state schema of the Manifest describes: each public property, with a
  * backing field or computed (a getter alone, `val total: Int get() = ...`, which Jackson writes into the snapshot
  * too), under its `@JsonProperty` name or its name as the class's `@JsonNaming` translates it, without the `@JsonIgnore`d ones and those a class's `@JsonIgnoreProperties`
- * names. It descends into a property of an application class or interface, an interface's properties being those its
+ * names, and without the one whose place an any-getter's entries take (`@JsonAnyGetter` on its field or its getter,
+ * or a function of its name), whose key Jackson does not write.
+ * It descends into a property of an application class or interface, an interface's properties being those its
  * getters give, a default one included, as the schema describes them, and into the element class of whatever Jackson
  * writes as an array, decided by the type's hierarchy: a collection in any shape (a list, a set, a `SortedSet`, a
  * `Deque`, a class extending `ArrayList<Line>`), an object array, and a property declared as an `Iterable` (an
@@ -181,8 +186,10 @@ internal object QueryPropertiesSource {
         val ignored = owner.jsonIgnoredProperties(problems)
         val naming = owner.jsonNaming(problems)
         val members = fieldsOf(owner, ignored, naming, problems) + gettersOf(owner, ignored, naming, problems)
+        // An any-getter function takes the place of the property of its name, whose key Jackson does not write.
+        val anyGetters = owner.jsonAnyGetterNames(problems)
         members.forEach { (wireName, type) ->
-            if (!QueryFieldNames.isSegment(wireName)) return@forEach
+            if (!QueryFieldNames.isSegment(wireName) || wireName in anyGetters) return@forEach
             val childPath = "$path.$wireName"
             val childName = QueryFieldNames.constantOf(childPath)
             if (properties.putIfAbsent(childName, Property(childName, childPath, type.kotlinType())) != null) {
@@ -216,8 +223,11 @@ internal object QueryPropertiesSource {
                 wireNameAt(property.simpleName.asString(), listOf(property, getter), problems, naming)
             }
             val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
-            (wireName to property.type.resolve())
-                .takeIf { property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored }
+            // The any-getter's entries are written in its property's place, and no key of it (#7761).
+            val anyGetter = property.jsonAnyGetter(problems) || getter != null && jsonAnyGetterAt(listOf(getter), problems)
+            (wireName to property.type.resolve()).takeIf {
+                property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter
+            }
         }.toList()
 
     /** The getters of a Java bean [owner] that read no field of their name, which Jackson writes all the same. */
@@ -231,7 +241,10 @@ internal object QueryPropertiesSource {
         return JavaBeans.computed(owner, fields).mapNotNull { (name, getter) ->
             val wireName = wireNameAt(name, listOf(getter), problems, naming)
             (wireName to getter.returnType!!.resolve())
-                .takeIf { name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) }
+                .takeIf {
+                    name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) &&
+                        !jsonAnyGetterAt(listOf(getter), problems)
+                }
         }
     }
 

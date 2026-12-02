@@ -14,6 +14,7 @@
 package me.ahoo.wow.compiler.model.symbol
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -123,6 +124,25 @@ internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<Strin
     sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
 
 /**
+ * Whether Jackson takes this property as its class's any-getter (#7761): a `@JsonAnyGetter` on its field or its getter,
+ * of it or of a declaration it overrides. Jackson writes the map's entries in the property's place, and no key of it.
+ */
+internal fun KSPropertyDeclaration.jsonAnyGetter(problems: MutableList<String>): Boolean =
+    jsonAnyGetterAt(jacksonHolders() + declarations().mapNotNull { it.getter }, problems)
+
+/** Whether one of [sites], a member's, is marked `@JsonAnyGetter`, and not disabled (`enabled = false`). */
+internal fun jsonAnyGetterAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
+    sites.any { it.argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED) == true }
+
+/**
+ * The names of the functions of this class marked `@JsonAnyGetter` that are no property's getter (a Kotlin `fun sku()`):
+ * Jackson writes such an any-getter's entries in the place of the property of its name, `sku`, and no key of that
+ * property (#7761).
+ */
+internal fun KSClassDeclaration.jsonAnyGetterNames(problems: MutableList<String>): Set<String> =
+    getAllFunctions().filter { jsonAnyGetterAt(listOf(it), problems) }.mapTo(HashSet()) { it.simpleName.asString() }
+
+/**
  * The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of: the class's own, else the
  * nearest supertype's, as Jackson finds a class annotation (#7704). Its `allowGetters` is not read: the state schema
  * leaves the names out whatever it says, and the constants follow the schema.
@@ -138,6 +158,7 @@ internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<Stri
 private const val GETTER = "getter"
 private const val SETTER = "setter"
 private const val FIELD = "field"
+private const val ENABLED = "enabled"
 
 /**
  * Whether this declaration holds a field of its own: one declared here, or an override its class declares anew. A

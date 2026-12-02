@@ -127,6 +127,13 @@ class JacksonAnyFieldState(val id: String) {
     var seen: Int = 0
 }
 
+class JacksonNamedAnyState(val id: String) {
+    var seen: Int = 0
+
+    @JsonAnyGetter
+    fun seen(): Map<String, Any?> = mapOf("count" to 1)
+}
+
 // A state and the constants the compiler would have generated for it by a reading that lets an ignored setter through.
 class LeakyState(val id: String) {
     @set:JsonIgnore
@@ -184,6 +191,7 @@ class StateQueryFieldsTest {
             JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
             JacksonAnyGetterState::class.java to listOf("state.id", "state.seen"),
             JacksonAnyFieldState::class.java to listOf("state.id", "state.seen"),
+            JacksonNamedAnyState::class.java to listOf("state.id"),
             JavaExtrasByGetter::class.java to listOf("state.sku"),
         ).forEach { (state, paths) ->
             val introspector = SchemaIntrospector(javaClass.classLoader)

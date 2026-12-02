@@ -153,6 +153,13 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: AnyFieldDone) = Unit
         }
 
+        class NamedAnyState(val id: String) {
+            var seen: Int = 0
+            @JsonAnyGetter
+            fun seen(): Map<String, Any?> = mapOf("count" to 1)
+            fun onSourcing(event: NamedAnyDone) = Unit
+        }
+
         data class SetterDo(val n: Int)
         data class SetterDone(val n: Int)
         data class BundleDo(val n: Int)
@@ -175,6 +182,8 @@ class QueryPropertiesJacksonTest {
         data class AnyGetterDone(val n: Int)
         data class AnyFieldDo(val n: Int)
         data class AnyFieldDone(val n: Int)
+        data class NamedAnyDo(val n: Int)
+        data class NamedAnyDone(val n: Int)
 
         @AggregateRoot
         class Setter(private val state: SetterState) { fun onCommand(command: SetterDo): SetterDone = SetterDone(1) }
@@ -217,6 +226,11 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class AnyField(private val state: AnyFieldState) {
             fun onCommand(command: AnyFieldDo): AnyFieldDone = AnyFieldDone(1)
+        }
+
+        @AggregateRoot
+        class NamedAny(private val state: NamedAnyState) {
+            fun onCommand(command: NamedAnyDo): NamedAnyDone = NamedAnyDone(1)
         }
         """.trimIndent(),
     )
@@ -262,6 +276,8 @@ class QueryPropertiesJacksonTest {
     fun `a property whose getter or field is the any-getter is left out, as Jackson writes its entries in its place`() {
         paths("AnyGetterState").assert().isEqualTo(listOf("state.id", "state.seen"))
         paths("AnyFieldState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        // A function of the any-getter, named as a property, takes that property's place.
+        paths("NamedAnyState").assert().isEqualTo(listOf("state.id"))
     }
 
     /** The paths of the generated object's own constants, in declaration order. */

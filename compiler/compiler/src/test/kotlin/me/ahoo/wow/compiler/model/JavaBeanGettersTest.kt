@@ -115,6 +115,8 @@ class JavaBeanGettersTest {
             "$owner\n$extras\n@JsonAnyGetter $getter",
             // The field is the any-getter and the any-setter, its getter a plain one.
             "$owner\n@JsonAnyGetter @JsonAnySetter $extras\n$getter",
+            // A getter of no field of its name is the any-getter.
+            "$owner\n${extras.replace("extras", "entries")}\n@JsonAnyGetter ${getter.replace("extras;", "entries;")}",
         ).forEach { shape ->
             val (fields, written) = fieldsOf(shape)
             fields.assert().describedAs(shape).containsExactly("owner")
