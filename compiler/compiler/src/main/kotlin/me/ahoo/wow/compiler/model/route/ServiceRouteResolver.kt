@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.RouteMethod
 import me.ahoo.wow.api.annotation.RouteQuery
 import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
@@ -140,6 +141,11 @@ internal object ServiceRouteResolver {
         val name = route.string(NAME_ARGUMENT).ifBlank { null } ?: function.simpleName.asString()
         val reading = Reading("${owner?.simpleName?.asString() ?: "?"}.${function.simpleName.asString()}", method)
         reading.checkFunction(function, owner, name)
+        reading.problems += AnnotationSet.nameProblems(
+            function,
+            "service route ${reading.where}",
+            AnnotationSet.NameSites.SERVICE_ROUTE,
+        )
         reading.checkPath(path)
         val arguments = function.parameters.map(reading::argument)
         reading.checkBound(arguments)

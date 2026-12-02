@@ -47,7 +47,12 @@ internal object MountedCommandResolver {
      */
     fun read(declaration: KSClassDeclaration): MountedBinding {
         val name = declaration.simpleName.asString()
-        val problems = AnnotationSet.problemsOfType(declaration, "mounted command").toMutableList()
+        val problems = AnnotationSet.problemsOfType(
+            declaration,
+            "mounted command",
+            null,
+            { AnnotationSet.NameSites.COMMAND_MEMBER },
+        ).toMutableList()
         val mounted = declaration.argumentsOf(MountedCommand::class, problems)
         val aggregate = mounted?.string(AGGREGATE).orEmpty()
         val transformsTo = mounted?.types(TRANSFORMS_TO).orEmpty().flatMap { type ->
