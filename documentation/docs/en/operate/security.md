@@ -18,7 +18,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Commands are authorized per action, not only per route, where routes alone are not enough.
 - Each service lists the system commands other services may call on its internal port, and, where it helps catch a mistake, the domain commands and models.
 - A service whose `DISPLAY` values must not reach its peers turns `wow.query.sensitivity.display-shared` off: otherwise whoever reaches its internal port reads them raw ([`DISPLAY` values on the internal port](#display-values-on-the-internal-port)), and so does every reader of a stream it declares revealing ([Sensitive values](../guide/published-streams#sensitive-values)).
-- Only a service's own nodes, the services that send it commands, and ops write its command topic.
+- Only a service's own nodes, the services that send it commands, and ops write its command topic, and only the contexts its sagas send commands to write its receipts topic: each writer of a command topic can make its context write a receipt into any receipts topic that context may write ([Restrict the command topics](#restrict-the-command-topics)).
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
 - The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
@@ -448,6 +448,27 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --o
 ```
 
 Every other principal gets no `Write` ACL on the topic. With an authorizer and `allow.everyone.if.no.acl.found=false`, the broker's default, a principal without an ACL is refused. [Kafka](kafka#topics) lists the topics each context owns and who writes them.
+
+**A command topic's writers also write receipts.** A record's `replyTo` names the context its receipt goes back to, with the saga execution and the aggregate the receipt is for. The context that takes the command writes the receipt, a rejection or, when the record asks, a commit, to that context's receipts topic, `wow.<context>.receipts`, whichever context, execution and aggregate the record names. So `Write` on a context's command topic includes making that context write a receipt, rejected or committed, for any execution and aggregate, into any receipts topic its principal may write.
+
+A receipt is not signed, and the context that reads it cannot tell the receipt of a command its saga sent from one of a command it never sent: what names a receipt's subject, the command's id and type, the saga execution, the causation, the operator, scope and headers, comes from the record the command topic's writer wrote; only the outcome is the serving context's own (the error or the commit's result, the version, the aggregate of a command it decided). Its saga handles the receipt as it handles any:
+
+- its `@OnRejected` handler compensates, and its `@OnCommitted` handler goes on, in the tenant of the execution's aggregate, `replyTo.ref`, which nothing at the serving intake checks, with the operator, scope and headers the receipt carries;
+- a rejection that names a subscription its sagas do not have, or a command class the named saga takes no rejection of, parks the aggregate it names, and so does a receipt of a command type its contracts do not know;
+- receipts are deduplicated by command id and kind, in memory: a forged receipt that reuses the id of a command the saga did send, read first, makes the genuine receipt dropped as its copy.
+
+The record's wait context is its writer's too: the serving node sends the wait's signals to the node it names, over the internal port ([Close the internal port](#close-the-internal-port)), and a committed receipt carries the rest of the chain on to the receiving context's `@OnCommitted` hop. So is a ledger action's: the intake takes a `wow.ledger.*` command, an action on one of its context's parked entries (a retry, a skip, a mark as recoverable, a retry spec), when the record carries a `causation` and its `replyTo` names the ops context, both its writer's word. A writer of a context's command topic so acts on that context's parked entries as an operator would, the commands parked for their receipts among them (a skip drops the receipt). The operator's routes refuse these actions unless an authorizer decides them; on the topic, its ACLs are the only check.
+
+The receipts topics' ACLs are what bound this. Give a serving context's principal `Write` on the receipts topics of the contexts that send it commands, and on no other. For the eShop's ordering context, which takes commands from the payment context's sagas and, since it publishes its failure ledger, the ops context's actions:
+
+```bash
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.eshop-payment.receipts
+kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ordering --operation Write --topic wow.ops.receipts
+```
+
+And give `Write` on a command topic only to principals trusted that far. That includes trusting each other: each writer of a command topic reaches, through it, the receipts topics of the topic's other senders, since the serving context may write each of them. Above, `payment` and `ops` each reach the other's receipts through `wow.eshop-ordering.commands`.
+
+A receipt a context's node cannot write while the broker answers it, the topic missing, refusing its writes or with a partition that takes none, parks that command at the intake, naming the topic: the aggregate's later commands on the topic are held behind it, their waits ending `FAILED`, until it is retried or skipped, and the partition's other aggregates go on ([Kafka](kafka#topics)). A writer of the command topic can do that to an aggregate of its choice, by naming a receipts topic the context cannot write.
 
 A record also says whether a commit derived the command (`causation`): writing one asserts a command the server derived, trusted as a saga's is. One no commit derived says who sent it (`caller`), whose claims the target's access policy compares. A writer of the topic writes either as easily as an operator, so the topic's ACLs are the only boundary. Under an access policy, a record with neither is refused. A record also says whether a relaying service wrote it for a caller's request (`relayed`): the service's command authorizers are asked about such a record at its intake, and about no other, so a writer that leaves the mark off, or writes no caller, is not authorized there; like the rest of the record, the mark is its writer's word. The callers' claims stay in the topic's records for its retention ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
 

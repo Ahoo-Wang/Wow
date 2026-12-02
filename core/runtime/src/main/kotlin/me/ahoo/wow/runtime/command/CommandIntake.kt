@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.subscription.AggregateOwnFailure
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -54,9 +55,13 @@ import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.runtime.wait.toError
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TopicAdmin
+import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -115,6 +120,16 @@ import kotlin.time.Duration.Companion.seconds
  *    context's failure ledger under [NAME], at the command's offset
  *    ([me.ahoo.wow.spi.ledger.ParkedAggregate.fromPosition]); its later commands wait until it is retried or skipped.
  *    The wait of the command it parked, and of each command held behind it, ends FAILED parked ([parked], [held]).
+ *    A receipt the broker does not acknowledge is told apart by whether the broker answers the node ([sendReceipt]):
+ *    when it does not, the node's transport is out, and the partition pauses until it is back, parking nothing; when
+ *    it does, the receipts topic the record names is missing, refuses the node's writes or has a partition that takes
+ *    none, which only the commands that reply there meet: that command is retried, then parked as above, with a reason
+ *    naming the topic ([UndeliverableReceiptException], #7804), counted toward no pause, so the partition's other
+ *    aggregates go on however many fail so. Its retry, by an operator or the ledger's automatic ones, once the topic
+ *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
+ *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a
+ *    receipt only when the record asked for a commit's), and a commit, which the log holds, is answered as a
+ *    duplicate, sending its receipt. A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
@@ -387,10 +402,7 @@ class CommandIntake internal constructor(
             headers = RequestFacts.propagatedOf(wire.headers),
         )
         // The receipt goes on in the trace the command was executed in.
-        producer.send(
-            topics.receiptsOf(replyTo.context),
-            CommandMessages.receipt(committed, currentCoroutineContext().trace, wait),
-        )
+        sendReceipt(wire, replyTo.context, CommandMessages.receipt(committed, currentCoroutineContext().trace, wait))
     }
 
     /** Sends the receipt of [wire]'s rejection with [error] to where it says, and waits for the broker. */
@@ -414,8 +426,60 @@ class CommandIntake internal constructor(
             version = version,
         )
         // The receipt goes on in the trace the command was executed in.
-        val trace = currentCoroutineContext().trace
-        producer.send(topics.receiptsOf(replyTo.context), CommandMessages.receipt(rejected, trace, wait))
+        sendReceipt(wire, replyTo.context, CommandMessages.receipt(rejected, currentCoroutineContext().trace, wait))
+    }
+
+    /**
+     * Sends [receipt], of [wire]'s command, to the receipts topic of [replyTo], the context the command's record names,
+     * and waits for the broker. A send the transport could not have acknowledged
+     * ([TransportUnavailableException]) is told apart by whether the broker answers the node ([undeliverable]):
+     *
+     * - when it does not, the node's transport is out, which every command would meet: the failure is thrown as it is,
+     *   and the partition pauses until the broker is back, parking nothing;
+     * - when it does, the topic is missing, refuses the node's writes, or has a partition that takes no writes (no
+     *   leader, too few replicas in sync, a write that timed out), which only the commands that reply there meet
+     *   (#7804): an [UndeliverableReceiptException], that command's own failure, retried and then parked with a reason
+     *   naming the topic, while the partition's other aggregates go on, however many of them fail so.
+     *
+     * A receipt the transport refuses for good (a record past the broker's size, a topic name it does not take) parks
+     * the command at once, as any [me.ahoo.wow.spi.transport.TransportRefusedException] does.
+     */
+    private suspend fun sendReceipt(wire: CommandWire, replyTo: String, receipt: TopicMessage) {
+        val topic = topics.receiptsOf(replyTo)
+        try {
+            producer.send(topic, receipt)
+        } catch (unavailable: TransportUnavailableException) {
+            throw undeliverable(wire, topic, unavailable)
+        }
+    }
+
+    /**
+     * What the failed send of [wire]'s receipt to [topic] ([unavailable]) is, by asking the node's admin
+     * ([SourceTopics.admin]): the send's failure as it is, an outage, when the admin does not describe the intake's own
+     * command topic, which the node reads, or the node has none; else an [UndeliverableReceiptException], [topic]
+     * [missing][UndeliverableReceiptException.missing] when the admin describes it as absent.
+     */
+    private suspend fun undeliverable(
+        wire: CommandWire,
+        topic: String,
+        unavailable: TransportUnavailableException,
+    ): Exception {
+        val admin = topics.admin ?: return unavailable
+        described(admin, topics.commandsOf(context)) ?: return unavailable
+        val missing = described(admin, topic)?.containsKey(topic) == false
+        return UndeliverableReceiptException(topic, wire.id, missing, unavailable)
+    }
+
+    /**
+     * What [admin] describes of [topic]: its partitions when it exists, an empty map when it does not, null when the
+     * admin fails, whatever its failure. Its own cancellation, the attempt's timeout among them, goes on.
+     */
+    private suspend fun described(admin: TopicAdmin, topic: String): Map<String, Int>? = try {
+        admin.partitions(setOf(topic))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+        null
     }
 
     @InternalWowApi
@@ -470,3 +534,30 @@ internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): W
         settlement.failure,
     )
 }
+
+/**
+ * The intake could not write the receipt of the command [commandId] to [topic], the receipts topic of the context its
+ * record names (`replyTo`), while the broker answers the node ([CommandIntake], #7804): the topic is [missing], as the
+ * node's admin describes it, or it does not take the node's writes, refusing them or with a partition that takes none
+ * (no leader, too few replicas in sync), which the admin does not tell apart. Only the commands that reply there meet
+ * it, so it is that command's own failure, never an outage of the node's transport, and it counts toward no pause of
+ * the partition however many aggregates meet it ([AggregateOwnFailure]): retried, then parked with a reason naming the
+ * topic and what to do, create it, or grant the node `Write` on it or wait until its partitions take writes again, then
+ * retry the parked command, as its automatic retries do. [cause] is the send's failure, as the transport gave it.
+ */
+internal class UndeliverableReceiptException(
+    val topic: String,
+    commandId: String,
+    val missing: Boolean,
+    cause: TransportUnavailableException,
+) : RuntimeException(
+    "The receipt of the command $commandId could not be written to $topic while the broker answers this node: " +
+        if (missing) {
+            "the topic is missing. Create it, then retry the parked command."
+        } else {
+            "the topic does not take this node's writes. Grant the node Write on it, or wait until its partitions " +
+                "take writes again, then retry the parked command."
+        },
+    cause,
+),
+    AggregateOwnFailure
