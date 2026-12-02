@@ -22,6 +22,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -41,7 +43,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * #7803: a command the intake ended with nothing in the log (a rejection, a command that changed nothing) holds its
  * aggregate's next command until the checkpoint stored is past it, so a handling of the partition again never decides
- * it behind a later commit of its aggregate, on a state it was not decided on.
+ * it behind a later command of its aggregate on the topic, on a state it was not decided on. A commit that reaches the
+ * aggregate another way is not held: the limit row pins it.
  *
  * The items here decide on their state: a reservation past what is left is rejected, a restock gives back, and a
  * reservation of nothing changes nothing. Each command's position in the command topic is its offset + 1, so the
@@ -173,6 +176,28 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             requestsOf(ref).assert().containsExactly("r-c-0", "r-c-e", "r-c-n")
             items.decided.assert().containsExactly("c-0", "c-e", "c-n")
         }
+
+    @Test
+    fun `a limit - a commit of the aggregate that does not come through the topic is not held`(): Unit = runBlocking {
+        // What this does not close, pinned as it is: only the commands on the topic wait for the checkpoint.
+        val store = Checkpoints().also { it.down = true }
+        val first = node("stock-1", store)
+        reserve("c-0", 1, item)
+        reserve("c-r", AVAILABLE, item)
+        eventually { handled(first) == 2L }
+        // A restock at the port, executed in process (the item is not routed through the topic): nothing holds it.
+        val restocked = first.context(STOCK).coordinator.execute(
+            items.model,
+            Command("c-p", "r-c-p", ref, Restock(item, 1), wait = WaitPlan.COMMITTED),
+        )
+        restocked.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        crash(first, store)
+        val second = node("stock-2")
+        eventually { handled(second) == 2L }
+        // Read again, the rejected command is decided on the state after the restock, and commits behind it.
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-p", "r-c-r")
+        items.decided.assert().containsExactly("c-0", "c-r", "c-p", "c-r")
+    }
 
     private suspend fun restock(id: String, quantity: Int = 1) =
         sender.send(Command(id, "r-$id", ref, Restock(item, quantity)))
