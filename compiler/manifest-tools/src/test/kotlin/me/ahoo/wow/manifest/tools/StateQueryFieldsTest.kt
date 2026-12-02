@@ -202,6 +202,7 @@ class StateQueryFieldsTest {
             // Of AnyGetterSchemasTest: a merged or bundled mark, and a renamed property.
             JacksonInterfaceAnyState::class.java to listOf("state.id"),
             JacksonBundledAnyState::class.java to listOf("state.id"),
+            JacksonNestedBundleAnyState::class.java to listOf("state.id"),
             JacksonRenamedFieldAnyState::class.java to listOf("state.id", "state.more"),
             JacksonNamedFieldAnyState::class.java to listOf("state.id", "state.extra_fields"),
             JacksonRenamedGetterAnyState::class.java to listOf("state.id"),

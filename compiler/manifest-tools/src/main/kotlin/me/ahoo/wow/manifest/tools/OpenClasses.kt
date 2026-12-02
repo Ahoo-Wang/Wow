@@ -121,7 +121,9 @@ internal object OpenClasses {
     /** The name of [annotation]'s class, or of the annotation a repeated mark's container holds (`@QueryIndex`). */
     private fun markName(annotation: Annotation): String {
         val type = annotation.annotationClass.java
-        val repeated = type.declaredMethods.firstOrNull { it.name == VALUE && it.returnType.componentType?.isAnnotation == true }
+        val repeated = type.declaredMethods.firstOrNull {
+            it.name == VALUE && it.returnType.componentType?.isAnnotation == true
+        }
         return (repeated?.returnType?.componentType ?: type).simpleName
     }
 

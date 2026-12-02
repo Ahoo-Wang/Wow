@@ -81,11 +81,28 @@ class JacksonInterfaceAnyState(val id: String, val sku: String) : JacksonSkuEntr
 }
 
 /** An annotation that bundles the any-getter's mark. */
-@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Target(
+    AnnotationTarget.PROPERTY_GETTER,
+    AnnotationTarget.FIELD,
+    AnnotationTarget.FUNCTION,
+    AnnotationTarget.ANNOTATION_CLASS
+)
 @Retention(AnnotationRetention.RUNTIME)
 @JacksonAnnotationsInside
 @JsonAnyGetter
 annotation class JacksonEntries
+
+/** A bundle of that bundle. */
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+@JacksonAnnotationsInside
+@JacksonEntries
+annotation class JacksonMoreEntries
+
+class JacksonNestedBundleAnyState(val id: String) {
+    @get:JacksonMoreEntries
+    val extras: Map<String, Any?> = mapOf("card" to "c-1")
+}
 
 class JacksonBundledAnyState(val id: String) {
     @get:JacksonEntries
@@ -175,6 +192,7 @@ class AnyGetterSchemasTest {
         mapOf(
             JacksonInterfaceAnyState("i", "s") to JacksonInterfaceAnyState::class.java,
             JacksonBundledAnyState("i") to JacksonBundledAnyState::class.java,
+            JacksonNestedBundleAnyState("i") to JacksonNestedBundleAnyState::class.java,
             JacksonRenamedFieldAnyState("i") to JacksonRenamedFieldAnyState::class.java,
             JacksonNamedFieldAnyState("i") to JacksonNamedFieldAnyState::class.java,
             JacksonRenamedGetterAnyState("i") to JacksonRenamedGetterAnyState::class.java,

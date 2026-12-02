@@ -171,11 +171,24 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: InterfaceAnyDone) = Unit
         }
 
-        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.ANNOTATION_CLASS)
         @Retention(AnnotationRetention.RUNTIME)
         @JacksonAnnotationsInside
         @JsonAnyGetter
         annotation class Entries
+
+        // A bundle of a bundle.
+        @Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
+        @Retention(AnnotationRetention.RUNTIME)
+        @JacksonAnnotationsInside
+        @Entries
+        annotation class MoreEntries
+
+        class NestedBundleAnyState(val id: String) {
+            @get:MoreEntries
+            val extras: Map<String, Any?> = mapOf("card" to "c-1")
+            fun onSourcing(event: NestedBundleAnyDone) = Unit
+        }
 
         class BundledAnyState(val id: String) {
             @get:Entries
@@ -235,6 +248,8 @@ class QueryPropertiesJacksonTest {
         data class AnyFieldDone(val n: Int)
         data class DisabledAnyDo(val n: Int)
         data class DisabledAnyDone(val n: Int)
+        data class NestedBundleAnyDo(val n: Int)
+        data class NestedBundleAnyDone(val n: Int)
         data class InterfaceAnyDo(val n: Int)
         data class InterfaceAnyDone(val n: Int)
         data class BundledAnyDo(val n: Int)
@@ -294,6 +309,11 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class DisabledAny(private val state: DisabledAnyState) {
             fun onCommand(command: DisabledAnyDo): DisabledAnyDone = DisabledAnyDone(1)
+        }
+
+        @AggregateRoot
+        class NestedBundleAnyRoot(private val state: NestedBundleAnyState) {
+            fun onCommand(command: NestedBundleAnyDo): NestedBundleAnyDone = NestedBundleAnyDone(1)
         }
 
         @AggregateRoot
@@ -379,6 +399,7 @@ class QueryPropertiesJacksonTest {
     fun `a mark merged from an overridden member or a bundle counts, and a field any-getter of another name is written`() {
         paths("InterfaceAnyState").assert().isEqualTo(listOf("state.id"))
         paths("BundledAnyState").assert().isEqualTo(listOf("state.id"))
+        paths("NestedBundleAnyState").assert().isEqualTo(listOf("state.id"))
         // Jackson writes the renamed property, the field any-getter's entries beside it.
         paths("RenamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.more"))
         paths("NamedFieldAnyState").assert().isEqualTo(listOf("state.id", "state.extra_fields"))
