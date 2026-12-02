@@ -65,7 +65,14 @@ import kotlin.reflect.full.primaryConstructor
  *   supertype's), and for a property written by a serializer of its own (`@JsonSerialize` with `using`,
  *   `converter`, `contentUsing` or `contentConverter`, or `@JsonRawValue`). Each stop prints the line that declares
  *   it. A property's key serializer (`keyUsing`) is no stop: a JSON object's keys are strings, which the schema
- *   does not constrain.
+ *   does not constrain. A key Jackson writes by its `toString` is one, wherever a schema is declared ([MapKeys]).
+ * - A held type, an interface, an abstract class or a sealed type of the application with no type id
+ *   ([heldKindOf]), is declared wherever the generator meets it (#7833): Wow's JSON writes the class of the value
+ *   held, by that class's own properties, which the type's do not say. One place decides for every position, as for
+ *   a value type below, so the stop names the type, its kind and the three ways out: declare its schema, give it a
+ *   type id, which [PolymorphicTypes] describes, or hold a concrete class. An open class held as itself is described
+ *   by its own properties: what a subclass adds is written at names its schema does not declare, which a read leaves
+ *   out.
  * - A value type, a class Jackson writes as the value of one member ([ValueMember]: a `@JsonValue` member, its own, a
  *   superclass's or an interface's getter, a Kotlin value class's `@JsonValue` function, else a value class's
  *   property; a `@JsonValue(false)` makes none), is declared wherever the generator meets it as a type of its own,
@@ -153,8 +160,38 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
             "Jackson writes ${rawClass.name} with a serializer of its own (@JsonSerialize using or converter), " +
                 "so its schema cannot be introspected: ${declaration(rawClass.name)}."
         }
+        // Else written as the class of the value held, by that class's properties, under no type id (#7833).
+        heldKindOf(rawClass)?.let { kind -> error(heldTypeStop(rawClass, kind)) }
         return null
     }
+
+    /**
+     * What kind of type [rawClass] is when Wow's JSON writes a value held as it as the class of that value, with no type
+     * id that names the class ([PolymorphicTypes.hasTypeId]): an interface, an abstract class or a sealed type of the
+     * application ([isOwnClass], and not of Wow's query protocol, which [StoredQueryTypes] refuses in an event or a
+     * state with its own way out), and no enumeration; null for any other class. What is written
+     * is whatever class is held, by its own properties, which the declared type's do not say: a class of more
+     * properties, at names the schema does not declare, or a value type, as its member's value, where an object is
+     * declared. A type Jackson is told the class of (`@JsonSerialize(as = …)`, `@JsonDeserialize(as = …)`) is one too:
+     * the generator describes a type by its own declaration, as it does at every position.
+     */
+    private fun heldKindOf(rawClass: Class<*>): String? = when {
+        !isOwnClass(rawClass) || StoredQueryTypes.isQueryType(rawClass) || rawClass.isEnum -> null
+        PolymorphicTypes.hasTypeId(rawClass) -> null
+        rawClass.isSealed || rawClass.isAnnotationPresent(Metadata::class.java) && rawClass.kotlin.isSealed ->
+            "a sealed type"
+        rawClass.isInterface -> "an interface"
+        Modifier.isAbstract(rawClass.modifiers) -> "an abstract class"
+        else -> null
+    }
+
+    /** The stop on [rawClass], a type of the [kind] [heldKindOf] finds, met as the type of a value. */
+    private fun heldTypeStop(rawClass: Class<*>, kind: String): String =
+        "Wow's JSON writes a value held as ${rawClass.name}, $kind with no type id, as the class of the value, by " +
+            "that class's own properties, which ${rawClass.simpleName}'s do not say, so its schema would not be what " +
+            "is written: ${declaration(rawClass.name)}, the schema of every class it holds, each @Sensitive value " +
+            "marked (x-wow-sensitive), give it a type id (@JsonTypeInfo) and the classes it holds (@JsonSubTypes, or " +
+            "a sealed type's subclasses), or hold a concrete class."
 
     /** Whether the module declares the schema of [type], a class. */
     fun declares(type: Class<*>): Boolean = type.name in classes

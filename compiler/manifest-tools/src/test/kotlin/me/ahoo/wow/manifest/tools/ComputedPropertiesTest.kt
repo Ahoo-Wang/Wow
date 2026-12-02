@@ -145,7 +145,6 @@ class ComputedPropertiesTest {
     class LabeledState(val id: String) : Keyed {
         override val code: String = "s"
         var label: Label = Label("a")
-        var keyed: Keyed = Label("b")
     }
 
     @Test
@@ -156,11 +155,12 @@ class ComputedPropertiesTest {
             val target = (schema["\$ref"] as? String)?.let { completed.defs[it.substringAfterLast('/')] as Map<*, *> }
             return (target ?: schema)["properties"] as Map<*, *>
         }
-        // Of the state, of a class implementing the interface, and of a property the interface types: Jackson writes
-        // the default getter's property, and the schema holds it, read-only.
+        // Of the state and of a class implementing the interface: Jackson writes the default getter's property, and the
+        // schema holds it, read-only. A property the interface types stops the generation, which cannot know the class
+        // held (#7833, HolderShapesTest).
         val state = propertiesOf(defOf(completed, LabeledState::class.java))
         state.keys.assert().isEqualTo(written.propertyNames().asSequence().toSet())
-        listOf("label", "keyed").forEach { name ->
+        listOf("label").forEach { name ->
             val value = propertiesOf(state[name] as Map<*, *>)
             value.keys.assert().describedAs(name).isEqualTo(written.get(name).propertyNames().asSequence().toSet())
             (value["key"] as Map<*, *>)["readOnly"].assert().describedAs(name).isEqualTo(true)

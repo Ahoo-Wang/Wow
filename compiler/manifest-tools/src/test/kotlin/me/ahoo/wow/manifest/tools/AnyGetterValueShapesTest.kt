@@ -484,8 +484,11 @@ class AnyGetterValueShapesTest {
     }
 
     @Test
-    fun `a raw map in a generic owner holds values of unknown kind and generates as before`() {
-        open(JavaRawBox::class.java)
+    fun `a raw map in a generic owner, keyed by any class, stops the generation`() {
+        // Its keys are Objects, which Wow's JSON writes by their toString (#7833).
+        refusal(JavaRawBox::class.java).assert().contains(
+            "${JavaRawBox::class.java.name}<java.lang.Object>'s any-getter entries: its entries are keyed by java.lang.Object",
+        )
     }
 
     @Test

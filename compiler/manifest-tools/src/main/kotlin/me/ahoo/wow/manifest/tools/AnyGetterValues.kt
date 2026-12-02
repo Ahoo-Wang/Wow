@@ -42,7 +42,8 @@ import java.lang.reflect.WildcardType
  * generator writes the schema of the map's whole declared type, nothing skipped, and its `x-wow-sensitive` is walked as
  * [UnmaskableSensitives] walks a payload's, through references, items, map values, listed subtypes and a recursive
  * type's own. An open class met there is read for its own any-getter in turn. The keys of the any-getter's own map are
- * written as property names, so a sensitive value type keying it is refused too. A write-only sensitive property among
+ * written as property names, so a sensitive value type keying it is refused too, and so is a class Wow's JSON writes
+ * by its `toString` keying it or a map among its values ([MapKeys]). A write-only sensitive property among
  * the values is refused as well, though Wow's JSON does not write it: an entry is answered whole, with nothing removed
  * by name, so a value stored before the mark would be answered as stored.
  *
@@ -53,8 +54,8 @@ import java.lang.reflect.WildcardType
  *
  * What is read is the values' declared type, so the check is as good as the generator's description of it. A value
  * declared exactly `Any?` (or `Object`) or as a JSON tree is not looked into, as a property of that type is not; one
- * declared as an interface, an abstract or open class with no listed subtypes, or a sealed type with no type id is read
- * as declared, so a sensitive value a subtype holds at run time is not seen. Where the generator stops on the values,
+ * declared as an open class is read as itself, so a sensitive value a subclass adds at run time is not seen. Where the
+ * generator stops on the values (an interface, an abstract class or a sealed type with no type id among them, #7833),
  * as it does on a property of their type (a value class, a class written by a serializer of its own or as a
  * `@JsonValue`, or a platform class Wow's JSON writes as no object and no scalar, such as a `Map.Entry`, with no
  * declared schema), the check refuses the class, naming it and its any-getter, then the generator's own reason and way
@@ -65,7 +66,12 @@ internal class AnyGetterValues(
     private val overrides: SchemaOverrides,
 ) {
     /** An any-getter by the [name] Wow's writer gives it, of the use [owner] of its class, its map's type [map]. */
-    private class Held(val owner: ResolvedType, val name: String, val map: ResolvedType) {
+    private class Held(
+        val owner: ResolvedType,
+        val name: String,
+        val map: ResolvedType,
+        val annotations: List<Annotation>,
+    ) {
         /** The use as an author writes it: its class and its type arguments, `Box<Iban>`. */
         val label: String = nameOf(owner)
     }
@@ -92,7 +98,9 @@ internal class AnyGetterValues(
         val anyGetter = description.findAnyGetter() ?: return
         val name = written() ?: return
         val owner = plain(type)
-        held.getOrPut(owner) { Held(owner, name, resolved(owner, anyGetter.annotated)) }
+        held.getOrPut(owner) {
+            Held(owner, name, resolved(owner, anyGetter.annotated), anyGetter.annotated.annotations.asList())
+        }
     }
 
     /**
@@ -137,6 +145,8 @@ internal class AnyGetterValues(
     private fun foundIn(held: Held, generate: (String, ResolvedType) -> Map<String, Any?>): Found? {
         ReferenceTypes.firstAmongValues(held.map)?.let { return Found.Reference(nameOf(it)) }
         keywords.sensitiveTypeIn(held.map)?.let { return Found.Sensitive("the @Sensitive value type ${it.name}") }
+        // Its keys are names beside the class's properties, a map's among its values a value's: neither is masked.
+        keywords.keyStopIn(held.map, held.annotations)?.let { return Found.Unread("its entries are keyed by $it") }
         keywords.heldGenericallyIn(held.map)?.let { (wrapper, type) ->
             return Found.Sensitive(
                 "the @Sensitive value type ${type.name} through the type parameter of the generic value class " +
