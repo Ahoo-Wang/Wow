@@ -114,6 +114,36 @@ class PayloadMasks(
         return mask(MaskKey(type.context, aggregate.state.schema, revealsDisplay), state)
     }
 
+    /**
+     * Compiles the masks of each payload [manifest] names, a state and each event's body, with [strategies], a read's
+     * and a writer's, as their first read and first published record would (#7725), and keeps them. The host calls it
+     * where it assembles its read side, as the node starts: a payload no read could answer (a mask strategy no resolver
+     * supplies among them, which the fragment's own check at the start cannot see) fails the start rather than every
+     * read of it, an [IllegalStateException] listing each, naming the aggregate, the payload, its schema and the read
+     * side's reason. A failure that is no refusal fails as itself ([PayloadSchemaCompiler.refusalOf]).
+     */
+    @Suppress("TooGenericExceptionCaught") // Each failure is asked whether it is a refusal; any other is thrown again.
+    fun requireCompiled() {
+        val refusals = manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { aggregate ->
+                val owner = "${context.name}.${aggregate.name}"
+                listOf("the state of $owner" to aggregate.state.schema) +
+                    aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
+            }.mapNotNull { (payload, schema) ->
+                try {
+                    masker(MaskKey(context.name, schema))
+                    masker(MaskKey(context.name, schema, prunes = false))
+                    null
+                } catch (failure: RuntimeException) {
+                    PayloadSchemaCompiler.refusalOf("$payload, $schema", failure)
+                }
+            }
+        }
+        check(refusals.isEmpty()) {
+            "The read side refuses payloads of the node's Manifest:\n" + refusals.joinToString("\n") { "- $it" }
+        }
+    }
+
     override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode)? {
         val aggregate = aggregate(type) ?: return null
         return maskOf(MaskKey(type.context, aggregate.state.schema, revealsDisplay, prunes = false))

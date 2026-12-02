@@ -21,6 +21,7 @@ import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QuerySchemaMerger
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.read.PayloadSchemaReader
@@ -34,22 +35,47 @@ import me.ahoo.wow.spi.read.PayloadSchemaReader
  * a write-only property below a union, ...) fails the start, rather than the payload's first read.
  *
  * The start compiles with every custom mask strategy resolved ([ANY_STRATEGY]): the strategies are the application's,
- * registered where the node builds its masks, not the fragment's; one no resolver supplies is refused there, as before.
+ * registered where the host assembles its read side, which compiles the node's own payloads' masks with them at the
+ * start too ([PayloadMasks.requireCompiled]).
+ *
+ * A refusal is the read side's own ([reasonOf]); any other failure of the compile is a defect, not the fragment's, and
+ * fails as itself.
  */
 @InternalWowApi
 class PayloadSchemaCompiler : PayloadSchemaReader {
-    @Suppress("TooGenericExceptionCaught") // Whatever the compile refuses, the start says it.
+    @Suppress("TooGenericExceptionCaught") // Each failure is asked whether it is a refusal; any other is thrown again.
     override fun refusal(defs: Map<String, Any?>, context: String, schema: String): String? = try {
         compile(defs, context, schema, ANY_STRATEGY)
         null
-    } catch (refused: RuntimeException) {
-        "${refused.message}"
+    } catch (failure: RuntimeException) {
+        reasonIn(failure)
     }
 
     internal companion object {
         /** Resolves every name, to the built-in mask: the start compiles a schema, and masks nothing. */
         private val ANY_STRATEGY = KeepMaskStrategy().let { strategy -> MaskStrategyResolver { strategy } }
         private const val REF = "\$ref"
+
+        /**
+         * The read side's reason when [failure] is its refusal of a schema, its message: a [QuerySchemaException] (the
+         * reader's conflicts, a model's validation) or an [IllegalArgumentException] (a `require` of what it reads, an
+         * `x-wow-index` that is no array). Null for any other failure, or one that says nothing: a defect, not the
+         * schema's.
+         */
+        fun reasonOf(failure: RuntimeException): String? =
+            failure.message?.takeIf { failure is QuerySchemaException || failure is IllegalArgumentException }
+
+        /** The reason of [failure], the read side's refusal ([reasonOf]); a failure that is no refusal is thrown again. */
+        fun reasonIn(failure: RuntimeException): String = reasonOf(failure) ?: throw failure
+
+        /**
+         * [failure] of the read side's compile of [what], said as the start says a refusal (`<what>: <reason>`); a
+         * failure that is no refusal ([reasonOf]) fails as itself instead, [what] named and the failure kept as the
+         * cause.
+         */
+        fun refusalOf(what: String, failure: RuntimeException): String = reasonOf(failure)
+            ?.let { "$what: ${it.removeSuffix(".")}" }
+            ?: throw IllegalStateException("The read side failed on $what: $failure", failure)
 
         /** The root every payload is compiled below, a snapshot's `state`. */
         val PAYLOAD = QueryField(SnapshotFields.STATE)

@@ -58,13 +58,14 @@ class HostReadSideModelsTest {
     fun `a malformed x-wow-index fails the start, naming the snapshot model`() {
         val loader = vault.loader(lockerKeywords = mapOf("x-wow-index" to "owner"))
         vault.failure(loader, Running.READS).assert()
-            .contains("the snapshot model of vault.locker: x-wow-index of vault.locker must be an array.")
+            .contains("the snapshot model of vault.locker: x-wow-index of vault.locker must be an array")
     }
 
     @Test
     fun `an alias in an event's body fails the start, naming the events model`() {
-        val owner = mapOf("type" to "string", "x-wow-alias" to listOf("holder"))
-        vault.failure(vault.loader(rented = mapOf("owner" to owner)), Running.READS).assert()
-            .contains("the events model of vault.locker: ")
+        // The events model's own field: an alias may not name another field.
+        val owner = mapOf("type" to "string", "x-wow-alias" to listOf("aggregateId"))
+        vault.failure(vault.loader(rented = mapOf("owner" to owner), queriesEvents = true), Running.READS).assert()
+            .contains("the events model of vault.locker: Query field alias [aggregateId] names another field")
     }
 }

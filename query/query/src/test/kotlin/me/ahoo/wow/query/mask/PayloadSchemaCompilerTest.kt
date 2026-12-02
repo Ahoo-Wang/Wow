@@ -20,7 +20,6 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
-import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.spi.read.PayloadSchemaReader
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -108,10 +107,22 @@ class PayloadSchemaCompilerTest {
     }
 
     @Test
-    fun `a compile that fails otherwise than by a refusal fails as itself`() {
-        val defs = mapOf("a.Wallet" to mapOf("type" to "object", "properties" to "oops"))
-        assertThrows<RuntimeException> { compiler.refusal(defs, "a", Manifest.schemaRef("a.Wallet")) }
-            .assert().isNotInstanceOf(QuerySchemaException::class.java)
+    fun `a failure that is no refusal fails as itself, and the start names what it was compiling`() {
+        val defect = ClassCastException("a defect")
+        assertThrows<ClassCastException> { PayloadSchemaCompiler.reasonIn(defect) }.assert().isSameAs(defect)
+        PayloadSchemaCompiler.reasonIn(IllegalArgumentException("refused.")).assert().isEqualTo("refused.")
+        assertThrows<IllegalStateException> { PayloadSchemaCompiler.refusalOf("the state of a.wallet", defect) }
+            .also { it.message.assert().isEqualTo("The read side failed on the state of a.wallet: $defect") }
+            .cause.assert().isSameAs(defect)
+        PayloadSchemaCompiler.refusalOf("the state of a.wallet", QuerySchemaConflictException("refused at [state]."))
+            .assert().isEqualTo("the state of a.wallet: refused at [state]")
+    }
+
+    @Test
+    fun `a malformed schema is a refusal of the read side, not a defect`() {
+        val defs = mapOf("a.Wallet" to mapOf("type" to "object", "properties" to mapOf("a" to "oops")))
+        compiler.refusal(defs, "a", Manifest.schemaRef("a.Wallet")).assert()
+            .isEqualTo("Invalid Manifest schema [schema] at [state.a].")
     }
 
     @Test

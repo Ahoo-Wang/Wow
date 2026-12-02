@@ -109,6 +109,20 @@ class QuerySchemaCatalog(
             compiler.compile(QuerySchemaContext(it, QueryModel.SNAPSHOT), InMemoryQueryStorageAdapter)
         }
 
+    /**
+     * [aggregateType]'s [model] compiled from its declarations over the in-memory storage's facts, as [policyProvider]
+     * compiles the snapshot model: what the model refuses of its declarations alone (an alias, a deprecation, an
+     * `x-wow-index`, a root of several kinds), reading no storage, whatever backend serves it. The node's start asks
+     * it of its own aggregates' snapshot and `events` models (#7725); a storage's own facts are checked where the model
+     * is compiled over them.
+     */
+    suspend fun declaredSchema(aggregateType: AggregateType, model: QueryModel): QueryModelSchema =
+        if (model == QueryModel.SNAPSHOT) {
+            policyProvider(aggregateType).schema()
+        } else {
+            compiler.compile(QuerySchemaContext(aggregateType, model), InMemoryQueryStorageAdapter).schema()
+        }
+
     /** The current schema of [aggregateType]'s [model]. */
     suspend fun schema(aggregateType: AggregateType, model: QueryModel): QueryModelSchema =
         provider(aggregateType, model).schema()

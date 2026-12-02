@@ -37,13 +37,14 @@ class VaultFragments(private val classPath: File) {
     /**
      * A class loader over the vault's module, the locker's state holding [locker] and `LockerRented` [rented] beside
      * their `owner` (which each may replace), the state's schema holding [lockerKeywords] too, [publishes] the
-     * locker's stream or not.
+     * locker's stream or not, and with [queriesEvents] its `events` model listed, so queried.
      */
     fun loader(
         locker: Map<String, Any?> = emptyMap(),
         lockerKeywords: Map<String, Any?> = emptyMap(),
         rented: Map<String, Any?> = emptyMap(),
         publishes: Boolean = false,
+        queriesEvents: Boolean = false,
     ): ClassLoader {
         val source = File(checkNotNull(javaClass.getResource("/host-test-vault/")).toURI())
         source.copyRecursively(classPath, overwrite = true)
@@ -54,7 +55,10 @@ class VaultFragments(private val classPath: File) {
         val defs = tree.getValue("\$defs") as Map<*, *>
         val contexts = (tree.getValue("contexts") as List<*>).map { context ->
             val published = listOf(mapOf("aggregate" to "locker", "topic" to "wow.vault.locker.state"))
-            (context as Map<*, *>) + ("published" to if (publishes) published else emptyList())
+            val aggregates = ((context as Map<*, *>)["aggregates"] as List<*>).map { aggregate ->
+                (aggregate as Map<*, *>) + ("queries" to if (queriesEvents) listOf(EVENTS_QUERY) else emptyList())
+            }
+            context + ("published" to if (publishes) published else emptyList()) + ("aggregates" to aggregates)
         }
         val written = defs + (LOCKER to owned(locker) + lockerKeywords) + (RENTED to owned(rented))
         WowJson.mapper.writeValue(fragment, tree + ("contexts" to contexts) + ("\$defs" to written))
@@ -90,5 +94,9 @@ class VaultFragments(private val classPath: File) {
         const val LOCKER = "me.ahoo.wow.spring.boot.Locker"
         const val RENTED = "me.ahoo.wow.spring.boot.LockerRented"
         val SENSITIVE = mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to "confidential"))
+        private val EVENTS_QUERY = mapOf(
+            "model" to "events",
+            "routes" to listOf("POST", "GET").map { mapOf("method" to it, "path" to "/vault/locker/events/query") },
+        )
     }
 }

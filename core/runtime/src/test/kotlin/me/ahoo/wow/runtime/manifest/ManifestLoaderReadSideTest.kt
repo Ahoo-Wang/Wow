@@ -86,8 +86,8 @@ class ManifestLoaderReadSideTest {
         val reader = Recording(refused = setOf("Account", "Deposited"))
         val loader = ManifestLoader(classLoader(accountManifest(null, "bank")), mapper, listOf(reader))
 
-        val advice = "; generate the fragment with the Wow Gradle plugin, which refuses such a schema saying what " +
-            "to change, or change the schema as the read side says"
+        val advice = "; change the schema as the read side says, in the fragment or in the declaration the build " +
+            "generates it from"
         problems(loader).assert().containsExactly(
             "fragment META-INF/wow/manifest/bank.json: the read side refuses the state of bank.account, " +
                 "#/\$defs/Account: no Account at [state]$advice",

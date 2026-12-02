@@ -192,7 +192,9 @@ internal class NodePublicPort {
     /**
      * The response masks of the state reads and the `events` model: the Manifest's sensitive fields, with
      * the application's [MaskStrategyResolver] for its custom strategies, as the snapshot queries mask them; a
-     * schedule's command by its command type's schema, the peer contracts' for a command of another context.
+     * schedule's command by its command type's schema, the peer contracts' for a command of another context. Each own
+     * payload's masks are compiled as it is built ([PayloadMasks.requireCompiled]), so one no read could answer fails
+     * the start.
      */
     @Bean
     @ConditionalOnMissingBean
@@ -205,7 +207,9 @@ internal class NodePublicPort {
         manifest,
         strategies.getIfAvailable { MaskStrategyResolver.NONE },
         contracts.peers.map { it.manifest },
-    )
+        // The masks of every own payload, compiled now with the application's strategies: a payload no read could
+        // answer fails the start, read or published (#7725).
+    ).also(PayloadMasks::requireCompiled)
 
     /**
      * The security schemes the caller resolver accepts ([WowOpenApiSecurity.of]), which `GET /wow/openapi` declares,

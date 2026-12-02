@@ -50,12 +50,17 @@ import tools.jackson.databind.json.JsonMapper
  * A fragment whose references all hold is held to what the read side compiles too (#7725): each state and each event's
  * body it names is asked of [readers], the read side's compile of a payload as its first read runs it, and one a reader
  * refuses fails the start, a [ManifestLoadException] line naming the fragment, the payload and the read side's reason,
- * which names the place, listed with the others. So a fragment the read side refuses fails every node's start, whether
- * it serves reads or publishes its stream, rather than the first read of the payload or the sinks' assembly. A command
- * is not asked: a stored scheduled command whose schema the read side does not compile is answered `null`, and its
- * schedule still fires. The build refuses the same shapes in what it completes, so only a fragment it did not write
- * holds one. The read side's compile is [readers] ([PayloadSchemaReader]), by default the readers on [classLoader]:
- * the query side's, where the node has one; a node without one has no read side, and its start asks nothing.
+ * which names the place, listed with the others; a reader that fails otherwise than by a refusal fails the start as
+ * itself, naming the fragment and the payload. So a fragment the read side refuses fails every node's start, whether it
+ * serves reads or publishes its stream, rather than the first read of the payload, the sinks' assembly (a state's) or
+ * an event's first published record. This is the floor: it asks what the fragment alone decides, every custom mask
+ * strategy taken as registered; where the host assembles its read side, it compiles the payloads' masks with the
+ * application's strategies and the query models at the start too. A command is not asked: a stored scheduled command
+ * whose schema the read side does not compile is answered `null`, and its schedule still fires. The build refuses most
+ * such shapes in what it completes, not all (a query annotation's pattern, scale or currency it writes unchecked,
+ * #7765), so a fragment it wrote may be refused here too. The read side's compile is [readers] ([PayloadSchemaReader]),
+ * by default the readers on [classLoader]: the query side's, where the node has one; a node without one has no read
+ * side, and its start asks nothing.
  */
 @InternalWowApi
 class ManifestLoader(
@@ -115,14 +120,34 @@ class ManifestLoader(
                 listOf("the state of $owner" to aggregate.state.schema) +
                     aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
             }.mapNotNull { (payload, schema) ->
-                readers.firstNotNullOfOrNull { it.refusal(fragment.manifest.defs, context.name, schema) }
+                readers.firstNotNullOfOrNull { ask(it, fragment, context.name, payload, schema) }
                     ?.let { reason ->
                         "fragment ${fragment.source}: the read side refuses $payload, $schema: " +
-                            "${reason.removeSuffix(".")}; generate the fragment with the Wow Gradle plugin, which " +
-                            "refuses such a schema saying what to change, or change the schema as the read side says"
+                            "${reason.removeSuffix(".")}; change the schema as the read side says, in the fragment " +
+                            "or in the declaration the build generates it from"
                     }
             }
         }
+
+    /**
+     * [reader]'s refusal of [payload] of [fragment], its schema [schema] of [context]; a failure that is no refusal
+     * fails the start as itself, naming the fragment and the payload, with the failure as its cause.
+     */
+    @Suppress("TooGenericExceptionCaught") // A reader's defect, whatever its type, fails the start as itself.
+    private fun ask(
+        reader: PayloadSchemaReader,
+        fragment: ManifestFragment,
+        context: String,
+        payload: String,
+        schema: String,
+    ): String? = try {
+        reader.refusal(fragment.manifest.defs, context, schema)
+    } catch (failure: RuntimeException) {
+        throw IllegalStateException(
+            "fragment ${fragment.source}: the read side failed on $payload, $schema: $failure",
+            failure,
+        )
+    }
 
     /** The Manifest of the service named [service]; see [load]. */
     fun load(service: String): Manifest = load(ServiceInfo(service))
