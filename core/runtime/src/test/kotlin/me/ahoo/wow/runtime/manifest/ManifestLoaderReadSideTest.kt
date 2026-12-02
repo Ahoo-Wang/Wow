@@ -34,6 +34,18 @@ class RefusingReader : PayloadSchemaReader {
         "refused at [state]"
 }
 
+/** A read side, as a module registers one on the class path, that compiles every payload, recording each it is asked. */
+class AcceptingReader : PayloadSchemaReader {
+    override fun refusal(defs: Map<String, Any?>, context: String, schema: String): String? {
+        asked += schema
+        return null
+    }
+
+    companion object {
+        val asked: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+    }
+}
+
 /**
  * The start holds each own fragment to what the read side compiles (#7725): each state and each event's body it names,
  * asked of the read side, a refusal failing the start beside the fragments' other problems, naming the fragment, the
@@ -107,10 +119,38 @@ class ManifestLoaderReadSideTest {
     @Test
     fun `the read side is the one the class path registers, and a node without one asks nothing`() {
         val loader = classLoader(accountManifest(null, "bank"))
-        ManifestLoader(loader).load(NODE_SERVICE).contexts.map { it.name }.assert().containsExactly("bank")
+        val services = File(classPath, "META-INF/services/${PayloadSchemaReader::class.java.name}")
+        AcceptingReader.asked.clear()
 
-        val services = "META-INF/services/${PayloadSchemaReader::class.java.name}"
-        write(services, RefusingReader::class.java.name.toByteArray())
+        // One that compiles each payload is asked of each, and the node starts.
+        write(services.relativeTo(classPath).path, AcceptingReader::class.java.name.toByteArray())
+        ManifestLoader(loader).load(NODE_SERVICE).contexts.map { it.name }.assert().containsExactly("bank")
+        AcceptingReader.asked.assert().containsExactly("#/\$defs/Account", "#/\$defs/Deposited")
+
+        // Without one, none is asked, and the node starts all the same.
+        services.delete().assert().isTrue()
+        ManifestLoader(loader).load(NODE_SERVICE).contexts.map { it.name }.assert().containsExactly("bank")
+        AcceptingReader.asked.assert().hasSize(2)
+
+        write(services.relativeTo(classPath).path, RefusingReader::class.java.name.toByteArray())
         problems(ManifestLoader(loader)).assert().hasSize(2).allSatisfy { it.assert().contains(": refused at [") }
+    }
+
+    @Test
+    fun `a read side that fails otherwise than by a refusal fails the start as itself, naming the fragment`() {
+        val defect = ClassCastException("a defect of the read side")
+        val loader = ManifestLoader(
+            classLoader(accountManifest(null, "bank")),
+            mapper,
+            listOf(PayloadSchemaReader { _, _, _ -> throw defect }),
+        )
+
+        val failure = assertThrows<IllegalStateException> { loader.load(NODE_SERVICE) }
+        failure.assert().isNotInstanceOf(ManifestLoadException::class.java)
+        failure.message.assert().isEqualTo(
+            "fragment META-INF/wow/manifest/bank.json: the read side failed on the state of bank.account, " +
+                "#/\$defs/Account: java.lang.ClassCastException: a defect of the read side",
+        )
+        failure.cause.assert().isSameAs(defect)
     }
 }

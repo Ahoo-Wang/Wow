@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
+import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.spi.read.PayloadSchemaReader
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -93,6 +94,24 @@ class PayloadSchemaCompilerTest {
         assertThrows<QuerySchemaConflictException> {
             PayloadMasks(manifest).state(AggregateType("a", "wallet"), JsonNodeFactory.instance.objectNode())
         }.message.assert().contains("Mask strategy [pan] is not registered.")
+    }
+
+    @Test
+    fun `a refusal is the read side's own, said by its message, and anything else is no refusal`() {
+        PayloadSchemaCompiler.reasonOf(QuerySchemaConflictException("refused at [state.a]."))
+            .assert().isEqualTo("refused at [state.a].")
+        PayloadSchemaCompiler.reasonOf(IllegalArgumentException("x-wow-index must be an array."))
+            .assert().isEqualTo("x-wow-index must be an array.")
+        PayloadSchemaCompiler.reasonOf(IllegalArgumentException()).assert().isNull()
+        PayloadSchemaCompiler.reasonOf(ClassCastException("a defect")).assert().isNull()
+        PayloadSchemaCompiler.reasonOf(IllegalStateException("a defect")).assert().isNull()
+    }
+
+    @Test
+    fun `a compile that fails otherwise than by a refusal fails as itself`() {
+        val defs = mapOf("a.Wallet" to mapOf("type" to "object", "properties" to "oops"))
+        assertThrows<RuntimeException> { compiler.refusal(defs, "a", Manifest.schemaRef("a.Wallet")) }
+            .assert().isNotInstanceOf(QuerySchemaException::class.java)
     }
 
     @Test
