@@ -216,9 +216,12 @@ class EshopLedgerOpsTest {
         const val PAYMENT_DATABASE = "eshop_payment"
         const val OPS_DATABASE = "wow_ops"
 
-        /** The ops service's callers, as its header resolver reads them (a deployment's are CoSec's). */
-        val OPERATOR = mapOf("Wow-User" to "olivia", "Wow-Roles" to "ops.operator")
-        val VIEWER = mapOf("Wow-User" to "victor")
+        /**
+         * The ops service's callers, as its header resolver reads them (a deployment's are CoSec's): of the platform's
+         * tenant, where every tenant's parked entries are and the ops roles count (#7510).
+         */
+        val OPERATOR = mapOf("Wow-User" to "olivia", "Wow-Tenant" to "(platform)", "Wow-Roles" to "ops.operator")
+        val VIEWER = mapOf("Wow-User" to "victor", "Wow-Tenant" to "(platform)")
         val DEADLINE: Duration = Duration.ofSeconds(90)
         val POLL: Duration = Duration.ofMillis(200)
     }

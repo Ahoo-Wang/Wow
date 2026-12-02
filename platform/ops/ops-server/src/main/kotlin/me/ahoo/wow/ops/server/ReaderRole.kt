@@ -25,9 +25,11 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
  * service serves is an entry, and every entry is in the platform's tenant, `(platform)`, whose callers alone hold the
  * roles ([OpsRoles.PLATFORM]).
  *
- * An entry is a resource of that tenant (`Ownership.TENANT`): no caller's owner restricts its reads, so the default
- * rule lets every signed-in caller of the tenant read them all, an owner-level one (a principal with no ops role)
- * as a tenant-level one. The roles are what keeps them to the operators and viewers: who reads, not which rows.
+ * An entry is a resource of that tenant (`Ownership.TENANT`): no caller's owner restricts its reads, and the type's
+ * fixed tenant narrows every caller's read to it, whatever the caller's own tenant, so the default rule lets every
+ * signed-in caller read them all, an owner-level one (a principal with no ops role) as a tenant-level one. The roles,
+ * which only a caller of `(platform)` holds, are what keeps them to the operators and viewers: who reads, not which
+ * rows. So this decides every read, whether or not CoSec decides the commands (#7510).
  */
 class ReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization =

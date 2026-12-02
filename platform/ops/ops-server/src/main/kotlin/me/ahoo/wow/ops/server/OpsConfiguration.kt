@@ -42,9 +42,12 @@ import org.springframework.context.annotation.Configuration
  * action is authorized here, as `ops.parked.Retry` and the others: the owning service runs the ledger command
  * the saga sends it through its command topic, and guards its own operator routes (`/wow/ops/parked`) itself.
  *
- * What each caller may read, decided alike: CoSec's policies of the query routes' paths where CoSec decides and its
- * authorizer is on, else a reader's role among its CoSec roles ([ReaderRole]); a caller with neither role reads
- * nothing. The entries are the platform tenant's, so a caller's owner keeps none of them from it.
+ * What each caller may read: a reader's role among its CoSec roles ([ReaderRole]), whoever decides the commands; a
+ * caller with neither role reads nothing. Where CoSec decides the requests itself, its policies of the query routes'
+ * paths decide first, at its filter, and the role is still asked: every read of the entries is narrowed to the platform
+ * tenant whatever the reader's own (a fixed tenant), so CoSec's policies alone would open every tenant's entries to a
+ * principal of any tenant they permit (#7510). The entries are the platform tenant's, so a caller's owner keeps none of
+ * them from it.
  *
  * Where the callers are: the ops roles are platform roles ([OpsRoles.PLATFORM], [opsPlatformRoles]), so only a caller
  * of the platform's tenant, `(platform)`, where the services' ledgers publish every tenant's entries, holds one; the
@@ -66,12 +69,11 @@ class OpsConfiguration {
         if (cosec.ifAvailable == null) OperatorRole() else CommandAuthorizer.ALLOW_ALL
 
     /**
-     * Who reads the entries: no objection when CoSec decides ([CoSecCommandAuthorizer]: its policies of the query
-     * routes, which it decides as their paths); otherwise the reader roles decide ([ReaderRole]).
+     * Who reads the entries: the reader roles ([ReaderRole]), platform roles, whether or not CoSec decides; where it
+     * does, its policies of the query routes' paths decide before them (see the class).
      */
     @Bean
-    fun opsReaderRole(cosec: ObjectProvider<CoSecCommandAuthorizer>): ReadAuthorizer =
-        if (cosec.ifAvailable == null) ReaderRole() else ReadAuthorizer.ALLOW_ALL
+    fun opsReaderRole(): ReadAuthorizer = ReaderRole()
 
     /** The service's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean

@@ -158,7 +158,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 - **让它的 Saga、反应器和定时器追上。** 每个读取自己上下文日志的 Saga 与反应器的 `wow.subscription.backlog` 为 0，`wow.subscription.parked.aggregates` 为 0，升级期间也没有到期的定时器。读取另一个上下文主题的 Saga 或反应器不会从它到达的检查点继续：它按起点读取重新创建的主题（[Kafka 上发布的事件流](#published-streams-on-kafka)）。Wow 为处理函数发出的命令、决策函数的调用和定时器派生的请求 ID 在本版本中变了，Wow 给自己的命令的 ID 也以 `wow:` 开头：升级前处理过、升级后又被处理一次的提交或定时器，会以目标认不出的 ID 把它的命令再发一次。
 - **先升级被调用的服务，再升级调用方。** 节点先于它的客户端升级，而通过公开端口以用户模式调用另一个服务的服务就是它的客户端（[HTTP API](../reference/http)）。内部端口仍能读取下一个次版本的对端发来的内容。
-- **ops 服务与向它发布的服务一起升级。** 停放条目最近一次自动重试改名为 `lastRetryAt`，改名前后双方互相拒绝对方的记录；双方都运行本版本之后，服务会重新发布它的条目（[存储与格式](#stores-and-formats)）。
+- **ops 服务与向它发布的服务一起升级。** 停放条目最近一次自动重试改名为 `lastRetryAt`，改名前后双方互相拒绝对方的记录；双方都运行本版本之后，服务会重新发布它的条目（[存储与格式](#stores-and-formats)）。预发布版的台账还会发布到默认租户 `(0)`，本版本的 ops 服务拒绝这样的记录（[安全](#security)）。
 - **预发布版的节点与本版本的节点之间不会转发。** 节点拒绝它读不了的格式的转发（`refused: "unknown-format"`）以及根本读不了的转发（`refused: "malformed"`，原先答 400），于是发送方自己执行命令。它对另一种格式的等待信号和 `Wow-Call` 答 400（`wow.command.malformed`），并把另一种格式的转发回复读作结果未知。集群通道的转发与回复用 `format` 指明格式，原先是 `v`，`Wow-Call` 也带上格式。因过大被拒绝的一批等待信号会对半拆开重发，而不是丢弃。所有结构都是格式 1，所以本版本的节点之间没有任何变化。
 - **Kafka。** 发布或读取状态主题、或从命令主题接收命令的服务，按[Kafka 上发布的事件流](#published-streams-on-kafka)去做。
 
@@ -394,7 +394,7 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 请声明租户列，声明 `"lineage": "source"`（默认值），并以 `"id": "aggregate_id"` 绑定该表的聚合，由承载该聚合的节点提供。只有当数据集后端从 Manifest 读取 sink 的表时，节点才会检查：没有 Manifest，或使用应用自己的数据集绑定时，节点会记录一次日志，说明这样的数据集按声明提供而未经检查。基于其他表的数据集不受影响。
 
-**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的条目不会被带过来：每个服务的台账在下一次扫描时重新发布它的停放条目。
+**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在该租户的 CoSec 文档中；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，已解决的条目及其历史留在 `(0)` 中，没有读者看得到。
 
 ### HTTP 与 problem {#http-and-problems}
 

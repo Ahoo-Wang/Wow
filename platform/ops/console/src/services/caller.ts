@@ -60,12 +60,19 @@ export function parseRoles(value: string): string[] {
     .filter((role) => role !== "");
 }
 
-/** Whether `caller` may act on the entries, as the service decides it. */
+/**
+ * Whether `caller` holds the role that acts on the entries. The service also
+ * requires the platform's tenant, where the role counts, and refuses it to a
+ * caller of any other with a problem that says so.
+ */
 export function isOperator(caller: OpsCaller | null): boolean {
   return caller?.roles.includes(OPERATOR_ROLE) ?? false;
 }
 
-/** Whether `caller` may read the entries, as the service decides it: an operator reads what it acts on. */
+/**
+ * Whether `caller` holds a role that reads the entries: an operator reads what
+ * it acts on. The service also requires the platform's tenant ({@link isOperator}).
+ */
 export function isReader(caller: OpsCaller | null): boolean {
   return isOperator(caller) || (caller?.roles.includes(VIEWER_ROLE) ?? false);
 }
