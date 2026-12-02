@@ -38,8 +38,9 @@ import me.ahoo.wow.spi.SystemCommandSet
  * [Creation.NONE].
  *
  * [vouched] says whether a calling service stated the caller: a caller's request made through a service's call (#7692),
- * which carries the caller's tenant, scope, subject, reach and application and no roles or other attribute. An
- * authorizer that decides by what a credential proves, such as CoSec's, denies such a caller.
+ * or one another service relayed through this service's command topic, which its intake authorizes (#7739). Either
+ * carries the caller's tenant, scope, subject, reach and application and no roles or other attribute. An authorizer
+ * that decides by what a credential proves, such as CoSec's, denies such a caller.
  */
 class CommandAction @InternalWowApi constructor(
     val type: CommandType,

@@ -14,7 +14,9 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalCommand
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
@@ -23,8 +25,10 @@ import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
+import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -35,7 +39,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * ([me.ahoo.wow.runtime.command.CommandIntake]). Each is sent for an acting tenant, the tenant of what made it (the
  * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). A caller's request
  * another service relayed through the topic is admitted as that caller's first ([callerRefusalOf], [asItsCallers],
- * #7676). Before the command runs, in this order:
+ * #7676), and one a relaying node marked as one is authorized by the node's [authorizer] as a caller a calling service
+ * vouches for (#7739), all before its body is read. Before the command runs, in this order:
  *
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
@@ -99,22 +104,44 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Why [command], a caller's request another service relayed through the command topic, is refused by this node's
-     * caller admission (#7676), or null when it is not: [CallerAdmission.admit] by [tenants], as this node's port
-     * admits that caller, the caller acting in [target], the target its request named
-     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), and its ref naming its tenant unless that is the [acting] one.
-     * So a target the caller may not name, a tenant its type does not take, the platform tenant from a caller of
-     * another, a ref naming another tenant and a subject the framework reserves are refused here, by this node's
-     * policy, whatever the relaying node's is. Its authorizer is not asked (#7739). A command with no target is
-     * admitted with its caller as written, an older relaying node's caller moved to where it acts or a producer's,
-     * whose reach is not checked again. A command with no caller (a saga's, a timer's, a producer's that names none) is
-     * not one: null.
+     * Why the command [wire] holds, of [type] of [model], is refused by this node's caller admission (#7676) or, for a
+     * caller's request a relaying node marked as one ([CommandWire.relayed]), by its [authorizer] (#7739); null when
+     * neither refuses it. Both are decided from what the record says beside its body, before its body is read.
+     *
+     * 1. A command that carries a caller is admitted by [CallerAdmission.admit] with [tenants], as this node's port
+     *    admits that caller, the caller acting in the target its request named ([CommandWire.target]), and its ref
+     *    naming its tenant unless that is the one it was sent for ([CommandWire.actingTenant]). So a target the caller
+     *    may not name, a tenant its type does not take, the platform tenant from a caller of another, a ref naming
+     *    another tenant and a subject the framework reserves are refused here, by this node's policy, whatever the
+     *    relaying node's is. A command with no target is admitted with its caller as written, an older relaying node's
+     *    caller moved to where it acts or a producer's, whose reach is not checked again.
+     * 2. A marked one is then authorized as this node's port authorizes a caller's request
+     *    ([me.ahoo.wow.runtime.admission.CommandGateway], step 3), and as a call in service mode is (#7692): the caller
+     *    as the relaying node authenticated it, told that it is one a calling service vouches for
+     *    ([CommandAction.vouched]), which carries no roles nor attributes; the ref in the tenant step 1 decided, the
+     *    aggregate id the record names ([me.ahoo.wow.runtime.admission.CommandGateway.UNADDRESSED] for a creation that
+     *    names none), the scope step 1 decided, and the creation of its decide function. A denial is answered with its
+     *    own code and words, as the port answers it. The relaying node authorized it too, by its own authorizer; its
+     *    answer decides nothing here.
+     *
+     * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
+     * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
+     * caller, which is no caller's request. A command with no caller is admitted: null.
      */
-    fun callerRefusalOf(command: Command<*>, target: TargetScope?, acting: String?): ErrorInfo? =
-        when (val answer = callerAnswerOf(command, target, acting)) {
-            is CallerAdmission.Refused -> ErrorInfo(answer.code, answer.message)
-            else -> null
+    suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): ErrorInfo? {
+        val caller = wire.caller?.caller() ?: return null
+        val origin = when (val answer = callerAnswerOf(wire.ref, caller, wire.target, wire.actingTenant)) {
+            is CallerAdmission.Refused -> return ErrorInfo(answer.code, answer.message)
+            is CallerAdmission -> answer
         }
+        if (!wire.relayed) {
+            return null
+        }
+        val ref = wire.ref.type.ref(origin.tenantId, wire.ref.id)
+        val creation = model.decider(type.type)?.creation ?: Creation.NONE
+        return authorizer.refusalOf(caller, CommandAction(type, ref, origin.scope, creation, vouched = true))
+            ?.let { ErrorInfo(it.code, it.message) }
+    }
 
     /**
      * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
@@ -130,7 +157,7 @@ internal class ServiceCommandAdmission(
      */
     fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
         val caller = command.caller ?: return command
-        val origin = callerAnswerOf(command, target, acting) as CallerAdmission
+        val origin = callerAnswerOf(command.ref, caller, target, acting) as CallerAdmission
         val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
         return command.copyWith(
             ref = ref,
@@ -141,18 +168,14 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * Whether the command type [name] (or a former name of it) of [model] is an internal command (`@InternalCommand`,
-     * its class's own mark), which this context answers as one it does not have to a caller's request a relaying node
-     * relayed (#7676); false for a name it does not know.
+     * Whether [type] is an internal command (`@InternalCommand`, its class's own mark), which this context answers as
+     * one it does not have to a caller's request a relaying node relayed (#7676).
      */
-    fun internal(model: AggregateModel<*>, name: String): Boolean =
-        model.findCommandType(name)?.type?.isAnnotationPresent(InternalCommand::class.java) == true
+    fun internal(type: CommandType): Boolean = type.type.isAnnotationPresent(InternalCommand::class.java)
 
-    private fun callerAnswerOf(command: Command<*>, target: TargetScope?, acting: String?): CallerAnswer? {
-        val caller = command.caller ?: return null
-        val ref = command.ref
-        return CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
-    }
+    /** [CallerAdmission.admit] of [caller], sending a command to [ref] for the [acting] tenant, acting in [target]. */
+    private fun callerAnswerOf(ref: AggregateRef, caller: Caller, target: TargetScope?, acting: String?): CallerAnswer =
+        CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
 
     /**
      * The aggregate [command], sent for the [acting] tenant, goes to: its ref in the tenant [tenants] gives it; null
