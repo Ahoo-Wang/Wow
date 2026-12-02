@@ -104,10 +104,8 @@ internal class Transformations(
         // Admitted as a request of its type is: the backstop of the platform tenant with it (#7745). The caller and the
         // target are those admission admitted for the request, so it refuses nothing else again.
         val answer = CallerAdmission.admit(targetType, caller, target, null, tenants, called, acting)
-        val targetTenant = when (answer) {
-            is CallerAdmission.Refused -> return facts.refuse(answer.code, answer.message)
-            is CallerAdmission -> answer.tenantId
-        }
+        if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
+        val targetTenant = (answer as CallerAdmission).tenantId
         val ownTarget = targetModel.idSource == AggregateIdSource.OWNER
         val owner = scope.ownerId
         // A creation that names no aggregate is authorized and validated as one: the gateway chooses its id last.
