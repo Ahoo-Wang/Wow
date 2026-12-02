@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.singleQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.dynamic
@@ -25,11 +26,20 @@ import me.ahoo.wow.query.read.QueryNotServedException
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * The aggregates the catalog knows, from the sources' snapshots: an aggregate some Wow source of the catalog is of,
- * read as trusted code, the catalog's own, in the catalog's tenant. A node whose backend serves no snapshot query knows
- * of none, and says so in its log.
+ * The aggregates the catalog knows: [knows] answers from the sources' snapshots (an aggregate some Wow source of the
+ * catalog is of, read as trusted code in the catalog's tenant); [taken] also counts the host's own aggregates
+ * ([local], from its Manifest) so no dataset is drafted under a name a serving node refuses. A node whose backend
+ * serves no snapshot query knows of no Wow-source aggregate, and says so in its log.
  */
-class QueriedKnownAggregates(private val queries: () -> NodeQueryApi) : KnownAggregates {
+class QueriedKnownAggregates(
+    private val local: () -> Set<AggregateType> = { emptySet() },
+    private val queries: () -> NodeQueryApi,
+) : KnownAggregates {
+    private val localAggregates: Set<AggregateType> by lazy(local)
+
+    override suspend fun taken(context: String, name: String): Boolean =
+        AggregateType(context, name) in localAggregates || knows(context, name)
+
     override suspend fun knows(context: String, aggregate: String): Boolean {
         val sources = try {
             queries().trusted().snapshots(SOURCE).dynamic<ObjectNode>()

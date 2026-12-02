@@ -167,6 +167,7 @@ internal object DatasetBinder {
         }
 
         // The joins, in order: each brings one source in, keyed on what is joined before it.
+        val approvals = mutableListOf<String>()
         val joined = linkedSetOf(definition.subject)
         val joins = mutableListOf<BoundJoin>()
         definition.joins.forEach { join ->
@@ -194,6 +195,10 @@ internal object DatasetBinder {
             val source = aliases[join.alias]
             if (source != null && keys.size == join.on.size && subject != null) {
                 tenantProblem(source, keys, aliases, subject)?.let { problems += "$what $it" }
+                val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases)
+                if (sensitive.isNotEmpty()) {
+                    approvals += "$what keys on the sensitive values $sensitive."
+                }
                 joins += BoundJoin(source, join.kind, keys)
             }
             joined += join.alias
@@ -203,7 +208,6 @@ internal object DatasetBinder {
         }
 
         // The columns: each from a source's value or computed from them, its protection from its lineage.
-        val approvals = mutableListOf<String>()
         val columns = mutableListOf<BoundColumn>()
         val names = HashSet<String>()
         if (definition.columns.isEmpty()) problems += "A dataset shows one column at least."
@@ -228,13 +232,22 @@ internal object DatasetBinder {
             } ?: return@forEach
             val computed = column.from == null
             val lineage = DatasetLineage.of(expression, aliases, keepMask = !computed)
-            val sensitive = expression.refs().filter { DatasetLineage.of(it, aliases, keepMask = false) != null }
+            val sensitive = sensitiveRefs(expression.refs(), aliases)
             if (computed && sensitive.isNotEmpty()) {
-                approvals += "$what computes from the sensitive values ${sensitive.distinct()}."
+                approvals += "$what computes from the sensitive values $sensitive."
             }
             val given = column.sensitivity
-            if (given != null && SourceSensitivity.rank(given.level) < SourceSensitivity.rank(lineage?.level)) {
-                approvals += "$what is given ${given.level ?: "no protection"}, lower than its lineage's ${lineage?.level}."
+            if (given != null && lineage != null) {
+                val givenRank = SourceSensitivity.rank(given.level)
+                val lineageRank = SourceSensitivity.rank(lineage.level)
+                if (givenRank < lineageRank) {
+                    approvals += "$what is given ${given.level ?: "no protection"}, lower than its lineage's ${lineage.level}."
+                } else if (givenRank == lineageRank &&
+                    (given.keepPrefix > lineage.keepPrefix || given.keepSuffix > lineage.keepSuffix)
+                ) {
+                    approvals += "$what keeps more characters (${given.keepPrefix}/${given.keepSuffix}) " +
+                        "than its lineage's (${lineage.keepPrefix}/${lineage.keepSuffix})."
+                }
             }
             columns += BoundColumn(
                 name = column.name,
@@ -247,14 +260,25 @@ internal object DatasetBinder {
                 },
             )
         }
-        listOfNotNull(definition.identity, definition.eventTime).filter { it !in names }.forEach {
-            problems += "$it is not a column of the dataset."
+        val boundByName = columns.associateBy { it.name }
+        listOf("identity" to definition.identity, "eventTime" to definition.eventTime).forEach { (role, name) ->
+            if (name != null) {
+                when {
+                    name !in names -> problems += "$name is not a column of the dataset."
+                    boundByName[name]?.sensitivity != null -> problems += "The $role column $name cannot be sensitive."
+                }
+            }
         }
 
-        // The filters every row passes.
+        // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
             val what = "The filter ${index + 1}"
-            parse(filter, what)?.let { resolve(it, joined, what) }
+            parse(filter, what)?.let { resolve(it, joined, what) }?.also { expression ->
+                val sensitive = sensitiveRefs(expression.refs(), aliases)
+                if (sensitive.isNotEmpty()) {
+                    approvals += "$what reads the sensitive values $sensitive."
+                }
+            }
         }
         if (problems.isNotEmpty() || subject == null) return Result.Invalid(problems.distinct(), forbidden)
         return Result.Bound(
@@ -268,6 +292,14 @@ internal object DatasetBinder {
                 approvals = approvals,
             ),
         )
+    }
+
+    /** Sensitive references among [refs] formatted with their level, so tightening DISPLAY to CONFIDENTIAL asks again. */
+    private fun sensitiveRefs(
+        refs: Iterable<DatasetExpression.Ref>,
+        aliases: Map<String, BoundSource>,
+    ): List<String> = refs.distinct().mapNotNull { ref ->
+        DatasetLineage.of(ref, aliases, keepMask = false)?.level?.let { level -> "$ref ($level)" }
     }
 
     /**
@@ -341,15 +373,23 @@ internal object DatasetLineage {
     /** The column of a Wow table that holds its aggregate's id (the Sink's `aggregate_id`). */
     const val AGGREGATE_ID: String = "aggregate_id"
 
+    /** The placeholder segment a `wow_catalog` mark uses for any key of a map's values (`additionalProperties`). */
+    private const val KEY_SEGMENT = "{key}"
+
     /**
      * The aggregate the value [ref] reads is the id of, or null when it is no id: a value the [source] declares a
-     * reference to a known aggregate, or a Wow table's `aggregate_id`, the id of the aggregate the table is of.
+     * reference to a known aggregate (matching `{key}` map-value marks), or a Wow table's `aggregate_id`, the id of
+     * the aggregate the table is of.
      */
     fun referenceOf(source: SourceState, ref: DatasetExpression.Ref): DatasetReference? {
-        val path = (listOf(ref.column) + ref.path).joinToString(".")
-        source.references.firstOrNull { it.path == path }?.let { return DatasetReference(it.context, it.aggregate) }
+        val refSegments = listOf(ref.column) + ref.path
+        source.references.firstOrNull { reference ->
+            val markSegments = reference.path.split('.')
+            markSegments.size == refSegments.size && matches(markSegments, refSegments)
+        }?.let { return DatasetReference(it.context, it.aggregate) }
         val enrichment = source.enrichment.takeIf { source.kind == SourceKind.WOW } ?: return null
-        return DatasetReference(enrichment.context, enrichment.aggregate).takeIf { path == AGGREGATE_ID }
+        return DatasetReference(enrichment.context, enrichment.aggregate)
+            .takeIf { ref.path.isEmpty() && ref.column == AGGREGATE_ID }
     }
 
     /** The types a value with a path inside is read from: JSON text, or a `JSON` column. */
@@ -376,32 +416,45 @@ internal object DatasetLineage {
         keepMask: Boolean,
     ): DatasetSensitivity? {
         val marks = expression.refs().flatMap { marks(aliases.getValue(it.alias).state, it) }
-        val top = marks.maxByOrNull { SourceSensitivity.rank(it.second.level) } ?: return null
-        val (whole, mark) = top
-        return if (keepMask && whole && mark.strategy == null) {
-            DatasetSensitivity(mark.level, mark.keepPrefix, mark.keepSuffix)
+        val maxRank = marks.maxOfOrNull { SourceSensitivity.rank(it.second.level) } ?: return null
+        val highest = marks.filter { SourceSensitivity.rank(it.second.level) == maxRank }
+        val level = highest.first().second.level
+        val keep = keepMask && highest.all { (whole, mark) -> whole && mark.strategy == null }
+        val masks = highest.map { (_, mark) -> mark.keepPrefix to mark.keepSuffix }.distinct()
+        return if (keep && masks.size == 1) {
+            DatasetSensitivity(level, masks.single().first, masks.single().second)
         } else {
-            DatasetSensitivity(mark.level)
+            DatasetSensitivity(level)
         }
     }
 
     /**
      * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it
-     * (`true`: its mask applies to the whole value), or of a value inside it (`false`). A JSON column's own mark is
-     * the highest of the values inside it once they are marked one by one (a Wow source's): a value inside the
-     * column then takes only the marks of its own path.
+     * (`true`: its mask applies to the whole value), or of a value inside it (`false`). A `{key}` segment in a mark
+     * matches any concrete map key at that position. A JSON column's own mark is the highest of the values inside it
+     * once they are marked one by one (a Wow source's): a value inside the column then takes only the marks of its own
+     * path.
      */
     private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> {
-        val path = (listOf(ref.column) + ref.path).joinToString(".")
+        val refSegments = listOf(ref.column) + ref.path
         val marked = source.sensitivity.filter { it.level != null }
         val inside = ref.path.isNotEmpty() && marked.any { it.path.startsWith("${ref.column}.") }
         return marked.mapNotNull { mark ->
-            when {
-                inside && mark.path == ref.column -> null
-                mark.path == path || path.startsWith("${mark.path}.") -> true to mark
-                mark.path.startsWith("$path.") -> false to mark
-                else -> null
+            if (inside && mark.path == ref.column) return@mapNotNull null
+            val markSegments = mark.path.split('.')
+            if (!matches(markSegments, refSegments)) {
+                null
+            } else if (markSegments.size <= refSegments.size) {
+                true to mark
+            } else {
+                false to mark
             }
         }
+    }
+
+    /** Whether [mark] and [ref] agree across their common prefix, with `{key}` in [mark] matching any segment. */
+    private fun matches(mark: List<String>, ref: List<String>): Boolean {
+        val common = minOf(mark.size, ref.size)
+        return (0 until common).all { index -> mark[index] == KEY_SEGMENT || mark[index] == ref[index] }
     }
 }

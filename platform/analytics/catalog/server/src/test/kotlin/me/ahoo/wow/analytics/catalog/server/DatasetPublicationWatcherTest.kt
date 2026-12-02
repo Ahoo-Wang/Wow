@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
+@file:OptIn(WowSpi::class, InternalWowApi::class)
 
 package me.ahoo.wow.analytics.catalog.server
 
@@ -37,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.ListQuery
@@ -45,8 +46,11 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Duration
@@ -176,6 +180,95 @@ class DatasetPublicationWatcherTest {
     }
 
     @Test
+    fun `one refused publication should be logged and recorded while other publications, retirements and removals still apply`(): Unit =
+        runBlocking {
+            val ownAggregate = AnalyticsCatalogContract.Dataset.TYPE
+            QuerySchemaCatalog(aggregates = listOf(ownAggregate), datasets = datasets)
+
+            // First full sync: a refused dataset sits before a valid one.
+            rows = listOf(
+                row("dataset", 1, at = 900_000L, context = AnalyticsCatalogContext.NAME),
+                row("orders", 1, at = 910_000L),
+                row("legacy", 1, at = 920_000L),
+            )
+            watcher.sync().assert().isEqualTo(2)
+            watcher.synced.assert().isTrue()
+            datasets[ownAggregate].assert().isNull()
+            datasets[AggregateType("shop", "orders")].assert().isNotNull()
+            datasets[AggregateType("shop", "legacy")].assert().isNotNull()
+            watcher.refused.keys.assert().containsExactly(ownAggregate)
+            watcher.refused.getValue(ownAggregate).assert().contains("must not take the name of an aggregate")
+            val health = AnalyticsCatalogConfiguration().datasetPublicationsHealthIndicator(watcher).health(true)!!
+            health.status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
+            health.details["refused"].assert().isEqualTo(
+                mapOf(ownAggregate.toString() to watcher.refused.getValue(ownAggregate)),
+            )
+
+            // Incremental sync advances past the watermark and still applies later publications and retirements.
+            now += 5_000
+            rows = listOf(
+                row("dataset", 1, at = 900_000L, context = AnalyticsCatalogContext.NAME),
+                row("orders", 2, at = now - 1_000),
+                row("legacy", 1, at = now, retired = true),
+            )
+            watcher.sync().assert().isEqualTo(2)
+            queries.last().filter.operator.assert().isEqualTo(FilterOperator.GTE)
+            datasets[AggregateType("shop", "orders")]!!.storage["table"].asString().assert()
+                .isEqualTo("wow_datasets.ds_shop_orders_v2")
+            datasets[AggregateType("shop", "legacy")].assert().isNull()
+            watcher.refused.keys.assert().containsExactly(ownAggregate)
+
+            // Retiring the refused dataset clears it from refused; full reconcile removals also still run.
+            now += Duration.ofMinutes(5).toMillis()
+            rows = listOf(row("dataset", 1, at = now, context = AnalyticsCatalogContext.NAME, retired = true))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[AggregateType("shop", "orders")].assert().isNull()
+            watcher.refused.assert().isEmpty()
+        }
+
+    @Test
+    fun `a full reconcile should clear disappeared refused rows while keeping refused removals recorded`(): Unit =
+        runBlocking {
+            var rejectPut = true
+            var rejectRemove = false
+            val flaky = AggregateType("shop", "flaky")
+            val sticky = AggregateType("shop", "sticky")
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) {
+                        if (rejectPut && change !is QueryDatasetChange.Removed && change.dataset.name == flaky) {
+                            error("listener refused put")
+                        }
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == sticky) {
+                            error("listener refused remove")
+                        }
+                    }
+
+                    override fun apply(change: QueryDatasetChange) = Unit
+                },
+            )
+            rows = listOf(row("flaky", 1, at = now), row("sticky", 1, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            watcher.refused.assert().isEqualTo(mapOf(flaky to "listener refused put"))
+            // Full reconcile with `flaky` gone and `sticky`'s removal refused: `flaky` clears, `sticky` stays refused.
+            rejectRemove = true
+            now += Duration.ofMinutes(5).toMillis()
+            rows = emptyList()
+            watcher.sync().assert().isEqualTo(0)
+            datasets[sticky].assert().isNotNull()
+            watcher.refused.assert().isEqualTo(mapOf(sticky to "listener refused remove"))
+            // Once the refusal clears, the next full reconcile removes `sticky` and accepts `flaky`.
+            rejectPut = false
+            rejectRemove = false
+            now += Duration.ofMinutes(5).toMillis()
+            rows = listOf(row("flaky", 1, at = now))
+            watcher.sync().assert().isEqualTo(2)
+            datasets[sticky].assert().isNull()
+            datasets[flaky].assert().isNotNull()
+            watcher.refused.assert().isEmpty()
+        }
+
+    @Test
     fun `the watcher should start and stop`() {
         rows = emptyList()
         watcher.start()
@@ -184,12 +277,12 @@ class DatasetPublicationWatcherTest {
         watcher.isRunning.assert().isFalse()
     }
 
-    private fun artifact(name: String, version: Int) = DatasetArtifact(
-        context = "shop",
+    private fun artifact(name: String, version: Int, context: String = "shop") = DatasetArtifact(
+        context = context,
         name = name,
         version = version,
         database = "wow_datasets",
-        view = "ds_shop_${name}_v$version",
+        view = "ds_${context}_${name}_v$version",
         ddl = "CREATE OR REPLACE VIEW ...",
         scope = DatasetScope(tenant = "tenant_id", owner = "owner_id"),
         fields = listOf(
@@ -207,12 +300,13 @@ class DatasetPublicationWatcherTest {
         at: Long,
         retired: Boolean = false,
         revision: Boolean? = null,
+        context: String = "shop",
     ): Snapshot<DatasetState> {
         val definition =
             DatasetDefinition(listOf(DatasetSource("o", "s")), "o", listOf(DatasetColumn("phone", from = "o.p")))
         val state = DatasetState().apply {
-            onSourcing(DatasetDrafted("shop", name, definition, listOf("s")))
-            (1..version).forEach { onSourcing(DatasetPublished(artifact(name, it), definition)) }
+            onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
+            (1..version).forEach { onSourcing(DatasetPublished(artifact(name, it, context), definition)) }
             if (retired) onSourcing(DatasetRetired(version))
             revision?.let { onSourcing(DatasetNeedsRevision(listOf("a source changed"), serving = it)) }
         }
@@ -220,7 +314,7 @@ class DatasetPublicationWatcherTest {
         return Snapshot.of(
             type.ref(
                 AnalyticsCatalogContext.TENANT_ID,
-                "shop.$name"
+                "$context.$name"
             ),
             version, Scope.NONE, emptyMap(), false, null, 0, at, state
         )

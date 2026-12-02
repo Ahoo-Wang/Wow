@@ -54,8 +54,11 @@ import java.time.Duration
  *   removed; one that needs revision is put [unavailable][QueryDataset.unavailable], its queries answered
  *   `wow.query.dataset-unavailable`, and why is logged. A dataset of the same name from a dataset file takes precedence: it is left in place.
  * - A failed read is logged and tried again at the next one; the datasets keep the versions they have, so queries
- *   go on while the catalog's store is down. [synced] says whether one read ever succeeded (the node's readiness),
- *   [lastSuccess] when the last one did, [lag] how long the newest applied publication took to be applied.
+ *   go on while the catalog's store is down. A publication this node refuses (for example, a dataset named after one
+ *   of the node's own aggregates) is logged and recorded in [refused] without stopping the pass: the other datasets
+ *   are still applied, full-reconcile removals still run, and the watermark and [lastSuccess] advance. [synced] says
+ *   whether one read ever succeeded (the node's readiness), [lastSuccess] when the last one did, [lag] how long the
+ *   newest applied publication took to be applied.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -68,6 +71,7 @@ class DatasetPublicationWatcher(
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
     private val applied = HashMap<AggregateType, Int>()
+    private val refusedVersions = HashMap<AggregateType, Pair<Int, String>>()
     private val files: Set<AggregateType> = datasets.all.map { it.name }.toSet()
     private var watermark = 0L
     private var lastFull = 0L
@@ -80,6 +84,11 @@ class DatasetPublicationWatcher(
 
     @Volatile
     var lag: Duration = Duration.ZERO
+        private set
+
+    /** Datasets whose publication or removal this node refused, by name with the reason, cleared once resolved. */
+    @Volatile
+    var refused: Map<AggregateType, String> = emptyMap()
         private set
 
     val synced: Boolean get() = lastSuccess > 0
@@ -105,8 +114,11 @@ class DatasetPublicationWatcher(
         if (full) {
             val listed = rows.map { nameOf(it.state) }.toSet()
             applied.keys.filter { it !in listed }.forEach { name ->
-                applied.remove(name)
-                if (datasets.remove(name)) changes++
+                if (remove(name)) changes++
+            }
+            // Keep any refused removal of a still-applied dataset; clear refused entries no longer listed or applied.
+            if (refusedVersions.keys.retainAll(listed + applied.keys)) {
+                publishRefused()
             }
             lastFull = now
         }
@@ -117,7 +129,8 @@ class DatasetPublicationWatcher(
 
     /**
      * Follows [row]: puts the version it serves, or removes it; whether that changed what this node serves. A change
-     * an incremental read applies is [measured]: [lag] is how long after its commit it is served.
+     * an incremental read applies is [measured]: [lag] is how long after its commit it is served. A refusal by this
+     * node is logged and recorded in [refused] so the rest of the pass goes on.
      */
     private fun apply(row: Snapshot<DatasetState>, now: Long, measured: Boolean): Boolean {
         val state = row.state
@@ -132,28 +145,100 @@ class DatasetPublicationWatcher(
         // A dataset that needs revision is served unavailable: a version of its own, never one a publication has.
         val version = serving?.version?.let { if (revision) -it else it }
         return when {
-            serving == null && name in applied -> {
-                applied.remove(name)
-                datasets.remove(name)
-                true
+            serving == null && name in applied -> remove(name)
+            serving == null -> {
+                clearRefused(name)
+                false
             }
 
-            serving == null || applied[name] == version -> false
-            revision -> {
-                datasets.put(datasetOf(serving).withUnavailable(NEEDS_REVISION))
-                applied[name] = checkNotNull(version)
-                logger.warn { "$name needs revision, its queries refused: ${state.problems}" }
-                true
+            applied[name] == version -> {
+                clearRefused(name)
+                false
             }
 
-            else -> {
-                datasets.put(datasetOf(serving))
-                applied[name] = serving.version
-                if (measured) lag = Duration.ofMillis((now - row.lastEventTime).coerceAtLeast(0))
-                logger.info { "$name serves version ${serving.version} from ${serving.database}.${serving.view}." }
-                true
-            }
+            else -> put(
+                name = name,
+                serving = serving,
+                version = checkNotNull(version),
+                revision = revision,
+                problems = state.problems,
+                eventTime = row.lastEventTime,
+                now = now,
+                measured = measured,
+            )
         }
+    }
+
+    @Suppress("LongParameterList") // Carries the row's resolved state into one isolated put.
+    private fun put(
+        name: AggregateType,
+        serving: DatasetArtifact,
+        version: Int,
+        revision: Boolean,
+        problems: List<String>,
+        eventTime: Long,
+        now: Long,
+        measured: Boolean,
+    ): Boolean = try {
+        val dataset = datasetOf(serving).let { if (revision) it.withUnavailable(NEEDS_REVISION) else it }
+        datasets.put(dataset)
+        applied[name] = version
+        clearRefused(name)
+        if (revision) {
+            logger.warn { "$name needs revision, its queries refused: $problems" }
+        } else {
+            if (measured) lag = Duration.ofMillis((now - eventTime).coerceAtLeast(0))
+            logger.info { "$name serves version ${serving.version} from ${serving.database}.${serving.view}." }
+        }
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
+        failure: Exception,
+    ) {
+        recordRefused(name, version, failure)
+        false
+    }
+
+    private fun remove(name: AggregateType): Boolean = try {
+        val removed = datasets.remove(name)
+        applied.remove(name)
+        clearRefused(name)
+        removed
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
+        failure: Exception,
+    ) {
+        recordRefused(name, 0, failure)
+        false
+    }
+
+    private fun recordRefused(name: AggregateType, version: Int, failure: Exception) {
+        val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.simpleName.orEmpty()
+        val entry = version to reason
+        if (refusedVersions[name] != entry) {
+            refusedVersions[name] = entry
+            publishRefused()
+            val detail = when {
+                version == 0 -> "removal"
+                version < 0 -> "needs-revision version ${-version}"
+                else -> "version $version"
+            }
+            logger.warn(failure) { "Dataset $name ($detail) was refused by this node and skipped: $reason" }
+        }
+    }
+
+    private fun clearRefused(name: AggregateType) {
+        if (refusedVersions.remove(name) != null) {
+            publishRefused()
+        }
+    }
+
+    private fun publishRefused() {
+        refused = refusedVersions.mapValues { (_, entry) -> entry.second }
     }
 
     override fun start() {

@@ -58,6 +58,22 @@ class QueriedKnownAggregatesTest {
     }
 
     @Test
+    fun `a local aggregate of the host should be taken without querying snapshots, while knows checks Wow sources only`(): Unit =
+        runBlocking {
+            val api = mockk<NodeQueryApi> {
+                every { trusted().snapshots(source) } throws QueryNotServedException(source, QueryModel.SNAPSHOT)
+            }
+            val known = QueriedKnownAggregates(
+                local = { setOf(AnalyticsCatalogContract.Source.TYPE, AnalyticsCatalogContract.Dataset.TYPE) },
+            ) { api }
+            known.taken("analytics-catalog", "dataset").assert().isTrue()
+            known.taken("analytics-catalog", "source").assert().isTrue()
+            known.taken("shop", "order").assert().isFalse()
+            // Source.onRevise asks knows(): local aggregates without a Wow source do not pass as Wow sources.
+            known.knows("analytics-catalog", "dataset").assert().isFalse()
+        }
+
+    @Test
     fun `a query the node got wrong should fail, not pass for a node without queries`(): Unit = runBlocking {
         val api = mockk<NodeQueryApi> { every { trusted().snapshots(source) } throws IllegalArgumentException("wrong") }
         assertThrows<IllegalArgumentException> { QueriedKnownAggregates { api }.knows("shop", "order") }

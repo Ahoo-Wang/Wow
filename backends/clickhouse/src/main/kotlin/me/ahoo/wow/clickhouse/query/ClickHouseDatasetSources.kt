@@ -86,13 +86,13 @@ class ClickHouseDatasetSources(
             declaresAccess = type in declaringAccess,
             tenant = TENANT_ID,
         )
-        val state = flat + documentsOf(entries[CatalogEntries.STATE])
-        val events = entries[CatalogEntries.EVENTS]?.let(::documentsOf)
+        val state = flat + documentsOf(entries[CatalogEntries.STATE], STATE)
+        val events = entries[CatalogEntries.EVENTS]?.let { documentsOf(it, BODY) }
         // A materialized view `TO` a table reads as that table: the Sink's two, with the history.
         return listOfNotNull(
             source(schema.stateFlat, flat),
             source(schema.state, state),
-            entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateEvents, documentsOf(it)) },
+            entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateEvents, documentsOf(it, STATE, EVENTS)) },
             entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateView, state) },
             events?.let { source(schema.events, it) },
             events?.let { source(schema.eventsView, it) },
@@ -134,14 +134,16 @@ class ClickHouseDatasetSources(
         if (mask.isBlank()) QueryMask.FULL else QueryMask.ofKeyword(WowJson.mapper.readValue(mask, Map::class.java))
 
     /**
-     * Each column of a whole document with protected paths in it, by the path's first segment: `state`, `events`,
-     * `body`; and `state_numbers`, which holds the text of the state's top-level numbers, when the state protects a
-     * top-level value.
+     * Each document column of [names] (`state`, `events`, `body`) with protected paths in it, by the path's first
+     * segment; and `state_numbers`, which holds the text of the state's top-level numbers, when the state protects a
+     * top-level value. Flat column marks on `_state` are outside [names] and stay [QueryDatasetSource.Masked].
      */
-    private fun documentsOf(entry: CatalogEntry?): Map<String, QueryDatasetSource.Column> {
+    private fun documentsOf(entry: CatalogEntry?, vararg names: String): Map<String, QueryDatasetSource.Column> {
+        val allowed = names.toSet()
         val paths = entry?.sensitive.orEmpty().map { it.path }.distinct()
+            .filter { it.substringBefore('.') in allowed }
         val documents = paths.groupBy { it.substringBefore('.') }
-        val topLevel = documents[STATE].orEmpty().filter { it.count { char -> char == '.' } == 1 }
+        val topLevel = documents[STATE].orEmpty().filter { it == STATE || it.count { char -> char == '.' } == 1 }
         return (documents + listOfNotNull(topLevel.takeIf { it.isNotEmpty() }?.let { STATE_NUMBERS to it }))
             .mapValues { (_, protected) -> QueryDatasetSource.Opaque(protected) }
     }
@@ -151,6 +153,8 @@ class ClickHouseDatasetSources(
     internal companion object {
         const val STATE = "state"
         const val STATE_NUMBERS = "state_numbers"
+        const val EVENTS = "events"
+        const val BODY = "body"
 
         /** The column of each row's aggregate id in every table of the Sink ([ClickHouseSinkSchema.BASE_COLUMNS]). */
         const val AGGREGATE_ID = "aggregate_id"

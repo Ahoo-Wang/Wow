@@ -90,7 +90,7 @@ class DatasetBinderTest {
     fun `a computed column of sensitive values, or a lower protection than the lineage's, should take an approver`() {
         val computed = bound(column("masked", expression = "concat(substring(o.phone, 1, 3), '****')"))
         computed.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
-        computed.approvals.single().assert().contains("masked computes from the sensitive values [o.phone]")
+        computed.approvals.single().assert().contains("masked computes from the sensitive values [o.phone (DISPLAY)]")
         val lowered = bound(column("open_phone", from = "o.phone", sensitivity = DatasetSensitivity()))
         lowered.columns.last().sensitivity.assert().isNull()
         lowered.approvals.single().assert().contains("given no protection, lower than its lineage's DISPLAY")

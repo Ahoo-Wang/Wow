@@ -558,7 +558,7 @@ class DatasetSpec {
             ) { expectEventTypes(DatasetDrafted::class) }
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
-                expectState { requestReasons.single().assert().contains("sensitive values [o.phone]") }
+                expectState { requestReasons.single().assert().contains("sensitive values [o.phone (DISPLAY)]") }
             }
             warehouse.failing = "down"
             whenCommand(ApproveDatasetPublication) { expectRejected(DatasetRejections.VIEW_FAILED) }
