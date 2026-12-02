@@ -78,7 +78,7 @@ import tools.jackson.databind.json.JsonMapper
  * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
  * (#7676). Any other command of such a record is authorized there by the target's command authorizers once its caller
  * is admitted, before its body is read, the caller told to be one a calling service vouches for (#7739); a record
- * without the mark is not authorized there.
+ * without the mark, or a marked one that carries no caller, is not authorized there and runs.
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
  * carry, and neither is a relaying node's of an older version.
  */
