@@ -139,49 +139,51 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
     @Test
     fun `a commit whose receipts topic is missing should be parked, and its retry send the receipt without deciding it again`():
         Unit = runBlocking {
-            broker.missing += RECEIPTS
-            val commits = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
-            val node = stockNode(producer = broker, admin = broker).also { it.start() }
-            val sales = salesNode(saga = committingOrderSaga(commits, rejections)).also { it.start() }
-            val item = ITEM.ref(TENANT, "o-3")
-            sales.place("o-3", 2).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' cannot be written")
-            // The reservation is in the log: decided once, whatever its receipt.
-            val reservations = stock.decided.filterNot { it.endsWith("-neighbour") }
-            reservations.size.assert().isEqualTo(1)
-            commits.assert().isEmpty()
-            broker.missing.clear()
-            node.context(STOCK).intake!!.retry(CommandIntake.NAME, item).assert().isEqualTo(RetryOutcome.RESOLVED)
-            eventually { commits.size == 1 }
-            receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
-            commits.size.assert().isEqualTo(1)
-            // The retry met the commit the log holds: answered as a duplicate, not decided again.
-            commits.single().result.duplicate.assert().isTrue()
-            stock.decided.filterNot { it.endsWith("-neighbour") }.assert().isEqualTo(reservations)
-        }
+        broker.missing += RECEIPTS
+        val commits = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
+        val node = stockNode(producer = broker, admin = broker).also { it.start() }
+        val sales = salesNode(saga = committingOrderSaga(commits, rejections)).also { it.start() }
+        val item = ITEM.ref(TENANT, "o-3")
+        sales.place("o-3", 2).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' cannot be written")
+        // The reservation is in the log: decided once, whatever its receipt.
+        val reservations = stock.decided.filterNot { it.endsWith("-neighbour") }
+        reservations.size.assert().isEqualTo(1)
+        commits.assert().isEmpty()
+        broker.missing.clear()
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, item).assert().isEqualTo(RetryOutcome.RESOLVED)
+        eventually { commits.size == 1 }
+        receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
+        commits.size.assert().isEqualTo(1)
+        // The retry met the commit the log holds: answered as a duplicate, not decided again.
+        commits.single().result.duplicate.assert().isTrue()
+        stock.decided.filterNot { it.endsWith("-neighbour") }.assert().isEqualTo(reservations)
+    }
 
     @Test
     fun `a receipt the broker does not answer for should pause the partition, parking nothing, and be sent once it is back`():
         Unit = runBlocking {
-            broker.down = true
-            // Probed every few milliseconds while paused, rather than after a second, then two, ...
-            val systemic = SystemicFailureOptions(initialBackoff = 2.milliseconds, maxBackoff = 10.milliseconds)
-            val options = fastNodeOptions().let { it.copyWith(subscription = it.subscription.copyWith(systemic = systemic)) }
-            val node = stockNode(producer = broker, admin = broker, options = options).also { it.start() }
-            val sales = salesNode().also { it.start() }
-            val item = ITEM.ref(TENANT, "o-4")
-            sales.place("o-4", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            // More attempts than the entry's budget: a failure of its own would have been parked after it.
-            eventually { broker.failed.get() >= MAX_ATTEMPTS + 2 }
-            ledger.isParked(INTAKE, item).assert().isFalse()
-            checkpoint(node, item).assert().isZero()
-            rejections.assert().isEmpty()
-            broker.down = false
-            eventually { cancelled.size == 1 }
-            eventually { checkpoint(node, item) == 1L }
-            rejections.size.assert().isEqualTo(1)
-            ledger.isParked(INTAKE, item).assert().isFalse()
+        broker.down = true
+        // Probed every few milliseconds while paused, rather than after a second, then two, ...
+        val systemic = SystemicFailureOptions(initialBackoff = 2.milliseconds, maxBackoff = 10.milliseconds)
+        val options = fastNodeOptions().let {
+            it.copyWith(subscription = it.subscription.copyWith(systemic = systemic))
         }
+        val node = stockNode(producer = broker, admin = broker, options = options).also { it.start() }
+        val sales = salesNode().also { it.start() }
+        val item = ITEM.ref(TENANT, "o-4")
+        sales.place("o-4", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        // More attempts than the entry's budget: a failure of its own would have been parked after it.
+        eventually { broker.failed.get() >= MAX_ATTEMPTS + 2 }
+        ledger.isParked(INTAKE, item).assert().isFalse()
+        checkpoint(node, item).assert().isZero()
+        rejections.assert().isEmpty()
+        broker.down = false
+        eventually { cancelled.size == 1 }
+        eventually { checkpoint(node, item) == 1L }
+        rejections.size.assert().isEqualTo(1)
+        ledger.isParked(INTAKE, item).assert().isFalse()
+    }
 
     private companion object {
         /** The attempts of an entry before it is parked, `fastNodeOptions`'. */
