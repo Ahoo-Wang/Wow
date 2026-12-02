@@ -1,0 +1,228 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.admission.Authorization
+import me.ahoo.wow.runtime.admission.CommandAction
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.AdmissionPlugins
+import me.ahoo.wow.runtime.node.InMemoryBackends
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.ServiceNodeOptions
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.wait.Origin
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * #7739: a caller's request a sales node relays to the stock's command topic is authorized at both ends: by the sales
+ * node's authorizer before anything is written, as before, and by the stock service's own at its intake, told that the
+ * caller is one a calling service vouches for. What only the stock service's authorizer refuses comes back through the
+ * command's wait, as any refusal of the serving node does (#7676): the default wait and COMMITTED answer it, a plan
+ * that ends at ACCEPTED does not see it. The service's own commands, relayed as itself or routed through its own topic,
+ * are not asked about at the intake.
+ */
+class RelayedAuthorizationTest {
+    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val channel = LoopbackClusterChannel()
+    private val nodes = CopyOnWriteArrayList<ServiceNode>()
+    private val stock = StockItems().apply { broken = false }
+
+    private val signals = SignalSender { origin: Origin, signal: WaitSignal, _ ->
+        nodes.firstOrNull { it.node == origin.node }?.waits?.signal(signal)
+    }
+
+    @AfterEach
+    fun stop(): Unit = runBlocking {
+        nodes.forEach { it.stop() }
+    }
+
+    /** What an authorizer was asked, with the node's name. */
+    private val asked = CopyOnWriteArrayList<Triple<String, Caller, CommandAction>>()
+
+    /** An authorizer of the node [node] that records what it is asked and answers as [decide]. */
+    private fun authorizer(node: String, decide: (Caller, CommandAction) -> Authorization) =
+        CommandAuthorizer { caller, action ->
+            asked += Triple(node, caller, action)
+            decide(caller, action)
+        }
+
+    private suspend fun stockNode(
+        authorizer: CommandAuthorizer,
+        options: (ServiceNodeOptions) -> ServiceNodeOptions = { it },
+    ): ServiceNode = ServiceNode(
+        STOCK_SERVICE,
+        "stock-1",
+        "stock-1.internal:9090",
+        listOf(stock.model),
+        stockManifest(),
+        InMemoryBackends(PARTITIONS),
+        channel,
+        remoteSignals = signals,
+        options = options(fastNodeOptions()),
+        admission = AdmissionPlugins(authorizer = authorizer),
+        topics = SourceTopics(topics, PREFIX, topics, intake = true),
+    ).also {
+        nodes += it
+        channel.bind(it.address, it.forwardHandler)
+        it.start()
+    }
+
+    private suspend fun salesNode(authorizer: CommandAuthorizer? = null): ServiceNode = ServiceNode(
+        SALES_SERVICE,
+        "sales-1",
+        "sales-1.internal:9090",
+        listOf(orderModel()),
+        salesManifest(),
+        InMemoryBackends(PARTITIONS),
+        channel,
+        remoteSignals = signals,
+        options = fastNodeOptions(),
+        admission = AdmissionPlugins(authorizer = authorizer),
+        contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
+        topics = SourceTopics(topics, PREFIX, topics),
+    ).also {
+        nodes += it
+        channel.bind(it.address, it.forwardHandler)
+        it.start()
+    }
+
+    private val clerk = Caller(TENANT, Scope("clerk"), subject = "clerk")
+
+    /** [caller]'s reservation of item `i`, waiting for [wait], as the in-process client sends it. */
+    private fun reserve(caller: Caller = clerk, wait: WaitPlan? = null) = ServerCommandRequest.of(
+        Reserve(1),
+        ITEM.ref(TENANT, "i"),
+        caller = caller,
+        wait = wait,
+    )
+
+    private fun CommandResult.assertRefused(code: String, message: String) {
+        status.assert().describedAs(toString()).isEqualTo(CommandResult.Status.REJECTED)
+        error!!.code.assert().isEqualTo(code)
+        error!!.message.assert().isEqualTo(message)
+    }
+
+    /**
+     * What only the stock service's authorizer refuses is refused at its intake, with the denial's code and words, for
+     * each plan: the default wait and COMMITTED are answered that refusal; a plan that ends at ACCEPTED SUCCEEDED, as
+     * any refusal of the serving node is silent to it (#7676): the command does not run, and the stock node logs the
+     * refusal as a WARN line. The stock service's authorizer was told the caller is vouched for, the sales node's not.
+     */
+    @Test
+    fun `what only the serving node's authorizer refuses comes back through the wait, silently at ACCEPTED`(): Unit =
+        runBlocking {
+            stockNode(authorizer("stock") { _, _ -> DENIAL })
+            val sales = salesNode(authorizer("sales") { _, _ -> Authorization.Allowed })
+            sales.gateway.execute(reserve()).assertRefused(DENIAL.code, DENIAL.message)
+            sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
+                .assertRefused(DENIAL.code, DENIAL.message)
+            LoggedEvents.of<CommandIntake>().use { logged ->
+                val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
+                accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                val line = "Command ${accepted.commandId} (stock.item.Reserve) on ${ITEM.ref(TENANT, "i")} is " +
+                    "refused: ${DENIAL.code} ${DENIAL.message}"
+                eventually { line in logged.messages }
+            }
+            topics.messages(COMMANDS).assert().hasSize(3)
+            stock.decided.assert().isEmpty()
+            asked.map { (node, caller, action) -> Triple(node, caller, action.vouched) }.assert().containsExactly(
+                Triple("sales", clerk, false),
+                Triple("stock", clerk, true),
+                Triple("sales", clerk, false),
+                Triple("stock", clerk, true),
+                Triple("sales", clerk, false),
+                Triple("stock", clerk, true),
+            )
+        }
+
+    /**
+     * The two ends decide apart and may disagree. The sales node's refusal is answered at once, whatever the plan,
+     * and nothing is written, so the stock service's authorizer is never asked; the stock service's refusal comes back
+     * through the wait (above). Allowed by both, the reservation runs.
+     */
+    @Test
+    fun `the relaying node's refusal is answered at once, and what both allow runs`(): Unit = runBlocking {
+        stockNode(authorizer("stock") { _, _ -> Authorization.Allowed })
+        val sales = salesNode(authorizer("sales") { caller, _ -> if (caller == clerk) DENIAL else Authorization.Allowed })
+        sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED)).assertRefused(DENIAL.code, DENIAL.message)
+        topics.messages(COMMANDS).assert().isEmpty()
+        asked.map { it.first }.assert().containsExactly("sales")
+        val buyer = Caller(TENANT, Scope("buyer"), subject = "buyer")
+        val landed = sales.gateway.execute(reserve(buyer, WaitPlan.COMMITTED.within(10.seconds)))
+        landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+        stock.reservations.single().caller.assert().isEqualTo(buyer)
+    }
+
+    /**
+     * An authorizer that denies a caller it cannot evaluate, a vouched one, as CoSec's does, refuses every relayed
+     * caller's request at the serving service, an authenticated caller's included, which passed before #7739. The
+     * service as itself is no caller's request: its relay is not marked, and the stock's intake does not ask about it.
+     */
+    @Test
+    fun `an authorizer that denies a vouched caller refuses every relayed caller's request, not the service's own`(): Unit =
+        runBlocking {
+            stockNode(authorizer("stock") { _, action -> if (action.vouched) VOUCHED else Authorization.Allowed })
+            val sales = salesNode()
+            sales.gateway.execute(reserve()).assertRefused(VOUCHED.code, VOUCHED.message)
+            val itself = sales.gateway.execute(
+                reserve(Caller.ofService(SALES_SERVICE, TENANT), WaitPlan.COMMITTED.within(10.seconds)),
+            )
+            itself.status.assert().describedAs(itself.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            asked.map { it.third.vouched }.assert().containsExactly(true)
+        }
+
+    /**
+     * The service's own command on a type it routes through its own topic is authorized by its gateway, as any
+     * request at its port, and not again at its intake: the record is the service's own, which no relaying node
+     * marked. An authorizer that denies a vouched caller lets it run.
+     */
+    @Test
+    fun `the service's own topic-routed command is not asked about at its intake`(): Unit = runBlocking {
+        val node = stockNode(
+            authorizer("stock") { _, action -> if (action.vouched) VOUCHED else Authorization.Allowed },
+        ) { it.copyWith(topicRouted = setOf(ITEM)) }
+        val routed = node.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
+        routed.status.assert().describedAs(routed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+        topics.messages(COMMANDS).assert().hasSize(1)
+        asked.map { it.third.vouched }.assert().containsExactly(false)
+    }
+
+    private companion object {
+        const val PARTITIONS = 4
+        const val COMMANDS = PREFIX + "wow.stock.commands"
+
+        val DENIAL: Authorization.Denied =
+            Authorization.Denied.of("Only a clerk of the warehouse reserves.", "stock.warehouse-only")
+        val VOUCHED: Authorization.Denied = Authorization.Denied.of("A vouched caller is not evaluated here.")
+    }
+}

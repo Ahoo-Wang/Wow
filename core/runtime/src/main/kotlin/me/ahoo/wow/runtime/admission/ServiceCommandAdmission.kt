@@ -61,6 +61,12 @@ internal class ServiceCommandAdmission(
     private val creations: CreationIds,
     /** The tenant of each aggregate type: the node's ([me.ahoo.wow.runtime.node.AdmissionPlugins.tenants]). */
     private val tenants: TenantPolicy,
+    /**
+     * The node's command authorizer, the gateway's ([me.ahoo.wow.runtime.node.AdmissionPlugins.authorizer],
+     * [CommandAuthorizer.ALLOW_ALL] when it has none): asked only about a caller's request a relaying node marked as
+     * one ([callerRefusalOf], #7739).
+     */
+    private val authorizer: CommandAuthorizer,
 ) {
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
