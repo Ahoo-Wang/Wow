@@ -142,6 +142,20 @@ class AccessAttributeManifest @InternalWowApi constructor(
 }
 
 /**
+ * The [AccessAttributeManifest.Type] of an access attribute whose values are of [valueType], the class `@Access`
+ * declares them as: `Integer` and `Long` are [INTEGER][AccessAttributeManifest.Type.INTEGER], `Boolean` is
+ * [BOOLEAN][AccessAttributeManifest.Type.BOOLEAN], and a `String` or an enum is
+ * [STRING][AccessAttributeManifest.Type.STRING]. The one reading of a model's attribute by the Manifest's type: a
+ * node's start and its read side compare them by it.
+ */
+@InternalWowApi
+fun accessAttributeTypeOf(valueType: Class<*>): AccessAttributeManifest.Type = when (valueType) {
+    Int::class.javaObjectType, Long::class.javaObjectType -> AccessAttributeManifest.Type.INTEGER
+    Boolean::class.javaObjectType -> AccessAttributeManifest.Type.BOOLEAN
+    else -> AccessAttributeManifest.Type.STRING
+}
+
+/**
  * The aggregate's state: its [schema], and the [fingerprint] a snapshot written under it carries;
  * the fingerprint is null until the schemas are generated. The `<State>View` a JVM api module generates of it is not
  * part of the Manifest, which every language reads: its contract jar lists the views beside the contract

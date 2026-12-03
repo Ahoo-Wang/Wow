@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.accessAttributeTypeOf
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
@@ -173,14 +174,7 @@ class AccessPolicies private constructor(
         }
 
         private fun AccessAttributeManifest.matches(attribute: AccessAttribute<*, *>): Boolean =
-            multiple == attribute.multiple && type == typeOf(attribute.type)
-
-        /** The Manifest's type of an attribute whose values are of [type]: an enum is written as a string. */
-        private fun typeOf(type: Class<*>): AccessAttributeManifest.Type = when (type) {
-            Int::class.javaObjectType, Long::class.javaObjectType -> AccessAttributeManifest.Type.INTEGER
-            Boolean::class.javaObjectType -> AccessAttributeManifest.Type.BOOLEAN
-            else -> AccessAttributeManifest.Type.STRING
-        }
+            multiple == attribute.multiple && type == accessAttributeTypeOf(attribute.type)
     }
 }
 
