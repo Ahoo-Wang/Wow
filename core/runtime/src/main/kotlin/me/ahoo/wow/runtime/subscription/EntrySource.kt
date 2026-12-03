@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -43,9 +44,17 @@ internal class SourcedEntry(
 ) {
     /**
      * A log entry, whole: its position, stream and transport, which the primary constructor takes apart, as a topic's
-     * entries come.
+     * entries come. A wait whose origin names no host and port, which a node of the release before may have written,
+     * is left out, as a topic's readers leave it out ([OriginAddresses]), so no subscription hands it on (#7788).
      */
-    constructor(entry: LogEntry) : this(entry.position, entry.stream, entry.decodedTransport)
+    constructor(entry: LogEntry) : this(
+        entry.position,
+        entry.stream,
+        OriginAddresses.addressed(entry.decodedTransport) {
+            "sequence ${entry.position.sequence} of partition ${entry.position.partition} of the log of " +
+                "${entry.stream.ref.type}"
+        },
+    )
 }
 
 /**

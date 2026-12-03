@@ -29,6 +29,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
@@ -83,11 +84,12 @@ import kotlin.time.toJavaDuration
  * signal it took twice, as one sent by two nodes, so a request that reached it and failed after is safe to send again.
  * An origin's definite answer, any other status, is never retried.
  *
- * A signal is dropped when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
+ * A signal is dropped when its origin names no host and port as its address ([Origin.isAddress]: never dialled, nor
+ * queued), when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
  * fails otherwise, or after its last attempt, or outlives its waits, or when the origin answers other than 2xx: a lost
  * signal costs its waiter a timeout, never a fact. Every drop is counted ([dropped], and [observer]'s
- * [ObservedEvent.SignalDropped] by reason) and logged, at WARN the first time for an origin and every [WARN_EVERY]th time
- * after, at DEBUG otherwise: never silent, never a log line per signal of a burst.
+ * [ObservedEvent.SignalDropped] by reason) and logged, at WARN for the sender's first drop and every [WARN_EVERY]th
+ * after, counted over every origin, at DEBUG otherwise: never silent, never a log line per signal of a burst.
  *
  * An origin's queue goes away after [HttpSignalSenderOptions.idleTimeout] without signals, so the origins of nodes long
  * gone do not accumulate. [close] stops sending; what is queued then is dropped.
@@ -128,8 +130,14 @@ class HttpSignalSender(
         }
     }
 
-    /** Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries. */
+    /**
+     * Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries; drops
+     * them at once, never dialled, when [origin] names no address ([unaddressed]).
+     */
     private fun enqueue(origin: Origin, pending: Pending) {
+        if (!Origin.isAddress(origin.address)) {
+            return unaddressed(origin, pending)
+        }
         while (!closed) {
             val outbox = outboxes.computeIfAbsent(origin.address) { Outbox(it) }
             val offered = outbox.queue.trySend(pending)
@@ -148,6 +156,29 @@ class HttpSignalSender(
         scope.cancel()
         outboxes.values.forEach { it.queue.cancel() }
         outboxes.clear()
+    }
+
+    /**
+     * Drops [pending] and its group for [origin], which names no host and port as its address (#7788): counted and
+     * observed as failed, under the origin's node rather than an address it does not have, and logged as [drop] logs,
+     * at WARN when the count passes the first drop or a multiple of [WARN_EVERY], at DEBUG otherwise, with the wait,
+     * the node and the service, never the address ([Origin.logged]). A reader of the wait leaves such a wait out
+     * ([OriginAddresses]); this is the last line, should one have missed it.
+     */
+    private fun unaddressed(origin: Origin, pending: Pending) {
+        var dropped = 0L
+        pending.forEach {
+            dropped++
+            observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED))
+        }
+        // The group's drops at once: whether they passed the first drop or a multiple of WARN_EVERY between them.
+        val count = drops.addAndGet(dropped)
+        val before = count - dropped
+        val message = {
+            "Dropped the signals of the ${origin.logged(pending.signal.waitId)}: ${Origin.NO_ADDRESS}, so nothing " +
+                "is sent there; $count dropped so far."
+        }
+        if (before == 0L || count / WARN_EVERY > before / WARN_EVERY) logger.warn(message) else logger.debug(message)
     }
 
     private fun drop(address: String, signal: WaitSignal, reason: Reason, detail: String = reason.value) {

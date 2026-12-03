@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.client
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -35,9 +39,12 @@ import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.observation.TraceContext
 import me.ahoo.wow.spi.subscription.FailureClass
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.net.InetSocketAddress
 import java.net.URI
@@ -143,6 +150,41 @@ class HttpCommandCallerTest {
             context.commandId.assert().isEqualTo("c-1")
             Scope(context.ownerId, context.spaceId).assert().isEqualTo(Scope("alice"))
             context.causation.assert().isEqualTo(ROOT)
+        }
+
+    /**
+     * #7788: the target refuses a `Wow-Call` whose wait's origin names no host and port (400), which would fail the
+     * call each time a saga retried it. Such a wait, from a log entry a node of the release before wrote, is left out
+     * before the call is written, with a WARN that never repeats the address; a wait of a host and a port goes on.
+     */
+    @Test
+    fun `a call should leave out a wait whose origin names no host and port, and keep one that names it`(): Unit =
+        runBlocking {
+            val logger = LoggerFactory.getLogger("me.ahoo.wow.client.HttpCommandCaller") as Logger
+            val logged = ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
+            try {
+                listOf("user:secret@10.0.0.5:9191/", "10.0.0.5:9191").forEach { address ->
+                    val origin = Origin("shop-service", "shop-0", address)
+                    val wait = WaitContext(
+                        "w-1",
+                        origin,
+                        listOf(Hop.committed("mail")),
+                        System.currentTimeMillis() + 60_000
+                    )
+                    val call = call().let { OutgoingCall(it.type, it.command, wait) }
+                    answer = Triple(200, "application/json", WowJson.mapper.writeValueAsBytes(result(call)))
+                    caller().call(call).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                }
+                val (left, kept) = taken.map { CallWires.decode(it.headers.getValue(WowHeaders.CALL)).wait }
+                left.assert().isNull()
+                kept!!.origin.address.assert().isEqualTo("10.0.0.5:9191")
+                val warnings = logged.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                warnings.assert().hasSize(1)
+                warnings.single().assert().contains("wait w-1", "node shop-0", "service shop-service")
+                    .doesNotContain("secret", "10.0.0.5")
+            } finally {
+                logger.detachAppender(logged)
+            }
         }
 
     @Test

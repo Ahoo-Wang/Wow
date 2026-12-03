@@ -52,6 +52,7 @@ import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
+import me.ahoo.wow.spi.wait.Origin
 import java.time.Clock
 
 /**
@@ -345,11 +346,14 @@ class ServiceNode @InternalWowApi constructor(
 
     /**
      * Gives the node built without an internal address the [address] its host's internal port was bound at, such as
-     * one whose port the system chose: before [start], once.
+     * one whose port the system chose: before [start], once. An address is a host and a port and nothing else
+     * ([Origin.isAddress]): the node's waits name it as their origin, and a peer refuses any other (#7788).
      */
     @InternalWowApi
     fun bind(address: String) {
-        require(address.isNotBlank()) { "A node has an internal address." }
+        require(Origin.isAddress(address)) {
+            "A node's internal address is a host and a port, nothing else: [$address] is not."
+        }
         check(state == State.NEW) { "Node $node is $state; its address is bound before it starts." }
         assembly.bind(address)
     }

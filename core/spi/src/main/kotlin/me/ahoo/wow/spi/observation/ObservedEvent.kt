@@ -73,7 +73,10 @@ sealed class ObservedEvent {
         override fun fields() = listOf("type" to type, "stage" to stage)
     }
 
-    /** A wait signal for the node [origin] (its address, so text) that was dropped without being sent, for [reason]. */
+    /**
+     * A wait signal for the node [origin] (its address, so text; its node's id when the origin names no host and port
+     * as its address, which is never sent to) that was dropped without being sent, for [reason].
+     */
     class SignalDropped @InternalWowApi constructor(val origin: String, val reason: Reason) : ObservedEvent() {
         override fun fields() = listOf("origin" to origin, "reason" to reason)
 

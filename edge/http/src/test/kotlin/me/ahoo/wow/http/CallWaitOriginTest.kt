@@ -45,6 +45,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -52,7 +54,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A call's wait goes on only when its origin is a node of the calling service (review R2.3-1): a trusted caller must
  * not have the target send its signals, and the credential they carry, to an address of its choosing in the name of
- * the target's own service or of a third one.
+ * the target's own service or of a third one. Nor at an address of its choosing in its own name (#7788): an origin's
+ * address is a host and a port, and a call whose wait names anything else is refused.
  */
 class CallWaitOriginTest {
     /** The signals the target sends to other nodes: what an attacker's address would receive. */
@@ -110,6 +113,21 @@ class CallWaitOriginTest {
         callWith(origin).status.assert().isEqualTo(200)
         sent.map { it.first }.assert().contains(origin)
         sent.map { it.second.waitId }.assert().contains("w-1")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["10.0.0.9:6379/x?", "10.0.0.7:9191/", "user:secret@10.0.0.7:9191", "my_host:9191"])
+    fun `a wait of the calling service whose origin names no host and port should refuse the call, sending nothing`(
+        address: String,
+    ) {
+        // #7788: the service is the caller's own, so its wait would go on, and the target post its signals at whatever
+        // the address says. The caller built a header that does not parse: it is told at once, and nothing runs.
+        val refused = callWith(Origin(CALLER_SERVICE, "basket-node-1", address))
+        refused.status.assert().isEqualTo(400)
+        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        refused.body!!["detail"].asString().assert().doesNotContain(address)
+        commands.assert().isEmpty()
+        sent.assert().isEmpty()
     }
 
     @Test

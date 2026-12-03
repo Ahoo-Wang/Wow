@@ -157,7 +157,10 @@ internal class NodeAssembly(
     init {
         require(service.isNotBlank()) { "A node names its service." }
         require(node.isNotBlank()) { "A node has an id." }
-        require(address == null || address.isNotBlank()) { "A node has an internal address." }
+        // What its waits name as their origin and its members read: a peer refuses any other (#7788).
+        require(address == null || Origin.isAddress(address)) {
+            "A node's internal address is a host and a port, nothing else: [$address] is not."
+        }
         val named = manifest.service?.name
         require(named == null || named == service) { "The Manifest is of service $named, not $service." }
         ManifestCheck.check(manifest, models)

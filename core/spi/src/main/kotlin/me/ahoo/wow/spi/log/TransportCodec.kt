@@ -39,7 +39,9 @@ import tools.jackson.databind.module.SimpleModule
  * [me.ahoo.wow.api.result.Stage.UNKNOWN] ([WowJson.readerBuilder]), so it may add a stage too; a backend never reads
  * the bytes, so a field it does not know reaches the runtime that reads the entry unchanged.
  *
- * The wait context is the wire record every Wow wire carries it as ([WaitWire]), so its form is defined once.
+ * The wait context is the wire record every Wow wire carries it as ([WaitWire]), so its form is defined once. A wait
+ * whose origin names no host and port as its address decodes as it is: the runtime that reads a topic's record or a
+ * forward leaves such a wait out ([me.ahoo.wow.spi.wait.Origin.isAddress]), and the record stays one it reads.
  *
  * [WowJson]'s mapper writes and reads a [Transport] in this form wherever a message embeds one ([module]).
  */
