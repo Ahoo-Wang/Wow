@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.tools.AccessFragments.REFUSED
 import me.ahoo.wow.manifest.tools.AccessFragments.UNMATCHED
 import me.ahoo.wow.manifest.tools.AccessFragments.WAY_OUT
+import me.ahoo.wow.manifest.tools.AccessFragments.marked
 import me.ahoo.wow.manifest.tools.AccessFragments.named
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -89,9 +90,23 @@ class TwoWriteOnly {
     @Access("zone")
     @set:JsonProperty(access = WRITE_ONLY)
     var area: String = ""
+
+    @Access("pin")
+    @JsonProperty(access = WRITE_ONLY)
+    fun secret(): String = region
 }
 
 class AttributeLess(val region: String = "")
+
+abstract class OverloadingRegion {
+    @Access
+    fun region(prefix: String): String = prefix
+}
+
+/** A function named as one of its supertype's, which it does not override: the overload's `@Access` is not its own. */
+class OverloadedRegion(val area: String = "eu") : OverloadingRegion() {
+    fun region(): String = area
+}
 
 /**
  * An access attribute whose member Wow's JSON reads and writes none of is refused by generating the Manifest (#7849),
@@ -138,13 +153,14 @@ class WriteOnlyAttributesTest {
     @Test
     fun `every write-only attribute of a build is named in one failure, with the way out once`() {
         val refusal = accessRefusal(
-            TwoWriteOnly::class.java.name to listOf("region", "zone"),
+            TwoWriteOnly::class.java.name to listOf("region", "zone", "pin"),
             IgnoredGetterRegion::class.java.name to listOf("region"),
             PlainRegion::class.java.name to listOf("region"),
         )!!
         refusal.assert().startsWith(REFUSED).endsWith(WAY_OUT).contains(
             named(TwoWriteOnly::class.java, "region", "property region"),
             named(TwoWriteOnly::class.java, "zone", "property area"),
+            named(TwoWriteOnly::class.java, "pin", "function secret", marked(TwoWriteOnly::class.java, "secret")),
             named(IgnoredGetterRegion::class.java, "region", "property region"),
         ).doesNotContain(PlainRegion::class.java.name)
         refusal.split(WAY_OUT).size.assert().isEqualTo(2)
@@ -162,6 +178,7 @@ class WriteOnlyAttributesTest {
             "${PlainRegion::class.java.name}'s @Access property region is the attribute region, which the fragment " +
                 "does not list",
         )
+        accessRefusal(OverloadedRegion::class.java).assert().isNull()
         accessRefusal(
             PlainRegion::class.java,
             "area"

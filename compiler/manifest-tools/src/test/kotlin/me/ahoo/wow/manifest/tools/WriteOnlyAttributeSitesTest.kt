@@ -253,6 +253,22 @@ class AttrPlainFunction(val department: String = "") {
     @Access fun orgPath(): String = "/acme/$department"
 }
 
+class AttrJvmField {
+    @JvmField
+    @Access
+    @field:JsonProperty(access = WRITE_ONLY)
+    val pin: String = ""
+}
+
+class AttrSyntheticGetterOfField {
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var vault: String = ""
+
+    @Access
+    @JvmSynthetic
+    fun getVault(): String = vault
+}
+
 class AttrJavaField : JavaAccessSites.MarkedField()
 
 class AttrJavaSetter : JavaAccessSites.MarkedSetter()
@@ -344,6 +360,7 @@ class WriteOnlyAttributeSitesTest {
             refused(AttrJavaSetter::class.java, "getToken", "function getToken"),
             refused(AttrJavaBooleanField::class.java, "isOpen", "function isOpen"),
             refused(JavaAccessSites.Direct::class.java, "getCode", "function getCode"),
+            refused(AttrJvmField::class.java, "pin"),
             accepted(AttrReadWriteGetterMarkedSetter::class.java, "shown", MARKS),
             accepted(AttrReadWriteGetterMarkedField::class.java, "mixed", MARKS),
             accepted(AttrRedeclaresField::class.java, "moved", MARKS),
@@ -355,6 +372,14 @@ class WriteOnlyAttributeSitesTest {
             accepted(AttrUpperGetterOfField::class.java, "getURL"),
             // The compiler took `gettable` as the getter of `table`, as a bean name; Jackson takes it as none.
             Row(AttrLowerGetterOfField::class.java, "gettable", "function gettable", compilerRefused = true, BUILDS),
+            // So did it a synthetic `getVault`, which Jackson holds no member of: no getter, as a plain function.
+            Row(
+                AttrSyntheticGetterOfField::class.java,
+                "getVault",
+                "function getVault",
+                compilerRefused = true,
+                BUILDS
+            ),
             accepted(AttrInheritsMarkedSuperParameter::class.java, "placed", MARKS),
             accepted(AttrMarkedParameterReadWriteField::class.java, "listed", MARKS),
             accepted(AttrJavaNonBooleanIs::class.java, "isNamed"),

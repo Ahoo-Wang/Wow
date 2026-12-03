@@ -48,11 +48,16 @@ interface AttrCoded {
     fun title(): CharSequence
 }
 
-/** Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation. */
+/**
+ * Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation; and
+ * an overload of `title`.
+ */
 class AttrCovariant : AttrCoded {
     override val code: String get() = "c"
 
     override fun title(): String = "t"
+
+    fun title(prefix: String): String = prefix
 }
 
 /**
@@ -118,9 +123,10 @@ class WriteOnlyAttributeClassesTest {
     fun `the member Jackson holds is found over its bridge in either order the JVM lists them`() {
         val context = TypeResolutionContext.Empty(WowJson.mapper.typeFactory)
         listOf("getCode", "title").forEach { name ->
+            // The member, its bridge, and for `title` an overload, which Jackson holds too.
             val methods = AttrCovariant::class.java.declaredMethods.filter { it.name == name }
-            methods.size.assert().describedAs(name).isEqualTo(2)
-            val own = methods.single { !it.isBridge }
+            methods.count { it.parameterCount == 0 }.assert().describedAs(name).isEqualTo(2)
+            val own = methods.single { !it.isBridge && it.parameterCount == 0 }
             val annotated = methods.map { AnnotatedMethod(context, it, AnnotationMap(), null) }
             listOf(annotated, annotated.reversed()).forEach { order ->
                 WriteOnlyAttributes.annotatedAmong(order, own)!!.annotated.assert().describedAs(name).isEqualTo(own)
