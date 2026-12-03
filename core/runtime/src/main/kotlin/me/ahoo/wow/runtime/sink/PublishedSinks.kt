@@ -87,9 +87,8 @@ class PublishedSinks @InternalWowApi constructor(
                     // The transport sink publishes every commit: an aggregate's versions on its topic are contiguous.
                     everyCommit = publishing,
                     // And its records reach other contexts, without the client's address and User-Agent, and with a
-                    // wait only where the contracts say a reader of the stream may answer it, by the node's clock.
+                    // wait only while a reader of the stream may answer it, its deadline by the node's clock.
                     published = publishing,
-                    contracts = context.contracts,
                     clock = context.coordinator.clock,
                 ).subscription
             }

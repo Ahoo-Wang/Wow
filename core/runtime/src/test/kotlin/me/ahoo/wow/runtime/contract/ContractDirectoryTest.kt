@@ -36,7 +36,6 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.runtime.contract.ContractDirectory.Reading
 import me.ahoo.wow.runtime.contract.ContractFixtures.shop
 import me.ahoo.wow.runtime.contract.ContractFixtures.subscription
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -327,51 +326,6 @@ class ContractDirectoryTest {
         alone.peers.assert().isEmpty()
         alone.isLocal("shop").assert().isTrue()
         alone.hasContext("inventory").assert().isFalse()
-    }
-
-    @Test
-    fun `a subscription should read a published stream only as its context's contract declares it (#7808)`() {
-        val subscriptions = listOf(
-            subscription("OrderSaga.onStock", source = SubscriptionSource("inventory", listOf("stock"))),
-            // Every stream of inventory, one of which is published without its state.
-            subscription(
-                "Audit.onInventory",
-                SubscriptionKind.PROJECTION,
-                SubscriptionSource("inventory", nullableState = true),
-            ),
-            // Another stream of inventory, published without its state.
-            subscription(
-                "Bins.onBin",
-                SubscriptionKind.PROJECTION,
-                SubscriptionSource("inventory", listOf("bin"), nullableState = true),
-            ),
-            subscription("CartProjector.onCart", SubscriptionKind.PROJECTION),
-            subscription(
-                "OrderSaga.onReserved",
-                source = SubscriptionSource("inventory", listOf("stock")),
-                committed = listOf("inventory.stock.ReserveStock"),
-            ),
-        )
-        val directory = ContractDirectory(shop(subscriptions = subscriptions), ContractFixtures.peers)
-        val stock = AggregateType("inventory", "stock")
-        // Of the stream, by its aggregate or of every stream of its context.
-        directory.readsPublished("shop", "OrderSaga.onStock", stock).assert().isEqualTo(Reading.READS)
-        directory.readsPublished("shop", "Audit.onInventory", stock).assert().isEqualTo(Reading.READS)
-        // What a newer contract would not turn into a yes: of another context's streams; a receipt handler, which the
-        // receipts topic signals; and one of the stream's own context, which reads the log.
-        listOf(
-            directory.readsPublished("shop", "CartProjector.onCart", stock),
-            directory.readsPublished("shop", "OrderSaga.onReserved", stock),
-            directory.readsPublished("inventory", "Ledger.onStock", stock),
-        ).assert().containsOnly(Reading.DOES_NOT_READ)
-        // What the node cannot tell, its copy of a contract perhaps older than the context: a context no Manifest
-        // declares, a subscription the contract does not declare, and one of another stream of the context, which a
-        // newer version may extend to this one.
-        listOf(
-            directory.readsPublished("billing", "Ledger.onStock", stock),
-            directory.readsPublished("shop", "Unknown.onStock", stock),
-            directory.readsPublished("shop", "Bins.onBin", stock),
-        ).assert().containsOnly(Reading.CANNOT_TELL)
     }
 
     @Test

@@ -212,37 +212,6 @@ class ContractDirectory @InternalWowApi constructor(
     override fun hasContext(context: String): Boolean = contextOf(context) != null
 
     /**
-     * Whether [subscription] of [context] reads the stream [type]'s context publishes of it, the state topic, as the
-     * contracts tell (#7808). A contract is the copy of [context]'s that this node was built with, which may be older
-     * than [context] as deployed (a record newer than its contract is expected, [PeerEvents]): a newer version may add
-     * a subscription, or add [type] to the aggregates a subscription reads, so neither absence is a definite no.
-     *
-     * - [Reading.READS] when the contract declares [subscription] reading [type]'s context, naming no aggregates or
-     *   [type]'s, and it is no receipt handler;
-     * - [Reading.DOES_NOT_READ] for what a newer contract would not plausibly turn into a yes: a subscription of
-     *   [type]'s own context, which reads the log; a declared receipt handler
-     *   ([SubscriptionManifest.isReceiptHandler]), which the receipts topic signals; and a declared subscription that
-     *   reads another context than [type]'s;
-     * - [Reading.CANNOT_TELL] otherwise: no Manifest declares [context]; its contract does not declare [subscription];
-     *   or it declares [subscription] reading [type]'s context without naming [type].
-     */
-    internal fun readsPublished(context: String, subscription: String, type: AggregateType): Reading {
-        if (context == type.context) {
-            return Reading.DOES_NOT_READ
-        }
-        val declared = subscriptionOf(context, subscription) ?: return Reading.CANNOT_TELL
-        val source = declared.source
-        return when {
-            declared.isReceiptHandler || source.context != type.context -> Reading.DOES_NOT_READ
-            source.aggregates.isEmpty() || type.name in source.aggregates -> Reading.READS
-            else -> Reading.CANNOT_TELL
-        }
-    }
-
-    /** What the contracts tell of whether a subscription reads a published stream ([readsPublished]). */
-    internal enum class Reading { READS, DOES_NOT_READ, CANNOT_TELL }
-
-    /**
      * The contexts of the commands the saga [subscription] of [context] derives or calls, as its Manifest declares
      * them ([SubscriptionManifest.derives] and [SubscriptionManifest.calls]): each command's
      * own context, a schema reference resolved through the Manifest of the context that decides it ([commandTypeOf]).

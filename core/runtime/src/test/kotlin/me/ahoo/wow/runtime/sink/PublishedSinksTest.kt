@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.Manifest
@@ -48,6 +49,8 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.ImportCutover
@@ -55,6 +58,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -294,17 +299,43 @@ class PublishedSinksTest {
             written.single().headers.assert().isEqualTo(committed.headers)
         }
 
-    /** The sinks of [PublishedSinks.topics] publish whatever their processor is called: where their records go. */
+    /**
+     * The sinks of [PublishedSinks.topics] publish whatever their processor is called, where their records go: without
+     * the client's request facts, every commit, and a wait only while a reader of the stream may answer it.
+     */
     @Test
     fun `the topics' sinks should publish as the transport sink under any processor name`(): Unit = runBlocking {
         val facts = mapOf(RequestFacts.REMOTE_IP to "203.0.113.7", RequestFacts.USER_AGENT to "curl/8.9")
-        val renamed = PublishedSinks.topics(manifest, topics, UNMASKED, PARTITIONS, "dev.", processor = "wow.other")
-        val node = node(subscriptions = renamed.factory).also { it.start() }
-        node.gateway.execute(request("order", "Place", """{"items":["apple"]}""", "o-1").copyWith(headers = facts))
+        val history = node(subscriptions = SubscriptionFactory { emptyList() }).also { it.start() }
+        history.gateway.execute(request("order", "Place", """{"items":["apple"]}""", "o-1").copyWith(headers = facts))
             .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        eventually { records("dev.wow.shop.order.state").size == 1 }
-        records("dev.wow.shop.order.state").single().headers.assert()
-            .doesNotContainKeys(RequestFacts.REMOTE_IP, RequestFacts.USER_AGENT)
+        history.stop()
+        // Versions 2 and 3 hold only an event every model retired, each with a wait: of a hop of the shop's own, and
+        // of one of another context.
+        val log = backends.opened.getValue(SHOP).log
+        val first = log.read(ORDER.ref(TENANT, "o-1")).toList().single()
+        val retired = EventRecord("wow.lifecycle.TagsApplied", 1, """{"tags":{}}""")
+        val own = WaitContext("w-own", ORIGIN, listOf(Hop.handled("OrderView.onEvent", SHOP)), Long.MAX_VALUE)
+        val other = WaitContext("w-other", ORIGIN, listOf(Hop.handled("Board.onOrder", "stock")), Long.MAX_VALUE)
+        listOf(2 to own, 3 to other).forEach { (version, wait) ->
+            val stream = first.copyWith(
+                version = version,
+                commandId = "c-$version",
+                requestId = "r-$version",
+                events = listOf(retired),
+            )
+            log.append(stream, TransportCodec.encode(Transport(wait))).assert()
+                .isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+        val renamed = PublishedSinks.topics(manifest, topics, UNMASKED, PARTITIONS, "dev.", processor = "wow.other")
+        node(subscriptions = renamed.factory).start()
+        eventually { records("dev.wow.shop.order.state").size == 3 }
+        val (placed, ownWait, otherWait) = records("dev.wow.shop.order.state").sortedBy { it.version }
+        placed.headers.assert().doesNotContainKeys(RequestFacts.REMOTE_IP, RequestFacts.USER_AGENT)
+        ownWait.events.assert().isEmpty()
+        ownWait.transport?.wait.assert().isNull()
+        otherWait.events.assert().isEmpty()
+        otherWait.transport?.wait.assert().isEqualTo(other)
     }
 
     @Test
@@ -492,5 +523,8 @@ class PublishedSinksTest {
     private companion object {
         /** The log's partitions, which the topics here have too. */
         const val PARTITIONS = 2
+
+        /** The node a wait in a log entry here started on. */
+        val ORIGIN = Origin(SHOP_SERVICE, "node-1", "node.internal:9090")
     }
 }
