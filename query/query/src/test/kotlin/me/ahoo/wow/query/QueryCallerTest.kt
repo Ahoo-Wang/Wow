@@ -127,6 +127,22 @@ class QueryCallerTest {
     }
 
     @Test
+    fun `a caller a calling service vouches for should keep it through its scope and selection, and compare by it`() {
+        // #7729: a peer's read for a caller's request; trusted code, with no caller, is vouched for by nobody.
+        val alice = QueryCaller.of(Caller(tenantId = "t1", subject = "alice"), QueryEntry.HTTP)
+        val vouched = alice.copy(vouched = true)
+        alice.vouched.assert().isFalse()
+        vouched.withScope(QueryScope(authenticated = TenantIdFilter("t1"))).vouched.assert().isTrue()
+        vouched.withSelection(IdFilter("a1")).vouched.assert().isTrue()
+        vouched.inProcess().assert().isSameAs(QueryCaller.IN_PROCESS)
+        vouched.assert().isNotEqualTo(alice)
+        vouched.hashCode().assert().isNotEqualTo(alice.hashCode())
+        vouched.toString().assert().contains("vouched=true")
+        assertThrows<IllegalArgumentException> { QueryCaller(entry = QueryEntry.HTTP, vouched = true) }
+            .message.assert().contains("has a caller")
+    }
+
+    @Test
     fun `a revealing caller should keep it through its scope, selection and entry, and a nested lookup drop it`() {
         val revealing = QueryCaller.IN_PROCESS.copy(revealsDisplay = true)
         revealing.withScope(QueryScope(authenticated = TenantIdFilter("t1"))).revealsDisplay.assert().isTrue()

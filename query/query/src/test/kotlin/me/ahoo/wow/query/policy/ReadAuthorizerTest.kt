@@ -175,6 +175,29 @@ class ReadAuthorizerTest {
     }
 
     @Test
+    fun `a reader a calling service vouches for is told so on every read, and nested lookups drop it`(): Unit =
+        runBlocking {
+            // #7729: a peer's read for a caller's request, whose credential this node never saw.
+            val engine = engine(readers)
+            val vouched = QueryCaller(reader.caller, entry = QueryEntry.HTTP, vouched = true)
+            engine.snapshots(NOTE)!!.list(ListQuery(MatchAllFilter, limit = 10), vouched).toList().assert().hasSize(1)
+            engine.snapshots(NOTE)!!.describe(QueryEntry.HTTP, vouched).fields.assert().isNotEmpty()
+            engine.reads.observed(NOTE, StateRead.LATEST, vouched) {
+                engine.reads.read(vouched, { state(note) }, { it })
+            }
+            asked.map { it.second }.assert().containsExactly(
+                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true),
+                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.DESCRIBE, QueryEntry.HTTP, vouched = true),
+                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.STATE, QueryEntry.HTTP, vouched = true),
+            )
+            // The same caller its own port authenticated is not.
+            engine.snapshots(NOTE)!!.count(CountQuery(MatchAllFilter), vouched.copy(vouched = false))
+            asked.last().second.vouched.assert().isFalse()
+            // A nested lookup is trusted code, with no caller to vouch for.
+            vouched.inProcess().vouched.assert().isFalse()
+        }
+
+    @Test
     fun `a read and a refusal compare by their fields`() {
         val read = ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP)
         val same: Any = read
@@ -184,6 +207,11 @@ class ReadAuthorizerTest {
         read.assert().isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP))
             .hasSameHashCodeAs(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP))
             .isNotEqualTo(ReadAction.of(NOTE, QueryModel.EVENTS, QueryType.LIST, QueryEntry.HTTP))
+            .isNotEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true))
+        read.vouched.assert().isFalse()
+        read.toString().assert().contains("vouched=false")
+        ReadAction(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, true).assert()
+            .isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true))
         val denied = ReadAuthorization.Denied("no")
         val itself: Any = denied
         (denied == itself).assert().isTrue()

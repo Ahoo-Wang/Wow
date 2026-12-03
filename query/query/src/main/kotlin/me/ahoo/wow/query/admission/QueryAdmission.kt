@@ -111,7 +111,9 @@ class QueryAdmission @InternalWowApi constructor(
      */
     internal suspend fun authorizeDescribe(caller: QueryCaller) {
         QueryTargets.checkSubject(caller)
-        authorizer.authorizeOrThrow(caller) { ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry) }
+        authorizer.authorizeOrThrow(caller) {
+            ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry, caller.vouched)
+        }
     }
 
     /** Admits [query] for [operation] against [schema], under [caller]'s entry and scope. */
@@ -124,7 +126,9 @@ class QueryAdmission @InternalWowApi constructor(
     ): AdmittedQuery<Q> {
         QueryTargets.checkSubject(caller)
         val entry = caller.entry
-        authorizer.authorizeOrThrow(caller) { ReadAction(aggregateType, model, operation.queryType, entry) }
+        authorizer.authorizeOrThrow(caller) {
+            ReadAction(aggregateType, model, operation.queryType, entry, caller.vouched)
+        }
         val budget = entryPolicy.budget(entry)
         // The route selection is an operation constraint the caller did not write, so only the caller's scope counts.
         budget?.let { operation.budget(it, query, caller.scope.filter) }

@@ -83,7 +83,9 @@ import org.springframework.web.reactive.function.server.coRouter
  * trusted, which no access policy restricts, bounded by the models [permits] let the calling service read. A root
  * whose subject the framework reserves (`service:`, `system:`) and is not the calling service's own is refused as the
  * edge refuses such a caller (#7509). The root carries its end user's identity and scope, not the claims the end
- * user's credential holds: an access policy reads such a root's claims as missing, and denies on them. Its command id
+ * user's credential holds: an access policy reads such a root's claims as missing, and denies on them. The read
+ * authorizers are told that such a root's caller is one the calling service vouches for
+ * ([me.ahoo.wow.query.policy.ReadAction.vouched], #7729); the calling service's own root is not. Its command id
  * and causation say nothing here. A `Wow-Scope` is refused, `wow.request.malformed`: a peer's read names its target
  * in its root. None of these routes is in the OpenAPI document: they are the services' own. The streamed answers are
  * produced in [scope], as [wowRoutes]'s are.
@@ -206,6 +208,7 @@ internal class PeerRoots(
             val root = rootOf(request, model)
             request.attributes()[ROOT_CALLER] = root.caller
             root.target?.let { request.attributes()[ROOT_TARGET] = it }
+            if (root.vouched) request.attributes()[VOUCHED_READER] = true
             if (reveals(request, root.caller)) request.attributes()[REVEALS_DISPLAY] = true
             read()
         } catch (problem: ProblemException) {
@@ -217,15 +220,20 @@ internal class PeerRoots(
             Problem.ofFailure(failure).respond()
         }
 
-    /** A peer read's root: the [caller] it runs as, and the [target] it names, null for none. */
-    class Root(val caller: Caller, val target: TargetScope?)
+    /**
+     * A peer read's root: the [caller] it runs as, the [target] it names, null for none, and whether the calling
+     * service vouches for that caller ([vouched]): a caller's request, not the calling service's own read as itself.
+     */
+    class Root(val caller: Caller, val target: TargetScope?, val vouched: Boolean)
 
     /**
      * The root context [request] reads for, once it may read [model] (any service when null): its caller as the
      * calling service asserts it ([CallContext.callerOf]: of its tenant and scope, its operator as the subject, its
-     * application, its reach across scopes; a service identity only when it is the calling service itself), and the
-     * target its request names ([CallContext.request]), which the read side's admission decides as it decides a
-     * `Wow-Scope`. A `Wow-Scope` is refused: a peer's read names its target in its root alone.
+     * application, its reach across scopes; a service identity only when it is the calling service itself), vouched
+     * for unless the call is the calling service's own ([CallContext.isOwn]), as a command's caller is
+     * ([me.ahoo.wow.runtime.admission.CommandAction.vouched]); and the target its request names
+     * ([CallContext.request]), which the read side's admission decides as it decides a `Wow-Scope`. A `Wow-Scope` is
+     * refused: a peer's read names its target in its root alone.
      */
     @Suppress("ThrowsCount") // Each refusal of a read, answered with its own problem.
     suspend fun rootOf(request: ServerRequest, model: String?): Root {
@@ -252,7 +260,7 @@ internal class PeerRoots(
                 ),
             )
         }
-        return Root(call.callerOf(service), call.request?.target)
+        return Root(call.callerOf(service), call.request?.target, vouched = !call.isOwn)
     }
 
     /**

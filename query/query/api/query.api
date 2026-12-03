@@ -13,6 +13,7 @@ public final class me/ahoo/wow/query/QueryCaller {
 	public final fun getSubject ()Ljava/lang/String;
 	public final fun getTargetScope ()Lme/ahoo/wow/api/caller/TargetScope;
 	public final fun getTenantId ()Ljava/lang/String;
+	public final fun getVouched ()Z
 	public fun hashCode ()I
 	public final fun inProcess ()Lme/ahoo/wow/query/QueryCaller;
 	public static final fun of (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/query/QueryCaller;
@@ -795,13 +796,17 @@ public final class me/ahoo/wow/query/policy/ReadAction {
 	public final fun getModel ()Lme/ahoo/wow/query/schema/QueryModel;
 	public final fun getOperation ()Lme/ahoo/wow/query/filter/QueryType;
 	public final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun getVouched ()Z
 	public fun hashCode ()I
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;)Lme/ahoo/wow/query/policy/ReadAction;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;Z)Lme/ahoo/wow/query/policy/ReadAction;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/policy/ReadAction$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;)Lme/ahoo/wow/query/policy/ReadAction;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;Z)Lme/ahoo/wow/query/policy/ReadAction;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/policy/ReadAction$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;ZILjava/lang/Object;)Lme/ahoo/wow/query/policy/ReadAction;
 }
 
 public abstract interface class me/ahoo/wow/query/policy/ReadAuthorization {
