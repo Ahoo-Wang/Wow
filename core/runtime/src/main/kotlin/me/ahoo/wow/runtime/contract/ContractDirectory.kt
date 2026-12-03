@@ -213,28 +213,30 @@ class ContractDirectory @InternalWowApi constructor(
 
     /**
      * Whether [subscription] of [context] reads the stream [type]'s context publishes of it, the state topic, as the
-     * contracts tell (#7808):
+     * contracts tell (#7808). A contract is the copy of [context]'s that this node was built with, which may be older
+     * than [context] as deployed (a record newer than its contract is expected, [PeerEvents]): a newer version may add
+     * a subscription, or add [type] to the aggregates a subscription reads, so neither absence is a definite no.
      *
-     * - [Reading.READS] when its source is [type]'s context, naming no aggregates or [type]'s, and it reads events;
-     * - [Reading.CANNOT_TELL] when no Manifest declares [context]: the node has no contract of it;
-     * - [Reading.DOES_NOT_READ] otherwise: a subscription of [type]'s own context, which reads the log; one of another
-     *   source; a receipt handler ([SubscriptionManifest.isReceiptHandler]), which the receipts topic signals; or one
-     *   [context]'s contract does not declare. A context is declared by one fragment with all its subscriptions
-     *   ([me.ahoo.wow.manifest.ManifestMerger]), and its contract keeps every one ([PeerContracts.contractOf]), so a
-     *   contract of [context] lists each subscription of its version.
+     * - [Reading.READS] when the contract declares [subscription] reading [type]'s context, naming no aggregates or
+     *   [type]'s, and it is no receipt handler;
+     * - [Reading.DOES_NOT_READ] for what a newer contract would not plausibly turn into a yes: a subscription of
+     *   [type]'s own context, which reads the log; a declared receipt handler
+     *   ([SubscriptionManifest.isReceiptHandler]), which the receipts topic signals; and a declared subscription that
+     *   reads another context than [type]'s;
+     * - [Reading.CANNOT_TELL] otherwise: no Manifest declares [context]; its contract does not declare [subscription];
+     *   or it declares [subscription] reading [type]'s context without naming [type].
      */
     internal fun readsPublished(context: String, subscription: String, type: AggregateType): Reading {
         if (context == type.context) {
             return Reading.DOES_NOT_READ
         }
-        if (!hasContext(context)) {
-            return Reading.CANNOT_TELL
-        }
-        val declared = subscriptionOf(context, subscription)?.takeUnless { it.isReceiptHandler }
-            ?: return Reading.DOES_NOT_READ
+        val declared = subscriptionOf(context, subscription) ?: return Reading.CANNOT_TELL
         val source = declared.source
-        val reads = source.context == type.context && (source.aggregates.isEmpty() || type.name in source.aggregates)
-        return if (reads) Reading.READS else Reading.DOES_NOT_READ
+        return when {
+            declared.isReceiptHandler || source.context != type.context -> Reading.DOES_NOT_READ
+            source.aggregates.isEmpty() || type.name in source.aggregates -> Reading.READS
+            else -> Reading.CANNOT_TELL
+        }
     }
 
     /** What the contracts tell of whether a subscription reads a published stream ([readsPublished]). */

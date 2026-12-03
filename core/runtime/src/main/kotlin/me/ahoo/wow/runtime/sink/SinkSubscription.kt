@@ -74,9 +74,10 @@ import java.time.Clock
  *   observed, and so does its wait context, which names the node the wait started on, with its internal address. A
  *   [published] record carries the wait only while a reader of the stream may answer it (#7808): the wait is not over,
  *   and the hop its entry waits for next is a subscription of another context that reads the stream, as the node's
- *   [contracts] declare it, or a hop the node cannot tell of (of a context it has no contract of, or naming no
- *   context). Every other wait is left out, since every reader of the topic, one outside the platform included, would
- *   read it. A store's sink keeps the entry's wait. The entry's reservations stay in the context.
+ *   [contracts] declare it, or a hop the node cannot tell of: one naming no context, or one its contracts, copies that
+ *   may be older than the contexts they describe, do not settle ([ContractDirectory.readsPublished]). Every other
+ *   wait is left out, since every reader of the topic, one outside the platform included, would read it. A store's
+ *   sink keeps the entry's wait. The entry's reservations stay in the context.
  * - **Imported history**: an entry migrate-data imported from 9.x, at or before the context's cut-over, is written
  *   marked [StateEventRecord.imported], so a peer's saga or reactor passes over it and its projection takes it.
  * - **At least once**: an entry is done, and the checkpoint may pass it, only once [Sink.write]
@@ -284,8 +285,8 @@ internal class SinkSubscription(
     /**
      * Whether a reader of the published stream may answer [wait]: it is not over by the node's [clock], and the hop its
      * entry waits for next ([WaitContext.nextHandled]) is a subscription that reads [type]'s published stream, as the
-     * node's [contracts] tell ([ContractDirectory.readsPublished]), or one the node cannot tell of: of a context it has
-     * no contract of, or one that names no context, which a reader takes as its own. A HANDLED hop comes at most once a
+     * node's [contracts] tell ([ContractDirectory.readsPublished]), or one the node cannot tell of: one the contracts
+     * do not settle, or one that names no context, which a reader takes as its own. A HANDLED hop comes at most once a
      * command, so the hops after it are of the commands a saga derives, which carry them on.
      */
     private fun answeredByReaders(wait: WaitContext): Boolean {

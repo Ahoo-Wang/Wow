@@ -56,9 +56,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * The wait context a published record carries (#7808): it names the node the wait started on, with its internal
  * address, and every reader of the stream's topic reads it, so the transport sink publishes it only while a reader of
  * the stream may answer it. The wait is not past its deadline, and the hop its entry waits for next is a subscription
- * of another context that reads the stream, as the node's contracts declare it, or a hop the node cannot tell of: of
- * a context it has no contract of, or naming no context. A store's sink, the service's own, keeps the wait as the
- * log's entry holds it.
+ * of another context that reads the stream, as the node's contracts declare it, or a hop the node cannot tell of:
+ * naming no context, or one its contracts do not settle, since a contract is the copy the node was built with and may
+ * be older than its context. A store's sink, the service's own, keeps the wait as the log's entry holds it.
  *
  * The stream is the shop's orders; the stock's contract declares which of its subscriptions read them. Each row runs
  * for a stream published with its state and without it.
@@ -106,7 +106,11 @@ class SinkPublishedWaitTest {
         committed = committed,
     )
 
-    /** The stock's contract: two subscriptions that read the shop's orders, three that do not. */
+    /**
+     * The stock's contract as the shop was built with it: two subscriptions that read the shop's orders, two that do
+     * not (of the stock's own items, and a receipt handler), and one of another shop stream, which a newer version may
+     * extend to the orders.
+     */
     private val stock = ContextManifest(
         STOCK,
         subscriptions = listOf(
@@ -224,18 +228,15 @@ class SinkPublishedWaitTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `a published record of a wait whose next hop is a known subscription not reading it should carry none`(
+    fun `a published record of a wait whose next hop reads another context or receipts should carry none`(
         includeState: Boolean,
     ): Unit = runBlocking {
         val sink = sink(includeState)
         listOf(
-            // The stock's projection of its own items, and of the shop's carts.
+            // The stock's projection of its own items.
             waitOf(Hop.handled(SHELF, STOCK)),
-            waitOf(Hop.handled(CARTS, STOCK)),
             // An @OnCommitted handler: answered through the receipts topic, never the state topic.
             waitOf(Hop.handled(PRICING, STOCK), Hop.committed(SHOP)),
-            // A subscription the stock's contract does not declare.
-            waitOf(Hop.handled("Unknown.onOrder", STOCK)),
         ).forEach { carriesNone(sink, it) }
     }
 
@@ -250,6 +251,10 @@ class SinkPublishedWaitTest {
             // allowed, and a hop that names no context, which a reader takes as its own.
             waitOf(Hop.handled("Ledger.onOrder", "billing")),
             waitOf(Hop.handled("OrderView.onEvent")),
+            // What the stock's contract, perhaps older than the stock, does not settle: a subscription it does not
+            // declare, and one of the shop's carts, which a newer version may extend to the orders.
+            waitOf(Hop.handled("Unknown.onOrder", STOCK)),
+            waitOf(Hop.handled(CARTS, STOCK)),
         ).forEach { carries(sink, it) }
         // A node with no peer contract cannot tell of any other context's subscription.
         carries(sink(includeState, contracts = ContractDirectory(own)), waitOf(Hop.handled(SHELF, STOCK)))

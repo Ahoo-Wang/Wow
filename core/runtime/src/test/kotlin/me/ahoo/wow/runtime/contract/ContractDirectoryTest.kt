@@ -339,6 +339,12 @@ class ContractDirectoryTest {
                 SubscriptionKind.PROJECTION,
                 SubscriptionSource("inventory", nullableState = true),
             ),
+            // Another stream of inventory, published without its state.
+            subscription(
+                "Bins.onBin",
+                SubscriptionKind.PROJECTION,
+                SubscriptionSource("inventory", listOf("bin"), nullableState = true),
+            ),
             subscription("CartProjector.onCart", SubscriptionKind.PROJECTION),
             subscription(
                 "OrderSaga.onReserved",
@@ -351,16 +357,21 @@ class ContractDirectoryTest {
         // Of the stream, by its aggregate or of every stream of its context.
         directory.readsPublished("shop", "OrderSaga.onStock", stock).assert().isEqualTo(Reading.READS)
         directory.readsPublished("shop", "Audit.onInventory", stock).assert().isEqualTo(Reading.READS)
-        // Of another source; a receipt handler, which the receipts topic signals; a subscription the contract does not
-        // declare; and one of the stream's own context, which reads the log.
+        // What a newer contract would not turn into a yes: of another context's streams; a receipt handler, which the
+        // receipts topic signals; and one of the stream's own context, which reads the log.
         listOf(
             directory.readsPublished("shop", "CartProjector.onCart", stock),
             directory.readsPublished("shop", "OrderSaga.onReserved", stock),
-            directory.readsPublished("shop", "Unknown.onStock", stock),
             directory.readsPublished("inventory", "Ledger.onStock", stock),
         ).assert().containsOnly(Reading.DOES_NOT_READ)
-        // A context no Manifest declares: the node cannot tell.
-        directory.readsPublished("billing", "Ledger.onStock", stock).assert().isEqualTo(Reading.CANNOT_TELL)
+        // What the node cannot tell, its copy of a contract perhaps older than the context: a context no Manifest
+        // declares, a subscription the contract does not declare, and one of another stream of the context, which a
+        // newer version may extend to this one.
+        listOf(
+            directory.readsPublished("billing", "Ledger.onStock", stock),
+            directory.readsPublished("shop", "Unknown.onStock", stock),
+            directory.readsPublished("shop", "Bins.onBin", stock),
+        ).assert().containsOnly(Reading.CANNOT_TELL)
     }
 
     @Test

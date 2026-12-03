@@ -478,9 +478,9 @@ A record also says whether a commit derived the command (`causation`): writing o
 A published stream's records go to every reader of its topic, a system outside the platform included. They hold no client address ([Personal data in events](#personal-data-in-events)). A record carries a caller's wait, which names the node the wait started on with its internal address so that a reader signals it over the internal port, only while the wait is not past its deadline and the hop it waits for next is:
 
 - a subscription of another context that reads the stream, as the publishing node's contracts declare it: its Manifest and the peer contracts on its class path;
-- or a hop the node cannot place: one of a context it has no contract of, or one that names no context.
+- or a hop the node cannot place: one that names no context; one of a context it has no contract of; or one its contract of that context does not settle. That contract is the copy the node was built with, which may be older than the context as deployed. So a subscription the contract does not declare may read the stream in a newer version, and so may a declared subscription that reads the stream's context without naming its aggregate: such a wait is kept.
 
-Every other record carries none: one whose wait goes on or ended in the publishing context, whose next hop is a subscription of another context that reads no stream of the aggregate or reads receipts (an `@OnCommitted` handler), or whose wait is past its deadline. Where a system outside the platform reads a stream, plan no wait through it, or give `Read` on the topic only to principals that may see the platform's internal addresses.
+Every other record carries none: one whose wait goes on or ended in the publishing context, whose next hop is a subscription its contract declares reading another context's streams or reading receipts (an `@OnCommitted` handler), or whose wait is past its deadline. Where a system outside the platform reads a stream, plan no wait through it, or give `Read` on the topic only to principals that may see the platform's internal addresses.
 
 ## Mistyped settings
 
