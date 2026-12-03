@@ -132,7 +132,12 @@ internal object DatasetBinder {
         }
 
         /** [expression] when each reference it reads names a column of a source in [scope], else null. */
-        fun resolve(expression: DatasetExpression, scope: Set<String>, what: String): DatasetExpression? {
+        fun resolve(
+            expression: DatasetExpression,
+            scope: Set<String>,
+            what: String,
+            checkDeclared: Boolean = true,
+        ): DatasetExpression? {
             var resolved = true
             expression.refs().forEach { ref ->
                 val source = aliases[ref.alias]
@@ -148,7 +153,7 @@ internal object DatasetBinder {
                         resolved = false
                     }
 
-                    else -> DatasetLineage.problem(source.state, ref)?.let {
+                    else -> DatasetLineage.problem(source.state, ref, checkDeclared)?.let {
                         problems += "$what reads $ref: $it"
                         resolved = false
                     }
@@ -157,13 +162,18 @@ internal object DatasetBinder {
             return expression.takeIf { resolved }
         }
 
-        fun ref(text: String, scope: Set<String>, what: String): DatasetExpression.Ref? {
+        fun ref(
+            text: String,
+            scope: Set<String>,
+            what: String,
+            checkDeclared: Boolean = true,
+        ): DatasetExpression.Ref? {
             val expression = parse(text, what) ?: return null
             if (expression !is DatasetExpression.Ref) {
                 problems += "$what is $text: a reference <alias>.<column>."
                 return null
             }
-            return resolve(expression, scope, what) as DatasetExpression.Ref?
+            return resolve(expression, scope, what, checkDeclared) as DatasetExpression.Ref?
         }
 
         // The joins, in order: each brings one source in, keyed on what is joined before it.
@@ -180,8 +190,8 @@ internal object DatasetBinder {
             }
             if (join.on.isEmpty()) problems += "$what has no key."
             val keys = join.on.mapNotNull { key ->
-                val left = ref(key.left, joined, "$what")
-                val right = ref(key.right, setOf(join.alias), "$what")
+                val left = ref(key.left, joined, "$what", checkDeclared = false)
+                val right = ref(key.right, setOf(join.alias), "$what", checkDeclared = false)
                 val path = listOfNotNull(left, right).any { it.path.isNotEmpty() }
                 if (path) {
                     problems += "$what keys on ${key.left} = ${key.right}: a key is a whole column."
@@ -396,13 +406,30 @@ internal object DatasetLineage {
     private val JSON = Regex("(Nullable\\()?(LowCardinality\\()?(Nullable\\()?(String|JSON.*|Object\\(.*)\\)*")
 
     /** Why [ref] names no value of [source], or null when it does. */
-    fun problem(source: SourceState, ref: DatasetExpression.Ref): String? {
+    fun problem(source: SourceState, ref: DatasetExpression.Ref, checkDeclared: Boolean = true): String? {
         val column = source.columns.firstOrNull { it.name == ref.column }
             ?: return "${ref.column} is not a column of ${source.database}.${source.table}."
-        if (ref.path.isNotEmpty() && !JSON.matches(column.type)) {
+        if (ref.path.isEmpty()) return null
+        if (!JSON.matches(column.type)) {
             return "${ref.column} is ${column.type}, not a JSON value with a path inside."
         }
+        // A Wow table holds JSON as stored; a sub-path its schema does not declare is not known to be safe (#7829).
+        if (checkDeclared && source.kind == SourceKind.WOW && !isDeclared(source, ref)) {
+            val path = (listOf(ref.column) + ref.path).joinToString(".")
+            val owner = source.enrichment?.let { "${it.context}.${it.aggregate}" }
+                ?: "${source.database}.${source.table}"
+            return "$path is not declared by the schema of $owner."
+        }
         return null
+    }
+
+    /** Whether [source]'s schema declares the sub-path [ref] reads, with `{key}` matching any single segment. */
+    private fun isDeclared(source: SourceState, ref: DatasetExpression.Ref): Boolean {
+        val refSegments = listOf(ref.column) + ref.path
+        return source.declaredPaths.any { declared ->
+            val declaredSegments = declared.split('.')
+            declaredSegments.size == refSegments.size && matches(declaredSegments, refSegments)
+        }
     }
 
     /**

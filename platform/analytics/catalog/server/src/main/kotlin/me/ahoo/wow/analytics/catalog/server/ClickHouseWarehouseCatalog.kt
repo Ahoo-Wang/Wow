@@ -85,11 +85,12 @@ class ClickHouseWarehouseCatalog(
         if (!hasCatalog(database)) {
             return emptyList()
         }
-        requireTrustworthy(database)
+        val hasDeclaredPaths = requireTrustworthy(database)
+        val declaredColumn = if (hasDeclaredPaths) ", $DECLARED_PATHS" else ""
         return rows(
             "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
                 "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access " +
+                "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access$declaredColumn " +
                 "FROM ${identifier(database)}.$CATALOG FINAL " +
                 "WHERE format = $FORMAT AND `database` = {database:String} AND `table` = {table:String}",
             mapOf("database" to database, "table" to table),
@@ -111,18 +112,20 @@ class ClickHouseWarehouseCatalog(
      * Refuses [database]'s `wow_catalog` unless its `writer` is `MATERIALIZED currentUser()` on a
      * `ReplacingMergeTree` (a replicated or shared one included), as the ClickHouse sink creates it: with a plain
      * column, a row says whatever writer its inserter wrote, and an account that may create a table there could name a
-     * trusted one.
+     * trusted one. Returns whether the table has the `declared_paths` column added within format 1 (#7829); an older
+     * table without it is read with an empty list, failing closed on JSON sub-paths.
      */
-    private suspend fun requireTrustworthy(database: String) {
+    private suspend fun requireTrustworthy(database: String): Boolean {
         val engine = rows(
             "SELECT engine FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
             mapOf("database" to database),
         ).single().text("engine")
-        val writer = rows(
-            "SELECT default_kind, default_expression FROM system.columns " +
-                "WHERE database = {database:String} AND table = '$CATALOG' AND name = '$WRITER'",
+        val columns = rows(
+            "SELECT name, default_kind, default_expression FROM system.columns " +
+                "WHERE database = {database:String} AND table = '$CATALOG' AND name IN ('$WRITER', '$DECLARED_PATHS')",
             mapOf("database" to database),
-        ).singleOrNull()
+        ).associateBy { it.text("name") }
+        val writer = columns[WRITER]
         val kind = writer?.text("default_kind").orEmpty()
         val expression = writer?.text("default_expression").orEmpty()
         check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
@@ -135,6 +138,7 @@ class ClickHouseWarehouseCatalog(
                 "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
                 "this one has $found on $engine."
         }
+        return DECLARED_PATHS in columns
     }
 
     private suspend fun hasCatalog(database: String): Boolean = rows(
@@ -156,6 +160,7 @@ class ClickHouseWarehouseCatalog(
         const val CATALOG: String = "wow_catalog"
         const val FORMAT: Int = 1
         private const val WRITER = "writer"
+        private const val DECLARED_PATHS = "declared_paths"
         private const val MATERIALIZED = "MATERIALIZED"
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
@@ -206,6 +211,7 @@ class ClickHouseWarehouseCatalog(
             writtenAt = row.text("written_at"),
             writer = row.text("writer"),
             access = row.text("access"),
+            declaredPaths = row[DECLARED_PATHS]?.values()?.map { it.asString() }.orEmpty(),
         )
 
         /**

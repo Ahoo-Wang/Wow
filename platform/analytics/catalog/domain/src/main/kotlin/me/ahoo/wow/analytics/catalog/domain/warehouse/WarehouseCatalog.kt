@@ -120,4 +120,10 @@ data class CatalogRow(
      * Sink whose node has no query engine.
      */
     val access: String = "",
+    /**
+     * Every sub-path the aggregate's schema declares inside the table's JSON document columns (`state.customer.phone`,
+     * `state.wallets.{key}.label`, `body.sku`); empty in a legacy row without `declared_paths`, which fails closed
+     * (#7829).
+     */
+    val declaredPaths: List<String> = emptyList(),
 )

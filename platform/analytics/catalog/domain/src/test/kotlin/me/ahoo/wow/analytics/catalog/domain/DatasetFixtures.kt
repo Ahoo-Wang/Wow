@@ -106,6 +106,13 @@ object DatasetFixtures {
                 ownerColumn = "owner_id",
                 spaceColumn = "space_id",
                 sensitivity = listOf(PHONE, CARD, FieldSensitivity("state", SensitivityLevel.CONFIDENTIAL)),
+                declaredPaths = listOf(
+                    "state.card",
+                    "state.card.number",
+                    "state.customer",
+                    "state.customer.name",
+                    "state.customer.phone",
+                ),
             ),
         )
     }

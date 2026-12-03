@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `fingerprint` String,
     `columns_hash` String,
     `access` LowCardinality(String),
+    `declared_paths` Array(String),
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser()
 )

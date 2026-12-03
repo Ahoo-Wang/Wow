@@ -301,6 +301,7 @@ class DatasetBinderTest {
                         references = listOf(
                             me.ahoo.wow.analytics.catalog.api.source.SourceReference("state.cardId", "pay", "card"),
                         ),
+                        declaredPaths = listOf("state.cardId"),
                     ),
                 )
             }

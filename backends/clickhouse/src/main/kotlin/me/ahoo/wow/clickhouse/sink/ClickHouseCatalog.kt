@@ -48,6 +48,8 @@ data class CatalogReference(val path: String, val context: String, val aggregate
  * - [access]: whether the aggregate's rows are read by an access policy of its own ([ClickHouseCatalog.ACCESS_POLICY])
  *   or by the default rule, its scope's columns ([ClickHouseCatalog.ACCESS_DEFAULT]), as the service that has the
  *   policies decides; empty when the Sink was told neither, which a reader takes as a policy's.
+ * - [declaredPaths]: every sub-path the aggregate's state or event schema declares inside the table's JSON document
+ *   columns (`state.customer.phone`, `state.wallets.{key}.label`, `body.sku`), sorted and deduplicated (#7829).
  * - [fingerprint]: a digest of all of the above, the key a row replaces an older one of the same content by.
  */
 @InternalWowApi
@@ -66,6 +68,7 @@ data class CatalogEntry(
     val eventRevisions: Map<String, Int>,
     val columnsHash: String,
     val access: String = "",
+    val declaredPaths: List<String> = emptyList(),
 ) {
     val fingerprint: String by lazy {
         ClickHouseCatalog.sha256(
@@ -77,6 +80,7 @@ data class CatalogEntry(
                     eventRevisions.toSortedMap(),
                     columnsHash,
                     access,
+                    declaredPaths,
                 ),
             ),
         )
@@ -117,6 +121,9 @@ object ClickHouseCatalog {
      */
     const val ACCESS_DEFAULT: String = "default"
 
+    /** The column of declared schema sub-paths inside JSON document columns (#7829), added within [FORMAT]. */
+    const val DECLARED_PATHS: String = "declared_paths"
+
     /** The columns of `wow_catalog`, in order, with their ClickHouse types. */
     val COLUMNS: List<ClickHouseColumn> = listOf(
         ClickHouseColumn("format", "UInt32"),
@@ -140,6 +147,7 @@ object ClickHouseCatalog {
         ClickHouseColumn("fingerprint", "String"),
         ClickHouseColumn("columns_hash", "String"),
         ClickHouseColumn("access", "LowCardinality(String)"),
+        ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
         ClickHouseColumn("writer", "String MATERIALIZED currentUser()"),
     )
@@ -149,6 +157,13 @@ object ClickHouseCatalog {
         "CREATE TABLE IF NOT EXISTS ${identifier(database)}.${identifier(TABLE)}\n(\n" +
             COLUMNS.joinToString(",\n") { "    ${identifier(it.name)} ${it.type}" } +
             "\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint)"
+
+    /** `ALTER TABLE` statements for columns added to `wow_catalog` within [FORMAT] that [actual] lacks. */
+    fun addedColumns(database: String, actual: Set<String>): List<String> =
+        COLUMNS.filter { it.name == DECLARED_PATHS && it.name !in actual }.map { column ->
+            "ALTER TABLE ${identifier(database)}.${identifier(TABLE)} " +
+                "ADD COLUMN IF NOT EXISTS ${identifier(column.name)} ${column.type}"
+        }
 
     /**
      * The digest of [columns] the catalog compares with the table's own: SHA-256, in lower-case
@@ -190,6 +205,7 @@ object ClickHouseCatalog {
             put("fingerprint", entry.fingerprint)
             put("columns_hash", entry.columnsHash)
             put("access", entry.access)
+            putArray(DECLARED_PATHS).apply { entry.declaredPaths.forEach(::add) }
         },
     )
 

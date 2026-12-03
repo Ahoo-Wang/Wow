@@ -67,7 +67,8 @@ class ClickHouseCatalogIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
-                "`access` LowCardinality(String), `written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
+                "`access` LowCardinality(String), `declared_paths` Array(String), " +
+                "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
         )
     }
@@ -88,11 +89,11 @@ class ClickHouseCatalogIntegrationTest {
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, aggregate, " +
                 "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                "fingerprint, columns_hash) VALUES (1, '$DATABASE', '$STATE', '${table.uuid}', 'state', 'shop-service', " +
+                "fingerprint, columns_hash, declared_paths) VALUES (1, '$DATABASE', '$STATE', '${table.uuid}', 'state', 'shop-service', " +
                 "'shop', 'order', 'owner', 'tenant_id', 'owner_id', '', " +
                 "[('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0), " +
                 "('body.card', 'SECRET', '', 'order_paid', 2)], [('state.memberId', 'crm', 'member')], " +
-                "{'order_paid': 2}, '$fingerprint', '$hash')",
+                "{'order_paid': 2}, '$fingerprint', '$hash', ['state.memberId', 'state.phone'])",
         )
     }
 
@@ -123,6 +124,7 @@ class ClickHouseCatalogIntegrationTest {
         )
         row.references.assert().containsExactly(SourceReference("state.memberId", "crm", "member"))
         row.eventRevisions.assert().isEqualTo(mapOf("order_paid" to 2))
+        row.declaredPaths.assert().containsExactly("state.memberId", "state.phone")
         // A row whose Sink was told neither POLICY nor DEFAULT says nothing of an access policy; one that says, says so.
         row.access.assert().isEmpty()
         execute(
@@ -193,12 +195,51 @@ class ClickHouseCatalogIntegrationTest {
             val state = node.state(id)["state"]
             state["kind"].asString().assert().isEqualTo("WOW")
             state["enrichment"]["fingerprint"].asString().assert().isEqualTo("f-catalog")
+            state["declaredPaths"].values().map { it.asString() }.assert()
+                .containsExactly("state.memberId", "state.phone")
             // An analyst's table drafted from system.columns.
             val orders = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "orders")
             node.command(orders, "draft-source", """{"database":"$DATABASE","table":"orders"}""").assertOk()
             node.state(orders)["state"]["columns"].values().map { it["type"].asString() }.assert()
                 .containsExactly("String", "Nullable(String)")
         }
+    }
+
+    @Test
+    fun `a legacy wow_catalog without declared_paths should read with empty declaredPaths`(): Unit = runBlocking {
+        val legacyDb = "legacy_catalog_it"
+        execute("DROP DATABASE IF EXISTS $legacyDb")
+        execute("CREATE DATABASE $legacyDb")
+        execute(
+            "CREATE TABLE $legacyDb.shop_order_state (id String, tenant_id String, state String) " +
+                "ENGINE = ReplacingMergeTree ORDER BY (tenant_id, id)",
+        )
+        execute(
+            "CREATE TABLE $legacyDb.wow_catalog (`format` UInt32, `database` String, `table` String, " +
+                "`table_uuid` UUID, `role` LowCardinality(String), `service` String, `context` String, " +
+                "`aggregate` String, `ownership` LowCardinality(String), `tenant_column` String, " +
+                "`owner_column` String, `space_column` String, " +
+                "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
+                "`references` Array(Tuple(path String, context String, aggregate String)), " +
+                "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`access` LowCardinality(String), `written_at` DateTime64(3, 'UTC') DEFAULT now64(3), " +
+                "`writer` String MATERIALIZED currentUser()) " +
+                "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
+        )
+        val legacyCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(legacyDb))
+        val table = legacyCatalog.table(legacyDb, STATE)!!
+        val hash = CatalogTrust.columnsHash(table.columns)
+        execute(
+            "INSERT INTO $legacyDb.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
+                "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
+                "event_revisions, fingerprint, columns_hash, access) VALUES (1, '$legacyDb', '$STATE', " +
+                "'${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', 'tenant_id', '', '', " +
+                "[], [], {}, 'f-legacy', '$hash', 'default')",
+        )
+        val row = legacyCatalog.catalogRows(legacyDb, STATE).single()
+        row.fingerprint.assert().isEqualTo("f-legacy")
+        row.declaredPaths.assert().isEmpty()
+        execute("DROP DATABASE $legacyDb")
     }
 
     private companion object {

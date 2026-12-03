@@ -416,6 +416,7 @@ export interface SourceState {
   columns: SourceColumn[];
   connection: string;
   database: string;
+  declaredPaths: string[];
   engine: string;
   enrichment?: null | WowEnrichment;
   enrichmentLost: boolean;
@@ -480,6 +481,7 @@ export interface WowEnrichmentAdopted {
   connection: string;
   created?: boolean;
   database: string;
+  declaredPaths?: string[];
   engine: string;
   enrichment: WowEnrichment;
   fromAnalyst?: boolean;

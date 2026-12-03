@@ -298,7 +298,8 @@ class Source(private val state: SourceState) {
     private fun adopted(connection: String, engine: String, table: WarehouseTable, row: CatalogRow): Decision {
         val unchanged = state.kind == SourceKind.WOW && !state.enrichmentLost && !state.missing &&
             state.enrichment?.fingerprint == row.fingerprint && state.enrichment?.writtenAt == row.writtenAt &&
-            state.tableUuid == table.uuid && state.columns == table.columns
+            state.tableUuid == table.uuid && state.columns == table.columns &&
+            state.declaredPaths == row.declaredPaths
         if (unchanged) {
             return Decision.NoOp
         }
@@ -334,6 +335,7 @@ class Source(private val state: SourceState) {
                 pending = pending,
                 created = !state.exists,
                 fromAnalyst = state.exists && state.kind == SourceKind.ANALYST,
+                declaredPaths = row.declaredPaths,
             ),
         )
     }

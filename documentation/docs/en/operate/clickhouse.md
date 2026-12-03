@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `fingerprint` String,
     `columns_hash` String,
     `access` LowCardinality(String),
+    `declared_paths` Array(String),
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser()
 )
@@ -492,7 +493,7 @@ Wow 9.x's BI sync also created a table of commands, `<ctx>_<agg>_command`, fille
 
 ## wow_catalog
 
-The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), and its events' revisions, and whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy. A failed write to it is logged and never fails the sink.
+The sink appends one row per table it keeps to the database's `wow_catalog`, from the Manifest rather than from the table's name: the table and its role (`state_events`, `state`, `events`, `state_flat`), the service, context and aggregate it belongs to, the aggregate's ownership and the columns of its tenant, owner and space, its sensitive values and references by path (a schedule's command among the sensitive ones, whole: `body.command` of `_events`, `events.body.command` of `_state_events`, since any command may be scheduled), its events' revisions, whether an access policy of the aggregate decides its rows (`access`: `policy` or `default`, as the service's access policies say; only `default` reads as ungoverned, any other value as a policy's), and the sub-paths the state and event schemas declare inside its JSON document columns (`declared_paths`, `{key}` for a typed map's values; open objects declare no sub-paths below themselves). Analytics tools and the analytics catalog read it to know what a table holds and how to scope and mask it; the catalog's datasets read no table whose aggregate has a policy, and bind no sub-path of a Wow table's document column that `declared_paths` does not declare. A failed write to it is logged and never fails the sink.
 
 ## Datasets
 
