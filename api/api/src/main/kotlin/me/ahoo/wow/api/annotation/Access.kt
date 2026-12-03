@@ -40,13 +40,14 @@ package me.ahoo.wow.api.annotation
  *   overrides one that is, is the getter Jackson joins to a `@Sensitive` field (`getPhone()` of a field `phone`), or
  *   whose values are of a `@Sensitive` type. What another computed member derives from a sensitive field the compiler
  *   cannot see: derive an attribute from a value that is not sensitive.
- * - **Never a write-only value**: no read answers a write-only property and no published stream carries it, so
- *   generating the Manifest refuses one, as Jackson reads the compiled state class (the compiler reads no write-only
- *   mark): a member whose property Wow's JSON reads and writes none of, the property the state schema marks
- *   `writeOnly`, and a getter-only member whose getter or function Jackson reads as `WRITE_ONLY`. A function's
- *   property is the one Jackson names it the getter of (`getVault()` of a field `vault`). A member Wow's JSON writes
- *   none of for another reason is none: a `@JsonIgnore`d one, a function Jackson makes no property of. Being left out
- *   of the state's JSON does not say that no read may answer a value.
+ * - **Never a write-only value**: no read answers a write-only property (`@JsonProperty(access = WRITE_ONLY)`) and no
+ *   published stream carries it, so the compiler refuses a member marked write-only, by its marks alone: on its
+ *   field, getter, setter or the state's primary constructor's parameter, or that overrides a member so marked, or the
+ *   getter Jackson joins to such a field. What no mark on the member shows, generating the Manifest refuses as
+ *   Jackson reads the compiled state class: a member whose property Wow's JSON reads and writes none of, marked or not
+ *   (an ignored getter beside a named setter, a secondary `@JsonCreator`'s `WRITE_ONLY` parameter), the property being
+ *   the one Jackson puts the member's compiled getter or field in. A mark Wow's JSON does not take (a `WRITE_ONLY`
+ *   field under a `READ_WRITE` getter) the compiler does not refuse; generating the Manifest refuses the state.
  * - **Its name**: [name], else the member's name (a function's name as written). It is how the Manifest, the
  *   generated attribute references and the stored records name the attribute: lower camel case, a lower-case letter
  *   then letters and digits, at most 40 characters (`me.ahoo.wow.manifest.AccessAttributeName`), unique within the
