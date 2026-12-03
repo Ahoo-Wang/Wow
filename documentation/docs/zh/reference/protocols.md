@@ -110,6 +110,8 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 
 消费者按 `id` 去重。`transport` 为 null，或者只包含 `wait` 上下文和 `trace` 传播字段。
 
+状态事件只在事件流的读者会应答这个等待时才携带 `wait` 上下文：等待下一跳是另一个上下文的订阅（`HANDLED`，带那个上下文的名字），也就是唯一会读已发布事件流的那一种，它向上下文所指的节点（其 `origin`，带内部地址）发信号。在发布方上下文里继续（到它自己的投影、快照或 Saga）或在那里结束的等待，不放进记录；Saga 派生的命令携带它的链的其余部分。trace 随每条记录一起发出。
+
 一个发布的状态事件：
 
 <!-- sample: core/runtime/src/test/resources/protocols/state-event.json -->

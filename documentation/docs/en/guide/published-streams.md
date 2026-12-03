@@ -123,6 +123,8 @@ A scheduled command is trimmed the same way. The `command` of `wow.schedule.Sche
 
 A system that is not a Wow service reads the same topics. Each record is an envelope keyed by the aggregate, so one aggregate's records stay in order: [Wire Protocols](../reference/protocols#kafka-envelope) describes it.
 
+A record of a command whose caller waits for a subscription of another context that reads the stream carries that wait, so that the subscription answers it: the wait names the node it started on, with the node's internal address. No other record carries one. Every reader of the topic reads it: where a system outside the platform reads a stream, plan no wait through the stream, or let the topic's `Read` ACLs decide who sees the platform's addresses ([Secure a Deployment](../operate/security#published-topics)).
+
 ## Test it
 
 A test hands the handler a commit of the upstream's aggregate with the test DSL's `stateEvent`, built from the api's event class and its state view: [Test Domain Code](./testing#sagas).

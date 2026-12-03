@@ -98,7 +98,7 @@ The internal port takes no token: each caller names its service, and the port ta
 
    In a cloud, allow the port in the node's security group from the platform's own security group alone, and from no address range wider than it.
 2. **Bind it to the private interface** with `wow.internal.host`, never to every interface of a machine with a public address. Unset, the port binds the address the machine's name resolves to, and the node refuses to start when that is a public address.
-3. **Restrict who reads the registry**, with the registry's own authentication (CoSky's tokens, Consul's ACLs, Nacos's authentication), so its list of internal addresses stays inside the platform.
+3. **Restrict who reads the registry**, with the registry's own authentication (CoSky's tokens, Consul's ACLs, Nacos's authentication), so its list of internal addresses stays inside the platform. A record of a published stream that a wait goes on through names the node the wait started on, with its internal address, too: a system outside the platform that reads published topics reads only those no wait goes on through, or the topics' ACLs keep the addresses from it ([Published topics](./security#published-topics)).
 4. **Keep the public port behind the gateway**, as on Kubernetes ([Put the gateway in front](./security#put-the-gateway-in-front)).
 
 ## Resolve `lb://` in an application that is no Wow service {#load-balancer}

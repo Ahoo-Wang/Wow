@@ -19,6 +19,7 @@ A Wow service has two doors: the public port, where callers send commands and qu
 - Each service lists the system commands other services may call on its internal port, and, where it helps catch a mistake, the domain commands and models.
 - A service whose `DISPLAY` values must not reach its peers turns `wow.query.sensitivity.display-shared` off: otherwise whoever reaches its internal port reads them raw ([`DISPLAY` values on the internal port](#display-values-on-the-internal-port)), and so does every reader of a stream it declares revealing ([Sensitive values](../guide/published-streams#sensitive-values)).
 - Only a service's own nodes, the services that send it commands, and ops write its command topic, and only the contexts its sagas send commands to write its receipts topic: each writer of a command topic can make its context write a receipt into any receipts topic that context may write ([Restrict the command topics](#restrict-the-command-topics)).
+- A system outside the platform reads only published topics no wait goes on through, or the topics' `Read` ACLs admit only principals that may see the nodes' internal addresses ([Published topics](#published-topics)).
 - Database and broker passwords are secrets.
 - Events hold no personal data you may have to erase.
 - The CORS policy in front of the public port allows your own pages' origins alone, and a cookie that authenticates is sent cross-site (`SameSite=None`) only where it must be ([Cross-site requests](#cross-site-requests)).
@@ -471,6 +472,10 @@ And give `Write` on a command topic only to principals trusted that far. That in
 A receipt a context's node cannot write while the broker answers it, the topic missing, refusing its writes or with a partition that takes none, parks that command at the intake, naming the topic: the aggregate's later commands on the topic are held behind it, their waits ending `FAILED`, until it is retried or skipped, and the partition's other aggregates go on ([Kafka](kafka#topics)). A writer of the command topic can do that to an aggregate of its choice, by naming a receipts topic the context cannot write.
 
 A record also says whether a commit derived the command (`causation`): writing one asserts a command the server derived, trusted as a saga's is. One no commit derived says who sent it (`caller`), whose claims the target's access policy compares. A writer of the topic writes either as easily as an operator, so the topic's ACLs are the only boundary. Under an access policy, a record with neither is refused. A record also says whether a relaying service wrote it for a caller's request (`relayed`): the service's command authorizers are asked about such a record at its intake, and about no other, so a writer that leaves the mark off, or writes no caller, is not authorized there; like the rest of the record, the mark is its writer's word. The callers' claims stay in the topic's records for its retention ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
+
+## Published topics {#published-topics}
+
+A published stream's records go to every reader of its topic, a system outside the platform included. They hold no client address ([Personal data in events](#personal-data-in-events)), and a record carries a caller's wait only when the wait goes on through the stream: when the hop it waits for next is a subscription of another context that reads it. Such a record names the node the wait started on, with its internal address, so that the subscription signals it over the internal port. Where a system outside the platform reads a stream, plan no wait through it, or give `Read` on the topic only to principals that may see the platform's internal addresses.
 
 ## Mistyped settings
 

@@ -68,4 +68,4 @@ All of this needs only the other context's api module. Its contract, which the s
 
 ## Waiting across contexts
 
-A wait can follow a chain into other contexts: an order committed, then the payment saga handled it, then the command it sent committed in inventory. Each hop signals the node the first command came from, directly. [Waiting for outcomes](./waits) explains the rules.
+A wait can follow a chain into other contexts: an order committed, then the payment saga handled it, then the command it sent committed in inventory. Each hop signals the node the first command came from, directly. A wait that goes on through a published stream, to a subscription of the context that reads it, travels in the stream's record, which then names that node and its internal address for every reader of the topic; a record carries no wait otherwise ([Published topics](../operate/security#published-topics)). [Waiting for outcomes](./waits) explains the rules.
