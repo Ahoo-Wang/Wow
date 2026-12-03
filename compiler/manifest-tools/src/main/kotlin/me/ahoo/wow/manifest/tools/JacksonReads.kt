@@ -15,11 +15,14 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.util.IgnorePropertiesUtil
 
 /**
- * What Wow's JSON reads and writes of a class, as Jackson's own descriptions of it say (#7835): the one answer the
+ * What Wow's JSON reads and writes of a class, as Jackson's own descriptions of it say, with the class's ignorals and
+ * inclusions it applies when it builds the class's deserializer and serializer (#7835, #7849): the one answer the
  * build's checks ask, the write-only marks ([WriteOnlyMarks]), the payloads that read what their writer leaves out
  * ([UnwrittenReads]) and the access attributes that are write-only values ([WriteOnlyAttributes]).
  */
@@ -55,13 +58,43 @@ internal object JacksonReads {
 
     /**
      * Whether Wow's JSON reads the property of [description], one for reading, that Jackson holds under the internal
-     * [name] (the field's, or the name its accessors imply): any property of that name ([reads]). Jackson splits a
-     * property whose accessors it names apart into one of each name.
+     * [name] (the field's, or the name its accessors imply): any property of that name ([reads]) that the class's
+     * ignorals and inclusions leave ([kept]). Jackson splits a property whose accessors it names apart into one of each
+     * name.
      */
-    fun reads(description: BeanDescription, name: String): Boolean =
-        description.findProperties().any { it.internalName == name && reads(it) }
+    fun reads(description: BeanDescription, name: String, mapper: JsonMapper = WowJson.mapper): Boolean {
+        val config = mapper.deserializationConfig()
+        val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
+            ?.findIgnoredForDeserialization()
+        return description.findProperties()
+            .any { it.internalName == name && reads(it) && kept(config, description, it, ignored) }
+    }
 
-    /** Whether Wow's JSON writes the property of [description], one for writing, of the internal [name] ([writes]). */
-    fun writes(description: BeanDescription, name: String): Boolean =
-        description.findProperties().any { it.internalName == name && writes(it) }
+    /**
+     * Whether Wow's JSON writes the property of [description], one for writing, of the internal [name] ([writes]) that
+     * the class's ignorals and inclusions leave ([kept]).
+     */
+    fun writes(description: BeanDescription, name: String, mapper: JsonMapper = WowJson.mapper): Boolean {
+        val config = mapper.serializationConfig()
+        val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
+            ?.findIgnoredForSerialization()
+        return description.findProperties()
+            .any { it.internalName == name && writes(it) && kept(config, description, it, ignored) }
+    }
+
+    /**
+     * Whether the class's `@JsonIgnoreProperties` ([ignored], for reading or for writing: none of the names
+     * `allowSetters` or `allowGetters` lets through) and `@JsonIncludeProperties` leave [property], by the name Jackson
+     * writes it under, as Jackson applies them when it builds the class's deserializer or serializer, not in its
+     * descriptions: `@JsonIgnoreProperties(value = ["pin"], allowSetters = true)` is the usual write-only property.
+     */
+    private fun kept(
+        config: MapperConfig<*>,
+        description: BeanDescription,
+        property: BeanPropertyDefinition,
+        ignored: Set<String>?,
+    ): Boolean {
+        val included = config.getDefaultPropertyInclusions(description.beanClass, description.classInfo)?.included
+        return !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included)
+    }
 }
