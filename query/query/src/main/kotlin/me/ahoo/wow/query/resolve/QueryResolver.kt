@@ -287,11 +287,7 @@ internal class QueryResolver(
         }
     }
 
-    /**
-     * A system-field filter (ID, TENANT_ID, DELETION, ...): keyed by the fresh filter node itself. It compares the raw
-     * value of the field its model names, as a predicate does, so a caller may not name a protected one (a dataset's);
-     * admission's own scope and selection are trusted.
-     */
+    /** A system-field filter (ID, TENANT_ID, DELETION, ...), compared as a predicate is: keyed by its fresh node. */
     private fun system(fresh: FilterExpression, original: FilterExpression, at: At): FilterExpression {
         val field = schema.systemField(checkNotNull(original.spec.systemField))
         val reference = compared(reference(field, at.scope, original.requiredCapability()), at.trusted)

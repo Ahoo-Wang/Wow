@@ -36,9 +36,16 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
+import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QuerySchemaConflictException
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueSchema
@@ -122,6 +129,63 @@ class DatasetSensitiveIdentityTest {
         // The same dataset over a table whose source protects another column is served, that column masked.
         storage.protect(TABLE, mapOf("phone" to QueryDatasetSource.Masked.of("state.phone", CONFIDENTIAL)))
         engine(dataset()).datasets[ORDERS].assert().isNotNull()
+    }
+
+    @Test
+    fun `a sensitive value inside or above the identity or eventTime should be refused, naming it`() {
+        fun nested(block: QueryDatasetBuilder.() -> Unit) = dataset {
+            listOf("payload", "payload.ref", "payload.phone").forEach { field(it) { types(QueryValueType.STRING) } }
+            block()
+        }
+        assertThrows<IllegalArgumentException> {
+            nested {
+                identity("payload")
+                sensitive("payload.phone", CONFIDENTIAL)
+            }
+        }.message.assert()
+            .contains("names [payload] as its identity, but [payload.phone] is sensitive (CONFIDENTIAL)")
+            .contains("in id filters and as the tie-breaker of every list, page and cursor")
+        assertThrows<IllegalArgumentException> {
+            nested {
+                eventTime("payload.ref")
+                sensitive("payload", DISPLAY)
+            }
+        }.message.assert()
+            .contains("names [payload.ref] as its eventTime, but [payload] is sensitive (DISPLAY)")
+            .contains("as the order of FIRST and LAST metrics")
+        // A sibling of a sensitive value is not inside it.
+        nested {
+            identity("payload.ref")
+            sensitive("payload.phone", CONFIDENTIAL)
+        }.identity.assert().isEqualTo(QueryField("payload.ref"))
+    }
+
+    @Test
+    fun `a model whose schema source protects its identity or eventTime should not be queried`() = runTest {
+        storage.put(TABLE, emptyList())
+        fun engine(vararg protectedFields: String): QueryEngine {
+            val registration = QuerySchemaRegistration(
+                QuerySchemaContext(ORDERS, QueryModel.DATASET),
+                QuerySchemaDeclaration(
+                    protectedFields.associate {
+                        QueryField(it) to QueryFieldDeclaration(maskRule = DeclarationValue.Set(MaskRule(CONFIDENTIAL)))
+                    },
+                ),
+            )
+            return QueryEngine.Builder(Manifest()).datasets(QueryDatasets(listOf(dataset())), storage)
+                .schemaSources(listOf(BeanQuerySchemaSource(listOf(registration)))).build()
+        }
+        ROLES.forEach { (field, role) ->
+            val gateway = checkNotNull(engine(field).datasets[ORDERS])
+            assertThrows<QuerySchemaConflictException> {
+                gateway.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            }.message.assert()
+                .contains("The $role [$field] of the")
+                .contains("is protected (CONFIDENTIAL)")
+        }
+        // The same source protecting another column leaves the model queried.
+        checkNotNull(engine("phone").datasets[ORDERS]).count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            .count.assert().isEqualTo(0L)
     }
 
     /**
