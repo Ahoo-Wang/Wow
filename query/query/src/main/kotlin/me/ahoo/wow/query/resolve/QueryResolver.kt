@@ -287,10 +287,14 @@ internal class QueryResolver(
         }
     }
 
-    /** A system-field filter (ID, TENANT_ID, DELETION, ...): keyed by the fresh filter node itself. */
+    /**
+     * A system-field filter (ID, TENANT_ID, DELETION, ...): keyed by the fresh filter node itself. It compares the raw
+     * value of the field its model names, as a predicate does, so a caller may not name a protected one (a dataset's);
+     * admission's own scope and selection are trusted.
+     */
     private fun system(fresh: FilterExpression, original: FilterExpression, at: At): FilterExpression {
         val field = schema.systemField(checkNotNull(original.spec.systemField))
-        val reference = reference(field, at.scope, original.requiredCapability())
+        val reference = compared(reference(field, at.scope, original.requiredCapability()), at.trusted)
         requireValid(systemValues(original).none { it.hasUnpairedSurrogate() }) {
             QueryViolation.ValueMismatch(reference.logical)
         }

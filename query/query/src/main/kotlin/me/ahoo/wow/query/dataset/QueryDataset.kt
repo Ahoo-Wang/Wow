@@ -127,9 +127,15 @@ class QueryDataset @InternalWowApi constructor(
     val name: AggregateType,
     val scope: QueryDatasetScope,
     val declaration: QuerySchemaDeclaration,
-    /** The column that identifies one record: the target of id filters and the tie-breaker of every cursor. */
+    /**
+     * The column that identifies one record: the target of id filters and the tie-breaker of every cursor. Compared
+     * raw, so never a sensitive column, whether its declaration or its [lineage] protects it.
+     */
     val identity: QueryField<*>? = null,
-    /** When the record last changed: the default `orderBy` of FIRST and LAST metrics. */
+    /**
+     * When the record last changed: the default `orderBy` of FIRST and LAST metrics. Compared raw, so never a
+     * sensitive column, whether its declaration or its [lineage] protects it.
+     */
     val eventTime: QueryField<*>? = null,
     val title: String? = null,
     val storage: ObjectNode = WowJson.mapper.createObjectNode(),
@@ -156,6 +162,18 @@ class QueryDataset @InternalWowApi constructor(
         (scope.fields + listOfNotNull(identity, eventTime)).forEach { field ->
             require(field in declared) { "Dataset [$name] names undeclared field [$field]." }
         }
+        // Checked again on the declaration its lineage gives it ([withDeclaration]): what its source protects counts.
+        listOf(QueryDatasetProperties.IDENTITY to identity, QueryDatasetProperties.EVENT_TIME to eventTime)
+            .forEach { (role, field) ->
+                val rule = field?.let { (declaration.fields.getValue(it).maskRule as? DeclarationValue.Set)?.value }
+                require(rule == null) {
+                    "Dataset [$name] names [$field] as its $role, but [$field] is sensitive (${rule?.level}), as its " +
+                        "declaration marks it or its table's source protects it: the $role column cannot be " +
+                        "sensitive, since a dataset compares it raw (id filters and the tie-breaker of every list, " +
+                        "page and cursor; the order of FIRST and LAST metrics). Name as its $role a column that " +
+                        "holds no sensitive value."
+                }
+            }
     }
 
     /** The record layout of this dataset: its identity, event time and scope columns. */
