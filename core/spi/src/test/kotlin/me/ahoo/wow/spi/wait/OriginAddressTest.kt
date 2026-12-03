@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.wait
 
 import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -96,5 +97,11 @@ class OriginAddressTest {
     )
     fun `anything else should not be an origin's address`(address: String) {
         Origin.isAddress(address).assert().isFalse()
+    }
+
+    @Test
+    fun `a log line should name the wait, node and service without their control characters, nor the address`() {
+        val origin = Origin("basket\r\nWARN forged", "basket-1\u0000\t", "user:secret@10.0.0.9:6379/x?")
+        origin.logged("w-1\n").assert().isEqualTo("wait w-1 of node basket-1 of service basketWARN forged")
     }
 }

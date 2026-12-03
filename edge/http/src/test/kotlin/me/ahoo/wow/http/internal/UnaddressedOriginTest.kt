@@ -52,11 +52,13 @@ class UnaddressedOriginTest {
         },
     )
     private val logger = LoggerFactory.getLogger(HttpSignalSender::class.java) as Logger
+    private val level: Level? = logger.level.also { logger.level = Level.DEBUG }
     private val logged = ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
 
     @AfterEach
     fun close() {
         logger.detachAppender(logged)
+        logger.level = level
         sender.close()
         server.close()
     }
@@ -80,6 +82,12 @@ class UnaddressedOriginTest {
             warnings.assert().hasSize(1)
             warnings.single().assert().contains("wait w-1", "node basket-1", "service basket-service")
                 .doesNotContain("secret", server.address)
+
+            // As every drop is logged: at WARN for the sender's first and every WARN_EVERY-th, at DEBUG between.
+            sender.sendAll(origin, signals, deadline())
+            sender.dropped.assert().isEqualTo(6)
+            logged.list.count { it.level == Level.WARN }.assert().isEqualTo(1)
+            logged.list.count { it.level == Level.DEBUG && "basket-1" in it.formattedMessage }.assert().isEqualTo(1)
         }
 
     @Test

@@ -44,7 +44,20 @@ class Origin @InternalWowApi constructor(val service: String, val node: String, 
 
     private fun valueFields(): List<Any?> = listOf(service, node, address)
 
+    /**
+     * The wait [waitId] of this origin as a log line names it: the wait, the node and the service, never the address,
+     * which may be any text, user info among it. Each is text a record or a call gave, so a control character in it, a
+     * line break that would forge a log line among them, is left out (#7788).
+     */
+    @InternalWowApi
+    fun logged(waitId: String): String =
+        "wait ${waitId.printable()} of node ${node.printable()} of service ${service.printable()}"
+
     companion object {
+        /** What a log line says of an origin whose address is no host and port ([isAddress]). */
+        @InternalWowApi
+        const val NO_ADDRESS: String = "its origin names no host and port as its address"
+
         /** An Origin of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         fun of(service: String, node: String, address: String): Origin = Origin(service, node, address)
@@ -54,8 +67,9 @@ class Origin @InternalWowApi constructor(val service: String, val node: String, 
          * `host:port`, which the internal port's clients join into `http://<address><path>` and dial. The host is a DNS
          * name, an IPv4 literal or an IPv6 literal in brackets (`[::1]`, RFC 3986), the port one from 1 to 65535. No
          * path, query or fragment, no user info, no scheme, no whitespace or control character, no bare IPv6 literal
-         * (whose colons a URI cannot tell from the port's): such an address would have a node post signals or forwards,
-         * in its own name, somewhere other than a node's internal port (#7788).
+         * (whose colons a URI cannot tell from the port's): a node posts signals and forwards there in its own name, and
+         * whatever follows the port would choose what it posts to (#7788). This holds an address's shape, not whose it
+         * is: which hosts a node may reach is the network's to restrict.
          *
          * The one rule of what a node's internal address is: the node's own address is held to it before the node
          * starts, a call whose wait's origin names another address is refused at the internal port, every other reader
@@ -139,6 +153,9 @@ class WaitContext @InternalWowApi constructor(
             WaitContext(waitId, origin, remaining, deadline)
     }
 }
+
+/** This text without its control characters, as a log line repeats text a wire gave. */
+private fun String.printable(): String = filterNot(Char::isISOControl)
 
 /** This context on the wire, as `Wow-Call` and the cluster channel carry it. */
 @InternalWowApi

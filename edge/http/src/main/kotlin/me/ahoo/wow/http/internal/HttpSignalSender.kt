@@ -88,8 +88,8 @@ import kotlin.time.toJavaDuration
  * queued), when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
  * fails otherwise, or after its last attempt, or outlives its waits, or when the origin answers other than 2xx: a lost
  * signal costs its waiter a timeout, never a fact. Every drop is counted ([dropped], and [observer]'s
- * [ObservedEvent.SignalDropped] by reason) and logged, at WARN the first time for an origin and every [WARN_EVERY]th time
- * after, at DEBUG otherwise: never silent, never a log line per signal of a burst.
+ * [ObservedEvent.SignalDropped] by reason) and logged, at WARN for the sender's first drop and every [WARN_EVERY]th
+ * after, counted over every origin, at DEBUG otherwise: never silent, never a log line per signal of a burst.
  *
  * An origin's queue goes away after [HttpSignalSenderOptions.idleTimeout] without signals, so the origins of nodes long
  * gone do not accumulate. [close] stops sending; what is queued then is dropped.
@@ -160,20 +160,24 @@ class HttpSignalSender(
 
     /**
      * Drops [pending] and its group for [origin], which names no host and port as its address (#7788): counted and
-     * observed as failed, under the origin's node rather than an address it does not have, and logged once at WARN
-     * with the wait, the node and the service, never the address. A reader of the wait leaves such a wait out
+     * observed as failed, under the origin's node rather than an address it does not have, and logged as [drop] logs,
+     * at WARN when the count passes the first drop or a multiple of [WARN_EVERY], at DEBUG otherwise, with the wait,
+     * the node and the service, never the address ([Origin.logged]). A reader of the wait leaves such a wait out
      * ([OriginAddresses]); this is the last line, should one have missed it.
      */
     private fun unaddressed(origin: Origin, pending: Pending) {
+        var before = -1L
         var count = 0L
         pending.forEach {
             count = drops.incrementAndGet()
+            if (before < 0) before = count - 1
             observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED))
         }
-        logger.warn {
-            "Dropped the signals of the ${OriginAddresses.named(pending.signal.waitId, origin)}: " +
-                "${OriginAddresses.NO_ADDRESS}, so nothing is sent there; $count dropped so far."
+        val message = {
+            "Dropped the signals of the ${origin.logged(pending.signal.waitId)}: ${Origin.NO_ADDRESS}, so nothing " +
+                "is sent there; $count dropped so far."
         }
+        if (before == 0L || count / WARN_EVERY > before / WARN_EVERY) logger.warn(message) else logger.debug(message)
     }
 
     private fun drop(address: String, signal: WaitSignal, reason: Reason, detail: String = reason.value) {

@@ -190,7 +190,7 @@ data class NodeIdentity(
                 address,
                 "Write host:port, the port the internal port listens on (1 to 65535), and an IPv6 host in brackets, " +
                     "such as [::1]:9191, as RFC 3986 does.",
-            ) { "wow.node.address [$address] is no host and port the other nodes can reach." }
+            ) { "wow.node.address [$address] is not a host and a port alone, the one address the other nodes take." }
         }
 
         /**
