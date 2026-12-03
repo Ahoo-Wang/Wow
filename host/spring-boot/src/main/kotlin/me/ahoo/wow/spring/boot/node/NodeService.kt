@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.node
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.http.ops.WebhookNotifier
 import me.ahoo.wow.kernel.ContextQueries
@@ -133,6 +134,7 @@ internal class NodeService {
         replayGates: ObjectProvider<ReplayGate>,
         customizer: ObjectProvider<NodeOptionsCustomizer>,
         reserved: ObjectProvider<ReservedTargets>,
+        platformRoles: ObjectProvider<PlatformRoles>,
     ): ServiceNode {
         checkShutdownTimeout(environment)
         CoSecAuthorizerSwitch.check(properties, environment, beanFactory)
@@ -184,6 +186,8 @@ internal class NodeService {
                 tenants = tenants(properties, models.models)
                     .withReserved(reserved.orderedStream().toList().flatMap { it.targets }),
                 policies = writePolicies(properties, models, access),
+                // The edge's too: a relayed caller's request is refused at the intake as at the port (#7786).
+                platformRoles = platformRolesOf(platformRoles),
             ),
             subscriptions = bindings(
                 models.providers,
@@ -324,6 +328,15 @@ internal class NodeService {
         }
     }
 }
+
+/**
+ * The service's platform roles: every [PlatformRoles] bean united, each service's declaration and an integration's
+ * (#7346). The node's command intake holds a caller's request another service relayed to them (#7786) and the edge
+ * every caller ([me.ahoo.wow.spring.boot.http.NodePublicPort]): the set the two share is these beans'. Roles a
+ * `WowHttpOptions` is built with besides them are the edge's alone.
+ */
+internal fun platformRolesOf(roles: ObjectProvider<PlatformRoles>): PlatformRoles =
+    roles.orderedStream().toList().fold(PlatformRoles.NONE, PlatformRoles::plus)
 
 /**
  * Where each type's `events` model is served from, as the query plane bound it ([events]): its log's store in place,

@@ -35,7 +35,8 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * A caller of another tenant than the platform's ([Caller.PLATFORM_TENANT]) that holds one of [platformRoles] is
  * refused with 403 `wow.auth.forbidden`, naming the rule, whichever resolver gave it: a platform role counts only for a
  * caller of the platform tenant, and one held elsewhere is refused rather than dropped, so its holder learns why
- * (#7346). A service identity holds no role.
+ * (#7346). The rule is [PlatformRoles.refusalOf], which the command intake asks too, of a caller's request another
+ * service relayed (#7786). A service identity holds no role.
  *
  * A caller that is not a service identity whose subject starts with a prefix the framework reserves (`service:`,
  * `system:`, in any letter case) is refused with 403 `wow.auth.forbidden` too, naming the rule
@@ -67,19 +68,13 @@ internal class Authenticator(
         }
         // A subject the framework reserves for its own, in any letter case (#7364).
         Caller.reservedSubjectRefusal(caller)?.let { return it }
-        if (caller.tenantId != Caller.PLATFORM_TENANT) {
-            platformRoles.heldBy(caller).firstOrNull()?.let { role -> return platformRoleRefused(caller, role) }
-        }
+        // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
+        platformRoles.refusalOf(caller)?.let { return it }
         val space = request.headers().firstHeader(WowHeaders.SPACE)
         return "The caller does not act in space '${space?.trim()}'."
             .takeIf { space != null && space.trim() != caller.scope.spaceId }
     }
 }
-
-/** Why [caller], of another tenant than the platform's, is refused for holding the platform [role]. */
-internal fun platformRoleRefused(caller: Caller, role: String): String =
-    "The caller of tenant ${caller.tenantId} holds $role, a platform role, which counts only for a caller of tenant " +
-        "${Caller.PLATFORM_TENANT}."
 
 /** Why [caller], a service identity a resolver gave a request outside the internal port, is refused. */
 internal fun serviceRefused(caller: Caller): String =

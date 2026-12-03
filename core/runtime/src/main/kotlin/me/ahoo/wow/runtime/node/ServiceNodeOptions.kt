@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.node
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.StateCacheOptions
@@ -190,7 +191,10 @@ class ServiceNodeOptions @InternalWowApi constructor(
  * [tenants] of its aggregate types. [ids] are the node's id generators: admission's
  * command and aggregate ids, the wait ids, and the ids its decide functions and sagas take. [authorizer] is null when
  * the application gives none ([me.ahoo.wow.runtime.admission.CommandGateway.decidesOperational]). [policies] are the access
- * policies the node's kernel holds each command to, before and after deciding.
+ * policies the node's kernel holds each command to, before and after deciding. [platformRoles] are the service's
+ * platform roles, its `PlatformRoles` declarations (the host unites its beans): its command intake holds a caller's
+ * request another service relayed to them (#7786), as its edge holds every caller to them (#7346). The edge may hold
+ * more: roles its HTTP options are built with besides are the edge's alone.
  */
 @InternalWowApi
 data class AdmissionPlugins(
@@ -201,6 +205,11 @@ data class AdmissionPlugins(
     val tenants: TenantPolicy = TenantPolicy.CALLERS,
     /** The access policy of each aggregate type its commands are held to; none, the default rule decides. */
     val policies: WritePolicies = WritePolicies.NONE,
+    /**
+     * The service's platform roles, its `PlatformRoles` declarations, which count only for a caller of the platform
+     * tenant; none by default.
+     */
+    val platformRoles: PlatformRoles = PlatformRoles.NONE,
 )
 
 /**

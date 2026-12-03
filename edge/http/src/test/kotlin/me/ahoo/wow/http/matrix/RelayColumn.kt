@@ -74,7 +74,8 @@ private val deskManifest = Manifest(
 /**
  * [case]'s command relayed through the command topic: the case's caller and target arrive at the gateway of a service
  * that knows the cart from its contract alone ([contractOf]), which admits the command and writes it to
- * `wow.shop.commands`; the cart's service, a node of the case's tenant policy, takes it from its intake and decides it.
+ * `wow.shop.commands`; the cart's service, a node of the case's tenant policy and platform roles, takes it from its
+ * intake and decides it, the caller held to those roles there (#7786).
  * The sending service has a policy of its own, which knows nothing of the cart's: both admit the caller's request, the
  * sender by its own policy first and the cart's service again by its own, which decides where the command lands
  * (#7676); a target only the cart's service reserves is refused at the sender (#7740, [KnownDifferences]).
@@ -93,7 +94,7 @@ fun relayOf(case: EntryCase): EntryAnswer {
         models: List<AggregateModel<*>>,
         manifest: Manifest,
         contracts: ContractDirectory,
-        tenants: TenantPolicy,
+        admission: AdmissionPlugins,
     ) =
         ServiceNode(
             manifest.service!!.name,
@@ -105,7 +106,7 @@ fun relayOf(case: EntryCase): EntryAnswer {
             channel,
             remoteSignals = signals,
             options = fastNodeOptions(),
-            admission = AdmissionPlugins(tenants = tenants),
+            admission = admission,
             contracts = contracts,
             topics = SourceTopics(topics, producer = topics, intake = models.any { it.type.context == CONTEXT }),
         ).also {
@@ -113,16 +114,22 @@ fun relayOf(case: EntryCase): EntryAnswer {
             channel.bind(it.address, it.forwardHandler)
         }
     val recorded = CopyOnWriteArrayList<Command<*>>()
-    node("shop-1", listOf(cartModel(recorded)), cartManifest(), ContractDirectory(cartManifest()), case.tenants)
+    node(
+        "shop-1",
+        listOf(cartModel(recorded)),
+        cartManifest(),
+        ContractDirectory(cartManifest()),
+        AdmissionPlugins(tenants = case.tenants, platformRoles = case.platformRoles),
+    )
     val cart = contractOf(cartManifest())
     // The sending service's own policy, of its own types: it neither fixes the cart's tenant nor reserves the case's
-    // targets, which are the cart's service's to decide (#7676).
+    // targets, which are the cart's service's to decide (#7676), and declares none of its platform roles (#7786).
     val sender = node(
         "desk-1",
         listOf(deskModel),
         deskManifest,
         ContractDirectory(deskManifest, listOf(cart)),
-        TenantPolicy.CALLERS,
+        AdmissionPlugins(tenants = TenantPolicy.CALLERS),
     )
     // As the command route takes it: the tenant decided at admission, from the caller and the target.
     val request = ServerCommandRequest.of(

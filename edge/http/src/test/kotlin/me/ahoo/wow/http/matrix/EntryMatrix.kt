@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
@@ -29,6 +30,7 @@ import me.ahoo.wow.http.CONTEXT
 import me.ahoo.wow.http.HttpNode
 import me.ahoo.wow.http.ItemAdded
 import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.cartModel
@@ -112,6 +114,13 @@ object MatrixCallers {
     /** A caller of [TENANT] whose subject takes the prefix the framework reserves for a service identity. */
     val impostor: Caller = Caller.of(tenantId = TENANT, subject = "service:billing")
 
+    /**
+     * The owner `chief` of [TENANT], whose tenant's administrator gave the role `cart.admin`, which the cart's service
+     * may declare a platform role ([EntryCase.platformRoles]).
+     */
+    val chief: Caller =
+        Caller.of(tenantId = TENANT, scope = Scope("chief"), subject = "chief", roles = listOf("cart.admin"))
+
     /** The service identity `billing` of [TENANT]. */
     val billing: Caller = Caller.ofService("billing", TENANT)
 
@@ -130,6 +139,7 @@ object MatrixCallers {
         "impostor" to impostor,
         "billing" to billing,
         "viewer" to viewer,
+        "chief" to chief,
     )
 
     val resolver = CallerResolver { request -> request.headers().firstHeader(HEADER)?.let(all::getValue) }
@@ -151,6 +161,11 @@ class EntryCase(
     val seededOwner: String? = null,
     /** The cells of the case the matrix does not judge, by column, each saying what holds it. */
     val outside: Map<EntryColumn, Outside> = emptyMap(),
+    /**
+     * The platform roles of the cart's service, which its edge and its command intake hold the caller to (#7346,
+     * #7786); the sending service of a relay declares none.
+     */
+    val platformRoles: PlatformRoles = PlatformRoles.NONE,
 ) : MatrixKey {
     val sender: Caller get() = MatrixCallers.all.getValue(caller)
 
@@ -187,13 +202,19 @@ val RESERVED: List<TargetScope> = listOf(
  * A node of [tenants] serving the cart and the service route `relay`, whose handler sends the case's command through
  * `call.commands` (`/relay/plain/{id}`) or through `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its
  * commands going through the node's own client, as the host gives its service routes one. With a [seededOwner], its log
- * holds the cart `c-1` of [TENANT] already, at version 1, owned by that owner.
+ * holds the cart `c-1` of [TENANT] already, at version 1, owned by that owner. Its edge holds every caller to
+ * [platformRoles].
  */
-fun matrixNode(tenants: TenantPolicy = TenantPolicy.CALLERS, seededOwner: String? = null): HttpNode {
+fun matrixNode(
+    tenants: TenantPolicy = TenantPolicy.CALLERS,
+    seededOwner: String? = null,
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
+): HttpNode {
     lateinit var node: HttpNode
     node = HttpNode(
         manifest = relayManifest,
         callers = MatrixCallers.resolver,
+        options = WowHttpOptions(platformRoles = platformRoles),
         tenants = tenants,
         serviceRoutes = ServiceRoutes(listOf(relay), commands = NodeCommands { node }),
     )

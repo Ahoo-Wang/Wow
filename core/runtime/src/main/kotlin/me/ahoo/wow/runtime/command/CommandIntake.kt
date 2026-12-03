@@ -77,6 +77,9 @@ import kotlin.time.Duration.Companion.seconds
  * - its aggregate type and its command type, resolved from the record ([unhandled]); a caller's request a relaying
  *   node marked as one ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is a command type the
  *   context does not have (#7676);
+ * - a caller's request a relaying node marked as one, whose caller is of another tenant than the platform's and holds
+ *   one of the service's platform roles, refused as its port refuses that caller, whatever the relaying service
+ *   declares ([ServiceCommandAdmission.callerRefusalOf], #7786);
  * - a command that carries a caller, admitted by this node's tenant policy and reserved targets, as its port admits
  *   that caller ([ServiceCommandAdmission.callerRefusalOf], #7676);
  * - a caller's request a relaying node marked as one, authorized by this node's command authorizer, told that the
@@ -135,10 +138,10 @@ import kotlin.time.Duration.Companion.seconds
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
  * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt as in 2
  * ([unhandled]). So is a caller's request a relaying node marked as one ([CommandWire.relayed]) for an internal command
- * (`@InternalCommand`), decided from its command type before anything else (#7676). A command that carries a caller is
- * then admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
- * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of either
- * is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
+ * (`@InternalCommand`), decided from its command type before anything else (#7676). A marked one is then held to the
+ * service's platform roles (#7786), a command that carries a caller admitted by this node's tenant policy and reserved
+ * targets, as its port admits that caller, and a marked one authorized by this node's authorizer
+ * ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of any is answered the same way, with its own code and words, before the body is read. An authorizer that fails fails that
  * request alone, FAILED through its wait ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
