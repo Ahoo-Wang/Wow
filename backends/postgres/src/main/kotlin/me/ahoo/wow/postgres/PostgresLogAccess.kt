@@ -19,11 +19,18 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AggregatePage
+import java.sql.Connection
+import java.sql.SQLException
 import javax.sql.DataSource
 
 /**
  * The access attributes of a [PostgresEventLog]: the stamps of its streams, the pages of a type's aggregates, and the
  * registry's access walks.
+ *
+ * Claiming and advancing a walk needs `UPDATE` on [PostgresEventLogTables.REGISTRY], and every stamp, the walk's and
+ * the follower's, needs `UPDATE` on the log table of its type. A store whose account lacks either for a type its node
+ * walks is refused at its start ([verifyWalkGrant]), and a claim, advance or stamp refused later (`42501`, the grant
+ * taken away under a running node) fails naming the table, the grant and the type ([refusal], [logRefusal]).
  */
 internal class PostgresLogAccess(
     private val dataSource: DataSource,
@@ -38,15 +45,17 @@ internal class PostgresLogAccess(
         return dispatcher.jdbc {
             dataSource.autoCommitted { connection ->
                 catalog.withTable(connection, ref.type) { table ->
-                    connection.prepareStatement(table.stamp).use { update ->
-                        update.setString(1, PostgresLogAccessColumn.text(access))
-                        update.setInt(2, asOf)
-                        update.setString(3, ref.id)
-                        update.setString(4, ref.tenantId)
-                        update.setInt(5, from)
-                        update.setInt(6, until)
-                        update.setInt(7, asOf)
-                        update.executeUpdate()
+                    logGranted(ref.type, table.base) {
+                        connection.prepareStatement(table.stamp).use { update ->
+                            update.setString(1, PostgresLogAccessColumn.text(access))
+                            update.setInt(2, asOf)
+                            update.setString(3, ref.id)
+                            update.setString(4, ref.tenantId)
+                            update.setInt(5, from)
+                            update.setInt(6, until)
+                            update.setInt(7, asOf)
+                            update.executeUpdate()
+                        }
                     }
                 }
             }
@@ -83,16 +92,18 @@ internal class PostgresLogAccess(
             dataSource.autoCommitted { connection ->
                 ranges.groupBy { it.ref.type }.entries.sumOf { (type, group) ->
                     catalog.withTable(connection, type) { table ->
-                        connection.prepareStatement(table.stampRows).use { update ->
-                            fun array(kind: String, values: List<Any>) =
-                                connection.createArrayOf(kind, values.toTypedArray())
-                            update.setArray(1, array("text", group.map { PostgresLogAccessColumn.text(it.access) }))
-                            update.setArray(2, array("int4", group.map { it.asOf }))
-                            update.setArray(3, array("text", group.map { it.ref.id }))
-                            update.setArray(4, array("text", group.map { it.ref.tenantId }))
-                            update.setArray(5, array("int4", group.map { it.from }))
-                            update.setArray(6, array("int4", group.map { it.until }))
-                            update.executeUpdate()
+                        logGranted(type, table.base) {
+                            connection.prepareStatement(table.stampRows).use { update ->
+                                fun array(kind: String, values: List<Any>) =
+                                    connection.createArrayOf(kind, values.toTypedArray())
+                                update.setArray(1, array("text", group.map { PostgresLogAccessColumn.text(it.access) }))
+                                update.setArray(2, array("int4", group.map { it.asOf }))
+                                update.setArray(3, array("text", group.map { it.ref.id }))
+                                update.setArray(4, array("text", group.map { it.ref.tenantId }))
+                                update.setArray(5, array("int4", group.map { it.from }))
+                                update.setArray(6, array("int4", group.map { it.until }))
+                                update.executeUpdate()
+                            }
                         }
                     }
                 }
@@ -122,17 +133,62 @@ internal class PostgresLogAccess(
     }
 
     /**
+     * Verifies, taking no lock and writing nothing, that this store's account may update the registry's `access_walk`
+     * column and the `access` and `access_version` columns of each existing log table of [aggregates], the types of
+     * [context] the node walks (#7801). Uses PostgreSQL's `has_column_privilege`, so both table-level `UPDATE` and
+     * column-level `UPDATE` (direct or inherited) satisfy it, and a type whose log table does not exist yet is not
+     * created or refused. Refused, it fails naming the table, the grant and the types ([refusal], [logRefusal]); a
+     * store that walks none of the context's types (such as a migration tool) verifies nothing.
+     */
+    fun verifyWalkGrant(aggregates: Collection<String>) {
+        if (aggregates.isEmpty()) return
+        dataSource.autoCommitted { connection ->
+            if (canUpdateRegistry(connection) == false) {
+                throw refusal(aggregates.map { AggregateType(context, it) })
+            }
+            aggregates.forEach { aggregate ->
+                val table = tables.aggregate(aggregate)
+                if (canUpdateLog(connection, table.log) == false) {
+                    throw logRefusal(AggregateType(context, aggregate), table.base)
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether the current account may `UPDATE` `access_walk` on [PostgresEventLogTables.REGISTRY], or null when the
+     * registry table does not exist (only reachable under `ddl: none` on an uninitialized database).
+     */
+    private fun canUpdateRegistry(connection: Connection): Boolean? =
+        connection.prepareStatement(CHECK_REGISTRY_UPDATE).use { query ->
+            query.setString(1, PostgresEventLogTables.REGISTRY)
+            query.executeQuery().use { rows -> if (rows.next()) rows.getBoolean(1) else null }
+        }
+
+    /**
+     * Whether the current account may `UPDATE` `access` and `access_version` on [logTable], or null when [logTable]
+     * does not exist yet.
+     */
+    private fun canUpdateLog(connection: Connection, logTable: String): Boolean? =
+        connection.prepareStatement(CHECK_LOG_UPDATE).use { query ->
+            query.setString(1, logTable)
+            query.executeQuery().use { rows -> if (rows.next()) rows.getBoolean(1) else null }
+        }
+
+    /**
      * One conditional update of the registry row: concurrent claims serialize on it. A type whose table does not exist
      * has no row, and the update matches none.
      */
     suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
-            connection.prepareStatement(tables.claimWalk).use { update ->
-                update.setString(1, PostgresAccessWalks.textOf(walk))
-                update.setString(2, context)
-                update.setString(3, type.name)
-                update.setNullableString(4, expected)
-                update.executeUpdate() == 1
+            granted(listOf(type)) {
+                connection.prepareStatement(tables.claimWalk).use { update ->
+                    update.setString(1, PostgresAccessWalks.textOf(walk))
+                    update.setString(2, context)
+                    update.setString(3, type.name)
+                    update.setNullableString(4, expected)
+                    update.executeUpdate() == 1
+                }
             }
         }
     }
@@ -145,13 +201,69 @@ internal class PostgresLogAccess(
         completed: Boolean,
     ): Boolean = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
-            connection.prepareStatement(tables.advanceWalk).use { update ->
-                update.setString(1, PostgresAccessWalks.progressOf(cursor, walked, completed))
-                update.setString(2, context)
-                update.setString(3, type.name)
-                update.setString(4, schema)
-                update.executeUpdate() == 1
+            granted(listOf(type)) {
+                connection.prepareStatement(tables.advanceWalk).use { update ->
+                    update.setString(1, PostgresAccessWalks.progressOf(cursor, walked, completed))
+                    update.setString(2, context)
+                    update.setString(3, type.name)
+                    update.setString(4, schema)
+                    update.executeUpdate() == 1
+                }
             }
+        }
+    }
+
+    /** [write], an update of the walks of [types], its `42501` refusal thrown as the [refusal] naming them. */
+    private inline fun <T> granted(types: List<AggregateType>, write: () -> T): T = try {
+        write()
+    } catch (failure: SQLException) {
+        if (failure.sqlState != INSUFFICIENT_PRIVILEGE) throw failure
+        throw refusal(types, failure)
+    }
+
+    /** [write], a stamp on [table] for [type], its `42501` refusal thrown as the [logRefusal] naming them. */
+    private inline fun <T> logGranted(type: AggregateType, table: String, write: () -> T): T = try {
+        write()
+    } catch (failure: SQLException) {
+        if (failure.sqlState != INSUFFICIENT_PRIVILEGE) throw failure
+        throw logRefusal(type, table, failure)
+    }
+
+    internal companion object {
+        /** SQLSTATE `42501`: PostgreSQL refused the statement for a missing privilege. */
+        const val INSUFFICIENT_PRIVILEGE = "42501"
+
+        private const val CHECK_REGISTRY_UPDATE =
+            "SELECT has_column_privilege(r, 'access_walk', 'UPDATE') FROM (SELECT to_regclass(?) AS r) t " +
+                "WHERE r IS NOT NULL"
+
+        private const val CHECK_LOG_UPDATE =
+            "SELECT has_column_privilege(r, 'access', 'UPDATE') " +
+                "AND has_column_privilege(r, 'access_version', 'UPDATE') " +
+                "FROM (SELECT to_regclass(?) AS r) t WHERE r IS NOT NULL"
+
+        /** The refusal of an update of the walks of [types] the store's account is not granted. */
+        fun refusal(types: List<AggregateType>, cause: SQLException? = null): IllegalStateException {
+            val detail = cause?.message?.let { " ($it)" }.orEmpty()
+            return IllegalStateException(
+                "This store's account may not update the registry ${PostgresEventLogTables.REGISTRY}$detail, where " +
+                    "the access walks of $types record their claim and their progress: they could never complete, " +
+                    "and the streams they have to stamp would keep the access attributes they were written with. " +
+                    "Grant the store's account UPDATE on ${PostgresEventLogTables.REGISTRY}.",
+                cause,
+            )
+        }
+
+        /** The refusal of the stamps of [type]'s streams in [table], which the store's account may not update. */
+        fun logRefusal(type: AggregateType, table: String, cause: SQLException? = null): IllegalStateException {
+            val detail = cause?.message?.let { " ($it)" }.orEmpty()
+            return IllegalStateException(
+                "This store's account may not update the log table $table$detail, where the access walk of $type " +
+                    "and the subscription wow.access stamp its streams with their aggregates' access attributes: the " +
+                    "streams written before a change of them would keep the attributes they were written with. Grant " +
+                    "the store's account UPDATE on $table, as on every log table of the context.",
+                cause,
+            )
         }
     }
 }
