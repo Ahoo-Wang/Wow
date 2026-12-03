@@ -36,6 +36,14 @@ class OriginAddressTest {
             "[::1]:9191",
             "[fd00:0:0:0:0:0:0:7]:41234",
             "[::ffff:10.0.0.1]:9191",
+            // An IPv6 literal scoped to an interface a URI's zone reads: by number, or by a name of letters, digits,
+            // `.` and `_`, as a host's own address may be written.
+            "[fe80:0:0:0:0:0:0:1%2]:9191",
+            "[fe80::1%en0]:9191",
+            "[fe80::1%eth0.100]:9191",
+            "[fe80::1%enp0s31f6]:9191",
+            "[fe80::1%wlan_0]:9191",
+            "[fe80::1%utun4]:9191",
         ],
     )
     fun `a host and a port should be an origin's address`(address: String) {
@@ -76,6 +84,9 @@ class OriginAddressTest {
             "10.0.0.9:9191\r\nX-Injected: 1",
             "10.0.0.9\t:9191",
             "10.0.0.9:9191\u0000",
+            // A zone naming an interface with a `-` or a space, which a URI reads as no host.
+            "[fe80::1%br-1a2b3c]:9191",
+            "[fe80::1%vEthernet (WSL)]:9191",
             // No DNS name: an underscore, a character outside ASCII, an escape.
             "my_host:9191",
             "hôst:9191",

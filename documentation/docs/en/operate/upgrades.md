@@ -325,7 +325,13 @@ Two settings a pre-release started with now refuse the start, each naming its ke
 
 **`wow.node.address` names its port.** An address without a port, with port 0 or past 65535 now refuses the start, naming the key: the other nodes reached such a node at port 80, or nowhere. Write `host:port`, an IPv6 host in brackets.
 
-**A node's internal address is a host and a port.** A `wow.node.address` with a path, a query, a fragment or user info (`10.0.0.5:9191/`), and a `wow.internal.host` that is no DNS name or IP literal (a name with an underscore, as older Docker Compose container names have), now refuse the start, naming the key. Such an address served one node alone: the other nodes' clients refuse a host with an underscore, and a path after the port broke every route of the internal port. The other nodes now refuse it as a wait's origin, too. Write `host:port`, or name the private IP address.
+**A node's internal address is a host and a port.** Three settings that started a node before now refuse the start, each naming its key:
+
+- `wow.node.address` with a path, a query, a fragment or user info (`10.0.0.5:9191/`): write `host:port`.
+- `wow.internal.host` that is no DNS name or IP literal (a name with an underscore, as older Docker Compose container names have): name the host or the private IP address the node's peers reach it by.
+- Neither set, outside a development profile, on a host whose name resolves to an IPv6 address scoped to an interface whose name has a `-` or a space (`fe80::1%br-1a2b3c`): the derived address is refused under `wow.internal.host`; set it, or `wow.node.address`. A development profile advertises `127.0.0.1` and is not affected.
+
+Such an address served one node alone: the other nodes' clients refuse a host they cannot read (an underscore, such a zone), and a path after the port broke every route of the internal port. The other nodes now refuse it as a wait's origin, too.
 
 **Every `wow.aggregates` entry names a served aggregate type.** An entry of `wow.aggregates.[<context>.<aggregate>]` that names no aggregate type the node serves now refuses the start, whichever of its settings it holds; before, its `query.events.unpinned` and its ClickHouse history were ignored without a word.
 

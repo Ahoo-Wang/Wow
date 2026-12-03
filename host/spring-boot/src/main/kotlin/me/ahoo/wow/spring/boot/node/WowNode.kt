@@ -194,24 +194,28 @@ data class NodeIdentity(
         }
 
         /**
-         * Refuses the [host] the node advertises when no `wow.node.address` names its address: [named], the operator's
-         * `wow.internal.host`, or the address this host's name resolves to, as the internal port's clients cannot reach
-         * it ([Origin.isAddress], #7788): a name with an underscore, or an IPv6 literal whose zone names an interface
-         * with a `-` or a space.
+         * Refuses the [host] the node advertises when no `wow.node.address` names its address, as the internal port's
+         * clients cannot dial it ([Origin.isAddress], #7788): [named], the operator's `wow.internal.host`, a name with an
+         * underscore among them; or, when `wow.internal.host` is not set or binds every interface, the address this
+         * host's name resolves to, derived, such as an IPv6 literal whose zone names an interface with a `-` or a space.
+         * A development profile's `127.0.0.1` is always one.
          */
         private fun checkHost(host: String, named: String?) {
             configCheck(
                 Origin.isAddress(NodeAddress.of(host, 1)),
                 "wow.internal.host",
-                named ?: host,
-                "Set wow.internal.host to a DNS name or an IP address the other nodes reach this node at, or " +
-                    "wow.node.address to its host and port.",
+                named,
+                "Set wow.internal.host to a name or address the node's peers reach it by, or wow.node.address.",
             ) {
-                if (named == null || named == "0.0.0.0" || named == "::") {
-                    "The internal port would advertise $host, the address this host's name resolves to, which is no " +
-                        "host the other nodes' clients can reach."
-                } else {
-                    "wow.internal.host [$named] is no host the other nodes' clients can reach."
+                when (named) {
+                    null -> "The node would advertise $host, derived from the address this host's name resolves to " +
+                        "because neither wow.internal.host nor wow.node.address is set; its peers cannot dial it."
+
+                    "0.0.0.0", "::" -> "The node would advertise $host, derived from the address this host's name " +
+                        "resolves to because wow.internal.host binds every interface and wow.node.address is not set; " +
+                        "its peers cannot dial it."
+
+                    else -> "wow.internal.host [$named] is no host the node's peers can dial."
                 }
             }
         }
