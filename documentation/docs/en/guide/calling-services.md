@@ -43,6 +43,8 @@ A command always has an accountable caller: the client sends as the anonymous ca
 
 To tell a command whose outcome is decided from one whose outcome is unknown, read the exception's `retry` as well as its type. A `CommandRejectedException` is a decided answer, and the same request is rejected again. A `WowProblemException` with `retry` `SAME_REQUEST` may have committed (`wow.command.unknown`, `wow.wait.timeout`): send it again with the same request id and a command that did commit is answered as the duplicate it is, never committed twice. One with `NEW_REQUEST` did nothing a retry could repeat, and `NONE` fails alike again (`wow.command.failed` committed nothing). A request without a `requestId` takes a new one on every send, so set it, or keep the one the first result reports, for a retry of your own.
 
+A command sent through a peer's command topic is decided by the peer after `send` answers. A refusal only the peer gives, or a failure of the peer's authorizer (`wow.storage.unavailable`, `wow.command.failed`), drops it there with a WARN line in the peer's log, and nothing retries it: `send`, answered `ACCEPTED`, does not see it, and a `wait` for `COMMITTED` does while it lasts ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
+
 `stream` emits every result, whatever its status. [Rejections and Error Codes](./rejections#what-the-caller-receives) shows a rejection caught by its code.
 
 ## Where each command goes
