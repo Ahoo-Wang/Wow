@@ -114,7 +114,8 @@ class HostPlatformRolesTest {
                     delay(5)
                 }
             }
-            val refused = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(names.receiptsOf("desk")).single().value))
+            val receipt = topics.messages(names.receiptsOf("desk")).single()
+            val refused = CommandMessages.rejectedOf(EnvelopeCodec.decode(receipt.value))
             refused.ref.id.assert().isEqualTo("a-1")
             refused.error.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             refused.error.message.assert().isEqualTo(
