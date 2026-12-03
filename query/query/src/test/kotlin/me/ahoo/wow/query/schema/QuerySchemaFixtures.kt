@@ -55,6 +55,7 @@ internal fun boundSchemaFixture(
         QueryCapability.AGGREGATE_TERMS, QueryCapability.AGGREGATE_NUMERIC, QueryCapability.AGGREGATE_TEMPORAL,
         QueryCapability.FULL_TEXT_TERMS, QueryCapability.FULL_TEXT_PHRASE,
     ),
+    profile: QueryModelProfile? = QueryModelProfile.of(model),
 ): QueryModelSchema {
     val definition = LogicalQuerySchema(root)
     return QueryModelSchema(
@@ -68,7 +69,8 @@ internal fun boundSchemaFixture(
                 physical,
                 path
             )
-        }
+        },
+        profile = profile,
     )
 }
 

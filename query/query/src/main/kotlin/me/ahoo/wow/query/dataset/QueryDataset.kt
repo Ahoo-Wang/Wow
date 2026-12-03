@@ -127,9 +127,16 @@ class QueryDataset @InternalWowApi constructor(
     val name: AggregateType,
     val scope: QueryDatasetScope,
     val declaration: QuerySchemaDeclaration,
-    /** The column that identifies one record: the target of id filters and the tie-breaker of every cursor. */
+    /**
+     * The column that identifies one record: the target of id filters and the tie-breaker of every cursor. Compared
+     * raw, so a dataset whose declaration or [lineage] protects it is refused, and a model whose schema does cannot be
+     * queried.
+     */
     val identity: QueryField<*>? = null,
-    /** When the record last changed: the default `orderBy` of FIRST and LAST metrics. */
+    /**
+     * When the record last changed: the default `orderBy` of FIRST and LAST metrics. Compared raw, and refused
+     * protected as [identity] is.
+     */
     val eventTime: QueryField<*>? = null,
     val title: String? = null,
     val storage: ObjectNode = WowJson.mapper.createObjectNode(),
@@ -156,6 +163,31 @@ class QueryDataset @InternalWowApi constructor(
         (scope.fields + listOfNotNull(identity, eventTime)).forEach { field ->
             require(field in declared) { "Dataset [$name] names undeclared field [$field]." }
         }
+        // Checked again on the declaration its lineage gives it ([withDeclaration]): what its source protects counts.
+        requireUnprotected(
+            QueryDatasetProperties.IDENTITY,
+            identity,
+            "in id filters and as the tie-breaker of every list, page and cursor",
+        )
+        requireUnprotected(QueryDatasetProperties.EVENT_TIME, eventTime, "as the order of FIRST and LAST metrics")
+    }
+
+    /**
+     * Refuses [field], the column of [role], when a field declared at its path, above it or inside it is sensitive, as
+     * the compiled schema protects a field by each of them: a dataset compares the column raw, as [compared] says.
+     */
+    private fun requireUnprotected(role: String, field: QueryField<*>?, compared: String) {
+        field ?: return
+        val (sensitive, rule) = declaration.fields.entries.firstNotNullOfOrNull { (declared, value) ->
+            (value.maskRule as? DeclarationValue.Set)?.value?.takeIf { declared.overlaps(field) }
+                ?.let { declared to it }
+        } ?: return
+        throw IllegalArgumentException(
+            "Dataset [$name] names [$field] as its $role, but [$sensitive] is sensitive (${rule.level}), as its " +
+                "declaration marks it or its table's source protects it: the $role column cannot be sensitive nor " +
+                "hold a sensitive value, since a dataset compares it raw, $compared. Name as its $role a column " +
+                "that holds no sensitive value.",
+        )
     }
 
     /** The record layout of this dataset: its identity, event time and scope columns. */
@@ -310,3 +342,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
         )
     }
 }
+
+/** Whether this field is [other], above it or inside it: one protects the other. */
+private fun QueryField<*>.overlaps(other: QueryField<*>): Boolean =
+    this == other || path.startsWith("${other.path}.") || other.path.startsWith("$path.")

@@ -32,7 +32,9 @@ import me.ahoo.wow.query.schema.valueOr
  * - A column its source masks ([QueryDatasetSource.Masked]) is masked by the stricter of the dataset's declaration and
  *   the source's rule: the source's when the dataset declares nothing, the declaration's when it is as strict or
  *   stricter. A declaration looser than its source, by its level or by what its mask keeps, is refused with an
- *   [IllegalArgumentException] naming the source's path: a dataset has no approver, so it only tightens.
+ *   [IllegalArgumentException] naming the source's path: a dataset has no approver, so it only tightens. A column so
+ *   protected is then refused as the dataset's identity or eventTime, as a sensitive one it declares is
+ *   ([QueryDataset.identity]).
  * - A column that holds a whole document with protected values in it ([QueryDatasetSource.Opaque]) is refused: a
  *   field masks a column whole, never one path in it.
  * - A dataset whose table's source is unknown is served [unavailable][QueryDataset.unavailable], [UNRESOLVED], and

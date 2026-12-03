@@ -39,8 +39,8 @@ outline: deep
 | 属性 | 声明 |
 | --- | --- |
 | `title` | 数据集叫什么 |
-| `identity` | 标识一行的列 |
-| `eventTime` | 相对时间过滤默认读取的列 |
+| `identity` | 标识一行的列：id 过滤的目标，也是每个列表、分页和游标的决胜排序列，所以不能是敏感列（[见下文](#protection)） |
+| `eventTime` | 相对时间过滤默认读取的列，也是 FIRST 和 LAST 指标的排序依据：同样不能是敏感列 |
 | `scope` | 每一行的租户、所有者和空间所在的列：只有作用域包含某一行的调用方才能看到它。改用 `"tenantless": true` 则声明一张没有租户列的表：它的每一行都属于默认租户，由该租户的调用方读取；ClickHouse sink 写的每张表都有租户列 `tenant_id`，所以基于它的 tenantless 数据集，或指明别的租户列的数据集，会被拒绝（[见下文](#protection)）。`access` 指明每一行属于哪个聚合，此时由该聚合的访问策略决定能读哪些行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
 | `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` |
 | `lineage` | 它的保护从哪里来：`source`（默认）或 `none`（[见下文](#protection)） |
@@ -62,6 +62,7 @@ outline: deep
 | `<ctx>_<agg>_state_mv`、`<ctx>_<agg>_events_mv` | 同 `_state` 和 `_events`：这两个视图填充并读作这两张表 |
 
 - **声明只能收紧。** 字段可以声明 `sensitive`：级别更高，或者脱敏后保留的部分更少，就按声明脱敏。比来源更松的声明（级别更低，或保留得更多）会被拒绝，节点不会启动；错误信息指明状态里的路径。服务自己的数据集没有审批人，所以放宽保护就是修改状态上的 `@Sensitive`，随代码评审。需要降低保护的数据集应放在[分析目录](../data/datasets#sources)里。
+- **身份列和事件时间列从不受保护。** 数据集按原值比较这两列：`identity` 用于 id 过滤，并作为每个列表、分页和游标的决胜排序列；`eventTime` 是 FIRST 和 LAST 指标的排序依据。数据集的 `identity` 或 `eventTime` 指向它声明为 `sensitive` 的列（无论哪个级别）、来源所保护的列，或其内部或上层有敏感字段的列，都会被拒绝，节点不会启动；错误信息指明该列、它的角色以及那个敏感字段。应用的 `QuerySchemaSource` bean 若保护了这两列之一，该数据集的每个查询都会以 `500 wow.query.failed` 失败，并指出该列。请改用不持有敏感值的列。分析目录同样拒绝这样的定义（[数据集与分析目录](../data/datasets)）。
 - **不读文档列。** 字段只能整列脱敏，不能只遮其中一个值，所以读取含有受保护值的文档列的数据集会被拒绝。请从这个值自己的列读它，即 `_state_flat` 里的那一列。
 - **每个聚合的事件里都可能有调度的命令。** 调度事件（`wow.schedule.ScheduleSet`）完整地持有它将发送的命令，而任何决策都可以调度任何命令，包括其他上下文的命令，因此没有哪个 schema 能限定它持有什么。所以 `_state_events` 的 `events` 文档和 `_events` 的 `body` 文档始终持有受保护的值（`confidential`），读取其中任一列的数据集都会被拒绝，无论该聚合的状态和事件持有什么。
 - **不是状态的表要声明 `"lineage": "none"`。** 运营方自己的视图、关联的结果、别的服务的表或非 Wow 服务的表里有什么，Wow 无从得知。基于这类表的数据集要声明 `"lineage": "none"`，这是作者的断言：这张表里没有状态标为 `@Sensitive` 的值；这样的数据集只按它声明的 `sensitive` 脱敏。对于 sink 写的表，Wow 能够分辨，因此在有受保护列的这类表上声明 `none` 会被拒绝，节点不会启动。只有当数据集后端从服务的 Manifest 读取 sink 的表时，Wow 才能分辨一张表里有什么，例如 Manifest 是应用的资源时的 ClickHouse 后端。没有 Manifest，或使用应用自己的数据集绑定时，基于 sink 表的 `none` 数据集按声明提供，这里以及下文的作用域与绑定检查都不会进行，节点会记录一次日志。没有这一声明时，数据集以不可用状态提供：它的查询答 `409 wow.query.dataset-unavailable`，节点启动时在日志里写明原因。

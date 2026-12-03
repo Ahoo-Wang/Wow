@@ -140,6 +140,24 @@ class DefaultQueryModelSchemaProvider(
         }
         val logicalSchema = merger.merge(profile.systemDeclaration, loaded, sensitivity, roots)
         return factsOf(logicalSchema).compile(context.model, logicalSchema, profile)
+            .also { requireRecordKeysUnprotected(it, profile) }
+    }
+
+    /**
+     * Refuses a model whose record identity or event time its schema protects (#7810): the identity is compared raw in
+     * id filters and as the tie-breaker of every list, page and cursor, the event time as the order of FIRST and LAST
+     * metrics. A dataset refuses its own declaration of either at start (`QueryDataset`); this holds what a schema
+     * source of a higher priority adds, a server fault until it is removed.
+     */
+    private fun requireRecordKeysUnprotected(schema: QueryModelSchema, profile: QueryModelProfile) {
+        listOf("identity" to profile.identityField, "eventTime" to profile.eventTimeField).forEach { (role, field) ->
+            val level = field?.let(schema::field)?.protection ?: return@forEach
+            throw QuerySchemaConflictException(
+                "The $role [$field] of the ${context.model} model of ${context.aggregateType} is protected ($level): " +
+                    "a model compares its identity and its event time raw, so neither may be protected. Remove the " +
+                    "protection a schema source gives it, or name another column as the $role.",
+            )
+        }
     }
 
     /**

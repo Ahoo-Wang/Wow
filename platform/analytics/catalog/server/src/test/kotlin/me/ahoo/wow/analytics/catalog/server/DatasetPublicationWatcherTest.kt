@@ -96,7 +96,7 @@ class DatasetPublicationWatcherTest {
             served.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v1")
             served.scope.tenant.assert().isEqualTo(QueryField("tenant_id"))
             served.scope.owner.assert().isEqualTo(QueryField("owner_id"))
-            served.identity.assert().isEqualTo(QueryField("phone"))
+            served.identity.assert().isEqualTo(QueryField("note"))
             served.title.assert().isEqualTo("Orders")
             // Its protection is compiled from wow_catalog's, approved: the node serves it as declared (#6587).
             served.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
@@ -291,7 +291,8 @@ class DatasetPublicationWatcherTest {
         ),
         sources = listOf("s"),
         title = "Orders",
-        identity = "phone",
+        // The catalog's binder refuses a sensitive identity, and so does the node (#7810).
+        identity = "note",
     )
 
     private fun row(
