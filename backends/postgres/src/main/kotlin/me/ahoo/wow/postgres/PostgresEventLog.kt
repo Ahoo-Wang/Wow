@@ -133,11 +133,15 @@ class PostgresEventLog(
 
     /**
      * Creates the partition counters and the registry when missing; refuses a different partition count, a log
-     * recorded in another format version ([PostgresFormat]), and, under a `ddl` that checks, a listed table of a type
-     * its node serves ([serve]) that differs. The other aggregate tables are made sure of on first use, or by
-     * [createTable].
+     * recorded in another format version ([PostgresFormat]), under a `ddl` that checks, a listed table of a type its
+     * node serves ([serve]) that differs, and an account that may not update the registry or an existing log table of
+     * a type its node walks ([PostgresLogAccess.verifyWalkGrant]). The other aggregate tables are made sure of on
+     * first use, or by [createTable].
      */
-    fun createSchema() = catalog.createSchema()
+    fun createSchema() {
+        catalog.createSchema()
+        logAccess.verifyWalkGrant(catalog.served.keys)
+    }
 
     /**
      * Creates and registers the log table of [aggregateName] when missing, once per log; refuses a table recorded in
