@@ -294,6 +294,19 @@ class PublishedSinksTest {
             written.single().headers.assert().isEqualTo(committed.headers)
         }
 
+    /** The sinks of [PublishedSinks.topics] publish whatever their processor is called: where their records go. */
+    @Test
+    fun `the topics' sinks should publish as the transport sink under any processor name`(): Unit = runBlocking {
+        val facts = mapOf(RequestFacts.REMOTE_IP to "203.0.113.7", RequestFacts.USER_AGENT to "curl/8.9")
+        val renamed = PublishedSinks.topics(manifest, topics, UNMASKED, PARTITIONS, "dev.", processor = "wow.other")
+        val node = node(subscriptions = renamed.factory).also { it.start() }
+        node.gateway.execute(request("order", "Place", """{"items":["apple"]}""", "o-1").copyWith(headers = facts))
+            .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { records("dev.wow.shop.order.state").size == 1 }
+        records("dev.wow.shop.order.state").single().headers.assert()
+            .doesNotContainKeys(RequestFacts.REMOTE_IP, RequestFacts.USER_AGENT)
+    }
+
     @Test
     fun `the transport sink alone should publish a commit of only retired events, as a record that holds none`(): Unit =
         runBlocking {

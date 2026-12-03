@@ -36,6 +36,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.runtime.contract.ContractDirectory.Reading
 import me.ahoo.wow.runtime.contract.ContractFixtures.shop
 import me.ahoo.wow.runtime.contract.ContractFixtures.subscription
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -326,6 +327,40 @@ class ContractDirectoryTest {
         alone.peers.assert().isEmpty()
         alone.isLocal("shop").assert().isTrue()
         alone.hasContext("inventory").assert().isFalse()
+    }
+
+    @Test
+    fun `a subscription should read a published stream only as its context's contract declares it (#7808)`() {
+        val subscriptions = listOf(
+            subscription("OrderSaga.onStock", source = SubscriptionSource("inventory", listOf("stock"))),
+            // Every stream of inventory, one of which is published without its state.
+            subscription(
+                "Audit.onInventory",
+                SubscriptionKind.PROJECTION,
+                SubscriptionSource("inventory", nullableState = true),
+            ),
+            subscription("CartProjector.onCart", SubscriptionKind.PROJECTION),
+            subscription(
+                "OrderSaga.onReserved",
+                source = SubscriptionSource("inventory", listOf("stock")),
+                committed = listOf("inventory.stock.ReserveStock"),
+            ),
+        )
+        val directory = ContractDirectory(shop(subscriptions = subscriptions), ContractFixtures.peers)
+        val stock = AggregateType("inventory", "stock")
+        // Of the stream, by its aggregate or of every stream of its context.
+        directory.readsPublished("shop", "OrderSaga.onStock", stock).assert().isEqualTo(Reading.READS)
+        directory.readsPublished("shop", "Audit.onInventory", stock).assert().isEqualTo(Reading.READS)
+        // Of another source; a receipt handler, which the receipts topic signals; a subscription the contract does not
+        // declare; and one of the stream's own context, which reads the log.
+        listOf(
+            directory.readsPublished("shop", "CartProjector.onCart", stock),
+            directory.readsPublished("shop", "OrderSaga.onReserved", stock),
+            directory.readsPublished("shop", "Unknown.onStock", stock),
+            directory.readsPublished("inventory", "Ledger.onStock", stock),
+        ).assert().containsOnly(Reading.DOES_NOT_READ)
+        // A context no Manifest declares: the node cannot tell.
+        directory.readsPublished("billing", "Ledger.onStock", stock).assert().isEqualTo(Reading.CANNOT_TELL)
     }
 
     @Test
