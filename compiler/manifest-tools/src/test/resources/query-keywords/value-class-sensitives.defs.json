@@ -132,7 +132,7 @@
             }
           }
         },
-        "required" : [ "box", "maybe", "nullable", "other", "sequence" ],
+        "required" : [ "box", "nullable", "other", "sequence" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest$Boxes"
       },
       "cards" : {

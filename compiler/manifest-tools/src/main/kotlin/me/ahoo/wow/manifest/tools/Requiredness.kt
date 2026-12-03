@@ -39,9 +39,15 @@ import kotlin.reflect.jvm.kotlinFunction
  * - A property the creator takes is required when Wow's JSON refuses a body without it. A Kotlin class's creator is
  *   read by the Kotlin module, through the Kotlin function it maps the creator to (a constructor that takes a value
  *   class through the synthetic one beside it, as the module does): required when Jackson marks it so (the Kotlin
- *   module's answer, a non-null parameter of no default, or `@JsonProperty(required = true)`) and the parameter has no
- *   default, which the module gives first. A Java creator is read by Jackson: required when it is marked so, or when
- *   the value it is given for a property left out, `null`, is one the property never holds (a primitive, which Wow's
+ *   module's answer, a non-null parameter of no default, or `@JsonProperty(required = true)`), the parameter has no
+ *   default, which the module gives first, and it is no non-null reference as Jackson describes the parameter's type
+ *   (an `Optional`, an `AtomicReference`, an `OptionalInt`, whatever `JavaType.isReferenceType` holds of): the module
+ *   gives a non-null parameter a body leaves out the absent value Jackson has for it before it refuses the body, and a
+ *   reference's is its empty value (an empty `Optional`, an `AtomicReference` of nothing), Wow's mapper keeping
+ *   `USE_NULL_FOR_MISSING_REFERENCE_VALUES` off. So a reference a Kotlin creator takes is never required,
+ *   `@JsonProperty(required = true)` or not (#7813); a nullable one is decided as any nullable parameter is. A Java
+ *   creator is read by Jackson: required when it is marked so, or when the value it is given for a property left
+ *   out, `null`, is one the property never holds (a primitive, which Wow's
  *   JSON refuses, `null` or left out, on every Jackson minor; a Kotlin class's non-null property, whose constructor
  *   the creator forwards it to and which refuses `null`).
  * - A property no creator takes is set after the class is built, when a body has it, so a body may leave it out, and
@@ -67,7 +73,9 @@ internal class Requiredness {
     fun required(field: FieldScope): Boolean {
         val property = propertyOf(field)
         val parameter = property.constructorParameter ?: return ofClassBody(field)
-        kotlinParameterOf(field, parameter)?.let { return property.isRequired && !it.isOptional }
+        kotlinParameterOf(field, parameter)?.let {
+            return property.isRequired && !it.isOptional && (it.type.isMarkedNullable || !parameter.type.isReferenceType)
+        }
         return property.isRequired || !takesNull(field)
     }
 
