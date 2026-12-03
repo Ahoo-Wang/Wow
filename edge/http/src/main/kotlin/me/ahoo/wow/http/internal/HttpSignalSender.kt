@@ -166,13 +166,14 @@ class HttpSignalSender(
      * ([OriginAddresses]); this is the last line, should one have missed it.
      */
     private fun unaddressed(origin: Origin, pending: Pending) {
-        var before = -1L
-        var count = 0L
+        var dropped = 0L
         pending.forEach {
-            count = drops.incrementAndGet()
-            if (before < 0) before = count - 1
+            dropped++
             observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED))
         }
+        // The group's drops at once: whether they passed the first drop or a multiple of WARN_EVERY between them.
+        val count = drops.addAndGet(dropped)
+        val before = count - dropped
         val message = {
             "Dropped the signals of the ${origin.logged(pending.signal.waitId)}: ${Origin.NO_ADDRESS}, so nothing " +
                 "is sent there; $count dropped so far."

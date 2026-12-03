@@ -165,7 +165,12 @@ class HttpCommandCallerTest {
             try {
                 listOf("user:secret@10.0.0.5:9191/", "10.0.0.5:9191").forEach { address ->
                     val origin = Origin("shop-service", "shop-0", address)
-                    val wait = WaitContext("w-1", origin, listOf(Hop.committed("mail")), System.currentTimeMillis() + 60_000)
+                    val wait = WaitContext(
+                        "w-1",
+                        origin,
+                        listOf(Hop.committed("mail")),
+                        System.currentTimeMillis() + 60_000
+                    )
                     val call = call().let { OutgoingCall(it.type, it.command, wait) }
                     answer = Triple(200, "application/json", WowJson.mapper.writeValueAsBytes(result(call)))
                     caller().call(call).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)

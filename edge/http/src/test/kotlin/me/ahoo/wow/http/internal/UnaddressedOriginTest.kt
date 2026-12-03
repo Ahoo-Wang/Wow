@@ -88,6 +88,11 @@ class UnaddressedOriginTest {
             sender.dropped.assert().isEqualTo(6)
             logged.list.count { it.level == Level.WARN }.assert().isEqualTo(1)
             logged.list.count { it.level == Level.DEBUG && "basket-1" in it.formattedMessage }.assert().isEqualTo(1)
+            // The burst that takes the count past WARN_EVERY is logged at WARN again: 32 more bursts reach 102.
+            repeat(32) { sender.sendAll(origin, signals, deadline()) }
+            sender.dropped.assert().isEqualTo(102)
+            logged.list.count { it.level == Level.WARN }.assert().isEqualTo(2)
+            logged.list.count { it.level == Level.DEBUG && "basket-1" in it.formattedMessage }.assert().isEqualTo(32)
         }
 
     @Test
