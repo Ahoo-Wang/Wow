@@ -20,8 +20,8 @@ import tools.jackson.databind.json.JsonMapper
 
 /**
  * What Wow's JSON reads and writes of a class, as Jackson's own descriptions of it say (#7835): the one answer the
- * build's checks ask, the write-only marks ([WriteOnlyMarks]) and the payloads that read what their writer leaves out
- * ([UnwrittenReads]).
+ * build's checks ask, the write-only marks ([WriteOnlyMarks]), the payloads that read what their writer leaves out
+ * ([UnwrittenReads]) and the access attributes that are write-only values ([WriteOnlyAttributes]).
  */
 internal object JacksonReads {
     /** Jackson's description of [type] as [mapper] reads it, its creator and the properties it sets. */
@@ -52,4 +52,16 @@ internal object JacksonReads {
 
     /** Whether Wow's JSON writes [property], of a description for writing: Jackson leaves it a getter or a field. */
     fun writes(property: BeanPropertyDefinition): Boolean = property.couldSerialize()
+
+    /**
+     * Whether Wow's JSON reads the property of [description], one for reading, that Jackson holds under the internal
+     * [name] (the field's, or the name its accessors imply): any property of that name ([reads]). Jackson splits a
+     * property whose accessors it names apart into one of each name.
+     */
+    fun reads(description: BeanDescription, name: String): Boolean =
+        description.findProperties().any { it.internalName == name && reads(it) }
+
+    /** Whether Wow's JSON writes the property of [description], one for writing, of the internal [name] ([writes]). */
+    fun writes(description: BeanDescription, name: String): Boolean =
+        description.findProperties().any { it.internalName == name && writes(it) }
 }

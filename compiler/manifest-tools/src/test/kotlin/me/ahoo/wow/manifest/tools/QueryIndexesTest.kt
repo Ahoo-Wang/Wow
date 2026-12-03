@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AccessAttributeManifest.Type.STRING
@@ -145,6 +146,12 @@ class QueryIndexesTest {
     @QueryIndex(on = "access.region", with = ["lastEventTime"])
     data class RegionKeys(val status: String)
 
+    /** [RegionKeys] whose aggregate declares the attribute: its state carries the `@Access` member the fragment lists. */
+    @QueryIndex(on = "access.region", with = ["lastEventTime"])
+    data class DeclaredRegionKeys(val status: String) {
+        @Access fun region(): String = status
+    }
+
     @Test
     fun `a key is a field of the snapshot query model, and tags, which it has not, is refused`() {
         failure(TaggedState::class.java).assert().contains("has the unknown key [tags]")
@@ -162,7 +169,7 @@ class QueryIndexesTest {
 
     @Test
     fun `an access attribute is a key where the aggregate declares it`() {
-        val declared = QueryKeywordsTest.fragment(RegionKeys::class.java).let { fragment ->
+        val declared = QueryKeywordsTest.fragment(DeclaredRegionKeys::class.java).let { fragment ->
             val context = fragment.contexts.single()
             fragment.copyWith(
                 contexts = listOf(
@@ -174,7 +181,7 @@ class QueryIndexesTest {
                 ),
             )
         }
-        (introspector.complete(declared).defs[RegionKeys::class.java.name] as Map<*, *>)["x-wow-index"].assert()
+        (introspector.complete(declared).defs[DeclaredRegionKeys::class.java.name] as Map<*, *>)["x-wow-index"].assert()
             .isEqualTo(listOf(index("ix_order_access_region_last_event_time", "access.region", "lastEventTime")))
         failure(RegionKeys::class.java).assert().contains("has the unknown key [access.region]")
     }

@@ -96,6 +96,3 @@ internal fun failing(members: String, root: String = "", extra: String = "", sup
 internal const val SENSITIVE_FIX = "an access attribute is answered raw on every read and published stream, and " +
     "queries compare and group it, so it holds no sensitive value: remove @Access, or derive the attribute " +
     "from a value that is not sensitive"
-internal const val WRITE_ONLY_FIX = "an access attribute is answered raw on every read and published stream, and " +
-    "queries compare and group it, so it holds no write-only value: remove @Access, or derive the " +
-    "attribute from a value that is not write-only"

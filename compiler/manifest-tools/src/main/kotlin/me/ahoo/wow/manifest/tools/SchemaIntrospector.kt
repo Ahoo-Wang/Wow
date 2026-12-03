@@ -57,7 +57,9 @@ import java.lang.reflect.Type
  *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too. A property
  *   is `writeOnly` when Wow's JSON reads it from a body and writes none of it, as Jackson's descriptions of that class
  *   for reading and for writing say, and a write-only mark Wow's JSON does not take, of a property it writes, fails
- *   the generation, naming the property and where the mark stands ([WriteOnlyMarks]).
+ *   the generation, naming the property and where the mark stands ([WriteOnlyMarks]). So does an access attribute
+ *   (`@Access`) that is a write-only value, by the same descriptions of its state's class, naming the state, the
+ *   attribute and its member ([WriteOnlyAttributes]).
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
@@ -165,6 +167,8 @@ internal class SchemaIntrospector(
         // A write-only mark Wow's JSON does not take stops the build, once every class is described, an any-getter's
         // values among them: it would answer what its author hid (#7835).
         marks.requireTaken()
+        // Nor is an access attribute a write-only value, which every read would answer as access.<name> (#7849).
+        WriteOnlyAttributes.require(aggregates, ::load)
         val defs = fragment.defs + described(generated, aggregates)
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
