@@ -218,3 +218,65 @@ class SplitNamesPin(val sku: String) {
     @set:JsonProperty("pin")
     var pin: String = ""
 }
+
+/** `READ_WRITE` on the getter, `WRITE_ONLY` on a `lateinit` field. */
+class LateinitPin(val sku: String) {
+    @get:JsonProperty(access = READ_WRITE)
+    @field:JsonProperty(access = WRITE_ONLY)
+    lateinit var pin: String
+}
+
+/** An interface whose PIN's getter is `READ_WRITE`. */
+interface ReadWritePinVault {
+    @get:JsonProperty(access = READ_WRITE)
+    val pin: String
+}
+
+/** `WRITE_ONLY` on the field of a PIN overriding an interface's `READ_WRITE` getter. */
+class InterfaceReadWritePin(val sku: String) : ReadWritePinVault {
+    @field:JsonProperty(access = WRITE_ONLY)
+    override var pin: String = ""
+}
+
+/** A generic superclass declaring its value on its constructor, marked write-only there. */
+abstract class PlacedValue<T>(@param:JsonProperty(access = WRITE_ONLY) val pin: T)
+
+/** A PIN inherited from a generic superclass, marked write-only on that superclass's constructor's parameter. */
+class GenericDeclaringCreatorPin(val sku: String, pin: String) : PlacedValue<String>(pin)
+
+/** An interface whose PIN's getter is write-only. */
+interface WriteOnlyPinVault {
+    @get:JsonProperty(access = WRITE_ONLY)
+    val pin: String
+}
+
+/** A PIN overriding an interface's write-only getter with a `READ_WRITE` one. */
+class ReadWriteOverInterfacePin(val sku: String) : WriteOnlyPinVault {
+    @get:JsonProperty(access = READ_WRITE)
+    override var pin: String = ""
+}
+
+/** A superclass whose PIN's getter is `READ_WRITE` over a `WRITE_ONLY` field: Jackson writes it there. */
+open class MixedShelf {
+    @get:JsonProperty(access = READ_WRITE)
+    @field:JsonProperty(access = WRITE_ONLY)
+    open var pin: String = ""
+}
+
+/** A PIN declared anew over such a superclass's, which neither class takes as write-only. */
+class RedeclaredMixedPin(val sku: String) : MixedShelf() {
+    override var pin: String = ""
+}
+
+/** A superclass whose PIN Jackson neither reads nor writes: a `WRITE_ONLY` getter over a `READ_ONLY` field. */
+open class NeitherShelf {
+    @get:JsonProperty(access = WRITE_ONLY)
+    @field:JsonProperty(access = READ_ONLY)
+    open var pin: String = ""
+}
+
+/** A PIN declared anew over such a superclass's, its getter `READ_WRITE`: the superclass takes it as no write-only. */
+class ReadWriteOverNeitherPin(val sku: String) : NeitherShelf() {
+    @get:JsonProperty(access = READ_WRITE)
+    override var pin: String = ""
+}

@@ -127,14 +127,16 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
  * The declaration whose mark makes this property of the state [owner] write-only (#7828), itself or one it overrides;
  * null when none does. A mark is the `access` of a `@JsonProperty` ([accessMark]), and each accessor's is the nearest
  * along the declarations, as [jsonIgnored] weighs them: the getter's and the setter's along every declaration, the
- * field's along those whose field it is. Wow's JSON writes none of the property when the first accessor that says
- * anything but `AUTO`, in Jackson's order (getter, field, constructor parameter, setter), says `WRITE_ONLY`. An
+ * field's along those whose field it is. The property is write-only when the first accessor that says anything but
+ * `AUTO`, in Jackson's order for writing (getter, field, constructor parameter, setter), says `WRITE_ONLY`. An
  * interface's or a superclass's getter it overrides counts, as Jackson reads a method with those it overrides, and the
- * constructor is the state's own, Jackson's creator of the state, whichever class declares the property. The state
- * schema asks Jackson the same and marks such a property `writeOnly` (#7835).
+ * constructor parameter is the state's primary constructor's, whichever class declares the property.
  *
- * A field declared anew hides a supertype's, and its mark with it: Jackson writes such a property. A Java class has no
- * primary constructor: its constructors' parameters are not read.
+ * It reads the marks alone, as KSP gives them: not a secondary constructor's or a factory's parameter
+ * (`@JsonCreator`), a Java class having no primary constructor, and nothing else that leaves a property unwritten (an
+ * ignored getter beside a named setter, a getter Jackson does not detect). The state schema asks Jackson's own
+ * descriptions of the compiled class instead (#7835), so the two can differ. A field declared anew hides a
+ * supertype's, and its mark with it.
  */
 internal fun KSPropertyDeclaration.jsonWriteOnlyIn(
     owner: KSClassDeclaration,

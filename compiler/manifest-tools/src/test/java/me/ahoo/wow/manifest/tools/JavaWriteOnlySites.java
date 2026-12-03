@@ -145,6 +145,36 @@ public final class JavaWriteOnlySites {
         }
     }
 
+    /** A PIN its factory reads by a write-only parameter, written by its {@code READ_WRITE} field. */
+    public static final class OnFactory {
+        private final String sku;
+
+        @JsonProperty(access = JsonProperty.Access.READ_WRITE)
+        private final String pin;
+
+        private OnFactory(String sku, String pin) {
+            this.sku = sku;
+            this.pin = pin;
+        }
+
+        /** Reads a sku and a PIN. */
+        @JsonCreator
+        public static OnFactory of(
+            @JsonProperty("sku") String sku,
+            @JsonProperty(value = "pin", access = JsonProperty.Access.WRITE_ONLY) String pin
+        ) {
+            return new OnFactory(sku, pin);
+        }
+
+        public String getSku() {
+            return sku;
+        }
+
+        public String getPin() {
+            return pin;
+        }
+    }
+
     /** {@code READ_WRITE} on the getter, {@code WRITE_ONLY} on the field. */
     public static final class ReadWriteGetter {
         private String sku;

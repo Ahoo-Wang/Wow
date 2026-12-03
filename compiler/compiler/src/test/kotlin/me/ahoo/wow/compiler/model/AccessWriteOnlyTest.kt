@@ -18,13 +18,13 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
 /**
- * `@Access` on a write-only member (#7828): refused wherever Jackson takes the mark, which the state schema follows
- * (#7835), and only there.
+ * `@Access` on a write-only member (#7828): refused where the marks, read alone, make it write-only in Jackson's order,
+ * the state's primary constructor's parameter among them, and only there.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class AccessWriteOnlyTest {
     @Test
-    fun `an access attribute that is write-only, wherever Jackson takes its mark, is a compile error`() {
+    fun `an access attribute that is write-only by its marks is a compile error`() {
         val json = "com.fasterxml.jackson.annotation"
         val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
         val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
@@ -86,16 +86,17 @@ class AccessWriteOnlyTest {
     }
 
     @Test
-    fun `an access attribute that Jackson writes is one, as the schema does not mark it write-only`() {
+    fun `an access attribute that its marks do not make write-only is one`() {
         val json = "com.fasterxml.jackson.annotation"
         val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
         val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
-        // Written by Wow's JSON, and no schema marks them: a getter's mark that wins over a setter's or a field's, a
-        // field's over its parameter's, a field of its own over a supertype's marked one, a supertype's property marked
-        // on that supertype's constructor, which is not Jackson's creator of the state, and a value class's member,
-        // which Jackson writes the class by; a function whose mark says otherwise, or that is no getter of a marked field (a
-        // Kotlin `isFlagged`, which Jackson's Kotlin module names `isFlagged`, and `getURL`, which Jackson names `URL`);
-        // a bundle that bundles itself alone; and a rename declared after a bundle, which overrides it.
+        // Written by Wow's JSON, by their marks: a getter's mark that wins over a setter's or a field's, a field's over
+        // its parameter's, a field of its own over a supertype's marked one, a supertype's property marked on that
+        // supertype's constructor, which is not the state's primary constructor (the Manifest's generation refuses
+        // these, marks Wow's JSON does not take, #7835), and a value class's member, which Jackson writes the class by;
+        // a function whose mark says otherwise, or that is no getter of a marked field (a Kotlin `isFlagged`, which
+        // Jackson's Kotlin module names `isFlagged`, and `getURL`, which Jackson names `URL`); a bundle that bundles
+        // itself alone; and a rename declared after a bundle, which overrides it.
         val compiled = compiled(
             document(
                 """
