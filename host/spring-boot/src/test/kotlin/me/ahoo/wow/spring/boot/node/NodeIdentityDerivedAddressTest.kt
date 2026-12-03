@@ -67,7 +67,9 @@ class NodeIdentityDerivedAddressTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["br-1a2b3c", "vEthernet (WSL)"])
-    fun `a derived address the peers cannot dial should stop the start, naming it and why it was derived`(zone: String) {
+    fun `a derived address the peers cannot dial should stop the start, naming it and why it was derived`(
+        zone: String
+    ) {
         val failure = assertThrows<WowConfigurationException> {
             NodeIdentity.of(properties(), environment("prod"), scoped(zone))
         }

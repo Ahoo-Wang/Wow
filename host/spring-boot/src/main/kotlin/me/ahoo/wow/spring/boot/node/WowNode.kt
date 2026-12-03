@@ -208,12 +208,14 @@ data class NodeIdentity(
                 "Set wow.internal.host to a name or address the node's peers reach it by, or wow.node.address.",
             ) {
                 when (named) {
-                    null -> "The node would advertise $host, derived from the address this host's name resolves to " +
-                        "because neither wow.internal.host nor wow.node.address is set; its peers cannot dial it."
+                    null ->
+                        "The node would advertise $host, derived from the address this host's name resolves to " +
+                            "because neither wow.internal.host nor wow.node.address is set; its peers cannot dial it."
 
-                    "0.0.0.0", "::" -> "The node would advertise $host, derived from the address this host's name " +
-                        "resolves to because wow.internal.host binds every interface and wow.node.address is not set; " +
-                        "its peers cannot dial it."
+                    "0.0.0.0", "::" ->
+                        "The node would advertise $host, derived from the address this host's name " +
+                            "resolves to because wow.internal.host binds every interface and wow.node.address is not set; " +
+                            "its peers cannot dial it."
 
                     else -> "wow.internal.host [$named] is no host the node's peers can dial."
                 }

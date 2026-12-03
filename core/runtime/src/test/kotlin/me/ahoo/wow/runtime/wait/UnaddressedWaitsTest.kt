@@ -75,7 +75,12 @@ class UnaddressedWaitsTest {
     }
 
     private fun waitOf(address: String, vararg hops: Hop = arrayOf(Hop.committed(STOCK))) =
-        WaitContext("w-1", Origin(SALES_SERVICE, "sales-1", address), hops.toList(), System.currentTimeMillis() + 60_000)
+        WaitContext(
+            "w-1",
+            Origin(SALES_SERVICE, "sales-1", address),
+            hops.toList(),
+            System.currentTimeMillis() + 60_000
+        )
 
     /** The one WARN of a wait left out: its wait, node and service, never [address]. */
     private fun assertWarnedOnce(address: String) {
@@ -198,7 +203,10 @@ class UnaddressedWaitsTest {
         logged.events.assert().isEmpty()
     }
 
-    private fun wire(id: String): CommandWire = ClusterCodec.wire("stock.item.Reserve", Command(id, id, ITEM, Reserve(1)))
+    private fun wire(id: String): CommandWire = ClusterCodec.wire(
+        "stock.item.Reserve",
+        Command(id, id, ITEM, Reserve(1))
+    )
 
     data class Reserve(val quantity: Int)
 
