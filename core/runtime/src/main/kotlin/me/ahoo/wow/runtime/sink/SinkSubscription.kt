@@ -38,6 +38,8 @@ import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.wait.WaitContext
+import java.time.Clock
 
 /**
  * The subscription that writes the commits of one aggregate [type] to a [sink]:
@@ -65,8 +67,13 @@ import me.ahoo.wow.spi.state.StateEventRecord
  *   leaves it out (#7827); a state or a body whose schema masks and leaves out nothing (one of no structure) is written
  *   as the codec's text, unparsed, and so is one its mask changed nothing of, parsed for the mask alone. Without them,
  *   every value is written as it was committed.
- * - **Transport**: the entry's wait context and trace go with the record, the trace of the sink's
- *   handling instead when it is observed; its reservations stay in the context.
+ * - **Transport**: the entry's trace goes with the record, the trace of the sink's handling instead when it is
+ *   observed, and so does its wait context, which names the node the wait started on, with its internal address. A
+ *   [published] record carries the wait only while a reader of the stream may answer it (#7808): the wait is not past
+ *   its deadline, and the hop its entry waits for next is a subscription of another context than the stream's, or
+ *   names no context. A wait that goes on or ended in the stream's own context, or is past its deadline, is left out.
+ *   A wait that is carried goes to every reader of the topic, one outside the platform included, whether or not that
+ *   subscription reads the stream. A store's sink keeps the entry's wait. The entry's reservations stay in the context.
  * - **Imported history**: an entry migrate-data imported from 9.x, at or before the context's cut-over, is written
  *   marked [StateEventRecord.imported], so a peer's saga or reactor passes over it and its projection takes it.
  * - **At least once**: an entry is done, and the checkpoint may pass it, only once [Sink.write]
@@ -90,6 +97,7 @@ internal class SinkSubscription(
     startFrom: StartFrom = StartFrom.BEGINNING,
     private val everyCommit: Boolean = false,
     private val published: Boolean = false,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -201,7 +209,7 @@ internal class SinkSubscription(
             causation = stream.causation,
             headers = if (published) stream.headers - CLIENT_FACTS else stream.headers,
             operator = stream.operator,
-            transport = published(entry.transport, currentCoroutineContext().trace),
+            transport = transportOf(entry.transport, currentCoroutineContext().trace),
             imported = entry.imported,
             accessVersion = accessVersion,
         )
@@ -258,13 +266,28 @@ internal class SinkSubscription(
     }
 
     /**
-     * What of [transport] goes with a published record: the wait context and the trace, the one the sink writes in
-     * ([current]) when it has one; null when neither.
+     * What of [transport] goes with the record: the trace, the one the sink writes in ([current]) when it has one, and
+     * the wait context, which a [published] record carries only when a reader of the stream may answer it
+     * ([answeredByReaders]); null when neither.
      */
-    private fun published(transport: Transport?, current: Map<String, String>): Transport? {
+    private fun transportOf(transport: Transport?, current: Map<String, String>): Transport? {
         val trace = current.ifEmpty { transport?.trace.orEmpty() }
-        val wait = transport?.wait
+        val wait = transport?.wait?.takeIf { !published || answeredByReaders(it) }
         return if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace)
+    }
+
+    /**
+     * Whether a reader of the published stream may answer [wait], as far as the wait itself and [type]'s context tell:
+     * it is not past its deadline by the node's [clock], the one its intake compares the deadline with, and the hop its
+     * entry waits for next ([WaitContext.nextHandled]) is a subscription of another context than [type]'s, the only
+     * kind that reads a published stream (one of [type]'s own context reads the log), or names no context, which a
+     * reader takes as its own. The publisher reads no contract of the other context: its copy may be older than the
+     * context, and says what was declared, not what reads the topic today. A HANDLED hop comes at most once a command,
+     * so the hops after it are of the commands a saga derives, which carry them on.
+     */
+    private fun answeredByReaders(wait: WaitContext): Boolean {
+        val hop = wait.nextHandled ?: return false
+        return !wait.expiredAt(clock.millis()) && hop.context != type.context
     }
 
     override fun toString(): String = "SinkSubscription($name)"

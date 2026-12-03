@@ -123,6 +123,8 @@ fun onPayRejected(rejected: CommandReceipt.Rejected<PayOrder>): CommandRequest<R
 
 不是 Wow 服务的系统读取同样的主题。每条记录都是一个以聚合为键的信封，所以一个聚合的记录保持顺序：见[线上协议](../reference/protocols#kafka-envelope)。
 
+调用方的等待在另一个上下文的订阅处继续时，记录会携带它，好让那个订阅在读这个事件流时应答它：等待指明它开始的节点，带该节点的内部地址。发布方节点在等待没有过截止时间、并且下一跳是另一个上下文的订阅或者没有指明上下文时，让记录携带它；它不读那个上下文的契约去判断那个订阅读不读这个事件流。主题的每个读者在截止之前都读得到它：平台之外的系统读某个事件流时，不要规划经过这个事件流的等待，或者让主题的 `Read` ACL 决定谁能看到平台的地址（[保护部署](../operate/security#published-topics)）。
+
 ## 测试 {#test-it}
 
 测试用测试 DSL 的 `stateEvent`，以 api 的事件类和状态视图构建一次上游聚合的提交，交给处理函数：见[测试领域代码](./testing#sagas)。

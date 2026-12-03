@@ -46,6 +46,12 @@ class PublishedSinks @InternalWowApi constructor(
     private val published: Map<String, List<PublishedManifest>>,
     private val processor: String,
     private val masks: PublicationMasks?,
+    /**
+     * Whether the sinks publish the records to the readers of other contexts, as the transport sink ([topics]) does,
+     * whatever its [processor] is called: every commit, without the client's request facts, and a wait only where a
+     * reader of the stream may answer it ([SinkSubscription]).
+     */
+    private val publishing: Boolean = false,
     private val sinkOf: (context: String, stream: PublishedManifest) -> Sink,
 ) {
     init {
@@ -79,9 +85,11 @@ class PublishedSinks @InternalWowApi constructor(
                     includeState = stream.includeState,
                     masks = masks?.let { RecordMasks(it.masks, type, it.revealsDisplay(stream)) },
                     // The transport sink publishes every commit: an aggregate's versions on its topic are contiguous.
-                    everyCommit = processor == TRANSPORT_SINK,
-                    // And its records reach other contexts, without the client's address and User-Agent.
-                    published = processor == TRANSPORT_SINK,
+                    everyCommit = publishing,
+                    // And its records reach other contexts, without the client's address and User-Agent, and with a
+                    // wait only while a reader of the stream may answer it, its deadline by the node's clock.
+                    published = publishing,
+                    clock = context.coordinator.clock,
                 ).subscription
             }
 
@@ -107,7 +115,8 @@ class PublishedSinks @InternalWowApi constructor(
         /**
          * The transport sink: every stream [manifest] publishes, written to its topic
          * ([PublishedManifest.topic], after [topicPrefix]) through [producer], masked by [masks], the node's, each
-         * record to its aggregate's partition among the log's [partitions] ([TopicSink]).
+         * record to its aggregate's partition among the log's [partitions] ([TopicSink]). Its records reach other
+         * contexts' readers under any [processor] name, so they are published ([publishing]).
          */
         @InternalWowApi
         fun topics(
@@ -117,7 +126,7 @@ class PublishedSinks @InternalWowApi constructor(
             partitions: Int,
             topicPrefix: String = "",
             processor: String = TRANSPORT_SINK,
-        ): PublishedSinks = PublishedSinks(publishedOf(manifest), processor, masks) { _, stream ->
+        ): PublishedSinks = PublishedSinks(publishedOf(manifest), processor, masks, publishing = true) { _, stream ->
             TopicSink(producer, topicPrefix + stream.topic, partitions)
         }
     }

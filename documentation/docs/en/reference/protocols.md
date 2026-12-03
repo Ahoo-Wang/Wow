@@ -110,6 +110,8 @@ Every message Wow writes to Kafka is an envelope.
 
 A consumer deduplicates by `id`. `transport` is null or holds the `wait` context and the `trace` propagation fields only.
 
+A state event carries the `wait` context while a reader of the stream may answer it and signal the node it names (its `origin`, with its internal address): the wait is not past its `deadline`, and the hop it reaches next is a `HANDLED` hop of a subscription of another context than the publishing one, or names no context. The publisher reads no contract of that context, so the record carries the wait whether or not the subscription reads the stream ([Published topics](../operate/security#published-topics)). A wait that goes on or ended in the publishing context (a saga's derived commands carry the rest of its chain), or is past its deadline, is left out of the record. `trace` is that of the sink's handling when it is observed, else the entry's; a record that has neither carries none.
+
 A published state event:
 
 <!-- sample: core/runtime/src/test/resources/protocols/state-event.json -->

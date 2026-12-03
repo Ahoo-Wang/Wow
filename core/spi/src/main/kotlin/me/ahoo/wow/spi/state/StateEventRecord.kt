@@ -99,7 +99,10 @@ class StateEventPayload private constructor(
  *   and the state is not at hand. Both are published either way, [access] with [accessVersion], the version it is of
  *   (the stream's own by default; a later one's when a stamp wrote them), null with it.
  * - [transport] is the stream's transport metadata: the wait context and the trace. It is not a fact:
- *   the envelope carries it beside the record ([me.ahoo.wow.spi.transport.Envelope.transport]), never inside it.
+ *   the envelope carries it beside the record ([me.ahoo.wow.spi.transport.Envelope.transport]), never inside it. A
+ *   record the transport sink publishes carries the wait context only while a reader of the stream may answer it:
+ *   the wait is not past its deadline, and the hop it reaches next is a subscription of another context than the
+ *   stream's, or names no context.
  * - [imported] marks a commit migrate-data imported from 9.x, at or before the context's cut-over
  *   ([me.ahoo.wow.spi.subscription.ImportCutover]): 9.x already acted on it, so a peer's saga or reactor passes over
  *   it, while a projection or a sink takes it. False for every commit a V10 service made.
