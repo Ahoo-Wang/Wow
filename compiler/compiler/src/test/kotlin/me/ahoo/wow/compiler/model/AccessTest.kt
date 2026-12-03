@@ -321,22 +321,31 @@ class AccessTest {
     }
 
     @Test
-    fun `a Java access method that is, overrides or gets a member marked @Sensitive is a compile error`() {
+    fun `a Java access method that is, overrides or gets a member marked @Sensitive or write-only is a compile error`() {
         // A Java supertype of the state: its getters carry @Sensitive as Java's METHOD target allows, and a getter
-        // Jackson joins to a field takes the field's. Its write-only rows are the Manifest generation's
-        // (`WriteOnlyAttributeSitesTest` in :manifest-tools, #7849).
+        // Jackson joins to a field takes the marks of the field and of its setter.
         val contactable = SourceFile.java(
             "Contactable.java",
             """
             package sample;
 
+            import com.fasterxml.jackson.annotation.JsonProperty;
             import me.ahoo.wow.api.annotation.Access;
             import me.ahoo.wow.api.query.annotation.Sensitive;
             import me.ahoo.wow.api.query.annotation.SensitivityLevel;
 
             public abstract class Contactable {
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private String code = "";
                 @Sensitive(level = SensitivityLevel.DISPLAY) private String mobile = "";
+                private String token = "";
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private boolean open;
+                @Access public boolean isOpen() { return open; }
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private String named = "";
+                @Access public String isNamed() { return named; }
+                @Access public String getCode() { return code; }
                 @Access public String getMobile() { return mobile; }
+                @Access public String getToken() { return token; }
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) public void setToken(String token) { this.token = token; }
 
                 @Access
                 @Sensitive(level = SensitivityLevel.DISPLAY)
@@ -363,6 +372,15 @@ class AccessTest {
             .contains(
                 "@Access function getMobile is the getter of Contactable.mobile, which is @Sensitive: $SENSITIVE_FIX"
             )
+            .contains(
+                "@Access function getCode is the getter of Contactable.code, which is write-only: $WRITE_ONLY_FIX"
+            )
+            .contains(
+                "@Access function getToken is the getter of Contactable.token, which is write-only: $WRITE_ONLY_FIX"
+            )
+            .contains("@Access function isOpen is the getter of Contactable.open, which is write-only: $WRITE_ONLY_FIX")
+            // Jackson takes an `is` function as a getter only when it returns a boolean.
+            .doesNotContain("@Access function isNamed")
     }
 
     @Test

@@ -34,6 +34,7 @@ import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.jsonBeanProperty
+import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.AccessAttributeName
 import me.ahoo.wow.manifest.QueryFieldNames
@@ -90,19 +91,28 @@ internal data class AccessBinding(
  * What any other function computes from a sensitive field the compiler cannot see: deriving an attribute from one is
  * the author's to avoid.
  *
- * Nor a write-only value (#7828), which no read answers and no published stream carries. Whether a member is one is
- * Jackson's answer for the compiled state class, which no reading of the sources gives: generating the Manifest asks
- * it and refuses the attribute, naming the state, the attribute and the member (`WriteOnlyAttributes` in
- * `:manifest-tools`, #7849). The compiler reads no write-only mark.
+ * Nor a write-only value (#7828), which no read answers and no published stream carries: a member marked write-only
+ * ([jsonWriteOnlyIn], which reads the marks alone: `@JsonProperty(access = WRITE_ONLY)` on its field, getter, setter
+ * or the state's primary constructor's parameter, or in an annotation that bundles one, a function's being the
+ * getter's and those of the property Jackson joins it to), or that overrides one so marked, is refused with the same
+ * way out. No type makes
+ * a value write-only: Jackson writes a value class by its value, a mark on the property it wraps unread, and a
+ * write-only mark stands on no class. What no mark on the member shows, a member whose property Wow's JSON reads and
+ * writes none of (an ignored getter beside a named setter, a secondary `@JsonCreator`'s `WRITE_ONLY` parameter),
+ * generating the Manifest refuses, as Jackson reads the compiled class (`WriteOnlyAttributes`, #7849).
  */
 internal object AccessResolver {
     private val BLOCKING = Blocking::class.java.name
     private val ACCESS = Access::class.java.name
     private val SENSITIVE = Sensitive::class.java.name
     private const val SENSITIVE_MARK = "@Sensitive"
+    private const val WRITE_ONLY = "write-only"
     private const val SENSITIVE_FIX = "an access attribute is answered raw on every read and published stream, " +
         "and queries compare and group it, so it holds no sensitive value: remove @Access, or derive the " +
         "attribute from a value that is not sensitive"
+    private const val WRITE_ONLY_FIX = "an access attribute is answered raw on every read and published stream, " +
+        "and queries compare and group it, so it holds no write-only value: remove @Access, or derive the " +
+        "attribute from a value that is not write-only"
     private const val WHERE = "@Access"
 
     /** The value types by qualified name, Kotlin's and Java's, to the Kotlin class and the Manifest type. */
@@ -135,7 +145,7 @@ internal object AccessResolver {
         // A property is an attribute by the @Access of the declaration that carries it, an override's own or its
         // supertype's ([declarations]); its type is the property's, a supertype's `T` substituted.
         val properties = state.getAllProperties().mapNotNull { property ->
-            property.declarations().firstOrNull { it.isAccess() }?.let { property(property, it, problems) }
+            property.declarations().firstOrNull { it.isAccess() }?.let { property(state, property, it, problems) }
         }
         // A function too, by the function that carries it, its own or one it overrides ([annotatedIn]).
         val functions = state.getAllFunctions().mapNotNull { function ->
@@ -150,18 +160,21 @@ internal object AccessResolver {
     }
 
     private fun property(
+        state: KSClassDeclaration,
         property: KSPropertyDeclaration,
         annotated: KSPropertyDeclaration,
         problems: MutableList<String>,
     ): AccessBinding? {
         val member = property.simpleName.asString()
         val where = "$WHERE property $member"
+        val writeOnly = said(property, property.jsonWriteOnlyIn(state, problems), WRITE_ONLY)
         val found = listOfNotNull(
             "$where is an extension: it is a member of the state".takeIf { property.extensionReceiver != null },
             "$where is private: the generated model reads it".takeIf { property.isPrivate() },
             "$where is protected: the generated model reads it from outside the state, so it is public or internal"
                 .takeIf { property.isKotlinProtected() },
             sensitivityOf(property)?.let { "$where $it: $SENSITIVE_FIX" },
+            writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
         return binding(annotated, member, true, where, property.type.resolve(), problems).takeIf { found.isEmpty() }
@@ -175,6 +188,7 @@ internal object AccessResolver {
     ): AccessBinding? {
         val member = function.simpleName.asString()
         val where = "$WHERE function $member"
+        val writeOnly = said(function, function.jsonWriteOnlyIn(state, problems), WRITE_ONLY)
         val found = listOfNotNull(
             "$where takes parameters: it reads the state only".takeIf { function.parameters.isNotEmpty() },
             "$where is an extension: it is a member of the state".takeIf { function.extensionReceiver != null },
@@ -186,6 +200,7 @@ internal object AccessResolver {
             "$where is protected: the generated model calls it from outside the state, so it is public or internal"
                 .takeIf { function.isKotlinProtected() },
             sensitivityOf(state, function)?.let { "$where $it: $SENSITIVE_FIX" },
+            writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
         val returned = function.returnType?.resolve()
@@ -335,7 +350,7 @@ internal object AccessResolver {
     )
 
     /**
-     * What makes [member] [what] (`@Sensitive`), said after its name, [marked] being itself, a member it
+     * What makes [member] [what] (`@Sensitive`, write-only), said after its name, [marked] being itself, a member it
      * overrides, or, for a function Jackson takes as a property's getter, that property; null when nothing is.
      */
     private fun said(member: KSDeclaration, marked: KSDeclaration?, what: String): String? {

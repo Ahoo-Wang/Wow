@@ -124,6 +124,50 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
 }
 
 /**
+ * The declaration whose mark makes this property of the state [owner] write-only (#7828), itself or one it overrides;
+ * null when none does. A mark is the `access` of a `@JsonProperty` ([accessMark]), and each accessor's is the nearest
+ * along the declarations, as [jsonIgnored] weighs them: the getter's and the setter's along every declaration, the
+ * field's along those whose field it is. The property is write-only when the first accessor that says anything but
+ * `AUTO`, in Jackson's order for writing (getter, field, constructor parameter, setter), says `WRITE_ONLY`. An
+ * interface's or a superclass's getter it overrides counts, as Jackson reads a method with those it overrides, and the
+ * constructor parameter is the state's primary constructor's, whichever class declares the property.
+ *
+ * It reads the marks alone, as KSP gives them: not a secondary constructor's or a factory's parameter
+ * (`@JsonCreator`), a Java class having no primary constructor, and nothing else that leaves a property unwritten (an
+ * ignored getter beside a named setter, a getter Jackson does not detect). The state schema asks Jackson's own
+ * descriptions of the compiled class instead (#7835), so the two can differ. A field declared anew hides a
+ * supertype's, and its mark with it.
+ */
+internal fun KSPropertyDeclaration.jsonWriteOnlyIn(
+    owner: KSClassDeclaration,
+    problems: MutableList<String>,
+): KSDeclaration? {
+    val chain = declarations().toList()
+    val getter = chain.accessMark(problems) { it.getter }
+    return chain.writeOnlyIn(owner, getter, chain.accessMark(problems) { it.setter }, problems)
+}
+
+/**
+ * The declaration whose mark makes this function of the state [owner] write-only (#7828); null when none does. Jackson
+ * takes a function as a getter by a `@JsonProperty` of its own, or of a function it overrides, and as the getter of the
+ * property its bean name names (`getPin`, or a Java class's `isOpen` returning a boolean: [jsonBeanProperty]). A function that is the
+ * getter of no property is write-only when the nearest of those marks says `WRITE_ONLY`; the getter of a property is
+ * weighed as [jsonWriteOnlyIn] weighs a property, its marks being the getter's, with the property's field, its
+ * constructor parameter and its setter, a Java class's `setPin` among them. The property is then the one named.
+ */
+internal fun KSFunctionDeclaration.jsonWriteOnlyIn(
+    owner: KSClassDeclaration,
+    problems: MutableList<String>,
+): KSDeclaration? {
+    val getter = overriddenChain().accessMark(problems) { it }
+    val property = jsonBeanProperty(owner) ?: return getter?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
+    val name = property.simpleName.asString()
+    val setter = owner.getAllFunctions().firstOrNull { it.parameters.size == 1 && it.beanName(SET) == name }
+        ?.overriddenChain()?.accessMark(problems) { it }?.let { (_, access) -> property to access }
+    return property.declarations().toList().writeOnlyIn(owner, getter, setter, problems)
+}
+
+/**
  * The property of the state [owner] Jackson takes this function as the getter of, by its bean name: a public function
  * without parameters named `get` and the name (`getPin`, `pin`), or, of a Java class, `is` and the name returning a
  * boolean, the name's first letter lower case unless its second is upper case (`getURL`, `URL`; `gettable`, `table`),
@@ -141,6 +185,25 @@ internal fun KSFunctionDeclaration.jsonBeanProperty(owner: KSClassDeclaration): 
     return owner.selfAndSupertypes()
         .flatMap { it.getDeclaredProperties() }
         .firstOrNull { it.simpleName.asString() == name }
+}
+
+/**
+ * The declaration whose mark makes the property of these declarations (nearest first) write-only, its getter's mark
+ * being [getter] and its setter's [setter] ([KSPropertyDeclaration.jsonWriteOnlyIn]); null when none does.
+ */
+private fun List<KSPropertyDeclaration>.writeOnlyIn(
+    owner: KSClassDeclaration,
+    getter: Pair<KSDeclaration, String>?,
+    setter: Pair<KSDeclaration, String>?,
+    problems: MutableList<String>,
+): KSDeclaration? {
+    val fields = indexOfFirst { it.declaresField() }.let { if (it < 0) this else take(it + 1) }
+    val field = fields.accessMark(problems) { it }
+    // Jackson writes the state by the state's own constructor, whichever class declares the property.
+    val parameter = owner.constructorParameter(first().simpleName.asString())?.accessMark(problems)
+    return listOfNotNull(getter, field, parameter?.let { first() to it }, setter)
+        .firstOrNull { (_, access) -> access != JsonProperty.Access.AUTO.name }
+        ?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
 }
 
 /**
@@ -215,9 +278,51 @@ private const val GETTER = "getter"
 private const val SETTER = "setter"
 private const val FIELD = "field"
 private const val ENABLED = "enabled"
+private const val ACCESS = "access"
 private const val GET = "get"
 private const val IS = "is"
+private const val SET = "set"
 private val BOOLEANS = setOf("kotlin.Boolean", "java.lang.Boolean")
+private val WRITE_ONLY = JsonProperty.Access.WRITE_ONLY.name
+
+/**
+ * The first of these declarations whose [site] carries an access mark, with the mark ([accessMark]); null when none
+ * does.
+ */
+private fun <T> List<T>.accessMark(
+    problems: MutableList<String>,
+    site: (T) -> KSAnnotated?,
+): Pair<T, String>? = firstNotNullOfOrNull { declaration ->
+    site(declaration)?.accessMark(problems)?.let { declaration to it }
+}
+
+/**
+ * The `access` of the `@JsonProperty` Jackson takes at this declaration: the one declared last, a bundle's
+ * (`@JacksonAnnotationsInside`, at any depth) counted where the bundle stands, as Jackson's collector lets an annotation
+ * override one declared before it (`@JsonProperty("pinCode") @Secret` is `Secret`'s, `@Secret @JsonProperty("pinCode")`
+ * the rename's); null when there is none.
+ */
+private fun KSAnnotated.accessMark(problems: MutableList<String>): String? =
+    annotations.lastAccess(this, problems, emptySet())
+
+/** The `access` of the last `@JsonProperty` among these annotations of [holder], [seen] the bundles on the way. */
+private fun Sequence<KSAnnotation>.lastAccess(
+    holder: KSAnnotated,
+    problems: MutableList<String>,
+    seen: Set<KSDeclaration>,
+): String? = fold(null as String?) { mark, annotation -> annotation.accessOf(holder, problems, seen) ?: mark }
+
+/** The `access` this annotation of [holder] says: a `@JsonProperty`'s, or the last one it bundles; null for none. */
+private fun KSAnnotation.accessOf(
+    holder: KSAnnotated,
+    problems: MutableList<String>,
+    seen: Set<KSDeclaration>,
+): String? {
+    if (isOf(JsonProperty::class.java.name)) return holder.argumentsOf(JsonProperty::class, problems)?.enumName(ACCESS)
+    val bundle = annotationType.resolve().declaration
+    if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
+    return bundle.annotations.lastAccess(bundle, problems, seen + bundle)
+}
 
 /**
  * Whether this declaration holds a field of its own: one declared here, or an override its class declares anew. A
