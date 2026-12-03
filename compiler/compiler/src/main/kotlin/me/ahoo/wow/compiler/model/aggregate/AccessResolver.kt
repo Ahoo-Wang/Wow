@@ -28,6 +28,7 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.compiler.model.KotlinNames
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
+import me.ahoo.wow.compiler.model.symbol.annotationClass
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
@@ -372,7 +373,7 @@ internal object AccessResolver {
         val getter = (this as? KSPropertyDeclaration)?.getter?.annotations.orEmpty()
         return (annotations + getter).any { annotation ->
             annotation.isOf(SENSITIVE) ||
-                annotation.annotationType.resolve().declaration.annotations.any { it.isOf(SENSITIVE) }
+                annotation.annotationClass().annotations.any { it.isOf(SENSITIVE) }
         }
     }
 

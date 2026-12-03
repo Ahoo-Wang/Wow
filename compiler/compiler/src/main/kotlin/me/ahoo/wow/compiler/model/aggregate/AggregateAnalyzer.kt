@@ -57,6 +57,7 @@ import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
+import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.reactorReturn
@@ -560,9 +561,7 @@ internal class AggregateAnalyzer(
     }
 
     /** The JVM binary name of this class: `a.b.Outer$Inner` for a nested class. */
-    private fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean = annotations.any {
-        it.annotationType.resolve().declaration.qualifiedName?.asString() == qualifiedName
-    }
+    private fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean = annotations.any { it.isOf(qualifiedName) }
 
     private companion object {
         /** What names the thing of each kind of handler instead of its `@Name`, by the kind's annotation. */

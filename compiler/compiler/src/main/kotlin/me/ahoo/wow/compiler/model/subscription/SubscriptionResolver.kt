@@ -45,6 +45,7 @@ import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -538,7 +539,7 @@ internal object SubscriptionResolver {
     private fun KSType.qualifiedName(): String? = declaration.qualifiedName?.asString()
 
     private fun com.google.devtools.ksp.symbol.KSAnnotated.hasAnnotation(qualifiedName: String): Boolean =
-        annotations.any { it.annotationType.resolve().declaration.qualifiedName?.asString() == qualifiedName }
+        annotations.any { it.isOf(qualifiedName) }
 }
 
 /** [context] and the context interfaces it extends, by their names: a handler may take any of them. */

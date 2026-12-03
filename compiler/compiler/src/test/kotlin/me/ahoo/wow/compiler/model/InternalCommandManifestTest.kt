@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
@@ -110,5 +111,66 @@ class InternalCommandManifestTest {
             .associate { it["name"] to it["internal"] }
         flags.filterValues { it != null }.assert()
             .isEqualTo(mapOf("ConfirmPayment" to true, "GatewayCallback" to true))
+    }
+
+    @Test
+    fun `an internal command marked through a type alias should be internal, as its class is (#7796)`() {
+        // The context as above, the payment's commands marked through aliases of @InternalCommand.
+        val aliased = arrayOf(
+            sources.first(),
+            SourceFile.kotlin(
+                "Payment.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+                import me.ahoo.wow.api.annotation.InternalCommand
+                import me.ahoo.wow.api.annotation.MountedCommand
+
+                typealias Platform = InternalCommand
+                typealias PlatformOnly = Platform
+
+                @CreateAggregate
+                data class RequestPayment(val amount: Int)
+
+                @Platform
+                data class ConfirmPayment(val transactionId: String)
+
+                @PlatformOnly
+                @MountedCommand(aggregate = "payment", transformsTo = [ConfirmPayment::class])
+                data class GatewayCallback(val transactionId: String)
+
+                data class PaymentRequested(val amount: Int)
+                data class PaymentConfirmed(val transactionId: String)
+
+                @AggregateRoot(snapshot = true)
+                class Payment(val id: String) {
+                    fun onCommand(command: RequestPayment): PaymentRequested = PaymentRequested(command.amount)
+                    fun onCommand(command: ConfirmPayment): PaymentConfirmed = PaymentConfirmed(command.transactionId)
+                    fun onSourcing(event: PaymentRequested) = Unit
+                    fun onSourcing(event: PaymentConfirmed) = Unit
+                }
+                """.trimIndent(),
+            ),
+        )
+        val (compilation, result) = compileModel("generate", *aliased)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val fragment = compilation.workingDir.walkTopDown()
+            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single()
+        val commands = ManifestTree.read(
+            jacksonObjectMapper().readValue(fragment, Map::class.java),
+            ManifestTree.REFUSE,
+        ).contexts.single().aggregates.single().commands
+        commands.filter { it.internal }.map { it.name }.assert()
+            .containsExactlyInAnyOrder("ConfirmPayment", "GatewayCallback")
+        // The node's start compares each command's mark with its loaded class's (ManifestCheck): they agree.
+        commands.filterNot { it.system }.forEach { command ->
+            val type = result.classLoader.loadClass(Manifest.schemaKey(command.schema))
+            type.isAnnotationPresent(InternalCommand::class.java).assert()
+                .withFailMessage { "${command.name}: the class and the Manifest disagree" }
+                .isEqualTo(command.internal)
+        }
     }
 }

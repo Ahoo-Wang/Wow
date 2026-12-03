@@ -37,6 +37,9 @@ import me.ahoo.wow.runtime.node.accountModel
 import me.ahoo.wow.runtime.node.accountsManifest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+/** `@InternalCommand` written through a type alias: the class file holds `@InternalCommand` itself. */
+private typealias PlatformCommand = InternalCommand
+
 /** A node refuses to start when its Manifest and its models disagree (decision D108). */
 class ManifestCheckTest {
     data class Withdraw(val amount: Long)
@@ -50,6 +53,9 @@ class ManifestCheckTest {
     data class Transfer(val account: String, val amount: Long)
 
     data class Withdrawn(val amount: Long)
+
+    @PlatformCommand
+    data class Settle(val reference: String = "")
 
     enum class Tier { GOLD, SILVER }
 
@@ -302,15 +308,17 @@ class ManifestCheckTest {
             access(AccessAttribute.single("region", String::class.java)) { "north" }
             access(AccessAttribute.multiple("teams", String::class.java)) { listOf("a") }
             access(AccessAttribute.single("level", Long::class.javaObjectType)) { 1L }
+            access(AccessAttribute.single("rank", Int::class.javaObjectType)) { 1 }
             access(AccessAttribute.single("tier", Tier::class.java)) { Tier.GOLD }
             access(AccessAttribute.single("audited", Boolean::class.javaObjectType)) { true }
         }
         fun listing(vararg attributes: AccessAttributeManifest) = changed { it.copyWith(access = attributes.toList()) }
-        // An enum's values are strings, an Int's or a Long's integers.
+        // An enum's values are strings, an Int's and a Long's integers.
         val agreeing = listing(
             AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("teams", AccessAttributeManifest.Type.STRING, multiple = true),
             AccessAttributeManifest("level", AccessAttributeManifest.Type.INTEGER),
+            AccessAttributeManifest("rank", AccessAttributeManifest.Type.INTEGER),
             AccessAttributeManifest("tier", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("audited", AccessAttributeManifest.Type.BOOLEAN),
         )
@@ -319,6 +327,7 @@ class ManifestCheckTest {
             AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("teams", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("level", AccessAttributeManifest.Type.STRING),
+            AccessAttributeManifest("rank", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("tier", AccessAttributeManifest.Type.STRING),
             AccessAttributeManifest("grade", AccessAttributeManifest.Type.INTEGER),
         )
@@ -329,6 +338,8 @@ class ManifestCheckTest {
                 "in the model",
             "access attribute level of bank.account holds one STRING value in the Manifest, one INTEGER value in " +
                 "the model",
+            "access attribute rank of bank.account holds one STRING value in the Manifest, one INTEGER value in " +
+                "the model",
         )
     }
 
@@ -338,6 +349,14 @@ class ManifestCheckTest {
         // Without a dot a retired name is within the aggregate, as a former name is.
         ManifestCheck.differences(changed { it.copyWith(retired = listOf("Closed")) }, listOf(retiring)).assert()
             .isEmpty()
+        // With a dot it is the full name, as written: another aggregate's is not this one's.
+        ManifestCheck.differences(changed { it.copyWith(retired = listOf("bank.account.Closed")) }, listOf(retiring))
+            .assert().isEmpty()
+        ManifestCheck.differences(changed { it.copyWith(retired = listOf("bank.ledger.Closed")) }, listOf(retiring))
+            .assert().containsExactly(
+                "event bank.ledger.Closed is retired in the Manifest but not by the model of bank.account",
+                "event bank.account.Closed is retired by the model of bank.account but not in the Manifest",
+            )
         ManifestCheck.differences(changed { it.copyWith(retired = listOf("Frozen")) }, listOf(retiring)).assert()
             .containsExactly(
                 "event bank.account.Frozen is retired in the Manifest but not by the model of bank.account",
@@ -370,6 +389,27 @@ class ManifestCheckTest {
                 "command bank.account.Freeze is marked @InternalCommand by its class but is not internal in the " +
                     "Manifest",
             )
+    }
+
+    @Test
+    fun `an internal mark through a type alias is its class's, and a mounted command's is compared both ways (#7796)`() {
+        val settling = account {
+            decide<Settle> { _, _ -> Decision.NoOp }
+            mount<Withdraw>()
+        }
+        fun listing(settle: Boolean, withdraw: Boolean) = changed { aggregate ->
+            aggregate.copyWith(
+                commands = aggregate.commands +
+                    CommandManifest("Settle", schema = Manifest.schemaRef("Settle"), internal = settle) +
+                    CommandManifest("Withdraw", schema = Manifest.schemaRef("Withdraw"), internal = withdraw, mounted = true),
+            )
+        }
+        Settle::class.java.isAnnotationPresent(InternalCommand::class.java).assert().isTrue()
+        ManifestCheck.differences(listing(settle = true, withdraw = false), listOf(settling)).assert().isEmpty()
+        ManifestCheck.differences(listing(settle = false, withdraw = true), listOf(settling)).assert().containsExactly(
+            "command bank.account.Withdraw is internal in the Manifest but its class is not marked @InternalCommand",
+            "command bank.account.Settle is marked @InternalCommand by its class but is not internal in the Manifest",
+        )
     }
 
     @Test

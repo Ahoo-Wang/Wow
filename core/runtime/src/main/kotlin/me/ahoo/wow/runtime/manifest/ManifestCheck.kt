@@ -60,9 +60,12 @@ import me.ahoo.wow.spi.SystemCommandGroups
  *   and schedule events every model knows are not listed);
  * - a different set of lifecycle commands.
  *
- * Only what the node reads from both is compared. Whether the aggregate keeps snapshots is the Manifest's alone: the
- * model carries none. The revision of its state, the events a function produces and a command's `@OccurredAt` property
- * the node reads from the model alone; the Manifest's are read by the compatibility gate, when the service is built.
+ * Not compared here: the schemas of the state, the events and the commands, and their definitions, which the masks, the
+ * query schemas and the sink's catalog read from the Manifest while the kernel writes by the classes. The build
+ * generates them from the classes, and the start compiles the read side's view of them ([ManifestLoader]). Nor what
+ * the node reads from one side alone: whether the aggregate keeps snapshots, the Manifest's (the model carries none);
+ * the revision of its state, the events a function produces and a command's `@OccurredAt` property, the model's (the
+ * Manifest's are the compatibility gate's, when the service is built).
  */
 internal object ManifestCheck {
     /** Every difference between [manifest] and [models]; empty when they agree. */
