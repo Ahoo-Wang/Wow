@@ -80,13 +80,16 @@ class NodeIdentityDerivedAddressTest {
         failure.fix.assert().contains("wow.internal.host", "wow.node.address")
     }
 
-    @Test
-    fun `a derived address for a host bound on every interface should stop the start, naming the wildcard`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["0.0.0.0", "::"])
+    fun `a derived address for a host bound on every interface should stop the start, naming the wildcard`(
+        wildcard: String,
+    ) {
         val failure = assertThrows<WowConfigurationException> {
-            NodeIdentity.of(properties { internal.host = "::" }, environment("prod"), scoped("br-1a2b3c"))
+            NodeIdentity.of(properties { internal.host = wildcard }, environment("prod"), scoped("br-1a2b3c"))
         }
         failure.key.assert().isEqualTo("wow.internal.host")
-        failure.value.assert().isEqualTo("::")
+        failure.value.assert().isEqualTo(wildcard)
         failure.message.assert().contains("binds every interface")
     }
 
