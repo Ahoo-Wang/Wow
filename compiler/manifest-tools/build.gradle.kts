@@ -29,8 +29,22 @@ dependencies {
     testImplementation("io.swagger.core.v3:swagger-annotations")
     // StateViewNamesTest compiles the state views it generates.
     testImplementation(libs.kotlin.compile.testing)
+    // AccessAttributeLayersTest runs the model processor and then the generation over one source, as a build does.
+    testImplementation(project(":compiler"))
+    testImplementation(libs.ksp.symbol.processing)
     // Only to show that the fingerprint it writes is the one the kernel checks a snapshot against.
     testImplementation(project(":kernel"))
+}
+
+// The compile-testing harness (kctfork) brings the KSP it was built against; every KSP artifact is the catalog's, so
+// AccessAttributeLayersTest runs the KSP a user's build does, as the compiler's tests do.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "com.google.devtools.ksp") {
+            useVersion(libs.versions.ksp.get())
+            because("KSP's artifacts are one release")
+        }
+    }
 }
 
 // The fixtures of the state schema's computed properties, compiled in each of Kotlin's JVM default modes: as Wow
