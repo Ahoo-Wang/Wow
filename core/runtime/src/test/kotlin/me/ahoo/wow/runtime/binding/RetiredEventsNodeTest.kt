@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
@@ -73,7 +74,18 @@ class RetiredEventsNodeTest {
         "node-1",
         "node-1.internal:9090",
         listOf(orderModel(), model),
-        shopManifest(),
+        // The Manifest lists the name the cart retired, as the compiler writes `@AggregateRoot(retiredEvents)`.
+        shopManifest().let { manifest ->
+            manifest.copyWith(
+                contexts = manifest.contexts.map { context ->
+                    context.copyWith(
+                        aggregates = context.aggregates.map {
+                            if (it.name == "cart") it.copyWith(retired = listOf("Abandoned")) else it
+                        },
+                    )
+                },
+            )
+        },
         backends,
         LoopbackClusterChannel(),
         options = fastNodeOptions(),

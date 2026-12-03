@@ -283,7 +283,6 @@ internal object ManifestCheck {
     private fun fullName(type: AggregateType, name: String): String = if ('.' in name) name else "$type.$name"
 }
 
-
 /** A service's Manifest and its models disagree; [differences] lists each difference. */
 internal class ManifestMismatchException(val differences: List<String>) :
     IllegalStateException(

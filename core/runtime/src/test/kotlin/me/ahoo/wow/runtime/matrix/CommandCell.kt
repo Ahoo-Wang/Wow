@@ -339,6 +339,8 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
                                     aliases = if (sent.name == "Deposit") emptyList() else listOf("Deposit"),
                                     schema = Manifest.schemaRef(type),
                                     creation = CommandVersions.creationOf(row),
+                                    // The property the class reads its aggregate's id from, as the compiler writes it.
+                                    idProperty = "accountId".takeIf { row == CommandRow.WRITE_ONLY_ID },
                                 )
                             },
                         )

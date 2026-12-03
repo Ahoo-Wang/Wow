@@ -15,9 +15,11 @@ package me.ahoo.wow.runtime.node
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.HandlerRetry
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -113,6 +115,30 @@ class ServiceNodeConfigurationTest : ServiceNodeFixtures() {
         }.differences.assert().containsExactlyInAnyOrder(
             "aggregate $AUDIT.account has a model but is not in the Manifest",
             "aggregate $LEDGER.account is in the Manifest but has no model",
+        )
+    }
+
+    @Test
+    fun `a node whose Manifest says another ownership than its model is not built (#7796)`() {
+        val manifest = accountsManifest(BANK).let { manifest ->
+            manifest.copyWith(
+                contexts = manifest.contexts.map { context ->
+                    context.copyWith(aggregates = context.aggregates.map { it.copyWith(ownership = Ownership.TENANT) })
+                },
+            )
+        }
+        assertThrows<me.ahoo.wow.runtime.manifest.ManifestMismatchException> {
+            ServiceNode(
+                NODE_SERVICE,
+                "node-1",
+                "node-1.internal:9090",
+                listOf(accountModel(BANK)),
+                manifest,
+                InMemoryBackends(),
+                channel,
+            )
+        }.differences.assert().containsExactly(
+            "aggregate $BANK.account is of ownership TENANT in the Manifest, OWNER in the model",
         )
     }
 
