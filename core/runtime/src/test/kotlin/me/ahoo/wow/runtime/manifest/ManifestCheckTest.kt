@@ -178,6 +178,17 @@ class ManifestCheckTest {
             "command bank.account.Withdraw has the former name bank.account.Take in the model of bank.account but " +
                 "not in the Manifest",
         )
+        // Listed under its former name, it is not the command the model mounts.
+        val former = changed { aggregate ->
+            aggregate.copyWith(
+                commands = aggregate.commands +
+                    CommandManifest("Take", schema = Manifest.schemaRef("Withdraw"), mounted = true),
+            )
+        }
+        ManifestCheck.differences(former, listOf(mounting)).assert().containsExactly(
+            "command bank.account.Withdraw is mounted by the model of bank.account but not in the Manifest",
+            "command bank.account.Take is mounted in the Manifest but the model of bank.account does not mount it",
+        )
     }
 
     @Test
@@ -411,6 +422,19 @@ class ManifestCheckTest {
         }
         // The lifecycle and schedule events every model knows are no aggregate's own.
         ManifestCheck.differences(agreeing, listOf(renamed)).assert().isEmpty()
+        // Listed under its former name, it is not the event the model names.
+        val former = changed { aggregate ->
+            aggregate.copyWith(
+                events = listOf(
+                    deposited.copyWith(name = "Credited"),
+                    deposited.copyWith(name = "Withdrawn", schema = Manifest.schemaRef("Withdrawn")),
+                ),
+            )
+        }
+        ManifestCheck.differences(former, listOf(renamed)).assert().containsExactly(
+            "event bank.account.Credited is in the Manifest but the model of bank.account does not name it so",
+            "event bank.account.Deposited is named by the model of bank.account but not in the Manifest",
+        )
     }
 
     @Test
