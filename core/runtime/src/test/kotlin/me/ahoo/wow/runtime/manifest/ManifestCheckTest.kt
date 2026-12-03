@@ -156,6 +156,31 @@ class ManifestCheckTest {
     }
 
     @Test
+    fun `a mounted command's former names are compared both ways (#7796)`() {
+        val mounting = account {
+            mount<Withdraw>()
+            alias<Withdraw>("bank.account.Take")
+        }
+        fun listing(vararg aliases: String) = changed { aggregate ->
+            aggregate.copyWith(
+                commands = aggregate.commands + CommandManifest(
+                    "Withdraw",
+                    aliases = aliases.toList(),
+                    schema = Manifest.schemaRef("Withdraw"),
+                    mounted = true,
+                ),
+            )
+        }
+        ManifestCheck.differences(listing("Take"), listOf(mounting)).assert().isEmpty()
+        ManifestCheck.differences(listing("Draw"), listOf(mounting)).assert().containsExactly(
+            "command bank.account.Withdraw has the former name bank.account.Draw in the Manifest but not in the model " +
+                "of bank.account",
+            "command bank.account.Withdraw has the former name bank.account.Take in the model of bank.account but " +
+                "not in the Manifest",
+        )
+    }
+
+    @Test
     fun `a former name the model reads and the Manifest leaves out is found`() {
         val aliased = aggregate<Account>("bank", "account") {
             initial { Account() }

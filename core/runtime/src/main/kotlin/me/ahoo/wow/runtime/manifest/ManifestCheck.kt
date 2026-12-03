@@ -44,7 +44,7 @@ import me.ahoo.wow.spi.SystemCommandGroups
  *   ([AggregateModel.commandTypes]) that the Manifest does not list; the lifecycle commands are compared apart, and the
  *   schedule system commands every model decides (`wow.schedule.SetSchedule`, `CancelSchedule`) are not listed;
  * - a former name ([me.ahoo.wow.manifest.CommandManifest.aliases]) the model does not read as that command, or one the
- *   model reads as the command and the Manifest does not list;
+ *   model reads as the command and the Manifest does not list, a mounted command's as a decided one's;
  * - a different [creation][me.ahoo.wow.api.aggregate.Creation];
  * - a command the Manifest lists as [internal][CommandManifest.internal] whose class is not `@InternalCommand`, or one
  *   whose class is and the Manifest does not: the public port serves a command by the Manifest's mark, the intake
@@ -175,6 +175,7 @@ internal object ManifestCheck {
                 if (commandType == null || commandType.name != name) {
                     add("command $name is mounted in the Manifest but the model of $type does not mount it")
                 } else {
+                    addAll(aliasDifferences(type, name, command, commandType, model::findMountedCommandType))
                     internalDifference(name, command, commandType)?.let(::add)
                 }
             }
@@ -198,13 +199,7 @@ internal object ManifestCheck {
         model: AggregateModel<*>,
     ): List<String> =
         buildList {
-            val aliases = command.aliases.map { fullName(type, it) }
-            aliases.filter { model.findCommandType(it) != commandType }.forEach {
-                add("command $name has the former name $it in the Manifest but not in the model of $type")
-            }
-            (commandType.aliases - aliases.toSet()).forEach {
-                add("command $name has the former name $it in the model of $type but not in the Manifest")
-            }
+            addAll(aliasDifferences(type, name, command, commandType, model::findCommandType))
             val creation = model.decider(commandType.type)?.creation
             if (creation != command.creation) {
                 add("command $name creates its aggregate ${command.creation} in the Manifest, $creation in the model")
@@ -222,6 +217,28 @@ internal object ManifestCheck {
                     "command $name has its aggregate's id read from its body by the model of $type but names no id " +
                         "property in the Manifest"
                 )
+            }
+        }
+
+    /**
+     * The differences in the former names of [command], named [name], which the model knows as [commandType]: one the
+     * Manifest lists that the model does not [find] as that command, and one the model reads that the Manifest does not
+     * list.
+     */
+    private fun aliasDifferences(
+        type: AggregateType,
+        name: String,
+        command: CommandManifest,
+        commandType: CommandType,
+        find: (String) -> CommandType?,
+    ): List<String> =
+        buildList {
+            val aliases = command.aliases.map { fullName(type, it) }
+            aliases.filter { find(it) != commandType }.forEach {
+                add("command $name has the former name $it in the Manifest but not in the model of $type")
+            }
+            (commandType.aliases - aliases.toSet()).forEach {
+                add("command $name has the former name $it in the model of $type but not in the Manifest")
             }
         }
 
