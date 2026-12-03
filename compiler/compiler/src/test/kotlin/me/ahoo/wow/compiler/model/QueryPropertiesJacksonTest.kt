@@ -120,6 +120,22 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: DraftedDone) = Unit
         }
 
+        @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+        open class Snaked
+
+        typealias SnakedBase = Snaked
+        typealias DraftedBase = Drafted
+
+        class AliasNamedState(val id: String) : SnakedBase() {
+            var seenCount: Int = 0
+            fun onSourcing(event: AliasNamedDone) = Unit
+        }
+
+        class AliasDraftedState(val id: String) : DraftedBase() {
+            var seen: Int = 0
+            fun onSourcing(event: AliasDraftedDone) = Unit
+        }
+
         class NestedState(val id: String) {
             @get:Concealed
             var code: String = "c"
@@ -236,6 +252,10 @@ class QueryPropertiesJacksonTest {
         data class AnewDone(val n: Int)
         data class DraftedDo(val n: Int)
         data class DraftedDone(val n: Int)
+        data class AliasNamedDo(val n: Int)
+        data class AliasNamedDone(val n: Int)
+        data class AliasDraftedDo(val n: Int)
+        data class AliasDraftedDone(val n: Int)
         data class ShownDo(val n: Int)
         data class ShownDone(val n: Int)
         data class NestedDo(val n: Int)
@@ -283,6 +303,16 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class Drafty(private val state: DraftedState) {
             fun onCommand(command: DraftedDo): DraftedDone = DraftedDone(1)
+        }
+
+        @AggregateRoot
+        class AliasNamed(private val state: AliasNamedState) {
+            fun onCommand(command: AliasNamedDo): AliasNamedDone = AliasNamedDone(1)
+        }
+
+        @AggregateRoot
+        class AliasDrafted(private val state: AliasDraftedState) {
+            fun onCommand(command: AliasDraftedDo): AliasDraftedDone = AliasDraftedDone(1)
         }
 
         @AggregateRoot
@@ -372,6 +402,12 @@ class QueryPropertiesJacksonTest {
     fun `a superclass's field mark does not reach a property declared anew, and its JsonIgnoreProperties does`() {
         paths("AnewState").assert().isEqualTo(listOf("state.id", "state.note", "state.seen"))
         paths("DraftedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+    }
+
+    @Test
+    fun `a supertype written through a type alias is read as its class, its JsonNaming and JsonIgnoreProperties too`() {
+        paths("AliasNamedState").assert().isEqualTo(listOf("state.id", "state.seen_count"))
+        paths("AliasDraftedState").assert().isEqualTo(listOf("state.id", "state.seen"))
     }
 
     @Test

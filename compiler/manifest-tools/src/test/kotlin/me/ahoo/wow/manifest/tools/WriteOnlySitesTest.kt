@@ -13,63 +13,186 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JsonIgnore
-import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.DeclaringCreator
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.InterfaceGetter
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnCreator
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnField
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnGetter
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnOverridingSetter
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnSetter
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OwnCreator
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.Plain
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.ReadWriteGetter
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.SetterOnly
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.SuperclassGetter
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
-import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.WriteOnlySitesTest.Json.BOTH
+import me.ahoo.wow.manifest.tools.WriteOnlySitesTest.Json.NEITHER
+import me.ahoo.wow.manifest.tools.WriteOnlySitesTest.Json.READS
+import me.ahoo.wow.manifest.tools.WriteOnlySitesTest.Json.WRITES
+import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
-
-/** A PIN marked write-only on its constructor's parameter. */
-data class ParamPin(val sku: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
-
-/** A PIN marked write-only on its field. */
-class FieldPin(val sku: String) {
-    @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    var pin: String = ""
-}
-
-/** A PIN marked write-only on its setter. */
-class SetterPin(val sku: String) {
-    @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    var pin: String = ""
-}
-
-/** A field Jackson ignores beside a PIN marked write-only on its parameter. */
-data class IgnoredPin(
-    val sku: String,
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
-) {
-    @field:JsonIgnore
-    val trace: String = ""
-}
+import tools.jackson.databind.JsonNode
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 
 /**
- * A write-only property's schema says so (`writeOnly: true`) wherever its mark sits, a Kotlin parameter, field or
- * setter, a Java field or setter: no query names a property the schema marks so (`ManifestSchemaReader`). Jackson
- * honours a mark the generator does not see, an interface's or a superclass's getter's, a superclass's field's.
+ * A property's schema is `writeOnly` exactly when Wow's JSON reads it from a body and writes none of it (#7835), as a
+ * state, an event and a command, Kotlin and Java, wherever its `@JsonProperty(access = …)` stands: the field, the
+ * getter, the setter, the constructor's parameter, with each target and with none; a bundle, before and after a rename;
+ * an interface's or a superclass's getter it overrides; a superclass's field, inherited or declared anew; an inherited
+ * property marked on the class's own creator and on the declaring class's; `READ_ONLY`, `READ_WRITE` and `AUTO` beside
+ * `WRITE_ONLY`. What Wow's JSON does is run, not read from the marks: a body holding the PIN is read into the class,
+ * and the object written back, by Wow's JSON and by the writer of a command's body ([CommandBodyJson]).
+ *
+ * An event that reads a value Wow's JSON leaves out, and a command that reads one the body a node writes leaves out,
+ * stop the generation ([UnwrittenReads]): those rows are refused, naming the PIN.
  */
 class WriteOnlySitesTest {
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("sites")
-    fun `a write-only property's schema marks it so`(site: String, type: Class<*>) {
-        val properties = defOf(
-            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type)),
-            type
-        )["properties"]
-        ((properties as Map<*, *>)["pin"] as Map<*, *>)["writeOnly"].assert().describedAs(site).isEqualTo(true)
+    @ParameterizedTest(name = "{0}, as {1}")
+    @MethodSource("rows")
+    fun `the schema marks write-only what Wow's JSON reads and does not write`(site: Site, payload: Payload) {
+        val instance = WowJson.mapper.readValue(BODY, site.type)
+        val pin = pinOf(site.type)
+        (pin.get(instance) == PIN).assert().describedAs("$site: read").isEqualTo(site.read)
+        pin.set(instance, PIN)
+        WowJson.mapper.valueToTree<JsonNode>(instance).holdsPin().assert().describedAs("$site: written")
+            .isEqualTo(site.written)
+        CommandBodyJson.tree(instance).holdsPin().assert().describedAs("$site: carried").isEqualTo(site.carried)
+        val refused = when (payload) {
+            Payload.STATE -> false
+            Payload.EVENT -> site.eventRefused
+            Payload.COMMAND -> site.read && !site.carried
+        }
+        if (refused) {
+            assertThrownBy<IllegalStateException> { writeOnly(site.type, payload) }
+                .hasMessageContaining("${payload.label} whose classes read a value")
+                .hasMessageContaining("(${site.type.name}): pin")
+        } else {
+            writeOnly(site.type, payload).assert().describedAs("$site: writeOnly").isEqualTo(site.read && !site.written)
+        }
     }
 
-    companion object {
-        @JvmStatic
-        fun sites(): List<Array<Any>> = listOf(
-            arrayOf("a Kotlin constructor's parameter", ParamPin::class.java),
-            arrayOf("a Kotlin field", FieldPin::class.java),
-            arrayOf("a Kotlin setter", SetterPin::class.java),
-            arrayOf("a Java field", JavaWriteOnlySites.OnField::class.java),
-            arrayOf("a Java setter", JavaWriteOnlySites.OnSetter::class.java),
-            arrayOf("a Kotlin parameter beside a field Jackson ignores", IgnoredPin::class.java),
+    /**
+     * A class whose PIN's mark stands at a site: whether Wow's JSON reads it and writes it, whether the body a node
+     * writes of a command carries it, and whether an event of the class is refused ([UnwrittenReads]).
+     */
+    class Site(
+        private val name: String,
+        val type: Class<*>,
+        json: Json,
+        val carried: Boolean = json.read,
+        val eventRefused: Boolean = json == READS,
+    ) {
+        val read: Boolean = json.read
+        val written: Boolean = json.written
+
+        override fun toString(): String = name
+    }
+
+    /** What Wow's JSON does with the PIN: reads it from a body, writes it, both or neither. */
+    enum class Json(val read: Boolean, val written: Boolean) {
+        BOTH(true, true),
+        READS(true, false),
+        WRITES(false, true),
+        NEITHER(false, false),
+    }
+
+    /** A payload kind the class is described as, and how a refusal names it. */
+    enum class Payload(val label: String) { STATE("States"), EVENT("Events"), COMMAND("Commands") }
+
+    /** The `writeOnly` of the PIN in [type]'s schema, as [payload]; null when the schema describes no PIN. */
+    private fun writeOnly(type: Class<*>, payload: Payload): Boolean? {
+        val state = if (payload == Payload.STATE) type else ExtraPlain::class.java
+        val schema = schemaRef(type.name)
+        val aggregate = AggregateManifest(
+            "plan",
+            state = StateManifest(schemaRef(state.name)),
+            events = listOfNotNull(EventManifest("Noted", schema = schema).takeIf { payload == Payload.EVENT }),
+            commands = listOfNotNull(CommandManifest("Note", schema = schema).takeIf { payload == Payload.COMMAND }),
         )
+        val fragment = Manifest(contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate))))
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment)
+        val properties = defOf(completed, type)["properties"] as Map<*, *>
+        val pin = (properties["pin"] ?: properties["pinCode"]) as Map<*, *>? ?: return null
+        return pin["writeOnly"] == true
+    }
+
+    /** The field the PIN's getter reads: the nearest declared along [type]'s superclasses. */
+    private fun pinOf(type: Class<*>): Field = generateSequence(type) { it.superclass }
+        .flatMap { it.declaredFields.asSequence() }
+        .first { it.name == "pin" && !Modifier.isStatic(it.modifiers) }
+        .apply { isAccessible = true }
+
+    private fun JsonNode.holdsPin(): Boolean = has("pin") || has("pinCode")
+
+    companion object {
+        private const val PIN = "p"
+        private const val BODY = """{"sku":"s","pin":"$PIN","pinCode":"$PIN"}"""
+        private const val KOTLIN = "Kotlin,"
+        private const val JAVA = "Java,"
+
+        private val SITES: List<Site> = listOf(
+            Site("$KOTLIN no mark", PlainPin::class.java, BOTH),
+            Site("$KOTLIN the field", FieldPin::class.java, READS),
+            Site("$KOTLIN the getter", GetterPin::class.java, READS),
+            // An event of it is not refused: the refusal takes a property read through a field only when Jackson
+            // counts the field visible, and this one is the `val`'s private field (#7835's "Found, not fixed").
+            Site("$KOTLIN the getter of a val", GetterValPin::class.java, READS, eventRefused = false),
+            Site("$KOTLIN the setter", SetterPin::class.java, READS),
+            Site("$KOTLIN the constructor's parameter", ParamPin::class.java, READS),
+            Site("$KOTLIN a constructor's property, no target", UntargetedParamPin::class.java, READS),
+            Site("$KOTLIN a class body's property, no target", UntargetedBodyPin::class.java, READS),
+            Site("$KOTLIN a bundle on the field", BundledPin::class.java, READS),
+            Site("$KOTLIN a bundle of a bundle on the field", DeepBundledPin::class.java, READS),
+            Site("$KOTLIN a rename, then a write-only bundle", RenameBeforeBundlePin::class.java, READS),
+            Site("$KOTLIN a write-only bundle, then a rename", BundleBeforeRenamePin::class.java, BOTH),
+            // The getter and the setter named apart: written as `pinCode`, read as `pin`, so an event of it reads back
+            // no value of it, and is refused.
+            Site("$KOTLIN split names", SplitNamesPin::class.java, BOTH, carried = false, eventRefused = true),
+            Site("$KOTLIN an interface's getter it overrides", InterfaceGetterPin::class.java, READS),
+            Site("$KOTLIN an abstract class's getter it overrides", SuperclassGetterPin::class.java, READS),
+            Site("$KOTLIN a superclass's field it inherits", InheritedFieldPin::class.java, READS),
+            Site("$KOTLIN a superclass's field it declares anew", RedeclaredFieldPin::class.java, BOTH),
+            Site("$KOTLIN inherited, its own constructor's parameter", OwnCreatorPin::class.java, READS),
+            Site("$KOTLIN inherited, the declaring class's parameter", DeclaringCreatorPin::class.java, BOTH),
+            Site("$KOTLIN getter READ_WRITE, field WRITE_ONLY", ReadWriteGetterPin::class.java, BOTH),
+            Site("$KOTLIN getter READ_WRITE, setter WRITE_ONLY", ReadWriteGetterSetterPin::class.java, BOTH),
+            Site("$KOTLIN field READ_WRITE, parameter WRITE_ONLY", ReadWriteFieldPin::class.java, BOTH),
+            Site("$KOTLIN getter READ_ONLY, field WRITE_ONLY", ReadOnlyGetterPin::class.java, BOTH, carried = false),
+            Site("$KOTLIN getter AUTO, field WRITE_ONLY", AutoGetterPin::class.java, READS),
+            // The body a node writes carries a PIN the class does not read (#7835's "Found, not fixed").
+            Site("$KOTLIN getter WRITE_ONLY, field READ_ONLY", ReadOnlyFieldPin::class.java, NEITHER, carried = true),
+            Site("$KOTLIN field READ_ONLY", ReadOnlyPin::class.java, WRITES),
+            Site("$KOTLIN an ignored getter, a named setter", SplitIgnoredPin::class.java, READS, carried = false),
+            Site("$KOTLIN a private constructor property", PrivatePin::class.java, READS, carried = false),
+            Site("$KOTLIN the parameter beside an ignored field", IgnoredPin::class.java, READS),
+            Site("$JAVA no mark", Plain::class.java, BOTH),
+            Site("$JAVA the field", OnField::class.java, READS),
+            Site("$JAVA the getter", OnGetter::class.java, READS),
+            Site("$JAVA the setter", OnSetter::class.java, READS),
+            Site("$JAVA a setter overriding the superclass's", OnOverridingSetter::class.java, READS),
+            Site("$JAVA the creator's parameter", OnCreator::class.java, READS),
+            Site("$JAVA getter READ_WRITE, field WRITE_ONLY", ReadWriteGetter::class.java, BOTH),
+            Site("$JAVA an interface's getter it overrides", InterfaceGetter::class.java, READS),
+            Site("$JAVA an abstract class's getter it overrides", SuperclassGetter::class.java, READS),
+            Site("$JAVA a setter and no getter", SetterOnly::class.java, READS, carried = false),
+            Site("$JAVA inherited, its own creator's parameter", OwnCreator::class.java, READS),
+            Site("$JAVA inherited, the declaring class's parameter", DeclaringCreator::class.java, BOTH),
+        )
+
+        @JvmStatic
+        fun rows(): List<Array<Any>> = SITES.flatMap { site -> Payload.entries.map { arrayOf(site, it) } }
     }
 }
