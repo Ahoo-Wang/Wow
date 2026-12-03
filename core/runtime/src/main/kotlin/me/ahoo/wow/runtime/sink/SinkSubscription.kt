@@ -20,6 +20,9 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.StartFrom
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.contract.ContractDirectory.Reading
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
@@ -39,6 +42,7 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.wait.WaitContext
+import java.time.Clock
 
 /**
  * The subscription that writes the commits of one aggregate [type] to a [sink]:
@@ -68,10 +72,11 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   every value is written as it was committed.
  * - **Transport**: the entry's trace goes with the record, the trace of the sink's handling instead when it is
  *   observed, and so does its wait context, which names the node the wait started on, with its internal address. A
- *   [published] record carries the wait only while a reader of the stream may answer it: when the hop the entry waits
- *   for next is a subscription of another context (#7808); a wait that goes on or ended in the stream's own context
- *   is left out, since every reader of the topic, one outside the platform included, would read it. A store's sink
- *   keeps the entry's wait. The entry's reservations stay in the context.
+ *   [published] record carries the wait only while a reader of the stream may answer it (#7808): the wait is not over,
+ *   and the hop its entry waits for next is a subscription of another context that reads the stream, as the node's
+ *   [contracts] declare it, or a hop the node cannot tell of (of a context it has no contract of, or naming no
+ *   context). Every other wait is left out, since every reader of the topic, one outside the platform included, would
+ *   read it. A store's sink keeps the entry's wait. The entry's reservations stay in the context.
  * - **Imported history**: an entry migrate-data imported from 9.x, at or before the context's cut-over, is written
  *   marked [StateEventRecord.imported], so a peer's saga or reactor passes over it and its projection takes it.
  * - **At least once**: an entry is done, and the checkpoint may pass it, only once [Sink.write]
@@ -95,6 +100,9 @@ internal class SinkSubscription(
     startFrom: StartFrom = StartFrom.BEGINNING,
     private val everyCommit: Boolean = false,
     private val published: Boolean = false,
+    /** The contracts of the node, which tell what reads [type]'s published stream; by default, none. */
+    private val contracts: ContractDirectory = NO_CONTRACTS,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -274,18 +282,32 @@ internal class SinkSubscription(
     }
 
     /**
-     * Whether a reader of the published stream may answer [wait]: the hop its entry waits for next is HANDLED by a
-     * subscription of another context than [type]'s, the only kind that reads a published stream (a subscription of
-     * the stream's own context reads its log). A hop that names no context is of the command's, [type]'s. A HANDLED
-     * hop comes at most once a command, so the hops after it are of the commands a saga derives, which carry them on.
+     * Whether a reader of the published stream may answer [wait]: it is not over by the node's [clock], and the hop its
+     * entry waits for next ([WaitContext.nextHandled]) is a subscription that reads [type]'s published stream, as the
+     * node's [contracts] tell ([ContractDirectory.readsPublished]), or one the node cannot tell of: of a context it has
+     * no contract of, or one that names no context, which a reader takes as its own. A HANDLED hop comes at most once a
+     * command, so the hops after it are of the commands a saga derives, which carry them on.
      */
-    private fun answeredByReaders(wait: WaitContext): Boolean =
-        wait.nextHandled?.context.let { it != null && it != type.context }
+    private fun answeredByReaders(wait: WaitContext): Boolean {
+        val hop = wait.nextHandled
+        if (hop == null || wait.expiredAt(clock.millis())) {
+            return false
+        }
+        val context = hop.context ?: return true
+        // A HANDLED hop names its subscription (Hop's own check).
+        return when (contracts.readsPublished(context, hop.subscription!!, type)) {
+            Reading.READS, Reading.CANNOT_TELL -> true
+            Reading.DOES_NOT_READ -> false
+        }
+    }
 
     override fun toString(): String = "SinkSubscription($name)"
 
     private companion object {
         /** The request facts of where a request came from, which a published record leaves out: the client's. */
         val CLIENT_FACTS: Set<String> = RequestFacts.STANDARD - RequestFacts.PROPAGATED
+
+        /** No contract, the service's own included: every other context's hop is one the sink cannot tell of. */
+        val NO_CONTRACTS: ContractDirectory = ContractDirectory(Manifest())
     }
 }

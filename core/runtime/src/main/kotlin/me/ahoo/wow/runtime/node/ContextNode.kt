@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.cluster.ForwardEndpoint
 import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.command.CommandSender
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.contract.PeerEvents
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
 import me.ahoo.wow.runtime.reservation.ReservationSubscription
@@ -127,6 +128,11 @@ class ContextNode internal constructor(
      * as one (#7739).
      */
     authorizer: CommandAuthorizer,
+    /**
+     * The contracts the node knows, its Manifest's and its peers': the transport sink reads in them which subscriptions
+     * of other contexts read a stream it publishes.
+     */
+    internal val contracts: ContractDirectory,
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one

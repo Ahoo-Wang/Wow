@@ -567,6 +567,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 accessWalking,
                 admission.tenants,
                 admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
+                contracts,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

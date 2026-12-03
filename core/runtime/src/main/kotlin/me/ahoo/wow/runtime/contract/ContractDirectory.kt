@@ -212,6 +212,35 @@ class ContractDirectory @InternalWowApi constructor(
     override fun hasContext(context: String): Boolean = contextOf(context) != null
 
     /**
+     * Whether [subscription] of [context] reads the stream [type]'s context publishes of it, the state topic, as the
+     * contracts tell (#7808):
+     *
+     * - [Reading.READS] when its source is [type]'s context, naming no aggregates or [type]'s, and it reads events;
+     * - [Reading.CANNOT_TELL] when no Manifest declares [context]: the node has no contract of it;
+     * - [Reading.DOES_NOT_READ] otherwise: a subscription of [type]'s own context, which reads the log; one of another
+     *   source; a receipt handler ([SubscriptionManifest.isReceiptHandler]), which the receipts topic signals; or one
+     *   [context]'s contract does not declare. A context is declared by one fragment with all its subscriptions
+     *   ([me.ahoo.wow.manifest.ManifestMerger]), and its contract keeps every one ([PeerContracts.contractOf]), so a
+     *   contract of [context] lists each subscription of its version.
+     */
+    internal fun readsPublished(context: String, subscription: String, type: AggregateType): Reading {
+        if (context == type.context) {
+            return Reading.DOES_NOT_READ
+        }
+        if (!hasContext(context)) {
+            return Reading.CANNOT_TELL
+        }
+        val declared = subscriptionOf(context, subscription)?.takeUnless { it.isReceiptHandler }
+            ?: return Reading.DOES_NOT_READ
+        val source = declared.source
+        val reads = source.context == type.context && (source.aggregates.isEmpty() || type.name in source.aggregates)
+        return if (reads) Reading.READS else Reading.DOES_NOT_READ
+    }
+
+    /** What the contracts tell of whether a subscription reads a published stream ([readsPublished]). */
+    internal enum class Reading { READS, DOES_NOT_READ, CANNOT_TELL }
+
+    /**
      * The contexts of the commands the saga [subscription] of [context] derives or calls, as its Manifest declares
      * them ([SubscriptionManifest.derives] and [SubscriptionManifest.calls]): each command's
      * own context, a schema reference resolved through the Manifest of the context that decides it ([commandTypeOf]).
