@@ -21,7 +21,9 @@ import org.junit.jupiter.api.Test
  * `@Access` on a write-only member (#7828) is not the compiler's to refuse (#7849): whether a member is a write-only
  * value is Jackson's answer for the compiled class, which generating the Manifest asks (`WriteOnlyAttributes` in
  * `:manifest-tools`, whose rows these shapes are now). The compiler reads no write-only mark, and the fragment lists
- * each such attribute, so the generation sees it.
+ * each such attribute, so the generation sees it. Two of these the compiler refused though Wow's JSON writes them: the
+ * primary constructor's `WRITE_ONLY` parameter beside a secondary `@JsonCreator` (`given`), and a `WRITE_ONLY` setter
+ * of an `is` property, which Jackson takes as a property of another name (`isOpen`).
  */
 @OptIn(ExperimentalCompilerApi::class)
 class AccessWriteOnlyTest {
@@ -38,11 +40,13 @@ class AccessWriteOnlyTest {
                 @field:$writeOnly private var vault: String = ""
                 @Access fun getVault(): String = vault
                 @Access @$writeOnly fun secret(): String = department
+                @Access @set:$writeOnly var isOpen: Boolean = false
+                @$json.JsonCreator constructor(@$json.JsonProperty("given") given: String, shelf: Int) : this(given)
                 """.trimIndent(),
                 supertypes = "(@param:$writeOnly @Access val given: String = \"\")",
             ),
         )
         compiled.fragment().contexts.single().aggregates.single().access.map { it.name }.assert()
-            .containsExactlyInAnyOrder("given", "region", "phone", "token", "getVault", "secret")
+            .containsExactlyInAnyOrder("given", "region", "phone", "token", "getVault", "secret", "isOpen")
     }
 }
