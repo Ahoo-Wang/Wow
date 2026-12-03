@@ -18,10 +18,13 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.wire.WaitWire
+import java.net.URI
+import java.net.URISyntaxException
 
 /**
  * The node a wait started on: its [service], its [node] id and its internal [address] (`host:port` of the internal
  * signal entry, never the public one), in the order a membership record names them. A signal goes straight to it, not through a load balancer.
+ * An origin read from a wire has an address that is one ([isAddress]).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -45,6 +48,30 @@ class Origin @InternalWowApi constructor(val service: String, val node: String, 
         /** An Origin of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         fun of(service: String, node: String, address: String): Origin = Origin(service, node, address)
+
+        /**
+         * Whether [address] is one an origin names, the internal address of a node: a host and a port and nothing else,
+         * `host:port`, which the internal port's clients join into `http://<address><path>` and dial. The host is a DNS
+         * name, an IPv4 literal or an IPv6 literal in brackets (`[::1]`, RFC 3986), the port one from 1 to 65535. No
+         * path, query or fragment, no user info, no scheme, no whitespace or control character, no bare IPv6 literal
+         * (whose colons a URI cannot tell from the port's): such an address would have a node post signals or forwards,
+         * in its own name, somewhere other than a node's internal port (#7788).
+         *
+         * The one rule of what a node's internal address is. A wait read from a wire is refused when its origin's address
+         * is not one ([toContext]), the node's own address is held to it before the node starts, and the internal port's
+         * clients dial no other.
+         */
+        @InternalWowApi
+        fun isAddress(address: String): Boolean = try {
+            val uri = URI("http://$address")
+            // Nothing before the host or after the port: the authority is the whole address.
+            uri.rawAuthority == address && uri.rawUserInfo == null && uri.host != null && uri.port in 1..MAX_PORT
+        } catch (_: URISyntaxException) {
+            false
+        }
+
+        /** The highest TCP port. */
+        private const val MAX_PORT = 65_535
     }
 }
 
@@ -117,7 +144,15 @@ class WaitContext @InternalWowApi constructor(
 fun WaitContext.toWire(): WaitWire =
     WaitWire(waitId, WaitWire.Origin(origin.node, origin.address, origin.service), remaining, deadline)
 
-/** The context this wire form carries. */
+/**
+ * The context this wire form carries. One whose origin's address is no host and port ([Origin.isAddress]) is refused
+ * with an [IllegalArgumentException], as one whose origin names no node: every wire refuses a wait it cannot read as it
+ * refuses the rest of a message it cannot read, so no node is ever asked to signal such an address.
+ */
 @InternalWowApi
-fun WaitWire.toContext(): WaitContext =
-    WaitContext(waitId, Origin(origin.service, origin.node, origin.address), remaining, deadline)
+fun WaitWire.toContext(): WaitContext {
+    require(Origin.isAddress(origin.address)) {
+        "A wait's origin names its node's internal address as a host and a port, nothing else."
+    }
+    return WaitContext(waitId, Origin(origin.service, origin.node, origin.address), remaining, deadline)
+}
