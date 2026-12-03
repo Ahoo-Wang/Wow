@@ -56,15 +56,14 @@ internal fun accessRefusal(state: Class<*>, vararg attributes: String): String? 
 internal object AccessFragments {
     const val REFUSED = "Access attributes that are write-only values:"
     const val WAY_OUT = "Remove @Access, or derive the attribute from a value Wow's JSON writes."
-    const val UNMATCHED = "The access attributes of the fragment do not match the @Access members of their states' classes:"
+    const val UNCHECKED = "States whose access attributes cannot be checked for write-only values"
 
     /**
-     * The words naming [state]'s [attribute], its [member] (`property region`), and the [property] of it Wow's JSON
-     * reads and writes none of, by Jackson's internal name.
+     * The words naming [state]'s [member] (`property region`, `function getVault`), refused as a value Wow's JSON reads
+     * as [read], by Jackson's internal name, and writes under none of its names.
      */
-    fun named(state: Class<*>, attribute: String, member: String, property: String = attribute): String =
-        "${state.name}'s attribute $attribute, @Access $member, which Wow's JSON reads as the property $property and " +
-            "writes none of"
+    fun named(state: Class<*>, member: String, read: String): String =
+        "${state.name}'s @Access $member, which Wow's JSON reads as $read and writes under none of its names"
 }
 
 private val AGGREGATES = listOf("document", "folder", "binder")

@@ -16,12 +16,14 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.tools.AccessFragments.REFUSED
-import me.ahoo.wow.manifest.tools.AccessFragments.UNMATCHED
+import me.ahoo.wow.manifest.tools.AccessFragments.UNCHECKED
 import me.ahoo.wow.manifest.tools.AccessFragments.WAY_OUT
 import me.ahoo.wow.manifest.tools.AccessFragments.named
 import me.ahoo.wow.spi.json.WowJson
@@ -79,6 +81,48 @@ class WriteOnlySetterIsOpen {
     var isOpen: Boolean = false
 }
 
+@JsonIgnoreProperties(value = ["region"], allowSetters = true)
+class SettersAllowedRegion {
+    @Access var region: String = ""
+}
+
+@JsonIgnoreProperties(value = ["region"], allowSetters = true)
+class SettersAllowedCreatorRegion(@Access val region: String = "")
+
+@JsonIgnoreProperties(value = ["region"], allowSetters = true)
+abstract class SettersAllowing
+
+class SettersAllowedBySuperclassRegion(@Access val region: String = "") : SettersAllowing()
+
+@JsonIgnoreProperties("region")
+class IgnoredCreatorRegion(@Access val region: String = "")
+
+@JsonIncludeProperties("shelf")
+class ExcludedRegion {
+    @Access var region: String = ""
+    var shelf: Int = 0
+}
+
+/** Left out by the inclusions, though its own accessors would be read and not written: Wow's JSON does neither. */
+@JsonIncludeProperties("shelf")
+class ExcludedHiddenRegion {
+    @Access @get:JsonIgnore @set:JsonProperty
+    var region: String = ""
+    var shelf: Int = 0
+}
+
+class GetterRenamedPin {
+    @Access
+    @get:JvmName("getPinCode")
+    var pin: String = ""
+}
+
+class GetterUnnamedPin {
+    @Access
+    @get:JvmName("fetchPin")
+    var pin: String = ""
+}
+
 class PlainRegion(@Access val region: String = "")
 
 class TwoWriteOnly {
@@ -109,96 +153,131 @@ class OverloadedRegion(val area: String = "eu") : OverloadingRegion() {
     fun region(): String = area
 }
 
+interface AttrCoding {
+    fun code(): String
+}
+
+interface AttrAccessCoding {
+    @Access fun code(): String
+}
+
+/** The processor takes the first supertype's declaration and lists no attribute; the generation checks `code`. */
+class UnlistedCode : AttrCoding, AttrAccessCoding {
+    override fun code(): String = "c"
+}
+
+interface AttrFarNamed {
+    @Access("far")
+    val code: String
+}
+
+abstract class AttrFarNaming : AttrFarNamed
+
+interface AttrNearNamed {
+    @Access("near")
+    val code: String
+}
+
+/** Two inherited names for one member: the processor lists `far`, and the generation compares no name. */
+class TwiceNamedCode(override val code: String = "c") : AttrFarNaming(), AttrNearNamed
+
 /**
- * An access attribute whose member Wow's JSON reads and writes none of is refused by generating the Manifest (#7849),
- * as Jackson reads the state's class, whatever the marks: the shapes of #7849's table, each run first, a body read
- * into the state and the state written back by Wow's JSON, then generated. The table's last three, which Wow's JSON
- * writes, the generation takes, and the model processor refuses by their write-only marks, at compile time
- * ([AccessAttributeLayersTest] runs both).
+ * An `@Access` member whose value Wow's JSON reads and writes under none of its properties' names is refused by
+ * generating the Manifest (#7849), as Jackson reads the state's class, whatever the marks: the shapes of #7849's table
+ * and of the reads of #7859, each run first, a body read into the state and the state written back by Wow's JSON,
+ * then generated. The table's 7, 7b and 8, which Wow's JSON writes, the generation takes, and the model processor
+ * refuses by their write-only marks at compile time ([AccessAttributeLayersTest] runs both).
  */
 class WriteOnlyAttributesTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
-    fun `an access attribute is refused exactly when Wow's JSON reads its property and writes none of it`(row: Row) {
-        // Wow's JSON reads the attribute's property in every row; what it writes of it decides.
+    fun `an access attribute is refused exactly when Wow's JSON reads its value and writes it under no name`(row: Row) {
         val state = WowJson.mapper.readValue("""{"${row.attribute}":${row.value}}""", row.state)
-        row.state.kotlin.memberProperties.single { it.name == row.attribute }.getter.call(state).toString().assert()
-            .describedAs("${row.state.simpleName}: read").isEqualTo(row.value.trim('"'))
-        val written = WowJson.mapper.valueToTree<JsonNode>(state)
-        written.has(row.attribute).assert().describedAs("${row.state.simpleName}: written").isEqualTo(!row.refused)
+        val value = row.state.kotlin.memberProperties.single { it.name == row.attribute }.getter.call(state)
+        (value.toString() == row.value.trim('"')).assert().describedAs(
+            "${row.state.simpleName}: read"
+        ).isEqualTo(row.read)
+        val written = WowJson.mapper.valueToTree<JsonNode>(state).properties()
+            .any { (_, node) -> node.asString() == value.toString() && value.toString().isNotEmpty() }
+        written.assert().describedAs("${row.state.simpleName}: written").isEqualTo(row.written)
         val refusal = accessRefusal(row.state, row.attribute)
         if (row.refused) {
             refusal.assert().describedAs(row.state.simpleName)
-                .contains(REFUSED, named(row.state, row.attribute, "property ${row.attribute}"), WAY_OUT)
+                .contains(REFUSED, named(row.state, "property ${row.attribute}", row.attribute), WAY_OUT)
         } else {
             refusal.assert().describedAs(row.state.simpleName).isNull()
         }
     }
 
     /**
-     * A row of #7849's table: the [state] holding the [attribute], whether the generation refuses it, and whether the
-     * model processor does ([processorRefuses]); a body gives the attribute's property [value].
+     * A row: the [state] holding the [attribute], whether Wow's JSON reads its [value] from a body and writes the value
+     * back under any name; the generation refuses it when it reads and does not write.
      */
     data class Row(
         val state: Class<*>,
-        val refused: Boolean,
-        val processorRefuses: Boolean,
+        val read: Boolean,
+        val written: Boolean,
         val attribute: String = "region",
-        val value: String = "\"eu\"",
+        val value: String = "\"zz-7849\"",
     ) {
-        override fun toString(): String =
-            "${state.simpleName}: the processor ${verdict(processorRefuses)} it, the generation ${verdict(refused)}"
+        val refused: Boolean get() = read && !written
 
-        private fun verdict(refused: Boolean) = if (refused) "refuses" else "accepts"
+        override fun toString(): String =
+            "${state.simpleName}: read ${if (read) "yes" else "no"}, written ${if (written) "yes" else "no"}"
     }
 
     @Test
-    fun `every write-only attribute of a generation is named in one failure, with the way out once`() {
+    fun `every write-only member of a generation is named in one failure, with the way out once`() {
         val refusal = accessRefusal(
             TwoWriteOnly::class.java.name to listOf("region", "zone", "pin"),
             IgnoredGetterRegion::class.java.name to listOf("region"),
             PlainRegion::class.java.name to listOf("region"),
         )!!
         refusal.assert().startsWith(REFUSED).endsWith(WAY_OUT).contains(
-            named(TwoWriteOnly::class.java, "region", "property region"),
-            named(TwoWriteOnly::class.java, "zone", "property area", "area"),
-            named(TwoWriteOnly::class.java, "pin", "function getCode", "code"),
-            named(IgnoredGetterRegion::class.java, "region", "property region"),
+            named(TwoWriteOnly::class.java, "property region", "region"),
+            named(TwoWriteOnly::class.java, "property area", "area"),
+            named(TwoWriteOnly::class.java, "function getCode", "code"),
+            named(IgnoredGetterRegion::class.java, "property region", "region"),
         ).doesNotContain(PlainRegion::class.java.name)
         refusal.split(WAY_OUT).size.assert().isEqualTo(2)
     }
 
     @Test
-    fun `an attribute no @Access member is, or a member the fragment does not list, stops the generation`() {
+    fun `no name is compared with the fragment, and a listed state with no @Access member stops the generation`() {
         accessRefusal(AttributeLess::class.java, "region").assert()
             .contains(
-                UNMATCHED,
-                "${AttributeLess::class.java.name} lists the attribute region, which no @Access member"
+                UNCHECKED,
+                "${AttributeLess::class.java.name}, in which Kotlin reflection finds no @Access member"
             )
-        accessRefusal(PlainRegion::class.java).assert().contains(
-            UNMATCHED,
-            "${PlainRegion::class.java.name}'s @Access property region is the attribute region, which the fragment " +
-                "does not list",
-        )
+        accessRefusal(AttributeLess::class.java).assert().isNull()
+        accessRefusal(PlainRegion::class.java).assert().isNull()
+        accessRefusal(PlainRegion::class.java, "area").assert().isNull()
         accessRefusal(OverloadedRegion::class.java).assert().isNull()
-        accessRefusal(
-            PlainRegion::class.java,
-            "area"
-        ).assert().contains("lists the attribute area", "is the attribute region")
+        accessRefusal(UnlistedCode::class.java).assert().isNull()
+        accessRefusal(TwiceNamedCode::class.java, "far").assert().isNull()
     }
 
     companion object {
         @JvmStatic
         fun rows(): List<Row> = listOf(
-            Row(IgnoredGetterRegion::class.java, refused = true, processorRefuses = false),
-            Row(UndetectedGetterRegion::class.java, refused = true, processorRefuses = false),
-            Row(InternalRegion::class.java, refused = true, processorRefuses = false),
-            Row(IgnoredGetterNamedParameterRegion::class.java, refused = true, processorRefuses = false),
-            Row(SecondaryCreatorRegion::class.java, refused = true, processorRefuses = false),
-            Row(FactoryCreatorRegion::class.java, refused = true, processorRefuses = false),
-            Row(PrimaryMarkedBesideSecondaryRegion::class.java, refused = false, processorRefuses = true),
-            Row(PrimaryMarkedBesideFactoryRegion::class.java, refused = false, processorRefuses = true),
-            Row(WriteOnlySetterIsOpen::class.java, refused = false, processorRefuses = true, "isOpen", "true"),
+            Row(IgnoredGetterRegion::class.java, read = true, written = false),
+            Row(UndetectedGetterRegion::class.java, read = true, written = false),
+            // Written as region$<module>: answered under the mangled name.
+            Row(InternalRegion::class.java, read = true, written = true),
+            Row(IgnoredGetterNamedParameterRegion::class.java, read = true, written = false),
+            Row(SecondaryCreatorRegion::class.java, read = true, written = false),
+            Row(FactoryCreatorRegion::class.java, read = true, written = false),
+            Row(PrimaryMarkedBesideSecondaryRegion::class.java, read = true, written = true),
+            Row(PrimaryMarkedBesideFactoryRegion::class.java, read = true, written = true),
+            Row(WriteOnlySetterIsOpen::class.java, read = true, written = true, "isOpen", "true"),
+            Row(SettersAllowedRegion::class.java, read = true, written = false),
+            Row(SettersAllowedCreatorRegion::class.java, read = true, written = false),
+            Row(SettersAllowedBySuperclassRegion::class.java, read = true, written = false),
+            Row(IgnoredCreatorRegion::class.java, read = false, written = false),
+            Row(ExcludedRegion::class.java, read = false, written = false),
+            Row(ExcludedHiddenRegion::class.java, read = false, written = false),
+            Row(GetterRenamedPin::class.java, read = true, written = true, "pin"),
+            Row(GetterUnnamedPin::class.java, read = true, written = false, "pin"),
         )
     }
 }

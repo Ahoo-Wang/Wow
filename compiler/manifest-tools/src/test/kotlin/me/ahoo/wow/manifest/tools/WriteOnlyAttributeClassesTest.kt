@@ -21,17 +21,13 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.tools.AccessFragments.REFUSED
-import me.ahoo.wow.manifest.tools.AccessFragments.UNMATCHED
+import me.ahoo.wow.manifest.tools.AccessFragments.UNCHECKED
 import me.ahoo.wow.manifest.tools.AccessFragments.named
-import me.ahoo.wow.spi.json.WowJson
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import tools.jackson.databind.introspect.AnnotatedMethod
-import tools.jackson.databind.introspect.AnnotationMap
-import tools.jackson.databind.introspect.TypeResolutionContext
 import java.io.File
 import java.net.URLClassLoader
 import java.util.jar.JarOutputStream
@@ -49,8 +45,9 @@ interface AttrCoded {
 }
 
 /**
- * Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation; an
- * overload of `title`; and named setters, so that Wow's JSON reads each property and, its getter ignored, writes none.
+ * Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation, which
+ * Jackson holds no member of; an overload of `title`; and named setters, so that Wow's JSON reads each property and,
+ * its getter ignored, writes none.
  */
 class AttrCovariant : AttrCoded {
     override val code: String get() = "c"
@@ -71,7 +68,7 @@ class AttrCovariant : AttrCoded {
 /**
  * Where the classes the generation reads an access attribute's member from come from (#7849): a supertype from a
  * library's jar, a module built with each of Kotlin's `-jvm-default` modes (this module's tests are built with Wow's
- * `no-compatibility`), and a member beside its bridge, in either order the JVM lists them.
+ * `no-compatibility`), a member beside its bridge, and a class Kotlin reflection cannot read.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class WriteOnlyAttributeClassesTest {
@@ -85,13 +82,13 @@ class WriteOnlyAttributeClassesTest {
         val refusal = accessRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader)
         refusal.assert().contains(
             REFUSED,
-            named(shelved, "region", "property region"),
-            named(shelved, "label", "property label"),
-        ).doesNotContain("attribute zone")
+            named(shelved, "property region", "region"),
+            named(shelved, "property label", "label"),
+        ).doesNotContain("property zone")
     }
 
     @Test
-    fun `a class Kotlin reflection cannot read is refused, naming it, not passed`(@TempDir directory: File) {
+    fun `a listed state Kotlin reflection cannot read stops the generation, naming it`(@TempDir directory: File) {
         val library = jarOf(compile(LIBRARY).outputDirectory, File(directory, "library.jar"))
         val state = compile(BOXED, classpath = library)
         // The state's class without the library's: the class loads, and the type of one of its members does not.
@@ -101,7 +98,7 @@ class WriteOnlyAttributeClassesTest {
             WriteOnlyAttributes.require(accessFragment(boxed.name to listOf("zone")).contexts.single().aggregates) {
                 loader.loadClass(it)
             }
-        }.hasMessageContaining(UNMATCHED).hasMessageContaining("${boxed.name} cannot be read by Kotlin reflection")
+        }.hasMessageContaining(UNCHECKED).hasMessageContaining("${boxed.name}, which Kotlin reflection cannot read")
     }
 
     @ParameterizedTest(name = "-jvm-default={0}")
@@ -113,35 +110,18 @@ class WriteOnlyAttributeClassesTest {
         val shelved = loader.loadClass("shop.Shelved")
         // Jackson holds the interface's getter, its default method's, in each mode, and its ignoral with it.
         accessRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader).assert().contains(
-            named(shelved, "region", "property region"),
-            named(shelved, "label", "property label"),
-        ).doesNotContain("attribute zone")
+            named(shelved, "property region", "region"),
+            named(shelved, "property label", "label"),
+        ).doesNotContain("property zone")
     }
 
     @Test
     fun `a member is read over its bridge, whose annotations Kotlin does not copy`() {
         val refusal = accessRefusal(AttrCovariant::class.java, "code", "title")
         refusal.assert().contains(
-            named(AttrCovariant::class.java, "code", "property code"),
-            named(AttrCovariant::class.java, "title", "function title"),
+            named(AttrCovariant::class.java, "property code", "code"),
+            named(AttrCovariant::class.java, "function title", "title"),
         )
-    }
-
-    @Test
-    fun `the member Jackson holds is found over its bridge in either order the JVM lists them`() {
-        val context = TypeResolutionContext.Empty(WowJson.mapper.typeFactory)
-        listOf("getCode", "title").forEach { name ->
-            // The member, its bridge, and for `title` an overload, which Jackson holds too.
-            val methods = AttrCovariant::class.java.declaredMethods.filter { it.name == name }
-            methods.count { it.parameterCount == 0 }.assert().describedAs(name).isEqualTo(2)
-            val own = methods.single { !it.isBridge && it.parameterCount == 0 }
-            val annotated = methods.map { AnnotatedMethod(context, it, AnnotationMap(), null) }
-            listOf(annotated, annotated.reversed()).forEach { order ->
-                WriteOnlyAttributes.annotatedAmong(order, own)!!.annotated.assert().describedAs(name).isEqualTo(own)
-                WriteOnlyAttributes.annotatedAmong(order, methods.single { it.isBridge })!!.annotated.assert()
-                    .describedAs(name).isEqualTo(own)
-            }
-        }
     }
 
     private fun loader(): ClassLoader = javaClass.classLoader

@@ -58,9 +58,9 @@ import java.lang.reflect.Type
  *   is `writeOnly` when Wow's JSON reads it from a body and writes none of it, as Jackson's descriptions of that class
  *   for reading and for writing say, and a write-only mark Wow's JSON does not take, of a property it writes, fails
  *   the generation, naming the property and where the mark stands ([WriteOnlyMarks]). So does an access attribute
- *   (`@Access`) whose member Wow's JSON reads and writes none of, by the same descriptions of its state's class,
- *   naming the state, the attribute, its member and its property ([WriteOnlyAttributes]); the model processor refuses
- *   one marked write-only at compile time.
+ *   (`@Access`) whose value Wow's JSON reads and writes under none of its names, by the same descriptions of its
+ *   state's class, naming the state and the member ([WriteOnlyAttributes]); the model processor refuses one marked
+ *   write-only at compile time.
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
@@ -291,8 +291,8 @@ internal class SchemaIntrospector(
     /**
      * Fails on what would answer a value its author hid from every read, once every class is described: a write-only
      * mark Wow's JSON does not take ([WriteOnlyMarks.requireTaken], #7835), and an access attribute of [aggregates]
-     * whose member Wow's JSON reads and writes none of, which every read would answer as `access.<name>`
-     * ([WriteOnlyAttributes], #7849).
+     * whose value Wow's JSON reads and writes under none of its names, which every read would answer as
+     * `access.<name>` ([WriteOnlyAttributes], #7849).
      */
     private fun requireHiddenUnanswered(marks: WriteOnlyMarks, aggregates: List<AggregateManifest>) {
         marks.requireTaken()

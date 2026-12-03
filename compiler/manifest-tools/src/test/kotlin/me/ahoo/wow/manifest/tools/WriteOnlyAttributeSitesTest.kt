@@ -282,8 +282,8 @@ class AttrJavaNonBooleanIs : JavaAccessSites.NonBooleanIs()
  * under a mark it does not take, which the write-only marks refuse ([MARKS], #7835); and one the generation builds
  * ([BUILDS]), `@JsonIgnore` and a plain function among them. Of those, a getter-only member marked `WRITE_ONLY`, which
  * Wow's JSON neither reads nor writes, and a function returning a write-only field's value that Jackson makes no getter
- * of (`gettable`, a synthetic `getVault`) the processor refuses by their marks ([Row.processorRefuses];
- * [AccessAttributeLayersTest] runs both over one source).
+ * of (`gettable`, a synthetic `getVault`) the processor refuses by their marks ([AccessAttributeLayersTest] runs both
+ * over one source, the processor's verdicts its own).
  *
  * Two of the processor's rows are none here: `@field:JsonProperty(access = Marks.access)`, a non-constant argument KSP
  * read no value of, is no Kotlin that compiles; and a field marked with a bundle that bundles itself, whose
@@ -299,7 +299,7 @@ class WriteOnlyAttributeSitesTest {
             MARKS -> refusal.assert().describedAs(row.toString())
                 .contains("Write-only marks Wow's JSON does not take:", "${row.state.name}.${row.property}")
             READ -> refusal.assert().describedAs(row.toString())
-                .contains(REFUSED, named(row.state, row.attribute, row.member, row.property))
+                .contains(REFUSED, named(row.state, row.member, row.property))
         }
     }
 
@@ -307,21 +307,17 @@ class WriteOnlyAttributeSitesTest {
     enum class Here { READ, MARKS, BUILDS }
 
     /**
-     * A row: the [state], its [attribute] and [member] (`property region`, `function getVault`), whether the model
-     * processor refuses it, and what the generation alone does with it; [property] is the property, by Jackson's
-     * internal name, a [READ] or a [MARKS] row names.
+     * A row: the [state], its [attribute] and [member] (`property region`, `function getVault`), and what the generation
+     * alone does with it; [property] is the property, by Jackson's internal name, a [READ] or a [MARKS] row names.
      */
     data class Row(
         val state: Class<*>,
         val attribute: String,
         val member: String,
-        val processorRefuses: Boolean,
         val here: Here,
         val property: String = attribute,
     ) {
-        override fun toString(): String =
-            "${state.simpleName}.$attribute: the processor ${if (processorRefuses) "refuses" else "takes"} it, " +
-                "the generation alone: $here"
+        override fun toString(): String = "${state.simpleName}.$attribute: $here"
     }
 
     companion object {
@@ -330,14 +326,14 @@ class WriteOnlyAttributeSitesTest {
             attribute: String,
             member: String = "property $attribute",
             property: String = attribute,
-        ) = Row(state, attribute, member, processorRefuses = true, here = READ, property = property)
+        ) = Row(state, attribute, member, here = READ, property = property)
 
-        /** A getter-only member marked write-only, which Wow's JSON neither reads nor writes: the processor's alone. */
+        /** A member the generation alone builds, which the processor refuses by its marks. */
         private fun marked(state: Class<*>, attribute: String, member: String = "property $attribute") =
-            Row(state, attribute, member, processorRefuses = true, here = BUILDS)
+            Row(state, attribute, member, here = BUILDS)
 
         private fun accepted(state: Class<*>, attribute: String, here: Here = BUILDS, property: String = attribute) =
-            Row(state, attribute, "property $attribute", processorRefuses = false, here = here, property = property)
+            Row(state, attribute, "property $attribute", here = here, property = property)
 
         @JvmStatic
         fun rows(): List<Row> = listOf(
