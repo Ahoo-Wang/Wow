@@ -134,7 +134,9 @@ class DatasetSensitiveIdentityTest {
     @Test
     fun `a sensitive value inside or above the identity or eventTime should be refused, naming it`() {
         fun nested(block: QueryDatasetBuilder.() -> Unit) = dataset {
-            listOf("payload", "payload.ref", "payload.phone").forEach { field(it) { types(QueryValueType.STRING) } }
+            listOf("pay", "payload", "payload.ref", "payload.phone").forEach {
+                field(it) { types(QueryValueType.STRING) }
+            }
             block()
         }
         assertThrows<IllegalArgumentException> {
@@ -158,6 +160,11 @@ class DatasetSensitiveIdentityTest {
             identity("payload.ref")
             sensitive("payload.phone", CONFIDENTIAL)
         }.identity.assert().isEqualTo(QueryField("payload.ref"))
+        // Nor is a column whose name only starts the same.
+        nested {
+            identity("pay")
+            sensitive("payload", CONFIDENTIAL)
+        }.identity.assert().isEqualTo(QueryField("pay"))
     }
 
     @Test
