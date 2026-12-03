@@ -24,8 +24,10 @@ import kotlin.reflect.KClass
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch. A level added within 10.x protects
  * no more than masking: one that protects more than [CONFIDENTIAL] is not added before a major version, since every node
- * would have to read it first. So a reader that meets a level it does not know reads it as [CONFIDENTIAL], the strongest
- * it enforces, masked and never compared, and never protects it less than the level asks.
+ * would have to read it first. So a reader of `wow_catalog` rows that meets a level it does not know reads it as
+ * [CONFIDENTIAL], the strongest it enforces, masked and never compared, and never protects it less than the level asks.
+ * A node's reader of a Manifest's schema refuses such a level (`x-wow-sensitive`) instead: a fragment of the node's own
+ * fails its start, and a scheduled command of such a schema is answered `null`.
  */
 enum class SensitivityLevel {
     /**
