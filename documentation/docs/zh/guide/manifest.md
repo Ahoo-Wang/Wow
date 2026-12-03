@@ -19,6 +19,21 @@ outline: deep
 
 补全片段时，插件还要求每个命令类和事件类只读取其写出方写出的内容：类在这里已加载，Jackson 能说明两者。命令体在它经过的每一跳（转发、命令主题、对端转交、saga 或定时器的命令、调度）都从对象重新写出，写出的是其类读取的内容；事件按 Wow 的 JSON 写出的样子存储。类读取而其写出方不写出的值会在那里丢失，可为 null 时不声不响，必填的则无法读取。所以生成 Manifest 会失败，指出载荷、属性和类读取它的位置：没有属性持有的构造函数参数、不是只写的 Kotlin `private val`、没有 getter 的 setter、被构建的类没有 getter 的构建器属性，或者没有 `@JsonAnyGetter` 的 `@JsonAnySetter`，在类本身或它持有的值中都一样。在事件上，只写属性（`@JsonProperty(access = WRITE_ONLY)`）也属此列，因为 Wow 的 JSON 在它写出的一切中都不包含它；在命令上，节点写出的命令体包含它。把值放在写出方写出的属性里，或者用 `@JsonIgnore` 忽略它并由类给出默认值。由自有反序列化器或转换器、或通过委托创建器读取的类整体读取，不会被深入检查。
 
+## 启动时 Manifest 须与模型一致 {#the-start-holds-the-manifest-to-the-models}
+
+节点把它组装出的 Manifest 与各模块构建的聚合模型逐一比较，有任何不同就不启动，并在同一个失败里列出每一处（`The Manifest and the aggregate models disagree`）：
+
+- 一方有而另一方没有的聚合；
+- 聚合的归属和 id 的来源（`@AggregateRoot(ownership, idSource)`）；
+- 它的访问属性（`@Access`），逐个比较名称、值的类型以及是否持有多个值；
+- 它退役的事件（`@AggregateRoot(retiredEvents)`）；
+- 它的命令，逐个比较名称与旧名称、如何创建聚合、是否挂载、是否为内部命令（`@InternalCommand`，以类上的标记为准）、模型是否从命令体读取聚合 id（`@AggregateId`），以及它的生命周期命令；
+- 它的事件，逐个比较名称、修订号与旧名称，两个方向都比。
+
+各个边缘按 Manifest 所说的提供服务，内核按模型所说的执行：读取一侧按 Manifest 的归属限定属主的读取，并在它的访问属性上编译访问策略，公开端口提供 Manifest 未标为内部的命令；而准入按模型的归属、访问属性和类上的标记约束命令。一份在类写着 `OWNER` 的地方写成 `TENANT` 的 Manifest，会把同一租户下所有属主的聚合答给某个属主，而这些聚合它的命令不能修改。聚合是否保存快照只由 Manifest 决定，状态修订号在运行时只由模型决定，所以这两项不比较。
+
+Wow Gradle 插件由同一模块的类生成的片段总是一致的。不一致的片段是手写的、构建之后被改过的，或由这些类的另一次构建生成的（例如更早一次构建留下的过期输出）：用模块的类重新生成它（`generateWowManifestFragment`），或让手写的片段写出类所说的内容。节点在这里只读取它自己的模块的片段，每个都来自其类所在的 jar，所以滚动升级期间并存的两个版本的节点各自与自己的类一致；对端的契约不参与比较。
+
 ## 由自定义序列化器写出的类型 {#a-type-written-by-a-custom-serializer}
 
 插件通过询问 Jackson 怎样写出一个类来得知它的 schema。它看不到类自己的序列化器（`@JsonSerialize(using = …)`）或 `@JsonValue` 的内部，所以不去猜：`generateWowManifestFragment` 停下来，要求声明它的结构。对任何种类的类，包括接口、抽象类和枚举，只要 `@JsonSerialize` 给了它自己的序列化器或转换器（注解在它自己或某个超类型上），无论这个序列化器写出什么，构建也会停下来。
