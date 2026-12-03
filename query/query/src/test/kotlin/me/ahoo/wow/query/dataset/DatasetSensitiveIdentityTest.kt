@@ -140,7 +140,10 @@ class DatasetSensitiveIdentityTest {
         profile = dataset().profile,
     )
 
-    private suspend fun admit(query: CountQuery, caller: QueryCaller = QueryCaller.IN_PROCESS): AdmittedQuery<CountQuery> =
+    private suspend fun admit(
+        query: CountQuery,
+        caller: QueryCaller = QueryCaller.IN_PROCESS,
+    ): AdmittedQuery<CountQuery> =
         QueryAdmission(ORDERS, model = QueryModel.DATASET)
             .admit(QueryOperation.COUNT, query, caller, { protectedSchema })
 
@@ -153,7 +156,8 @@ class DatasetSensitiveIdentityTest {
 
     @Test
     fun `a caller's id filters on a protected identity should be refused`() = runTest {
-        violationOf(CountQuery(IdFilter("o-1"))).assert().isEqualTo(QueryViolation.ProtectedComparison(QueryField("id")))
+        violationOf(CountQuery(IdFilter("o-1"))).assert()
+            .isEqualTo(QueryViolation.ProtectedComparison(QueryField("id")))
         violationOf(CountQuery(IdsFilter(listOf("o-1", "o-2")))).assert()
             .isEqualTo(QueryViolation.ProtectedComparison(QueryField("id")))
         // Every system field is gated alike: the owner column its schema protects too.
