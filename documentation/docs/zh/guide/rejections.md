@@ -78,7 +78,7 @@ fun onCommand(command: ReserveStock, scope: DecideScope): StockReserved? = when 
 }
 ```
 
-消息可以写任何对人有帮助的内容：金额、ID、聚合所处的状态。调用方依据错误码做判断，绝不依据消息。
+消息可以写任何对人有帮助的内容：金额、ID、聚合所处的状态。调用方依据错误码做判断，绝不依据消息。消息里不要放敏感值：停放聚合的原因会原样引用它，运维路由、控制台和停放 webhook 都会带出这个原因（[停放的聚合记录什么](./failures#what-a-parked-aggregate-records)）。
 
 `Decision.reject(code, message, extensions = …)` 附加结构化数据，客户端读取它们而不必解析消息：一个从名字到 JSON 值的映射，例如阻碍命令的那些东西的 ID。命令的结果把它们放在错误里，HTTP 回答把每一项写成 problem 的一个成员。
 

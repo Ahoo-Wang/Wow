@@ -78,7 +78,7 @@ fun onCommand(command: ReserveStock, scope: DecideScope): StockReserved? = when 
 }
 ```
 
-The message may say anything that helps a person: amounts, ids, the state the aggregate is in. Callers decide on the code, never on the message.
+The message may say anything that helps a person: amounts, ids, the state the aggregate is in. Callers decide on the code, never on the message. Put no sensitive value in it: a parked aggregate's reason quotes it as it is, and the ops routes, the console and the park webhook carry that reason ([What a parked aggregate records](./failures#what-a-parked-aggregate-records)).
 
 `Decision.reject(code, message, extensions = …)` adds structured data a client reads instead of parsing the message: a map of names to JSON values, such as the ids of what blocks the command. The command's result carries them in its error, and an HTTP answer writes each one as a member of its problem.
 
