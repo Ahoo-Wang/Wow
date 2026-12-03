@@ -88,9 +88,13 @@ class HostPlatformRolesTest {
     }
 
     /**
-     * The same beans reach the node's command intake: a caller's request another service relayed (a record its relaying
-     * node marked) from a caller of another tenant holding one is refused there with the edge's code and words, its
-     * receipt sent to the relaying saga's context; the platform tenant's caller holding it opens the account.
+     * The same beans reach the node's command intake, every one of them: a caller's request another service relayed (a
+     * record its relaying node marked) from a caller of another tenant holding a role of either bean is refused there
+     * with the edge's code and words; the platform tenant's caller holding one opens the account.
+     *
+     * Each record asks for a rejection receipt (`replyTo`), which no relaying node writes for a caller's request (the
+     * caller's wait travels with the record instead): the receipt is only how this test reads the intake's refusal from
+     * outside the node.
      */
     @Test
     fun `every PlatformRoles bean should reach the node's intake, which refuses a relayed caller of another tenant holding one`():
@@ -107,20 +111,25 @@ class HostPlatformRolesTest {
                 val partition = Partitioner.partitionOf(ref, topics.partitions(names.commandsOf(BANK)).size)
                 topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition))
             }
+            // A role of the second bean, one only the first declares, and the platform tenant's caller.
             relay("a-1", Caller.of("acme", Scope("a-1"), "mallory", roles = listOf("store.system-writer")))
+            relay("a-3", Caller.of("acme", Scope("a-3"), "mallory", roles = listOf("catalog.viewer")))
             relay("a-2", Caller.of(Caller.PLATFORM_TENANT, Scope("a-2"), "ops", roles = listOf("catalog.admin")))
             withTimeout(10.seconds) {
-                while (topics.messages(names.receiptsOf("desk")).isEmpty() || "a-2" !in host.decided.ids) {
+                while (topics.messages(names.receiptsOf("desk")).size < 2 || "a-2" !in host.decided.ids) {
                     delay(5)
                 }
             }
-            val receipt = topics.messages(names.receiptsOf("desk")).single()
-            val refused = CommandMessages.rejectedOf(EnvelopeCodec.decode(receipt.value))
-            refused.ref.id.assert().isEqualTo("a-1")
-            refused.error.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-            refused.error.message.assert().isEqualTo(
-                "The caller of tenant acme holds store.system-writer, a platform role, which counts only for a " +
-                    "caller of tenant (platform).",
+            val refusals = topics.messages(names.receiptsOf("desk"))
+                .map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)) }
+                .associate { it.ref.id to (it.error.code to it.error.message) }
+            fun refusal(role: String): Pair<String, String> {
+                val message = "The caller of tenant acme holds $role, a platform role, which counts only for a caller " +
+                    "of tenant (platform)."
+                return FrameworkCodes.AUTH_FORBIDDEN to message
+            }
+            refusals.assert().isEqualTo(
+                mapOf("a-1" to refusal("store.system-writer"), "a-3" to refusal("catalog.viewer")),
             )
             host.decided.ids.assert().containsExactly("a-2")
         }

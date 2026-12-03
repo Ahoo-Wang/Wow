@@ -192,8 +192,9 @@ class ServiceNodeOptions @InternalWowApi constructor(
  * command and aggregate ids, the wait ids, and the ids its decide functions and sagas take. [authorizer] is null when
  * the application gives none ([me.ahoo.wow.runtime.admission.CommandGateway.decidesOperational]). [policies] are the access
  * policies the node's kernel holds each command to, before and after deciding. [platformRoles] are the service's
- * platform roles, the ones its edge holds every caller to (#7346): its command intake holds a caller's request another
- * service relayed to them alike (#7786).
+ * platform roles, its `PlatformRoles` declarations (the host unites its beans): its command intake holds a caller's
+ * request another service relayed to them (#7786), as its edge holds every caller to them (#7346). The edge may hold
+ * more: roles its HTTP options are built with besides are the edge's alone.
  */
 @InternalWowApi
 data class AdmissionPlugins(
@@ -204,7 +205,10 @@ data class AdmissionPlugins(
     val tenants: TenantPolicy = TenantPolicy.CALLERS,
     /** The access policy of each aggregate type its commands are held to; none, the default rule decides. */
     val policies: WritePolicies = WritePolicies.NONE,
-    /** The service's platform roles, which count only for a caller of the platform tenant; none by default. */
+    /**
+     * The service's platform roles, its `PlatformRoles` declarations, which count only for a caller of the platform
+     * tenant; none by default.
+     */
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
 )
 

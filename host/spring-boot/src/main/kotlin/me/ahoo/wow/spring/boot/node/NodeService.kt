@@ -332,7 +332,8 @@ internal class NodeService {
 /**
  * The service's platform roles: every [PlatformRoles] bean united, each service's declaration and an integration's
  * (#7346). The node's command intake holds a caller's request another service relayed to them (#7786) and the edge
- * every caller ([me.ahoo.wow.spring.boot.http.NodePublicPort]), so the two refuse by one set.
+ * every caller ([me.ahoo.wow.spring.boot.http.NodePublicPort]): the set the two share is these beans'. Roles a
+ * `WowHttpOptions` is built with besides them are the edge's alone.
  */
 internal fun platformRolesOf(roles: ObjectProvider<PlatformRoles>): PlatformRoles =
     roles.orderedStream().toList().fold(PlatformRoles.NONE, PlatformRoles::plus)

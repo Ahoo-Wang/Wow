@@ -80,7 +80,7 @@ internal class ServiceCommandAdmission(
      */
     private val authorizer: CommandAuthorizer,
     /**
-     * The service's platform roles, the ones its edge holds every caller to
+     * The service's platform roles, its `PlatformRoles` declarations
      * ([me.ahoo.wow.runtime.node.AdmissionPlugins.platformRoles]): a caller's request a relaying node marked as one is
      * refused when its caller holds one outside the platform tenant ([callerRefusalOf], #7786).
      */

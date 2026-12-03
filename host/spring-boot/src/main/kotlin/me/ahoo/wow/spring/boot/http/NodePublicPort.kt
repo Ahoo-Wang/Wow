@@ -303,8 +303,10 @@ internal class NodePublicPort {
     internal companion object {
         /**
          * Unites every [PlatformRoles] bean, each service's declaration and an integration's, into the edge's options
-         * ([WowHttpOptions.platformRoles]), whoever defines them, as the node's intake takes them ([platformRolesOf]):
-         * a caller of another tenant than the platform's that holds one is refused on every route (#7346).
+         * ([WowHttpOptions.platformRoles]), whoever defines them, beside the roles the options were built with: a
+         * caller of another tenant than the platform's that holds one is refused on every route (#7346). The beans'
+         * roles are the set the node's intake takes too ([platformRolesOf], #7786); the options' own are the edge's
+         * alone.
          */
         @Bean
         @JvmStatic

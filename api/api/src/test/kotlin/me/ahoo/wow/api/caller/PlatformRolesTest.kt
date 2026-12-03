@@ -60,6 +60,21 @@ class PlatformRolesTest {
     }
 
     @Test
+    fun `the tenant and the roles should be compared exactly, letter case and spaces included`() {
+        val roles = PlatformRoles.of("stock.admin")
+        listOf("(Platform)", " (platform)", "(platform) ").forEach { tenant ->
+            roles.refusalOf(Caller.of(tenantId = tenant, roles = listOf("stock.admin"))).assert().describedAs(tenant)
+                .isEqualTo(
+                    "The caller of tenant $tenant holds stock.admin, a platform role, which counts only for a caller " +
+                        "of tenant (platform).",
+                )
+        }
+        listOf("Stock.Admin", "stock.admin ", " stock.admin").forEach { role ->
+            roles.refusalOf(Caller.of(tenantId = "acme", roles = listOf(role))).assert().describedAs(role).isNull()
+        }
+    }
+
+    @Test
     fun `a platform role is named`() {
         assertThrows<IllegalArgumentException> { PlatformRoles.of("catalog.admin", " ") }
     }
