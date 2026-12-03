@@ -28,6 +28,7 @@ import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
+import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
@@ -286,11 +287,7 @@ internal object AggregateIdResolver {
             property.hasAnnotation(AGGREGATE_ID) || property.getter?.hasAnnotation(AGGREGATE_ID) == true
         }
 
-    private fun com.google.devtools.ksp.symbol.KSAnnotation.qualifiedName(): String? =
-        annotationType.resolve().declaration.qualifiedName?.asString()
-
-    internal fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean =
-        annotations.any { it.qualifiedName() == qualifiedName }
+    internal fun KSAnnotated.hasAnnotation(qualifiedName: String): Boolean = annotations.any { it.isOf(qualifiedName) }
 
     /** The name of the property 9.x took a command's aggregate id from when no property was marked. */
     private const val ID = "id"

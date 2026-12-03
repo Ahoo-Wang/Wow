@@ -346,6 +346,8 @@ class ImportCutoverChainTest {
                                 state = aggregate.state,
                                 commands = decided + lifecycle(context.name, aggregate.name),
                                 events = aggregate.events,
+                                // The event the order's model retired, as the build writes its `retiredEvents`.
+                                retired = if (aggregate.name == "order") listOf("OrderArchived") else aggregate.retired,
                             )
                         },
                         published = listOf(

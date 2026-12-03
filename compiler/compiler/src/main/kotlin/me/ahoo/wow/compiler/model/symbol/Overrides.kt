@@ -14,8 +14,10 @@
 package me.ahoo.wow.compiler.model.symbol
 
 import com.google.devtools.ksp.symbol.KSAnnotation
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
+import com.google.devtools.ksp.symbol.KSTypeAlias
 
 /**
  * This property and the declarations it overrides, nearest first: where its annotations are written, which every
@@ -59,6 +61,20 @@ internal fun KSFunctionDeclaration.handlerName(where: String, problems: MutableL
 
 private const val NAME = "me.ahoo.wow.api.annotation.Name"
 
-/** Whether this annotation is of the annotation class [qualifiedName]. */
+/**
+ * The annotation class this annotation is of, a type alias it is written through (`typealias Platform =
+ * InternalCommand`, `@Platform`) followed to the class it names, at any depth. The class file holds the class's
+ * annotation whichever name the source writes, and the node reads that, so [isOf] and the resolvers' `hasAnnotation`
+ * read an annotation by its class through this.
+ */
+internal fun KSAnnotation.annotationClass(): KSDeclaration {
+    var declaration = annotationType.resolve().declaration
+    while (declaration is KSTypeAlias) {
+        declaration = declaration.type.resolve().declaration
+    }
+    return declaration
+}
+
+/** Whether this annotation is of the annotation class [qualifiedName], written by its name or through a type alias. */
 internal fun KSAnnotation.isOf(qualifiedName: String): Boolean =
-    annotationType.resolve().declaration.qualifiedName?.asString() == qualifiedName
+    annotationClass().qualifiedName?.asString() == qualifiedName

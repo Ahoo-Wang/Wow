@@ -30,6 +30,7 @@ outline: deep
 | 契约与其 api 模块的类型版本不一致 | 一个上下文的契约所列的类，类路径上只有一部分：一个版本的契约配上另一个版本的类型，Maven 构建分别解析两者时就可能这样 | 依赖 api 模块的同一个版本，它的 jar 与分类器 `contract` 一起（[构建因契约失败](#a-build-fails-over-contracts)） |
 | The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 类路径上节点自己的某个片段指名了它自己的 `$defs` 没有的 schema，即使另一个片段持有它：最常见的是由较早版本的 Wow Gradle 插件补全的片段，它可能缺少订阅按类型接收的对端事件的 schema，或者它所定时的命令的 schema；其次是不由构建写出的片段，手写的，或者构建之后被改过的。构建同样会拒绝这样的片段。对端的契约不受此约束 | 用这个版本的 Wow Gradle 插件（`me.ahoo.wow`）重新构建该模块，它会写出片段所指名的每个 schema；或者给手写的片段补上它指名的 schema（[Manifest](../guide/manifest)） |
 | The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 节点自己的某个片段没有以 `#/$defs/<key>` 的形式指名状态、命令或事件的 schema（写成了裸名字、另一个文档的指针或者 URL），而构建从不这样写 | 用 Wow Gradle 插件生成这个片段，或者把每个这样的 schema 写成 `#/$defs/<key>`，`<key>` 是它的 schema 在片段 `$defs` 中的键 |
+| The Manifest and the aggregate models disagree: … | 节点由各模块片段合并出的 Manifest 对某个聚合的说法与其模块构建的模型不同：归属、id 来源、访问属性或退役的事件，或某个命令、事件的名称、旧名称、创建方式、挂载、内部标记（`@InternalCommand`）或 id 属性（`@AggregateId`），每一行指明聚合以及两边各自的说法。Wow Gradle 插件由同一模块的类生成的片段与这些类一致，所以这份片段不属于这些类：它是手写的、构建之后被改过的，或由这些类的另一次构建生成的，例如过期的输出，或针对它所指名的命令类所在模块的另一个版本构建的领域模块（内部标记取自节点加载的类） | 用模块的类重新生成片段（`generateWowManifestFragment`，对该模块做一次干净构建），或让手写的片段写出类所说的内容（[Manifest 与兼容](../guide/manifest#the-start-holds-the-manifest-to-the-models)） |
 
 ## 命令超时 {#commands-time-out}
 
