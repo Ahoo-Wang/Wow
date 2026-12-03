@@ -64,8 +64,8 @@ private const val NAME = "me.ahoo.wow.api.annotation.Name"
 /**
  * The annotation class this annotation is of, a type alias it is written through (`typealias Platform =
  * InternalCommand`, `@Platform`) followed to the class it names, at any depth. The class file holds the class's
- * annotation whichever name the source writes, and the node reads that, so every reader of an annotation here reads
- * it by its class.
+ * annotation whichever name the source writes, and the node reads that, so [isOf] and the resolvers' `hasAnnotation`
+ * read an annotation by its class through this.
  */
 internal fun KSAnnotation.annotationClass(): KSDeclaration {
     var declaration = annotationType.resolve().declaration
