@@ -369,7 +369,7 @@ object ManifestTools {
             (if (allowed) "breaking changes allowed (a later major, or an open pre-release)" else "breaking changes fail") +
             "\n"
 
-    /** The Gradle property that lets [recordBaseline] record a break within its line: for pre-releases. */
+    /** The Gradle property that lets [recordBaseline] record a break within its line, on any version. */
     const val ALLOW_BREAKING = "wow.manifest.allowBreaking"
 
     /**
