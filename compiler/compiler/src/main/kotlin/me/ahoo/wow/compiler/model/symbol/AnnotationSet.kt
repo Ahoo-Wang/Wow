@@ -196,7 +196,7 @@ internal object AnnotationSet {
         named: String? = null,
     ): List<String> = nameProblems(annotated, where, named) +
         annotated.annotations.mapNotNull { annotation ->
-            val declaration = annotation.annotationClass()
+            val declaration = annotation.annotationType.resolve().declaration
             val qualifiedName = declaration.qualifiedName?.asString() ?: return@mapNotNull null
             if (!qualifiedName.startsWith("$PACKAGE.")) {
                 return@mapNotNull null

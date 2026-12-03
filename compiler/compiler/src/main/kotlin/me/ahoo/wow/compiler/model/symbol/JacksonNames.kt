@@ -319,7 +319,7 @@ private fun KSAnnotation.accessOf(
     seen: Set<KSDeclaration>,
 ): String? {
     if (isOf(JsonProperty::class.java.name)) return holder.argumentsOf(JsonProperty::class, problems)?.enumName(ACCESS)
-    val bundle = annotationClass()
+    val bundle = annotationType.resolve().declaration
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.annotations.lastAccess(bundle, problems, seen + bundle)
 }
@@ -340,7 +340,7 @@ private fun KSAnnotated.anyGetterMark(problems: MutableList<String>): Boolean? =
 
 /** The `enabled` of the `@JsonAnyGetter` this annotation bundles, at any depth; null when it bundles none. */
 private fun KSAnnotation.bundledAnyGetter(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
-    val bundle = annotationClass()
+    val bundle = annotationType.resolve().declaration
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED)
         ?: bundle.annotations.firstNotNullOfOrNull { it.bundledAnyGetter(problems, seen + bundle) }
@@ -356,7 +356,7 @@ private fun KSAnnotated.ignoreMark(problems: MutableList<String>): Boolean? =
  * depth ([seen] the bundles already on the way); null when it bundles none.
  */
 private fun KSAnnotation.bundledIgnore(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
-    val bundle = annotationClass()
+    val bundle = annotationType.resolve().declaration
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE)
         ?: bundle.annotations.firstNotNullOfOrNull { it.bundledIgnore(problems, seen + bundle) }

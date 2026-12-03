@@ -25,7 +25,6 @@ import me.ahoo.wow.api.annotation.ErrorCode
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
-import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.ErrorManifest
 import java.io.File
@@ -147,7 +146,7 @@ internal object ErrorCodeResolver {
             .filterIsInstance<KSClassDeclaration>()
             .firstOrNull { declaration ->
                 declaration.annotations.any {
-                    it.isOf(AGGREGATE_ROOT)
+                    it.annotationType.resolve().declaration.qualifiedName?.asString() == AGGREGATE_ROOT
                 }
             }?.sourceName()
 
