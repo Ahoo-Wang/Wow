@@ -280,3 +280,29 @@ class ReadWriteOverNeitherPin(val sku: String) : NeitherShelf() {
     @get:JsonProperty(access = READ_WRITE)
     override var pin: String = ""
 }
+
+/** `READ_ONLY` on the getter, `WRITE_ONLY` on the setter, which Jackson's description for reading alone holds. */
+class ReadOnlyGetterSetterPin(val sku: String) {
+    @get:JsonProperty(access = READ_ONLY)
+    @set:JsonProperty(access = WRITE_ONLY)
+    var pin: String = ""
+}
+
+/** A superclass whose PIN's setter is write-only. */
+open class SetterShelf {
+    @set:JsonProperty(access = WRITE_ONLY)
+    open var pin: String = ""
+}
+
+/** A PIN overriding a superclass's write-only setter under its own `READ_WRITE` getter: Jackson merges the marks. */
+class MergedSetterPin(val sku: String) : SetterShelf() {
+    @get:JsonProperty(access = READ_WRITE)
+    override var pin: String = ""
+}
+
+/** `WRITE_ONLY` on the field, `READ_ONLY` on the setter: Jackson neither reads the PIN nor writes it. */
+class WriteOnlyFieldReadOnlySetterPin(val sku: String) {
+    @field:JsonProperty(access = WRITE_ONLY)
+    @set:JsonProperty(access = READ_ONLY)
+    var pin: String = ""
+}

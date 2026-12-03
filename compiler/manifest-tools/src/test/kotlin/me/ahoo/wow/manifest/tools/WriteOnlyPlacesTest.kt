@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_WRITE
 import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
@@ -29,6 +30,7 @@ import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
@@ -93,6 +95,12 @@ class MixedCardPin(val sku: String) : MixedPinMethod {
     var pin: String = ""
 }
 
+/** A state whose any-getter's values are a class whose PIN's mark Wow's JSON does not take. */
+class UntakenPinExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, ReadWriteGetterPin> = mapOf("a" to ReadWriteGetterPin("v").apply { pin = "p" })
+}
+
 /** A command paying by a method with a write-only PIN. */
 class PayPin(val sku: String, val method: PinMethod)
 
@@ -101,7 +109,8 @@ class PayMixedPin(val sku: String, val method: MixedPinMethod)
 
 /**
  * The PIN of [WriteOnlySitesTest] reached otherwise than as a payload's own property (#7835): a property's type and a
- * list's element of a state, a member a state unwraps, and a polymorphic subtype a command holds. A write-only PIN is
+ * list's element of a state, a member a state unwraps, a polymorphic subtype a command holds, and an any-getter's
+ * value. A write-only PIN is
  * `writeOnly` where its class is described, and one whose mark Wow's JSON does not take stops the generation, naming
  * the class that holds it. What Wow's JSON does is run: a body read in, the object written back.
  */
@@ -116,14 +125,26 @@ class WriteOnlyPlacesTest {
         val written = place.written(WowJson.mapper.valueToTree(instance)).has("pin")
         written.assert().describedAs("$place: written").isEqualTo(place.refused)
         if (place.refused) {
+            val pin = place.described.name + ".pin"
             assertThrownBy<IllegalStateException> { complete(place) }
                 .hasMessageContaining("Write-only marks Wow's JSON does not take:")
-                .hasMessageContaining("${place.described.name}.pin, marked WRITE_ONLY on ")
+                .hasMessageContaining("$pin, marked WRITE_ONLY on the field $pin")
         } else {
             val described = find(complete(place).defs, place.described.name)
             described.assert().describedAs("$place: described").isNotNull()
             ((described!!["properties"] as Map<*, *>)["pin"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
         }
+    }
+
+    @Test
+    fun `an any-getter's value whose mark Wow's JSON does not take stops the generation`() {
+        // Wow's JSON writes the value's PIN under the any-getter's key, and its class is described for the build.
+        WowJson.mapper.valueToTree<JsonNode>(UntakenPinExtras("s"))["a"]["pin"].asString().assert().isEqualTo("p")
+        val pin = ReadWriteGetterPin::class.java.name + ".pin"
+        assertThrownBy<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(UntakenPinExtras::class.java))
+        }.hasMessageContaining("Write-only marks Wow's JSON does not take:")
+            .hasMessageContaining("$pin, marked WRITE_ONLY on the field $pin")
     }
 
     /**

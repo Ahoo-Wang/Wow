@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnGetter
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnOverridingSetter
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OnSetter
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.OwnCreator
+import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.Placed
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.Plain
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.ReadWriteGetter
 import me.ahoo.wow.manifest.tools.JavaWriteOnlySites.SetterOnly
@@ -152,11 +153,22 @@ class WriteOnlySitesTest {
         private const val JAVA = "Java,"
 
         /** A site whose PIN Wow's JSON reads and writes, refused for a write-only mark Wow's JSON does not take. */
-        private fun untaken(name: String, type: Class<*>, carried: Boolean = true, on: String = "") =
-            Site(name, type, BOTH, carried, untaken = true, markedOn = on)
+        private fun untaken(name: String, type: Class<*>, on: (Class<*>) -> String, carried: Boolean = true) =
+            Site(name, type, BOTH, carried, untaken = true, markedOn = on(type))
 
-        private const val TOOLS = "me.ahoo.wow.manifest.tools"
-        private const val JAVA_SITES = "JavaWriteOnlySites"
+        /** Where the refusal says the mark of the PIN of [type] stands, on its field. */
+        private fun field(type: Class<*>) = "the field ${type.name}.pin"
+
+        /** Where the refusal says the mark of the PIN of [type] stands, on its setter or one it overrides. */
+        private fun setter(type: Class<*>) = "the method ${type.name}.setPin or one it overrides"
+
+        /** Where the refusal says the mark stands, on the parameter [index] of the class's constructor. */
+        private fun parameter(index: Int): (Class<*>) -> String =
+            { "the parameter $index of the constructor of ${it.name}" }
+
+        /** Where the refusal says the mark stands, on the first parameter of the constructor of [supertype]. */
+        private fun placed(supertype: Class<*>): (Class<*>) -> String =
+            { "${parameter(0)(supertype)}, where ${supertype.name} reads it" }
 
         private val SITES: List<Site> = listOf(
             Site("$KOTLIN no mark", PlainPin::class.java, BOTH),
@@ -177,41 +189,58 @@ class WriteOnlySitesTest {
             Site("$KOTLIN an interface's getter it overrides", InterfaceGetterPin::class.java, READS),
             Site("$KOTLIN an abstract class's getter it overrides", SuperclassGetterPin::class.java, READS),
             Site("$KOTLIN a superclass's field it inherits", InheritedFieldPin::class.java, READS),
-            untaken(
-                "$KOTLIN a superclass's field it declares anew",
-                RedeclaredFieldPin::class.java,
-                on = "the field $TOOLS.PinShelf.pin, where $TOOLS.PinShelf reads it and writes none of it",
-            ),
+            untaken("$KOTLIN a superclass's field it declares anew", RedeclaredFieldPin::class.java, {
+                "${field(PinShelf::class.java)}, where ${PinShelf::class.java.name} reads it and writes none of it"
+            }),
+            // Marks the guard does not see, as Jackson's descriptions hold them: built, written and unmarked. The
+            // superclass's READ_WRITE getter has its WRITE_ONLY field written there, and the class declares it anew.
             Site("$KOTLIN a READ_WRITE superclass's field declared anew", RedeclaredMixedPin::class.java, BOTH),
-            // Not refused: the superclass, whose getter is marked, neither reads the PIN nor writes it.
+            // The superclass, whose getter is marked WRITE_ONLY, neither reads the PIN nor writes it.
             Site("$KOTLIN a superclass's PIN neither read nor written", ReadWriteOverNeitherPin::class.java, BOTH),
             Site("$KOTLIN inherited, its own constructor's parameter", OwnCreatorPin::class.java, READS),
             untaken(
                 "$KOTLIN inherited, the declaring class's parameter",
                 DeclaringCreatorPin::class.java,
-                on = "the parameter 0 of the constructor of $TOOLS.PinPlaced, where $TOOLS.PinPlaced reads it",
+                placed(PinPlaced::class.java),
             ),
-            untaken("$KOTLIN a generic superclass's parameter", GenericDeclaringCreatorPin::class.java),
             untaken(
-                "$KOTLIN getter READ_WRITE, field WRITE_ONLY",
-                ReadWriteGetterPin::class.java,
-                on = "the field $TOOLS.ReadWriteGetterPin.pin",
+                "$KOTLIN a generic superclass's parameter",
+                GenericDeclaringCreatorPin::class.java,
+                placed(PlacedValue::class.java),
             ),
-            untaken("$KOTLIN getter READ_WRITE, lateinit field WRITE_ONLY", LateinitPin::class.java),
-            untaken("$KOTLIN interface's getter READ_WRITE, field WRITE_ONLY", InterfaceReadWritePin::class.java),
-            // Jackson merges the interface's mark into the class's getter, whose READ_WRITE it sees alone.
+            untaken("$KOTLIN getter READ_WRITE, field WRITE_ONLY", ReadWriteGetterPin::class.java, ::field),
+            untaken("$KOTLIN getter READ_WRITE, lateinit field WRITE_ONLY", LateinitPin::class.java, ::field),
+            untaken(
+                "$KOTLIN interface's getter READ_WRITE, field WRITE_ONLY",
+                InterfaceReadWritePin::class.java,
+                ::field,
+            ),
+            // A mark the guard does not see: Jackson merges the interface's into the class's READ_WRITE getter.
             Site("$KOTLIN WRITE_ONLY getter overridden READ_WRITE", ReadWriteOverInterfacePin::class.java, BOTH),
+            untaken("$KOTLIN getter READ_WRITE, setter WRITE_ONLY", ReadWriteGetterSetterPin::class.java, ::setter),
+            // Jackson's description for writing drops the setter under the READ_ONLY getter; that for reading holds it.
             untaken(
-                "$KOTLIN getter READ_WRITE, setter WRITE_ONLY",
-                ReadWriteGetterSetterPin::class.java,
-                on = "the method $TOOLS.ReadWriteGetterSetterPin.setPin",
+                "$KOTLIN getter READ_ONLY, setter WRITE_ONLY",
+                ReadOnlyGetterSetterPin::class.java,
+                ::setter,
+                carried = false,
             ),
-            untaken("$KOTLIN field READ_WRITE, parameter WRITE_ONLY", ReadWriteFieldPin::class.java),
-            untaken("$KOTLIN getter READ_ONLY, field WRITE_ONLY", ReadOnlyGetterPin::class.java, carried = false),
+            // The superclass's setter's mark, merged into the override, which carries none in its source.
+            untaken("$KOTLIN a superclass's setter WRITE_ONLY, overridden", MergedSetterPin::class.java, ::setter),
+            untaken("$KOTLIN field READ_WRITE, parameter WRITE_ONLY", ReadWriteFieldPin::class.java, parameter(1)),
+            untaken("$KOTLIN getter READ_ONLY, field WRITE_ONLY", ReadOnlyGetterPin::class.java, ::field, false),
             Site("$KOTLIN getter AUTO, field WRITE_ONLY", AutoGetterPin::class.java, READS),
             // The body a node writes carries a PIN the class does not read (#7835's "Found, not fixed").
             Site("$KOTLIN getter WRITE_ONLY, field READ_ONLY", ReadOnlyFieldPin::class.java, NEITHER, carried = true),
             Site("$KOTLIN field READ_ONLY", ReadOnlyPin::class.java, WRITES),
+            // Marked write-only on main by the field's mark; Jackson neither reads it nor writes it: plain here. The
+            // body a node writes carries it, as the row above (#7835's "Found, not fixed").
+            Site(
+                "$KOTLIN field WRITE_ONLY, setter READ_ONLY",
+                WriteOnlyFieldReadOnlySetterPin::class.java,
+                NEITHER,
+                carried = true,
+            ),
             Site("$KOTLIN an ignored getter, a named setter", SplitIgnoredPin::class.java, READS, carried = false),
             Site("$KOTLIN a private constructor property", PrivatePin::class.java, READS, carried = false),
             Site("$KOTLIN the parameter beside an ignored field", IgnoredPin::class.java, READS),
@@ -221,17 +250,17 @@ class WriteOnlySitesTest {
             Site("$JAVA the setter", OnSetter::class.java, READS),
             Site("$JAVA a setter overriding the superclass's", OnOverridingSetter::class.java, READS),
             Site("$JAVA the creator's parameter", OnCreator::class.java, READS),
-            untaken(
-                "$JAVA a factory's parameter",
-                OnFactory::class.java,
-                on = "the parameter 1 of $TOOLS.$JAVA_SITES\$OnFactory.of",
-            ),
-            untaken("$JAVA getter READ_WRITE, field WRITE_ONLY", ReadWriteGetter::class.java),
+            untaken("$JAVA a factory's parameter", OnFactory::class.java, { "the parameter 1 of ${it.name}.of" }),
+            untaken("$JAVA getter READ_WRITE, field WRITE_ONLY", ReadWriteGetter::class.java, ::field),
             Site("$JAVA an interface's getter it overrides", InterfaceGetter::class.java, READS),
             Site("$JAVA an abstract class's getter it overrides", SuperclassGetter::class.java, READS),
             Site("$JAVA a setter and no getter", SetterOnly::class.java, READS, carried = false),
             Site("$JAVA inherited, its own creator's parameter", OwnCreator::class.java, READS),
-            untaken("$JAVA inherited, the declaring class's parameter", DeclaringCreator::class.java),
+            untaken(
+                "$JAVA inherited, the declaring class's parameter",
+                DeclaringCreator::class.java,
+                placed(Placed::class.java),
+            ),
         )
 
         @JvmStatic

@@ -43,7 +43,8 @@ package me.ahoo.wow.api.annotation
  * - **Never a write-only value**: no read answers a write-only property (`@JsonProperty(access = WRITE_ONLY)`) and no
  *   published stream carries it, so the compiler refuses a member marked write-only, by its marks alone: on its
  *   field, getter, setter or the state's primary constructor's parameter, or that overrides a member so marked, or the
- *   getter Jackson joins to such a field.
+ *   getter Jackson joins to such a field. A mark Wow's JSON does not take (a `WRITE_ONLY` field under a `READ_WRITE`
+ *   getter) the compiler does not refuse; generating the Manifest refuses the state.
  * - **Its name**: [name], else the member's name (a function's name as written). It is how the Manifest, the
  *   generated attribute references and the stored records name the attribute: lower camel case, a lower-case letter
  *   then letters and digits, at most 40 characters (`me.ahoo.wow.manifest.AccessAttributeName`), unique within the

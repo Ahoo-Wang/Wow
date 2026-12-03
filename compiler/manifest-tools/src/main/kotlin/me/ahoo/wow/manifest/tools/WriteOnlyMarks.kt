@@ -37,20 +37,26 @@ import java.util.concurrent.ConcurrentSkipListMap
  *
  * A property Wow's JSON writes is not write-only, and a `WRITE_ONLY` mark of it is one Wow's JSON does not take: every
  * read would answer the value and every published stream carry it, though its author marked it to be answered by
- * none. The generation refuses each such property, of every class it describes (a state, an event, a command and what
- * they hold), naming where the mark stands ([problems]), when
+ * none. The generation refuses each such property, of every class it describes (a state, an event, a command, what
+ * they hold and an any-getter's values), naming where the mark stands ([problems]), when Jackson's own descriptions
+ * still hold the mark:
  *
- * - a member Jackson holds for it, in its description for reading or for writing (the field, the getter, the setter,
- *   the creator's parameter), says `WRITE_ONLY` by Jackson's own annotation introspector: a `WRITE_ONLY` field under a
- *   `READ_WRITE` or `READ_ONLY` getter, a `WRITE_ONLY` setter under a `READ_WRITE` getter, a `WRITE_ONLY` parameter
- *   beside a `READ_WRITE` field;
+ * - a member Jackson holds for the property in the class's description for reading or for writing (the field, the
+ *   getter, the setter, the creator's parameter) says `WRITE_ONLY` by Jackson's own annotation introspector: a
+ *   `WRITE_ONLY` field under a `READ_WRITE` or `READ_ONLY` getter, a `WRITE_ONLY` setter under a `READ_WRITE` or
+ *   `READ_ONLY` getter, a `WRITE_ONLY` parameter beside a `READ_WRITE` field;
  * - or a supertype's own descriptions take the property as write-only, by such a member of theirs: a superclass's
  *   constructor parameter so marked, which is not the class's creator, or a superclass's field so marked that the
  *   class declares anew.
  *
- * A mark Jackson does not see in either is neither: a write-only bundle declared before a rename, which the language
- * replaces by the rename's `@JsonProperty`; an interface's write-only getter that the class overrides with a
- * `READ_WRITE` one, which Jackson merges into the class's getter, `READ_WRITE`.
+ * The guard is what those descriptions hold, and no second reading of the annotations: a mark Jackson has dropped
+ * before it describes the class is not seen, and the class builds, written and unmarked. For example: a write-only
+ * bundle declared before a rename, whose `@JsonProperty` Jackson's collector replaces by the one declared last; an
+ * interface's or a superclass's getter the class overrides with its own `@JsonProperty`, `READ_WRITE` or plain; a
+ * superclass's `WRITE_ONLY` field under a `READ_WRITE` superclass getter, declared anew; a superclass's `WRITE_ONLY`
+ * constructor parameter beside a `READ_WRITE` superclass getter or field; a `WRITE_ONLY` setter beside a `READ_ONLY`
+ * creator's parameter; the primary constructor's parameter where a secondary `@JsonCreator` is the creator; a
+ * computed property's `WRITE_ONLY` setter or parameter, which no field of the schema stands for.
  *
  * One per generation, so the classes of the project's class loader it keeps go with that generation.
  */
@@ -131,7 +137,8 @@ internal class WriteOnlyMarks {
             is AnnotatedConstructor -> "the parameter ${member.index} of the constructor of ${owner.declaringClass.name}"
             else -> "the parameter ${member.index} of ${owner.declaringClass.name}.${owner.name}"
         }
-        is AnnotatedMethod -> "the method ${member.declaringClass.name}.${member.name}"
+        // Jackson merges a method's marks with those of the methods it overrides into one member.
+        is AnnotatedMethod -> "the method ${member.declaringClass.name}.${member.name} or one it overrides"
         else -> "the field ${member.declaringClass.name}.${member.name}"
     }
 
@@ -155,8 +162,9 @@ internal class WriteOnlyMarks {
         fun problem(problems: List<String>): String =
             "Write-only marks Wow's JSON does not take: ${problems.joinToString("; ")}. Wow's JSON writes each such " +
                 "property, so every read would answer it and every published stream carry it, though its mark says " +
-                "no read does (#7835). If the value is a secret, put the mark where Jackson takes it, on the getter " +
-                "or on the class's own creator's parameter, and Wow's JSON writes none of it; if it is not, remove " +
-                "the mark."
+                "no read does (#7835). If the value is a secret, leave one write-only mark where Jackson takes it, " +
+                "on the getter or on the class's own creator's parameter, and no other access mark of the property " +
+                "saying otherwise (a READ_WRITE or READ_ONLY getter, field, setter or parameter): Wow's JSON then " +
+                "writes none of it. If it is not, remove the mark."
     }
 }
