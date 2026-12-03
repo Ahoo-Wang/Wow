@@ -70,6 +70,31 @@ class ClickHouseCatalogIntegrationTest {
         sensitive.getString("path").assert().isEqualTo("phone")
         sensitive.getString("level").assert().isEqualTo("display")
         sensitive.getString("mask").assert().isEqualTo("""{"keepPrefix":3,"keepSuffix":4}""")
+        val stateDeclared = client.queryAll(
+            "SELECT path FROM $database.wow_catalog FINAL ARRAY JOIN declared_paths AS path " +
+                "WHERE `table` = 'crm_member_state' ORDER BY path",
+        ).map { it.getString("path") }
+        stateDeclared.assert().contains("state.phone", "state.address.street", "state.cards.{key}")
+        client.queryAll(
+            "SELECT length(declared_paths) AS n FROM $database.wow_catalog FINAL " +
+                "WHERE `table` = 'crm_member_state_flat'",
+        ).single().getLong("n").assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a pre-existing wow_catalog without declared_paths should gain the column under ddl auto`(): Unit = runTest {
+        val legacyColumns = ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
+        execute(
+            "CREATE TABLE $database.wow_catalog (" +
+                legacyColumns.joinToString(", ") { "`${it.name}` ${it.type}" } +
+                ") ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
+        )
+        sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        val stateDeclared = client.queryAll(
+            "SELECT path FROM $database.wow_catalog FINAL ARRAY JOIN declared_paths AS path " +
+                "WHERE `table` = 'crm_member_state' ORDER BY path",
+        ).map { it.getString("path") }
+        stateDeclared.assert().contains("state.phone", "state.cards.{key}")
     }
 
     @Test

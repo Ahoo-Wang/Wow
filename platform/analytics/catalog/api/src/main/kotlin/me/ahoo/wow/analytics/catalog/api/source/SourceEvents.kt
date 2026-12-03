@@ -95,6 +95,7 @@ data class WowEnrichmentAdopted(
     val pending: List<String> = emptyList(),
     val created: Boolean = false,
     val fromAnalyst: Boolean = false,
+    val declaredPaths: List<String> = emptyList(),
 )
 
 /**

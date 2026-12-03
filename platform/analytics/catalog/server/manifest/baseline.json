@@ -219,7 +219,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.domain.source.SourceState",
-        "fingerprint" : "dd6436c18ca3c9c2"
+        "fingerprint" : "d189fc2c0968132c"
       },
       "snapshot" : {
         "enabled" : true
@@ -1613,6 +1613,12 @@
         "database" : {
           "type" : "string"
         },
+        "declaredPaths" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
         "engine" : {
           "type" : "string"
         },
@@ -1798,6 +1804,12 @@
         "database" : {
           "type" : "string"
         },
+        "declaredPaths" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
         "engine" : {
           "type" : "string"
         },
@@ -1874,7 +1886,7 @@
           "type" : "boolean"
         }
       },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
     },
     "me.ahoo.wow.analytics.catalog.server.CatalogSettings" : {

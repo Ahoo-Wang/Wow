@@ -309,6 +309,7 @@ class DatasetSpec {
                             SensitivityLevel.CONFIDENTIAL
                         ),
                     ),
+                    declaredPaths = members.declaredPaths,
                 ),
             )
         }

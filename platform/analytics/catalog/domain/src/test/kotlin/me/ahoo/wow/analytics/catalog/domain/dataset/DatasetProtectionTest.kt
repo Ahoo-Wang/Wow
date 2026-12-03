@@ -63,6 +63,7 @@ class DatasetProtectionTest {
         columns: List<SourceColumn>,
         sensitive: List<FieldSensitivity>,
         references: List<SourceReference> = emptyList(),
+        declaredPaths: List<String> = emptyList(),
     ): SourceState = SourceState().apply {
         val claimed = SourceSensitivity.claimed(sensitive, columns)
         onSourcing(
@@ -91,6 +92,7 @@ class DatasetProtectionTest {
                 references = references,
                 sensitivity = claimed,
                 claimed = claimed,
+                declaredPaths = declaredPaths,
             ),
         )
     }
@@ -123,6 +125,23 @@ class DatasetProtectionTest {
             SourceReference("referrerId", "crm", "member"),
             SourceReference("state.linked.{key}", "shop", "order"),
         ),
+        declaredPaths = listOf(
+            "state.phone",
+            "state.referrerId",
+            "state.cards",
+            "state.cards.{key}",
+            "state.wallets",
+            "state.wallets.{key}",
+            "state.wallets.{key}.pin",
+            "state.wallets.{key}.label",
+            "state.linked",
+            "state.linked.{key}",
+            "state.notes",
+            "state.items",
+            "state.items.number",
+            "state.main",
+            "state.main.code",
+        ),
     )
 
     private fun memberEventsSource(): SourceState = wowSource(
@@ -138,6 +157,7 @@ class DatasetProtectionTest {
         sensitive = listOf(
             FieldSensitivity("body.cards.{key}", SensitivityLevel.CONFIDENTIAL, event = "CardAdded", revision = 1),
         ),
+        declaredPaths = listOf("body.cards", "body.cards.{key}", "body.phone"),
     )
 
     private fun bound(definition: DatasetDefinition, sources: Map<String, SourceState?>): BoundDataset =
@@ -296,6 +316,7 @@ class DatasetProtectionTest {
                 FieldSensitivity("state.cards.{key}", SensitivityLevel.CONFIDENTIAL, keepSuffix = 4),
                 FieldSensitivity("state.cards.{key}.cvv", SensitivityLevel.CONFIDENTIAL),
             ),
+            declaredPaths = listOf("state.cards", "state.cards.{key}", "state.cards.{key}.cvv"),
         )
         val eventsId = DatasetFixtures.id("crm_member_events")
         val multiRevision = wowSource(
@@ -312,6 +333,7 @@ class DatasetProtectionTest {
                 ),
                 FieldSensitivity("body.phone", SensitivityLevel.CONFIDENTIAL, event = "E", revision = 2),
             ),
+            declaredPaths = listOf("body.phone"),
         )
         val overlapped = bound(
             DatasetDefinition(
@@ -445,6 +467,7 @@ class DatasetProtectionTest {
         sensitive = listOf(
             FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4),
         ),
+        declaredPaths = listOf("state.phone", "state.nickname"),
     ).apply {
         if (tightenWholeTo != null) {
             onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("state", tightenWholeTo))))
