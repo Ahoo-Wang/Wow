@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.query.annotation.QueryAlias
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
@@ -121,8 +122,10 @@ data class AliasedListsTwice(val shipping: List<AliasedAddress>, val billing: Li
 /** An event property aliased as a system field of the events model. */
 data class Stamped(@field:QueryAlias("commitTime") val at: Long)
 
-/** An alias that is the path of an access attribute the aggregate declares. */
-data class RegionAliasState(@field:QueryAlias("access.region") val area: String)
+/** An alias that is the path of an access attribute the aggregate declares, which its state's `@Access` member is. */
+data class RegionAliasState(@field:QueryAlias("access.region") val area: String) {
+    @Access fun region(): String = area
+}
 
 /**
  * The build and the reader agree on the aliases a query model refuses (#7577, as #6555 for the shapes): each shape's

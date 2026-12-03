@@ -88,11 +88,9 @@ internal class WriteOnlyMarks {
         check(problems.isEmpty()) { problem(problems) }
     }
 
-    private fun read(type: Class<*>, name: String): Boolean =
-        reading(type).findProperties().any { it.internalName == name && JacksonReads.reads(it) }
+    private fun read(type: Class<*>, name: String): Boolean = JacksonReads.reads(reading(type), name)
 
-    private fun written(type: Class<*>, name: String): Boolean =
-        writing(type).findProperties().any { it.internalName == name && JacksonReads.writes(it) }
+    private fun written(type: Class<*>, name: String): Boolean = JacksonReads.writes(writing(type), name)
 
     private fun reading(type: Class<*>): BeanDescription = reads.computeIfAbsent(type) { JacksonReads.reading(it) }
 

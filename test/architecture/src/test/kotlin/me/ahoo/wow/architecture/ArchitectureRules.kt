@@ -302,8 +302,9 @@ object ArchitectureRules {
         GRADLE_PLUGIN to setOf("manifest", "manifest-tools", "kernel", "compiler", "wow-dependencies"),
         // spi for the state fingerprint (StateJson); kernel only for the tests, which check that the fingerprint it writes
         // is the one the kernel checks a snapshot against (finding R5.A-19).
-        // openapi for generateWowOpenApi's document.
-        MANIFEST_TOOLS to setOf("manifest", "spi", "query-api", "kernel", "openapi"),
+        // openapi for generateWowOpenApi's document. compiler only for the tests, which run the model processor and then
+        // the generation over one source, as a domain module's build does (#7849).
+        MANIFEST_TOOLS to setOf("manifest", "spi", "query-api", "kernel", "openapi", "compiler"),
         // The test DSL runs a domain on the kernel, and only on it (06 §1).
         TEST_DSL to setOf("kernel"),
         // The test DSL's specs over the query engine: the test DSL stays on the kernel, and this module bridges them.
@@ -418,6 +419,8 @@ object ArchitectureRules {
         // The node never runs the contract tools, which run in the Gradle plugin's workers (D83): manifest-tools is its
         // tests' alone, which hold the hops the contract generator names to those the node accepts (#6661).
         RUNTIME to setOf("kernel", "manifest"),
+        // The tools a worker runs over a module's classes: the kernel and the compiler are their tests' alone.
+        MANIFEST_TOOLS to setOf("manifest", "spi", "query-api", "openapi"),
     )
 
     private val CONFIGURED_PROJECT_DEPENDENCY =
