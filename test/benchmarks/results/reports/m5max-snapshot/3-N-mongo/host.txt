@@ -1,30 +1,30 @@
-## up, attempt 1 2026-11-17T03:40:26-0800
-uptime:  3:40  up 3 days, 13 mins, 3 users, load averages: 45.41 37.10 25.26
-swap: total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+## up, attempt 1 2026-12-03T05:25:30-0800
+uptime:  5:25  up 10:16, 3 users, load averages: 34.65 32.87 23.49
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: 
 busiest other processes (% of one core):
-  7.8 2814 Stats
-  4.5 648 configd
-  0.9 707 WindowServer
-  0.8 911 AppleCentauriAlpha
-  0.8 778 airportd
-  0.8 63896 bash
-  0.5 922 wifip2pd
-  0.2 1431 WeChat
-allowed JVMs (% of one core): 2744 32611  0.0
+  31.8 680 WindowServer
+  7.2 3603 Antigravity Helper
+  4.8 4210 Antigravity Helper (Renderer)
+  3.0 1050 duetexpertd
+  2.5 876 sysmond
+  1.6 32029 bash
+  1.2 867 AppleCentauriAlpha
+  0.9 923 wifip2pd
+allowed JVMs (% of one core): none 
 other JVMs:
-## down 2026-11-17T03:53:47-0800
-uptime:  3:53  up 3 days, 26 mins, 3 users, load averages: 49.80 38.29 29.59
-swap: total = 1024.00M  used = 0.25M  free = 1023.75M  (encrypted)
+## down 2026-12-03T05:38:58-0800
+uptime:  5:38  up 10:30, 3 users, load averages: 28.74 26.94 24.13
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  41.9 707 WindowServer
-  5.7 898 sysmond
-  2.3 2814 Stats
-  2.0 2812 Shadowrocket
-  1.2 911 AppleCentauriAlpha
-  1.2 63896 bash
-  0.7 922 wifip2pd
-  0.5 793 symptomsd
-allowed JVMs (% of one core): 2744 32611  0.0
+  31.9 680 WindowServer
+  10.6 3603 Antigravity Helper
+  6.4 4210 Antigravity Helper (Renderer)
+  5.5 876 sysmond
+  1.9 750 symptomsd
+  1.4 32029 bash
+  1.1 867 AppleCentauriAlpha
+  0.6 923 wifip2pd
+allowed JVMs (% of one core): none 
 other JVMs:

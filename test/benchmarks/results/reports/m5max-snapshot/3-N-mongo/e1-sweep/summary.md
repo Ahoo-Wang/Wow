@@ -1,31 +1,30 @@
 # 3-N-mongo/e1-sweep: E1 (uniform), 3 node(s) on mongo
 
-Peak 19,052.3/s at 1,024 clients.
-Sustainable (the highest step with a p99 of 200 ms or less and no error): 19,052.3/s at 1,024 clients, p99 131.1 ms.
-Failed more than 1% (not a peak): 4,096 clients: 20,172.6/s answered, failed 8.8% (58,464 × 429 wow.command.busy). The throughput was still rising when the failures began.
+Peak 16,356.4/s at 1,024 clients.
+Sustainable (the highest step with a p99 of 200 ms or less and no error): 16,356.4/s at 1,024 clients, p99 151.6 ms.
+Failed more than 1% (not a peak): 4,096 clients: 16,482.4/s answered, failed 8.6% (46,304 × 429 wow.command.busy). The throughput was still rising when the failures began.
 
 Generator cores are the load generator's, of the 18 processors it had; Generator thread is its busiest thread's, in cores. A step is generator-bound at 80% of the processors or 0.9 of a core for one thread. Other CPU is the processes that are not the benchmark's, in cores, mean / max over the step's window; a step is disturbed at 2 cores on average or a foreign container at 0.5. Host CPU is every process's, OrbStack's VM among them, mean cores. Containers is each of the benchmark's containers' CPU over the step's window, mean cores (its cgroup's).
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 355.4 | 2.42 | 5.73 | 10,663 | 0 | 0.12 | 0.02 | 0.10 / 0.16 | 1.7 | mongo 0.38, kafka 0.27 | 23.2 |  |
-| 4 | 1,280.2 | 2.45 | 7.23 | 38,406 | 0 | 0.17 | 0.05 | 0.07 / 0.12 | 3.3 | mongo 0.84, kafka 0.32 | 14.3 |  |
-| 16 | 3,210.8 | 4.16 | 11.90 | 96,324 | 0 | 0.44 | 0.10 | 0.13 / 0.18 | 7.0 | mongo 1.53, kafka 0.42 | 13.8 |  |
-| 64 | 8,462.8 | 6.91 | 15.36 | 253,885 | 0 | 0.93 | 0.14 | 0.14 / 0.15 | 11.1 | mongo 2.35, kafka 0.45 | 12.6 |  |
-| 256 | 14,889.5 | 16.64 | 31.87 | 446,685 | 0 | 1.28 | 0.20 | 0.09 / 0.11 | 13.1 | mongo 3.50, kafka 0.46 | 25.2 |  |
-| 1,024 | 19,052.3 | 40.96 | 131.07 | 571,568 | 0 | 1.45 | 0.24 | 0.43 / 0.94 | 14.2 | mongo 4.52, kafka 0.48 | 33.7 |  |
-| 4,096 | 20,172.6 | 105.98 | 589.82 | 605,178 | 58,464 × http-429-wow.command.busy | 1.78 | 0.25 | 0.10 / 0.14 | 14.9 | – | 43.6 |  |
+| 1 | 365.2 | 2.73 | 5.63 | 10,955 | 0 | 0.10 | 0.02 | 0.46 / 0.61 | 2.2 | mongo 0.39, kafka 0.28 | 24.1 |  |
+| 4 | 1,186.1 | 2.70 | 7.68 | 35,582 | 0 | 0.16 | 0.04 | 0.46 / 0.58 | 3.9 | mongo 0.83, kafka 0.34 | 15.4 |  |
+| 16 | 2,979.6 | 4.61 | 12.22 | 89,387 | 0 | 0.42 | 0.09 | 0.53 / 0.60 | 6.9 | mongo 1.56, kafka 0.43 | 13.2 |  |
+| 64 | 7,012.2 | 8.16 | 18.82 | 210,367 | 0 | 0.79 | 0.13 | 0.51 / 0.69 | 10.8 | mongo 2.52, kafka 0.54 | 12.5 |  |
+| 256 | 12,162.8 | 20.61 | 38.40 | 364,884 | 0 | 1.13 | 0.18 | 0.50 / 0.58 | 13.6 | mongo 4.14, kafka 0.57 | 24.1 |  |
+| 1,024 | 16,356.4 | 47.62 | 151.55 | 490,693 | 0 | 1.37 | 0.20 | 0.62 / 0.63 | 14.2 | mongo 5.06, kafka 0.56 | 29.3 |  |
+| 4,096 | 16,482.4 | 130.05 | 733.18 | 494,473 | 46,304 × http-429-wow.command.busy | 1.59 | 0.21 | 0.58 / 0.73 | 14.5 | – | 34.1 |  |
 
 MongoDB over each step's window (serverStatus, every second): the journal's syncs and their mean time, the write concern's majority waits and their mean time, the writes' and transactions' mean latency, the transactions aborted, the retried commands, the write conflicts, and the write tickets in use.
 
 | Clients | Journal syncs/s | Sync (ms) | Majority waits/s | Wait (ms) | Write (µs) | Transaction (µs) | Aborted/s | Retried/s | Conflicts/s | Tickets (mean / max) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 568.2 | 0.80 | 720.7 | 0.00 | 1,844 | – | 0.00 | 0.00 | 0.00 | 0.1 / 1 |
-| 4 | 752.3 | 0.80 | 2,559.8 | 0.00 | 1,961 | – | 0.00 | 0.00 | 0.00 | 0.2 / 2 |
-| 16 | 757.3 | 1.06 | 3,831.5 | 0.00 | 2,467 | – | 0.00 | 0.00 | 0.00 | 0.5 / 3 |
-| 64 | 711.7 | 1.14 | 3,560.4 | 0.00 | 2,650 | – | 0.00 | 0.00 | 0.00 | 1.3 / 5 |
-| 256 | 423.2 | 2.06 | 2,076.3 | 0.00 | 4,771 | – | 0.00 | 0.00 | 0.00 | 1.6 / 5 |
-| 1,024 | 243.9 | 3.68 | 1,172.7 | 0.01 | 8,641 | – | 0.00 | 0.00 | 0.00 | 2.2 / 7 |
-| 4,096 | 216.8 | 3.99 | 1,024.3 | 0.01 | 9,550 | – | 0.00 | 0.00 | 0.00 | 2.3 / 5 |
+| 1 | 481.3 | 0.69 | 671.8 | 0.00 | 1,961 | – | 0.00 | 0.00 | 0.00 | 0.1 / 1 |
+| 4 | 702.0 | 0.90 | 2,315.4 | 0.00 | 2,222 | – | 0.00 | 0.00 | 0.00 | 0.3 / 3 |
+| 16 | 765.8 | 1.00 | 3,685.1 | 0.00 | 2,395 | – | 0.00 | 0.00 | 0.00 | 0.5 / 4 |
+| 64 | 617.9 | 1.32 | 2,878.1 | 0.00 | 3,156 | – | 0.00 | 0.00 | 0.00 | 1.6 / 7 |
+| 256 | 374.3 | 2.28 | 1,599.6 | 0.01 | 5,695 | – | 0.00 | 0.00 | 0.00 | 2.4 / 7 |
+| 1,024 | 242.3 | 3.35 | 926.7 | 0.02 | 9,897 | – | 0.00 | 0.00 | 0.00 | 3.1 / 9 |
 
-Load averages before: 28.44 33.15 24.61; after: 45.22 31.06 25.13.
+Load averages before: 30.31 31.22 23.56; after: 36.34 27.52 23.29.
