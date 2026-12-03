@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
@@ -22,7 +22,6 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.tools.AccessFragments.REFUSED
 import me.ahoo.wow.manifest.tools.AccessFragments.UNMATCHED
-import me.ahoo.wow.manifest.tools.AccessFragments.marked
 import me.ahoo.wow.manifest.tools.AccessFragments.named
 import me.ahoo.wow.spi.json.WowJson
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
@@ -40,17 +39,18 @@ import java.util.zip.ZipEntry
 
 interface AttrCoded {
     @Access
-    @get:JsonProperty(access = WRITE_ONLY)
+    @get:JsonIgnore
     val code: CharSequence
 
     @Access
-    @JsonProperty(access = WRITE_ONLY)
+    @JsonIgnore
+    @JsonProperty("title")
     fun title(): CharSequence
 }
 
 /**
- * Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation; and
- * an overload of `title`.
+ * Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation; an
+ * overload of `title`; and named setters, so that Wow's JSON reads each property and, its getter ignored, writes none.
  */
 class AttrCovariant : AttrCoded {
     override val code: String get() = "c"
@@ -58,6 +58,14 @@ class AttrCovariant : AttrCoded {
     override fun title(): String = "t"
 
     fun title(prefix: String): String = prefix
+
+    @Suppress("UnusedParameter")
+    @JsonProperty("code")
+    fun setCode(value: String) = Unit
+
+    @Suppress("UnusedParameter")
+    @JsonProperty("title")
+    fun setTitle(value: String) = Unit
 }
 
 /**
@@ -78,7 +86,7 @@ class WriteOnlyAttributeClassesTest {
         refusal.assert().contains(
             REFUSED,
             named(shelved, "region", "property region"),
-            named(shelved, "label", "property label", marked(loader.loadClass("lib.Labelled"), "getLabel")),
+            named(shelved, "label", "property label"),
         ).doesNotContain("attribute zone")
     }
 
@@ -103,10 +111,10 @@ class WriteOnlyAttributeClassesTest {
         val compiled = compile(LIBRARY, SHELVED, options = options)
         val loader = URLClassLoader(arrayOf(compiled.outputDirectory.toURI().toURL()), loader())
         val shelved = loader.loadClass("shop.Shelved")
-        // Jackson holds the interface's getter, its default method's, in each mode.
+        // Jackson holds the interface's getter, its default method's, in each mode, and its ignoral with it.
         accessRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader).assert().contains(
             named(shelved, "region", "property region"),
-            named(shelved, "label", "property label", marked(loader.loadClass("lib.Labelled"), "getLabel")),
+            named(shelved, "label", "property label"),
         ).doesNotContain("attribute zone")
     }
 
@@ -114,8 +122,8 @@ class WriteOnlyAttributeClassesTest {
     fun `a member is read over its bridge, whose annotations Kotlin does not copy`() {
         val refusal = accessRefusal(AttrCovariant::class.java, "code", "title")
         refusal.assert().contains(
-            named(AttrCovariant::class.java, "code", "property code", marked(AttrCovariant::class.java, "getCode")),
-            named(AttrCovariant::class.java, "title", "function title", marked(AttrCovariant::class.java, "title")),
+            named(AttrCovariant::class.java, "code", "property code"),
+            named(AttrCovariant::class.java, "title", "function title"),
         )
     }
 
@@ -161,10 +169,14 @@ class WriteOnlyAttributeClassesTest {
     }
 
     private companion object {
-        /** A library's supertypes: an attribute of a field marked write-only, of a marked default getter, and a plain one. */
+        /**
+         * A library's supertypes: an attribute of a field marked write-only, of an ignored default getter, and a plain
+         * one.
+         */
         val LIBRARY = """
             package lib
 
+            import com.fasterxml.jackson.annotation.JsonIgnore
             import com.fasterxml.jackson.annotation.JsonProperty
             import me.ahoo.wow.api.annotation.Access
 
@@ -174,7 +186,7 @@ class WriteOnlyAttributeClassesTest {
             }
 
             interface Labelled {
-                @Access @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val label: String get() = "l"
+                @Access @get:JsonIgnore val label: String get() = "l"
             }
         """.trimIndent() + "\n"
 
@@ -190,12 +202,18 @@ class WriteOnlyAttributeClassesTest {
             }
         """.trimIndent() + "\n"
 
-        /** The state of the library's supertypes, which overrides `zone` without `@Access`. */
+        /**
+         * The state of the library's supertypes, which overrides `zone` without `@Access` and names a setter of `label`,
+         * whose getter the library ignores: Wow's JSON reads it and writes none of it.
+         */
         val SHELVED = """
             package shop
 
             class Shelved : lib.Shelf(), lib.Labelled {
                 override val zone: String = "y"
+
+                @com.fasterxml.jackson.annotation.JsonProperty("label")
+                fun setLabel(value: String) = Unit
             }
         """.trimIndent() + "\n"
     }

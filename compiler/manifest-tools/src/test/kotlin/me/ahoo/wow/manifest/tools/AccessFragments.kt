@@ -55,17 +55,16 @@ internal fun accessRefusal(state: Class<*>, vararg attributes: String): String? 
 /** What the access attribute rows expect of a refusal's words. */
 internal object AccessFragments {
     const val REFUSED = "Access attributes that are write-only values:"
-    const val READ = "which Wow's JSON reads and writes none of"
     const val WAY_OUT = "Remove @Access, or derive the attribute from a value Wow's JSON writes."
     const val UNMATCHED = "The access attributes of the fragment do not match the @Access members of their states' classes:"
 
-    /** The words naming [state]'s [attribute], its [member] (`property region`), and why. */
-    fun named(state: Class<*>, attribute: String, member: String, why: String = READ): String =
-        "${state.name}'s attribute $attribute, @Access $member, $why"
-
-    /** The words of a getter-only member marked `WRITE_ONLY` on [owner]'s [method]. */
-    fun marked(owner: Class<*>, method: String): String =
-        "marked WRITE_ONLY on the method ${owner.name}.$method or one it overrides, which Wow's JSON writes none of"
+    /**
+     * The words naming [state]'s [attribute], its [member] (`property region`), and the [property] of it Wow's JSON
+     * reads and writes none of, by Jackson's internal name.
+     */
+    fun named(state: Class<*>, attribute: String, member: String, property: String = attribute): String =
+        "${state.name}'s attribute $attribute, @Access $member, which Wow's JSON reads as the property $property and " +
+            "writes none of"
 }
 
 private val AGGREGATES = listOf("document", "folder", "binder")

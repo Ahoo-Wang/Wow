@@ -13,47 +13,50 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.introspect.AnnotatedMethod
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import kotlin.reflect.KCallable
 import kotlin.reflect.KClass
 import kotlin.reflect.KProperty
+import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberFunctions
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.full.findAnnotation
 import kotlin.reflect.full.memberFunctions
 import kotlin.reflect.full.memberProperties
+import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.javaMethod
 
 /**
- * The access attributes (`@Access`) that are write-only values, which generating the Manifest refuses (#7849): an
- * attribute is answered raw as `access.<name>` by every read of its state and on the state's published stream, and is
- * stamped on the stored records, while no read answers a write-only value.
+ * The access attributes (`@Access`) whose member Wow's JSON reads and writes none of, which generating the Manifest
+ * refuses (#7849): an attribute is answered raw as `access.<name>` by every read of its state and on the state's
+ * published stream, and is stamped on the stored records, while no read answers a write-only value.
  *
- * Whether a member is one is Jackson's answer for the state's class, as Wow's JSON reads and writes it
- * ([JacksonReads]), and its annotation introspector's; no annotation is read by any other path. The member's property
- * is Jackson's of the member's Kotlin name for a property, stored or computed (the name its field, its creator's
- * parameter and its getter imply), and for a function the property Jackson's collector names it the getter of
- * ([getterName]): a `get` or an `is` name (`getVault`, `vault`; a Java `isOpen()`, `open`), or a `@JsonProperty` of
- * its own or of a function it overrides. A function Jackson names no getter (`fun orgPath()`) has none. A member is a
- * write-only value when Wow's JSON writes none of its property and
+ * This is the generation's half of the refusal, for what no mark on the member shows. The model processor refuses at
+ * compile time a member marked write-only, on itself or on a declaration it overrides, as the source holds the marks,
+ * which Jackson's view of the compiled class may have dropped (a value class's mangled getter, a synthetic method, an
+ * ignored property). Here the answer is Jackson's for the state's class, as Wow's JSON reads and writes it
+ * ([JacksonReads]), whatever the marks: a member is a write-only value when Wow's JSON reads a property of it and
+ * writes none of that property, which the state's schema marks `writeOnly`. That is an ignored getter beside a named
+ * setter, a getter Jackson does not detect, an `internal` constructor property, a secondary or factory
+ * `@JsonCreator`'s `WRITE_ONLY` parameter, a getter function beside a `WRITE_ONLY` setter.
  *
- * - reads it: the property the state's schema marks `writeOnly` (an ignored getter beside a named setter, a getter
- *   Jackson does not detect, a secondary or factory `@JsonCreator`'s `WRITE_ONLY` parameter, a `WRITE_ONLY` field);
- * - or its getter, or the function, says `WRITE_ONLY` by Jackson's annotation introspector: a getter-only member so
- *   marked, which Jackson reads by nothing and writes none of (`@get:JsonProperty(access = WRITE_ONLY) val pin get()`).
+ * A member's properties are Jackson's, as its collector names the member's compiled accessors ([Described.propertiesOf]),
+ * never by the member's Kotlin name: of a property, the one its getter is the getter of (`getXCoord` of `XCoord`, a
+ * `@JvmName("getVault")` getter of `vault`) and the one of its field (`region` of an `internal` constructor property,
+ * whose getter `getRegion$main` is of another); of a function, the one it is the getter of, by a `get` or an `is` name
+ * or by a `@JsonProperty` of its own or of a function it overrides. A function Jackson names no getter
+ * (`fun orgPath()`, `gettable()`) has none, nor has an accessor Jackson holds no member of (a synthetic method). What a
+ * member derives from a write-only value no description says: a function returning a write-only field's value under a
+ * name of its own is past both halves.
  *
- * A member Jackson writes none of for another reason is not: a `@JsonIgnore`d one, a function Jackson makes no
- * property of. Not being in the state's JSON does not mark a value as one no read may answer. What a member derives
- * from a write-only value no description says: deriving an attribute from one is the author's to avoid.
- *
- * The members are the state class's, found by Kotlin reflection as the compiler took them: a property or a function
+ * The members are the state class's, found by Kotlin reflection as the processor takes them: a property or a function
  * with no parameters, its own `@Access` or that of the declaration it overrides, nearest first, named as `@Access`
  * says, else by its Kotlin name ([membersOf]). They match the fragment's attributes one to one, or the generation
  * fails, naming what does not match: a class Kotlin reflection cannot read is refused, not passed.
@@ -62,9 +65,9 @@ internal object WriteOnlyAttributes {
     private val PLATFORM = listOf("java.", "javax.", "kotlin.")
 
     /**
-     * Fails when an access attribute of [aggregates] is a write-only value, naming each of them with its state and its
-     * member, or when the attributes do not match the `@Access` members of their states' classes ([load]), naming what
-     * does not.
+     * Fails when an access attribute of [aggregates] is a write-only value, naming each of them with its state, its
+     * member and its property, or when the attributes do not match the `@Access` members of their states' classes
+     * ([load]), naming what does not.
      */
     fun require(aggregates: List<AggregateManifest>, load: (String) -> Class<*>) {
         val unmatched = mutableListOf<String>()
@@ -80,8 +83,9 @@ internal object WriteOnlyAttributes {
                 if (members.isNotEmpty()) {
                     val described = Described(state)
                     writeOnly += members.mapNotNull { member ->
-                        described.writeOnly(member)?.let { why ->
-                            "${state.name}'s attribute ${member.attribute}, $member, $why"
+                        described.writeOnly(member).takeIf { it.isNotEmpty() }?.let { properties ->
+                            "${state.name}'s attribute ${member.attribute}, $member, which Wow's JSON reads as " +
+                                "${properties.joinToString(" and ") { "the property $it" }} and writes none of"
                         }
                     }
                 }
@@ -90,7 +94,7 @@ internal object WriteOnlyAttributes {
         check(writeOnly.isEmpty()) { problem(writeOnly.sorted()) }
     }
 
-    /** The failure of [problems]: each attribute, its state, its member and why, then the ways out. */
+    /** The failure of [problems]: each attribute, its state, its member and its property, then the ways out. */
     fun problem(problems: List<String>): String =
         "Access attributes that are write-only values: ${problems.joinToString("; ")}. An access attribute is " +
             "answered raw as access.<name> by every read of its state and on its published stream, and is stamped on " +
@@ -112,7 +116,7 @@ internal object WriteOnlyAttributes {
 
     /**
      * The `@Access` members of [type], properties before functions: a property, or a function with no parameters, that
-     * carries `@Access` or overrides the nearest declaration that does, as the compiler takes them.
+     * carries `@Access` or overrides the nearest declaration that does, as the processor takes them.
      */
     private fun membersOf(type: Class<*>): List<Member> {
         val supertypes = OverriddenMembers.supertypes(type)
@@ -120,23 +124,28 @@ internal object WriteOnlyAttributes {
             .map { it.kotlin }
         val properties = type.kotlin.memberProperties.mapNotNull { property ->
             accessOf(property, supertypes) { it.declaredMemberProperties.firstOrNull { it.name == property.name } }
-                ?.let { Member(it.name.ifEmpty { property.name }, property, property.javaGetter) }
+                ?.let { Member(it.name.ifEmpty { property.name }, property, property.javaGetter, property.javaField) }
         }
         val functions = type.kotlin.memberFunctions.filter { it.parameters.size == 1 }.mapNotNull { function ->
             accessOf(function, supertypes) { supertype ->
                 supertype.declaredMemberFunctions.firstOrNull { it.name == function.name && it.parameters.size == 1 }
-            }?.let { Member(it.name.ifEmpty { function.name }, function, function.javaMethod) }
+            }?.let { Member(it.name.ifEmpty { function.name }, function, function.javaMethod, null) }
         }
         return properties + functions
     }
 
-    /** The `@Access` of [member], else of the declaration of it the nearest of [supertypes] has ([declared]). */
+    /**
+     * The `@Access` of [member], else of the declaration of it the nearest of [supertypes] has ([declared]); a private
+     * declaration is none, as no member overrides it.
+     */
     private fun accessOf(
         member: KCallable<*>,
         supertypes: List<KClass<*>>,
         declared: (KClass<*>) -> KCallable<*>?,
     ): Access? = member.findAnnotation<Access>()
-        ?: supertypes.firstNotNullOfOrNull { declared(it)?.findAnnotation<Access>() }
+        ?: supertypes.firstNotNullOfOrNull { supertype ->
+            declared(supertype)?.takeIf { it.visibility != KVisibility.PRIVATE }?.findAnnotation<Access>()
+        }
 
     /**
      * The member Jackson holds for [method] among [methods]: the method of its name with no parameter that is no
@@ -148,16 +157,16 @@ internal object WriteOnlyAttributes {
         methods.firstOrNull { it.name == method.name && it.parameterCount == 0 && !it.annotated.isBridge }
 
     /**
-     * An `@Access` member of a state: the [attribute] it is, the Kotlin [callable], a property or a function, and the
-     * [method] Jackson would read its value by, its getter or the function; null for a property without a getter
-     * (`@JvmField`).
+     * An `@Access` member of a state: the [attribute] it is, the Kotlin [callable], a property or a function, the
+     * [method] Jackson would read its value by, its getter or the function (null for a property without a getter,
+     * `@JvmField`), and the [field] of a property that has one.
      */
-    private class Member(val attribute: String, val callable: KCallable<*>, val method: Method?) {
+    private class Member(val attribute: String, val callable: KCallable<*>, val method: Method?, val field: Field?) {
         override fun toString(): String =
             "@Access ${if (callable is KProperty<*>) "property" else "function"} ${callable.name}"
     }
 
-    /** What Wow's JSON reads and writes of [type], as Jackson's descriptions of it and its introspector say. */
+    /** What Wow's JSON reads and writes of [type], as Jackson's descriptions of it say. */
     private class Described(type: Class<*>) {
         private val reading = JacksonReads.reading(type)
         private val writing = JacksonReads.writing(type)
@@ -165,17 +174,20 @@ internal object WriteOnlyAttributes {
         private val introspector = config.annotationIntrospector
         private val naming = config.accessorNaming.forPOJO(config, writing.classInfo)
 
-        /** Why [member] is a write-only value: what Wow's JSON does with its property; null when it is none. */
-        fun writeOnly(member: Member): String? {
-            val method = member.method?.let { annotatedAmong(writing.classInfo.memberMethods(), it) }
-            val property = if (member.callable is KProperty<*>) member.callable.name else method?.let(::getterName)
-            if (property == null || JacksonReads.writes(writing, property)) return null
-            if (JacksonReads.reads(reading, property)) return "which Wow's JSON reads and writes none of"
-            return method?.takeIf { introspector.findPropertyAccess(config, it) == JsonProperty.Access.WRITE_ONLY }
-                ?.let {
-                    "marked WRITE_ONLY on the method ${it.declaringClass.name}.${it.name} or one it overrides, " +
-                        "which Wow's JSON writes none of"
-                }
+        /** The properties of [member] Wow's JSON reads and writes none of, by their internal names; none for most. */
+        fun writeOnly(member: Member): List<String> = propertiesOf(member)
+            .filter { JacksonReads.reads(reading, it) && !JacksonReads.writes(writing, it) }
+
+        /**
+         * The internal names of the properties Jackson's collector puts [member]'s compiled accessors in: its getter's
+         * or the function's ([getterName]), when Jackson holds it, and its field's, the introspector's implicit name of
+         * the field or its own, when it has one: fields of one name, a class's and a superclass's, are of one property.
+         */
+        fun propertiesOf(member: Member): Set<String> {
+            val getter = member.method?.let { annotatedAmong(writing.classInfo.memberMethods(), it) }?.let(::getterName)
+            val field = member.field?.let { field -> writing.classInfo.fields().firstOrNull { it.name == field.name } }
+                ?.let { introspector.findImplicitPropertyName(config, it) ?: it.name }
+            return setOfNotNull(getter, field)
         }
 
         /**
