@@ -14,14 +14,13 @@
 package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import java.net.URI
-import java.net.URISyntaxException
 
 /**
  * A node's internal address as its members read it ([me.ahoo.wow.spi.subscription.Member.address]) and the internal
  * port's clients join it into a URI: `host:port`, an IPv6 literal in brackets (RFC 3986), `[::1]:9090`, so that a
  * colon of the host is never read as the port's. The one place an address is built from a host and a port, or its
- * host read back; everywhere else an address is compared as it is.
+ * host read back; everywhere else an address is compared as it is. What an address is, a host and a port and nothing
+ * else, is [me.ahoo.wow.spi.wait.Origin.isAddress]'s to say.
  */
 @InternalWowApi
 object NodeAddress {
@@ -35,22 +34,6 @@ object NodeAddress {
         } else {
             address.substringBeforeLast(':')
         }
-
-    /**
-     * Whether [address] is one the internal port's clients reach as they join it, `http://<address>`: a host and a port
-     * from 1 to 65535. Not a bare IPv6 literal (`::1:9090`, whose colons cannot be told from the port's), which [of]
-     * writes as `[::1]:9090`, nor a host without its port, which a URI reads as port 80, nor port 0 or one past 65535,
-     * which nothing listens on.
-     */
-    fun isValid(address: String): Boolean = try {
-        val uri = URI("http://$address")
-        uri.host != null && uri.port in 1..MAX_PORT
-    } catch (_: URISyntaxException) {
-        false
-    }
-
-    /** The highest TCP port. */
-    private const val MAX_PORT = 65_535
 
     /** [host] as a URI writes it: an IPv6 literal in brackets. */
     private fun literal(host: String): String = if (':' in host && !host.startsWith("[")) "[$host]" else host

@@ -29,6 +29,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
@@ -83,7 +84,8 @@ import kotlin.time.toJavaDuration
  * signal it took twice, as one sent by two nodes, so a request that reached it and failed after is safe to send again.
  * An origin's definite answer, any other status, is never retried.
  *
- * A signal is dropped when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
+ * A signal is dropped when its origin names no host and port as its address ([Origin.isAddress]: never dialled, nor
+ * queued), when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
  * fails otherwise, or after its last attempt, or outlives its waits, or when the origin answers other than 2xx: a lost
  * signal costs its waiter a timeout, never a fact. Every drop is counted ([dropped], and [observer]'s
  * [ObservedEvent.SignalDropped] by reason) and logged, at WARN the first time for an origin and every [WARN_EVERY]th time
@@ -128,8 +130,14 @@ class HttpSignalSender(
         }
     }
 
-    /** Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries. */
+    /**
+     * Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries; drops
+     * them at once, never dialled, when [origin] names no address ([unaddressed]).
+     */
     private fun enqueue(origin: Origin, pending: Pending) {
+        if (!Origin.isAddress(origin.address)) {
+            return unaddressed(origin, pending)
+        }
         while (!closed) {
             val outbox = outboxes.computeIfAbsent(origin.address) { Outbox(it) }
             val offered = outbox.queue.trySend(pending)
@@ -148,6 +156,24 @@ class HttpSignalSender(
         scope.cancel()
         outboxes.values.forEach { it.queue.cancel() }
         outboxes.clear()
+    }
+
+    /**
+     * Drops [pending] and its group for [origin], which names no host and port as its address (#7788): counted and
+     * observed as failed, under the origin's node rather than an address it does not have, and logged once at WARN
+     * with the wait, the node and the service, never the address. A reader of the wait leaves such a wait out
+     * ([OriginAddresses]); this is the last line, should one have missed it.
+     */
+    private fun unaddressed(origin: Origin, pending: Pending) {
+        var count = 0L
+        pending.forEach {
+            count = drops.incrementAndGet()
+            observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED))
+        }
+        logger.warn {
+            "Dropped the signals of the ${OriginAddresses.named(pending.signal.waitId, origin)}: " +
+                "${OriginAddresses.NO_ADDRESS}, so nothing is sent there; $count dropped so far."
+        }
     }
 
     private fun drop(address: String, signal: WaitSignal, reason: Reason, detail: String = reason.value) {

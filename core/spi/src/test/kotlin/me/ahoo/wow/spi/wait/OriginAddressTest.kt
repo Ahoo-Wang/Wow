@@ -14,16 +14,13 @@
 package me.ahoo.wow.spi.wait
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.result.Hop
-import me.ahoo.wow.api.wire.WaitWire
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * An origin's address is a host and a port and nothing else (#7788): the target of a call, or the node that reads a
- * record, posts the wait's signals there in its own name, so an address that is not one is refused where a wire's wait
- * is read, never dialled.
+ * record, posts the wait's signals there in its own name, so a wait whose origin names anything else is refused or left
+ * out where it is read, and never dialled.
  */
 class OriginAddressTest {
     @ParameterizedTest
@@ -41,9 +38,8 @@ class OriginAddressTest {
             "[::ffff:10.0.0.1]:9191",
         ],
     )
-    fun `a host and a port should be an origin's address, and a wire's wait of it read`(address: String) {
+    fun `a host and a port should be an origin's address`(address: String) {
         Origin.isAddress(address).assert().isTrue()
-        wireOf(address).toContext().origin.address.assert().isEqualTo(address)
     }
 
     @ParameterizedTest
@@ -87,11 +83,7 @@ class OriginAddressTest {
             "",
         ],
     )
-    fun `anything else should not be an origin's address, and a wire's wait of it should be refused`(address: String) {
+    fun `anything else should not be an origin's address`(address: String) {
         Origin.isAddress(address).assert().isFalse()
-        assertThrownBy<IllegalArgumentException> { wireOf(address).toContext() }
     }
-
-    private fun wireOf(address: String): WaitWire =
-        WaitWire("w-1", WaitWire.Origin("basket-1", address, "basket"), listOf(Hop.snapshot()), 1_000L)
 }

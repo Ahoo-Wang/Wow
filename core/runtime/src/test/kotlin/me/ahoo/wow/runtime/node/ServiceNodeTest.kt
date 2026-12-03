@@ -43,6 +43,8 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -234,6 +236,20 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             .assert().isEqualTo("127.0.0.1:41234")
         assertThrows<IllegalStateException> { node.bind("127.0.0.1:41236") }
         node.gateway.execute(deposit(id = "a-1")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
+
+    /**
+     * #7788: the node's waits name its address as their origin, which a peer refuses, and its members dial, unless it is a
+     * host and a port: one that is anything else is refused before the node starts, built with it or bound to it.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["10.0.0.5:9191/", "10.0.0.9:6379/x?", "user@10.0.0.5:9191", "my_host:9191"])
+    fun `a node's address that is no host and port should be refused, built with it or bound to it`(address: String) {
+        assertThrows<IllegalArgumentException> { node("node-1", address = address) }.message.assert()
+            .contains("a host and a port")
+        val unbound = node("node-2", address = null)
+        assertThrows<IllegalArgumentException> { unbound.bind(address) }
+        unbound.hasAddress.assert().isFalse()
     }
 
     @Test

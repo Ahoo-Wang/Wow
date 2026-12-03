@@ -14,12 +14,15 @@
 package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 
-/** A node's address is `host:port`, an IPv6 literal in brackets, read back to the host it was built of (RFC 3986). */
+/**
+ * A node's address is `host:port`, an IPv6 literal in brackets, read back to the host it was built of (RFC 3986), and an
+ * address an origin may name ([Origin.isAddress], whose own rows hold what is not one).
+ */
 class NodeAddressTest {
     @ParameterizedTest
     @CsvSource(
@@ -36,19 +39,9 @@ class NodeAddressTest {
     ) {
         NodeAddress.of(host, port).assert().isEqualTo(address)
         NodeAddress.hostOf(address).assert().isEqualTo(host.removePrefix("[").removeSuffix("]"))
-        NodeAddress.isValid(address).assert().isTrue()
+        Origin.isAddress(address).assert().isTrue()
         val uri = URI("http://$address/wow/internal/forward")
         uri.port.assert().isEqualTo(port)
         uri.host.removePrefix("[").removeSuffix("]").assert().isEqualTo(NodeAddress.hostOf(address))
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = ["::1:9191", "fd00::7:41234", "a b:9191", "127.0.0.1", "[::1]", "127.0.0.1:0", "127.0.0.1:65536"],
-    )
-    fun `an address whose host a URI cannot tell from its port, or with no port that listens, should not be valid`(
-        address: String,
-    ) {
-        NodeAddress.isValid(address).assert().isFalse()
     }
 }

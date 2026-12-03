@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.springframework.core.env.Environment
@@ -72,7 +73,7 @@ data class NodeIdentity(
          * With neither `wow.internal.host` nor `wow.node.address`, the node in a profile of `wow.dev-profiles` binds
          * and advertises [LOOPBACK]; any other binds and advertises [local], the address this host's name resolves
          * to, and fails when that is a public address ([isPublic]): the internal port takes no credential. An address
-         * the operator names is taken as written.
+         * the operator names is taken as written, once it is a host and a port the other nodes reach (#7788).
          */
         fun of(
             properties: WowProperties,
@@ -109,6 +110,9 @@ data class NodeIdentity(
             val port = properties.internal.port
             configCheck(port in 0..MAX_PORT, "wow.internal.port", port, "Set a port from 1 to $MAX_PORT, or 0.") {
                 "wow.internal.port is $port, no port the internal server can bind."
+            }
+            if (configured == null) {
+                checkHost(host, named)
             }
             val address = configured ?: NodeAddress.of(host, port).takeIf { port != 0 }
             val bindHost = named ?: configured?.let(NodeAddress::hostOf) ?: host
@@ -174,17 +178,42 @@ data class NodeIdentity(
         }
 
         /**
-         * Refuses a `wow.node.address` the internal port's clients cannot reach ([NodeAddress.isValid]): a bare IPv6
-         * literal, a host without its port, or a port outside 1 to 65535.
+         * Refuses a `wow.node.address` that is no host and port ([Origin.isAddress]), which the other nodes refuse as a
+         * wait's origin and their clients never dial (#7788): a bare IPv6 literal, a host without its port, a port
+         * outside 1 to 65535, a path, query or fragment after the port, user info, or a host that is no DNS name or IP
+         * literal (an underscore).
          */
         private fun checkAddress(address: String) {
             configCheck(
-                NodeAddress.isValid(address),
+                Origin.isAddress(address),
                 "wow.node.address",
                 address,
                 "Write host:port, the port the internal port listens on (1 to 65535), and an IPv6 host in brackets, " +
                     "such as [::1]:9191, as RFC 3986 does.",
             ) { "wow.node.address [$address] is no host and port the other nodes can reach." }
+        }
+
+        /**
+         * Refuses the [host] the node advertises when no `wow.node.address` names its address: [named], the operator's
+         * `wow.internal.host`, or the address this host's name resolves to, as the internal port's clients cannot reach
+         * it ([Origin.isAddress], #7788): a name with an underscore, or an IPv6 literal whose zone names an interface
+         * with a `-` or a space.
+         */
+        private fun checkHost(host: String, named: String?) {
+            configCheck(
+                Origin.isAddress(NodeAddress.of(host, 1)),
+                "wow.internal.host",
+                named ?: host,
+                "Set wow.internal.host to a DNS name or an IP address the other nodes reach this node at, or " +
+                    "wow.node.address to its host and port.",
+            ) {
+                if (named == null || named == "0.0.0.0" || named == "::") {
+                    "The internal port would advertise $host, the address this host's name resolves to, which is no " +
+                        "host the other nodes' clients can reach."
+                } else {
+                    "wow.internal.host [$named] is no host the other nodes' clients can reach."
+                }
+            }
         }
 
         /** The highest TCP port. */

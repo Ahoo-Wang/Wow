@@ -84,6 +84,29 @@ class NodeIdentityTest {
         }
     }
 
+    /**
+     * #7788: an address with more than a host and a port, which the other nodes refuse as a wait's origin and never
+     * dial: a path or a query after the port, user info before the host, a host that is no DNS name.
+     */
+    @Test
+    fun `a configured address with more than a host and a port should fail, naming the key`() {
+        listOf("10.0.0.5:9191/", "10.0.0.9:6379/x?", "user@10.0.0.5:9191", "my_host:9191").forEach { address ->
+            val failure = assertThrows<WowConfigurationException> { identity(address = address) }
+            failure.key.assert().isEqualTo("wow.node.address")
+            failure.value.assert().isEqualTo(address)
+        }
+    }
+
+    @Test
+    fun `an internal host that is no host the other nodes reach should fail, naming the key, whatever the port`() {
+        listOf(9191, 0).forEach { port ->
+            val failure = assertThrows<WowConfigurationException> { identity(host = "my_host", port = port) }
+            failure.key.assert().isEqualTo("wow.internal.host")
+            failure.value.assert().isEqualTo("my_host")
+            failure.fix.assert().contains("wow.node.address")
+        }
+    }
+
     private fun named(service: String?, application: String?): NodeIdentity = NodeIdentity.of(
         WowProperties().apply {
             this.service = service

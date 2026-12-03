@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -423,7 +424,7 @@ class ForwardEndpoint(
                 result = request.command.refused(Hop.committed(model.type.context), read.error, clock.millis()),
             )
         }
-        val wait = request.transport?.wait
+        val wait = OriginAddresses.addressed(request.transport) { "the forward of ${command.id}" }?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
         val ownership = groups[command.ref.type.context]
         val settlement = if (ownership == null) {

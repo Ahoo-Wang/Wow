@@ -15,6 +15,7 @@ package me.ahoo.wow.http.internal
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.spi.wait.Origin
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -104,8 +105,15 @@ object InternalHttp {
         .connectTimeout(connectTimeout.toJavaDuration())
         .build()
 
-    /** The URI of [path] on the internal port at [address] (`host:port`). */
-    fun uri(address: String, path: String): URI = URI.create("http://$address$path")
+    /**
+     * The URI of [path] on the internal port at [address] (`host:port`); an [IllegalArgumentException] when [address] is
+     * no host and port ([Origin.isAddress]), so that nothing else is ever dialled, a wait's origin or a member's address
+     * a reader missed among it (#7788).
+     */
+    fun uri(address: String, path: String): URI {
+        require(Origin.isAddress(address)) { "An internal port's address is a host and a port, nothing else." }
+        return URI.create("http://$address$path")
+    }
 }
 
 /**
