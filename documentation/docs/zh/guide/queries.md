@@ -151,7 +151,7 @@ data class OrderState(
 | `@QueryText` | 供人按词检索的文字，例如名称或描述：`search` 可以指定它，不指定字段的 `search` 也会读它（[Elasticsearch 上](../operate/elasticsearch#full-text-search)） |
 | `@Sensitive` | 在每个结果中脱敏的字符串：`DISPLAY` 仍可以过滤和排序，`CONFIDENTIAL` 永远不可以 |
 
-之后的 10.x 版本新增的级别，保护程度不超过脱敏：保护程度高于 `CONFIDENTIAL` 的级别只会随大版本出现，因为每个节点都得先能读懂它。所以节点遇到不认识的级别（比如另一个服务的目录行里的），会把它当作 `CONFIDENTIAL`：脱敏且永不比较，绝不会比该级别要求的保护得更少。
+之后的 10.x 版本新增的级别，保护程度不超过脱敏：保护程度高于 `CONFIDENTIAL` 的级别只会随大版本出现，因为每个节点都得先能读懂它。所以节点在另一个服务的目录行里遇到不认识的级别时，会把它当作 `CONFIDENTIAL`：脱敏且永不比较，绝不会比该级别要求的保护得更少。在 Manifest 的 schema 里（`x-wow-sensitive`），这样的级别则会被拒绝：节点自己的片段让它启动失败，这种 schema 的定时命令答为 `null`。
 
 脱敏的字段对每个调用方都脱敏：在查询、状态读取、事件查询和轨迹中都一样，在数仓的目录中、在[状态视图缓存](./extensions/cocache)中也一样。它在 Wow 作为读取返回它的地方和 Wow 把它发布给别的上下文的地方脱敏，而在 Wow 存储它的地方不脱敏：见[脱敏止步之处](#where-masking-stops)。`DISPLAY` 值有两个例外，都要明确说出来：服务自己明确要求读取的（[见下文](#read-a-display-value-raw)），以及属主声明为揭示它的发布事件流（[脱敏止步之处](#where-masking-stops)）。定时的命令在发出之前保存在它的事件 `wow.schedule.ScheduleSet` 里，按它的命令类型的请求体脱敏，用那条命令的 schema，发往别的上下文的命令用对端契约里的 schema（[定时](./scheduling)）。
 
@@ -205,10 +205,12 @@ sms.send(customer.state.phone, text)
 | [Elasticsearch 事件 Sink 的索引](../operate/elasticsearch#event-search) | 写入时的事件；`events` 查询在返回时脱敏 | 索引的权限 |
 | [`migrate-data compare`](../migrate/data#_5-compare) 的报告 | 有差异的字段的值，9.x 的和 V10 的 | 谁读这份报告 |
 | 服务自己声明了 `"lineage": "none"` 的[数据集](./datasets#protection) | 它的表里有什么就是什么：它只按声明为 `sensitive` 的字段脱敏 | 作者的断言：这张表里没有状态标为 `@Sensitive` 的值 |
-| 节点日志 | 失败的完整文本，即它的消息和堆栈，可能引用它失败时的值；停放聚合的原因不含任何值（[停放的聚合](./failures#what-a-parked-aggregate-records)） | 日志的访问权限 |
+| 节点日志 | 失败的完整文本，即它的消息和堆栈，可能引用它失败时的值；停放聚合的原因除拒绝消息引用的内容外不含任何值（[停放的聚合](./failures#what-a-parked-aggregate-records)） | 日志的访问权限 |
 | 失败账本、已经发出的停放 Webhook，以及运维上下文的事件和快照 | 10.0.0-beta.16 之前，停放聚合的原因就是失败的原始消息，可能引用某个值；这些原因按原样保留 | 存储的授权；Webhook 的接收方；运维上下文的存储 |
 
 直接读这些地方的人，无论用 SQL 还是存储的客户端，读到的都是原始值。
+
+应用写给调用方的内容，掩码也到不了：命令的 `results`、拒绝消息和校验消息（包括模板里的 `${validatedValue}`）都按应用写出的样子离开，不脱敏。
 
 掩码沿着 Wow 遍历的 schema 键到达一个值：`#/$defs/<key>` 形式的 `$ref`、对象的 `properties` 和 `additionalProperties`、数组的 `items` 和 `prefixItems`，以及当作 schema 列表的 `allOf`、`anyOf` 和 `oneOf`。没有 `type` 的 schema 属于它的关键字所说的类型，同时带有两类关键字时两者都是，因为存储的值可能是其中任何一种。模块声明的 schema（`wow { schemaOverrides }`）可以用任何其他键：位于这样的键之下（`patternProperties`、`if`/`then`、`contentSchema`、写成对象的 `allOf`、`type` 没有指明对象的 schema 的 `properties`、schema 自己的键）的 `@Sensitive` 值没有任何读取能掩码，所以构建会拒绝它，并指明载荷、路径和键。Wow 不跟随的引用同样如此，无论出现在哪里：`$dynamicRef`、`$recursiveRef`，以及不是指向 Manifest 中已有定义的 `#/$defs/<key>` 的 `$ref`。只保存值而不保存 schema 的键（`const`、`enum`、`default`、`examples`、`x-wow-*` 关键字）可以保存任何内容；以这些名字命名的属性仍然是属性。节点自己的 fragment 在状态或事件中带有上述任一情形时（来自较早的构建或手写），节点不会启动：每个节点启动时编译 fragment 本身就能决定的每个自有状态和事件体的掩码，拒绝该 fragment，并指明 fragment、载荷和位置，无论节点是否提供读取或发布事件流。不经节点启动组装的 Manifest 在读取该载荷的地方被拒绝：从首次编译其 schema 起以 `wow.query.failed`（500）失败。节点这样拒绝其 schema 的命令（无论是它自己的还是对端契约的），持有它的定时在读取和发布时把它答为 `null`，与节点没有其 schema 的命令一样；它不会使启动失败。
 

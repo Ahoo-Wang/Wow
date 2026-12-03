@@ -118,7 +118,7 @@ class WowPlugin : Plugin<Project> {
 
         /**
          * The Gradle property that lets [UPDATE_BASELINE_TASK] record a breaking change within the baseline's
-         * compatibility line: `-Pwow.manifest.allowBreaking`, for pre-releases.
+         * compatibility line: `-Pwow.manifest.allowBreaking`, on any version, a release's as a pre-release's.
          */
         internal const val ALLOW_BREAKING_PROPERTY = "wow.manifest.allowBreaking"
 

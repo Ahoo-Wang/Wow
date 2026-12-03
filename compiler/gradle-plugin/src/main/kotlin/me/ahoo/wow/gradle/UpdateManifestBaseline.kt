@@ -61,7 +61,7 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
     @get:OutputFile
     abstract val baseline: RegularFileProperty
 
-    /** Whether a breaking change within the line may be recorded: `-Pwow.manifest.allowBreaking`, for pre-releases. */
+    /** Whether a breaking change within the line may be recorded, on any version: `-Pwow.manifest.allowBreaking`. */
     @get:Input
     abstract val allowBreaking: Property<Boolean>
 
