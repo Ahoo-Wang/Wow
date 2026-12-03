@@ -219,6 +219,8 @@ outline: deep
 | `deletion` | `state`：`active`、`deleted` 或 `all` | 处于该删除状态的聚合 |
 | `match-all`、`match-none` | | 每条记录、没有记录 |
 
+系统字段与其他字段一样按原值比较：调用方对模型所保护的系统字段的过滤会被拒绝（`protected-comparison`），与直接指明该字段的过滤相同。快照模型和事件模型的系统字段都不受保护，数据集的身份列也从不受保护（[从服务发布数据集](../guide/datasets#protection)），但它的租户、所有者或空间列可以受保护。节点自己追加的作用域和路由选择不会被拒绝。
+
 快照查询只看到没有删除的聚合，除非它的过滤自己指明了 `deletion`。员工 `erin` 最后修改过的商品，无论是否已删除：
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/system-fields.json -->

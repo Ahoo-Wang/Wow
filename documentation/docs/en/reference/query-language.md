@@ -219,6 +219,8 @@ These name no `field`: each filters a system field the model defines.
 | `deletion` | `state`: `active`, `deleted` or `all` | The aggregates in that deletion state |
 | `match-all`, `match-none` | | Every record, no record |
 
+A system field is compared as any field is: a caller's filter on one its model protects is refused `protected-comparison`, as a filter that names the field is. No system field of the snapshot and events models is protected, and a dataset's identity never is ([Publish Datasets from a Service](../guide/datasets#protection)), but its tenant, owner or space column may be. The scope and the route selection the node appends itself are not refused.
+
 A snapshot query sees only aggregates that are not deleted, unless its filter names a `deletion` itself. The products, deleted or not, that the employee `erin` changed last:
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/system-fields.json -->

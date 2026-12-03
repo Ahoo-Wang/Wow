@@ -63,7 +63,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 - **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的共享维度：各租户共享的正是这种关联。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
 - **列**取一个源的值 `<alias>.<column>`，或 JSON 列中的值 `<alias>.<column>.<path>`，或一个 `expression`。表达式是一门小语言：引用、字面量、算术和比较、`and`、`or`、`not`、`in`、`between`、`is null`，以及对一组固定的 ClickHouse 函数的调用，即对同一行的值做的转换、日期、文本、条件和算术。任何读取其他行、其他表或服务器的东西都不能调用。`filters` 也是表达式，按查询过滤的方式解读。
 - **保护级别**跟随血缘：由敏感值计算出的列，与那个值受到同样的保护；列可以声明自己的保护级别（`sensitivity`），低于其血缘要求的声明需要审批人才能发布。
-- `identity` 指明标识一行的列，`eventTime` 指明相对时间过滤默认读取的列。
+- `identity` 指明标识一行的列，`eventTime` 指明相对时间过滤默认读取的列。两者都不能是敏感列，无论保护来自血缘还是列自身的 `sensitivity`：指向这样一列的定义在起草或修订时会被拒绝，与服务的数据集文件相同（[从服务发布数据集](../guide/datasets#protection)）。
 
 分析目录在定义起草或修订（`ReviseDataset`）时对照目录检查它，并拒绝指明未知源或列、跨租户关联，或调用了函数集之外的函数的定义。忽略大小写的文本判断 `containsIgnoreCase`、`startsWithIgnoreCase` 和 `endsWithIgnoreCase` 拿一个值与引号里写出的文本比较，如 `containsIgnoreCase(o.note, 'σ')`，第二个操作数是别的东西即被拒绝：它按 Unicode 的简单大小写折叠比较两者，与查询里忽略大小写的过滤在每个存储上一样，所以 `λόγος` 包含 `σ`、`Maſſe` 以 `mas` 开头，不论 ClickHouse 自己的大小写函数怎么说。
 

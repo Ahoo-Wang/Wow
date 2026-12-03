@@ -793,6 +793,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 **没有租户列的数据集是 `tenantless`。** 数据集文件用 `"scope": { "tenantless": true }` 声明一张没有租户列的表，原先写作 `"platform": true`：这个词指的是平台租户 `(platform)`，而这样的数据集的行属于默认租户。仍写 `"platform"` 的文件会让节点无法启动，指出该文件，并给出 `Unknown dataset scope properties: [platform].`。请在每个数据集文件中改名这个键，包括类路径上 `META-INF/wow/dataset/` 下的文件和 `<wow.query.dataset.config-directory>/wow/dataset/` 中的文件。在 Kotlin 中，`QueryDatasetBuilder.platform()` 改为 `tenantless()`，`QueryDatasetScope.platform` 改为 `tenantless`，`QueryDatasetScope.of` 的参数也随之改名（[数据集](../guide/datasets)）。
 
+**数据集的身份列和事件时间列不能是敏感列。** 数据集的 `identity` 或 `eventTime` 指向它声明为 `sensitive` 的列（无论哪个级别），或指向其表的来源所保护的列（sink 的 `_state_flat` 中状态上 `@Sensitive` 属性对应的扁平列），会让节点无法启动，并指出数据集、该列及其角色；之后加入的这样的数据集在加入时被拒绝。这样的数据集原先按原值比较受保护的值：调用方的 `id` 和 `ids` 过滤能精确匹配它，列表和分页也按它排序。请在每个数据集文件和代码中构建的每个 `QueryDataset` 里，把 `identity` 和 `eventTime` 改为不持有敏感值的列（[从服务发布数据集](../guide/datasets#protection)）。调用方对数据集 schema 所保护的列的 `id`、`ids`、`tenant-id`、`owner-id` 或 `space-id` 过滤现在会被拒绝（`protected-comparison`），与直接指明该列的过滤相同；节点自己追加的作用域和路由选择不受影响。分析目录在起草时就已拒绝这样的定义。
+
 **分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。预发布版本的存储不会被沿用：请在空的存储上启动这个版本的分析目录（[分析目录控制台](./analytics-catalog-console)）。
 
 **快照关闭的聚合的状态读取，像快照开启时一样掩码和准入。** 只要服务有一个 `QueryPolicy` 或一个受治理的聚合，`@AggregateRoot(snapshot = false)` 聚合的状态读取（最新、某个版本或某个时间）和追踪中的状态就按空 schema 掩码和准入：它的 `@Sensitive` 值被原样返回，`CONFIDENTIAL` 的也不例外；受治理的这种聚合，除了服务以外没有调用方读得到。现在这种读取按状态的 schema 掩码、按它的访问属性准入，与快照开启时一样。快照开启的聚合、没有策略的服务都没有变化。
