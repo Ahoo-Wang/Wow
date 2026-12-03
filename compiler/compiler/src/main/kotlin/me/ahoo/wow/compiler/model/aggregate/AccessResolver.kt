@@ -91,10 +91,11 @@ internal data class AccessBinding(
  * What any other function computes from a sensitive field the compiler cannot see: deriving an attribute from one is
  * the author's to avoid.
  *
- * Nor a write-only value (#7828), which no read answers and no published stream carries: a member that Wow's JSON or
- * the state schema takes as write-only ([jsonWriteOnlyIn]: `@JsonProperty(access = WRITE_ONLY)` on its field, getter,
- * setter or constructor parameter, or in an annotation that bundles one, a function's being the getter's and those of
- * the property Jackson joins it to), or that overrides one so marked, is refused with the same way out. No type makes
+ * Nor a write-only value (#7828), which no read answers and no published stream carries: a member marked write-only
+ * ([jsonWriteOnlyIn], which reads the marks alone: `@JsonProperty(access = WRITE_ONLY)` on its field, getter, setter
+ * or the state's primary constructor's parameter, or in an annotation that bundles one, a function's being the
+ * getter's and those of the property Jackson joins it to), or that overrides one so marked, is refused with the same
+ * way out. No type makes
  * a value write-only: Jackson writes a value class by its value, a mark on the property it wraps unread, and a
  * write-only mark stands on no class.
  */

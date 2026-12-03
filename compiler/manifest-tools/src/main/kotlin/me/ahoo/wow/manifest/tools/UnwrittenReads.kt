@@ -36,8 +36,9 @@ import tools.jackson.databind.util.Converter
  * - an event, which the log holds as Wow's JSON writes it ([StateJson]), and a write-only value is in none of it.
  *
  * So a write-only property travels on a command and is refused on an event, by the same rule. What the class reads
- * is Jackson's own description of it, by the reader of its payload: a constructor parameter, a setter or a field, a
- * builder's property (`@JsonDeserialize(builder = …)`), and the entries of a `@JsonAnySetter`; what its writer
+ * is Jackson's own description of it, by the reader of its payload: a constructor parameter, a setter or a field
+ * Jackson leaves it ([JacksonReads.reads], a `val`'s private field included), a builder's property
+ * (`@JsonDeserialize(builder = …)`), and the entries of a `@JsonAnySetter`; what its writer
  * writes, the writer itself says ([CommandBodyJson.properties]). Every value type the payload reaches is held to the
  * same rule, as the walk of what is written meets it ([WrittenTypes]): a property's, a container's elements and
  * values, a polymorphic type's subtypes.
@@ -154,7 +155,7 @@ internal object UnwrittenReads {
         val accounted = ignored + written
         // An unwrapped value's properties are written in place, and its class is walked as any value's.
         val properties = read.findProperties()
-            .filter { it.couldDeserialize() && it.name !in accounted && !it.unwrapped(config) }
+            .filter { JacksonReads.reads(it) && it.name !in accounted && !it.unwrapped(config) }
             .map { property -> "${at(path, property.name)}, ${siteOf(property, builder)}" }
         val entries = description.findAnySetterAccessor()?.let {
             val reads = "the entries the @JsonAnySetter of ${type.name} reads"

@@ -54,7 +54,10 @@ import java.lang.reflect.Type
  *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. Whether a property is required and whether
  *   it takes null is Jackson's answer for the class being described, as Wow's JSON reads it ([Requiredness]): a
  *   property its creator takes is required when Wow's JSON refuses a body without it, and a non-null Kotlin property
- *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too.
+ *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too. A property
+ *   is `writeOnly` when Wow's JSON reads it from a body and writes none of it, as Jackson's descriptions of that class
+ *   for reading and for writing say, and a write-only mark Wow's JSON does not take, of a property it writes, fails
+ *   the generation, naming the property and where the mark stands ([WriteOnlyMarks]).
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
@@ -154,10 +157,14 @@ internal class SchemaIntrospector(
         val queryKeywords = QueryFieldKeywords(states.toSet())
         val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
-        val generator = generator(queryKeywords, overrides, anyGetters)
+        val marks = WriteOnlyMarks()
+        val generator = generator(queryKeywords, overrides, anyGetters, marks)
         val generated = generated(generator, types)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
         anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
+        // A write-only mark Wow's JSON does not take stops the build, once every class is described, an any-getter's
+        // values among them: it would answer what its author hid (#7835).
+        marks.requireTaken()
         val defs = fragment.defs + described(generated, aggregates)
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
@@ -286,6 +293,7 @@ internal class SchemaIntrospector(
         queryKeywords: QueryFieldKeywords,
         overrides: SchemaOverrides,
         anyGetters: AnyGetterValues,
+        marks: WriteOnlyMarks,
     ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
         val polymorphic = Polymorphic(schemaOverrides.keys)
@@ -304,6 +312,7 @@ internal class SchemaIntrospector(
         // No RESPECT_JSONPROPERTY_REQUIRED: Jackson holds `required` for a creator's property alone ([Requiredness]).
         val names = JacksonNames(
             anyGetters,
+            marks,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )

@@ -105,8 +105,8 @@ internal object UnmaskableSensitives {
     /** The failure of [writeOnly]: each place, and what a write-only property is. */
     fun writeOnlyProblem(problems: List<String>): String =
         "Write-only properties no node could leave out of what it answers and publishes: ${problems.joinToString("; ")}. " +
-            "A property marked write-only (@JsonProperty(access = WRITE_ONLY), or writeOnly in a declared schema) is " +
-            "never answered nor published: a node removes it by its name, which must be write-only wherever its object " +
+            "A write-only property (one Wow's JSON reads and writes none of, as @JsonProperty(access = WRITE_ONLY) " +
+            "makes it, or writeOnly in a declared schema) is never answered nor published: a node removes it by its name, which must be write-only wherever its object " +
             "can be. Each place says what to change."
 
     /** The failure of [recursions]: each place, and the two ways out. */

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
@@ -22,16 +21,17 @@ import com.github.victools.jsonschema.module.jackson.JacksonOption
 import com.github.victools.jsonschema.module.jackson.JacksonSchemaModule
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.BeanPropertyDefinition
-import tools.jackson.databind.introspect.POJOPropertyBuilder
 import java.lang.reflect.Modifier
 
 /**
  * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
  * methods, the getters of the computed properties ([computed]), naming an unwrapped member's properties as
- * Jackson writes them ([UnwrappedMembers]), and noting each class's any-getter, whose values [anyGetters] reads.
+ * Jackson writes them ([UnwrappedMembers]), noting each class's any-getter, whose values [anyGetters] reads, and
+ * marking `writeOnly` what Wow's JSON reads and does not write ([WriteOnlyMarks]).
  */
 internal class JacksonNames(
     private val anyGetters: AnyGetterValues,
+    private val marks: WriteOnlyMarks,
     vararg options: JacksonOption,
 ) : JacksonSchemaModule(*options) {
     override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
@@ -41,9 +41,6 @@ internal class JacksonNames(
         builder.forMethods().withIgnoreCheck { computed(it) == null }
         // The property whose place an any-getter's entries take, a key Wow's JSON never writes (#7761).
         builder.forFields().withIgnoreCheck(::anyGetterPlace)
-        // A write-only mark wherever Jackson reads it, a constructor's parameter or a setter among the places,
-        // not only on the field or the getter the module reads: no read answers such a property.
-        builder.forFields().withWriteOnlyCheck(::writeOnly)
         // A class Jackson writes more of than its properties is open ([OpenClasses]).
         builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
             if (OpenClasses.isObject(attributes)) {
@@ -97,12 +94,13 @@ internal class JacksonNames(
         }
     }
 
-    /** Whether Jackson takes [field]'s property as write-only, by a mark on any of its members. */
-    private fun writeOnly(field: FieldScope): Boolean {
-        val property = getBeanDescriptionForClass(field.declaringType).findProperties()
-            .firstOrNull { it.internalName == field.declaredName }
-        return (property as? POJOPropertyBuilder)?.findAccess() == JsonProperty.Access.WRITE_ONLY
-    }
+    /**
+     * Whether [member]'s property is write-only, as Wow's JSON reads and writes the class being described
+     * ([WriteOnlyMarks.writeOnly], which notes a write-only mark Wow's JSON does not take). A method the schema keeps is
+     * a computed property's getter ([computed]), which Wow's JSON writes: never write-only.
+     */
+    override fun getWriteOnlyCheck(member: MemberScope<*, *>): Boolean =
+        (member as? FieldScope)?.let(marks::writeOnly) ?: false
 
     override fun getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member: MemberScope<*, *>): String? {
         super.getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member)?.let { return it }

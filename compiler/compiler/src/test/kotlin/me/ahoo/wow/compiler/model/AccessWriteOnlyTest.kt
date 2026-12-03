@@ -17,11 +17,14 @@ import me.ahoo.test.asserts.assert
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
-/** `@Access` on a write-only member (#7828): refused wherever Jackson or the state schema takes the mark, and only there. */
+/**
+ * `@Access` on a write-only member (#7828): refused where the marks, read alone, make it write-only in Jackson's order,
+ * the state's primary constructor's parameter among them, and only there.
+ */
 @OptIn(ExperimentalCompilerApi::class)
 class AccessWriteOnlyTest {
     @Test
-    fun `an access attribute that is write-only, wherever Jackson or the schema takes its mark, is a compile error`() {
+    fun `an access attribute that is write-only by its marks is a compile error`() {
         val json = "com.fasterxml.jackson.annotation"
         val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
         val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
@@ -30,7 +33,7 @@ class AccessWriteOnlyTest {
             @Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Secret
             @$json.JacksonAnnotationsInside @Secret @Target(AnnotationTarget.FIELD) annotation class Vaulted
             interface Vault { @get:$writeOnly val key: String; @$writeOnly fun code(): String }
-            abstract class Safe(@Access val located: String, @param:$writeOnly @Access val placed: String = "") {
+            abstract class Safe(@Access val located: String) {
                 @get:$writeOnly abstract val pin: String
                 @Access @field:$writeOnly var kept: String = ""
                 @field:$writeOnly private var sealed: String = ""
@@ -55,7 +58,6 @@ class AccessWriteOnlyTest {
             @Access fun getX(): String = x
             @field:$writeOnly private var table: String = ""
             @Access fun gettable(): String = table
-            @Access @get:$readWrite @field:$writeOnly var mixed: String = ""
             @Access @get:$json.JsonProperty("cipherText") @set:$writeOnly var cipher: String = ""
             @Access override val key: String get() = department
             @Access override val pin: String get() = department
@@ -66,7 +68,7 @@ class AccessWriteOnlyTest {
             supertypes = "(@param:$writeOnly @Access val given: String = \"\", @$writeOnly @Access val held: String = \"\"," +
                 " @param:$writeOnly located: String = \"\") : Vaulting(located), Vault",
         )
-        listOf("region", "phone", "token", "plain", "hidden", "deep", "code", "mixed", "cipher", "given", "held", "kept", "located", "placed").forEach { member ->
+        listOf("region", "phone", "token", "plain", "hidden", "deep", "code", "cipher", "given", "held", "kept", "located").forEach { member ->
             messages.assert().contains("@Access property $member is write-only: $WRITE_ONLY_FIX")
         }
         messages.assert()
@@ -84,19 +86,22 @@ class AccessWriteOnlyTest {
     }
 
     @Test
-    fun `an access attribute that neither Jackson nor the schema takes as write-only is one`() {
+    fun `an access attribute that its marks do not make write-only is one`() {
         val json = "com.fasterxml.jackson.annotation"
         val writeOnly = "$json.JsonProperty(access = $json.JsonProperty.Access.WRITE_ONLY)"
         val readWrite = "$json.JsonProperty(access = $json.JsonProperty.Access.READ_WRITE)"
-        // Written by Wow's JSON, and no schema marks them: a getter's mark that wins over a setter's, a field's over
-        // its parameter's, a field of its own over a supertype's marked one, and a value class's member, which
-        // Jackson writes the class by; a function whose mark says otherwise, or that is no getter of a marked field (a
-        // Kotlin `isFlagged`, which Jackson's Kotlin module names `isFlagged`, and `getURL`, which Jackson names `URL`);
-        // a bundle that bundles itself alone; and a rename declared after a bundle, which overrides it.
+        // Written by Wow's JSON, by their marks: a getter's mark that wins over a setter's or a field's, a field's over
+        // its parameter's, a field of its own over a supertype's marked one, a supertype's property marked on that
+        // supertype's constructor, which is not the state's primary constructor (the Manifest's generation refuses
+        // these, marks Wow's JSON does not take, #7835), and a value class's member, which Jackson writes the class by;
+        // a function whose mark says otherwise, or that is no getter of a marked field (a Kotlin `isFlagged`, which
+        // Jackson's Kotlin module names `isFlagged`, and `getURL`, which Jackson names `URL`); a bundle that bundles
+        // itself alone; and a rename declared after a bundle, which overrides it.
         val compiled = compiled(
             document(
                 """
                 @Access @get:$readWrite @set:$writeOnly var shown: String = ""
+                @Access @get:$readWrite @field:$writeOnly var mixed: String = ""
                 @Access override var moved: String = ""
                 @Access val badge: Pin get() = Pin(department)
                 @Access @$readWrite fun shared(): String = department
@@ -110,7 +115,8 @@ class AccessWriteOnlyTest {
                 @Access fun getURL(): String = url
                 """.trimIndent(),
                 extra = "@JvmInline value class Pin(@$writeOnly val value: String)\n" +
-                    "open class Shelf { @field:$writeOnly open var moved: String = \"\" }\n" +
+                    "open class Shelf(@param:$writeOnly @Access val placed: String = \"\") " +
+                    "{ @field:$writeOnly open var moved: String = \"\" }\n" +
                     "@$json.JacksonAnnotationsInside @Loop " +
                     "@Target(AnnotationTarget.FIELD, AnnotationTarget.ANNOTATION_CLASS) annotation class Loop\n" +
                     "@$json.JacksonAnnotationsInside @$writeOnly @Target(AnnotationTarget.FIELD) annotation class Secret",
@@ -119,7 +125,8 @@ class AccessWriteOnlyTest {
         )
         compiled.fragment().contexts.single().aggregates.single().access.map { it.name }.assert()
             .containsExactlyInAnyOrder(
-                "listed", "shown", "moved", "badge", "shared", "looped", "shownCode", "keptOf", "isFlagged", "getURL",
+                "listed", "shown", "mixed", "moved", "placed", "badge", "shared", "looped", "shownCode", "keptOf",
+                "isFlagged", "getURL",
             )
     }
 }
