@@ -299,7 +299,7 @@ The internal port: the cluster channel, the wait signals and the calls of other 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `wow.internal.connect-timeout` | `Duration` | `PT1S` | How long a peer has to accept a connection of the cluster channel or the signal sender. |
-| `wow.internal.host` | `String` |  | The address the internal server binds, `0.0.0.0` for every interface; when not set, the host of `wow.node.address`, else `127.0.0.1` in a profile of `wow.dev-profiles`, else the address this host's name resolves to, which refuses the start when it is a public address: the port takes no credential. A loopback address named here binds the loopback interface and states nothing more: development is a profile of `wow.dev-profiles`. |
+| `wow.internal.host` | `String` |  | The address the internal server binds, `0.0.0.0` for every interface; when not set, the host of `wow.node.address`, else `127.0.0.1` in a profile of `wow.dev-profiles`, else the address this host's name resolves to, which refuses the start when it is a public address: the port takes no credential. A loopback address named here binds the loopback interface and states nothing more: development is a profile of `wow.dev-profiles`. Without `wow.node.address` the node advertises this host with its port, so a host the other nodes cannot reach (a name with an underscore, an IPv6 literal whose zone names an interface with a `-`) fails the start, naming this key. |
 | `wow.internal.port` | `Integer` | `9090` | The port of the internal server, which carries the cluster channel and the wait signals; 0 for one the system chooses, which the node advertises once the server is bound. |
 | `wow.internal.signal-queue-capacity` | `Integer` | `1024` | The wait signals queued per origin node before they are dropped, so a slow or unreachable node cannot hold the sender's memory. |
 
@@ -358,7 +358,7 @@ This node's identity among the nodes of the service, and where they reach it.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `wow.node.address` | `String` |  | The `host:port` of this node's internal port that the other nodes reach, an IPv6 host in brackets (`[::1]:9191`; a bare one fails the start), as the node writes it when not set; the port binds at `wow.internal.host`. |
+| `wow.node.address` | `String` |  | The `host:port` of this node's internal port that the other nodes reach, an IPv6 host in brackets (`[::1]:9191`; a bare one fails the start), as the node writes it when not set; the port binds at `wow.internal.host`. A host and a port and nothing else: one with a path, a query, a fragment or user info, or whose host is no DNS name or IP literal (a name with an underscore), fails the start. |
 | `wow.node.id` | `String` |  | This node's id among the nodes of the service; a new one each start when not set. |
 | `wow.node.max-parked` | `Integer` | `10000` | How many parked entries of one subscription a sample counts at most: a count past it reads as the cap, so a flood of parked entries costs one bounded read per sample. The health's `parked-degraded-at` is at most it. |
 | `wow.node.sample-interval` | `Duration` | `PT10S` | How often the node samples what is read rather than heard: for its health, the logs' heads, the subscriptions' lag and parked entries, and a probe of the stores it has not called since; for its gauges (wow-observability), the parked entries, the subscriptions' positions and a rebuild's progress. |

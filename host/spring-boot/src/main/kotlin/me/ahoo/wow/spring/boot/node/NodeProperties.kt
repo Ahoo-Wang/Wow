@@ -31,7 +31,9 @@ class NodeProperties {
 
     /**
      * The `host:port` of this node's internal port that the other nodes reach, an IPv6 host in brackets (`[::1]:9191`;
-     * a bare one fails the start), as the node writes it when not set; the port binds at `wow.internal.host`.
+     * a bare one fails the start), as the node writes it when not set; the port binds at `wow.internal.host`. A host and
+     * a port and nothing else: one with a path, a query, a fragment or user info, or whose host is no DNS name or IP
+     * literal (a name with an underscore), fails the start.
      */
     var address: String? = null
 
@@ -71,6 +73,8 @@ class InternalProperties {
      * `wow.node.address`, else `127.0.0.1` in a profile of `wow.dev-profiles`, else the address this host's name
      * resolves to, which refuses the start when it is a public address: the port takes no credential. A loopback address
      * named here binds the loopback interface and states nothing more: development is a profile of `wow.dev-profiles`.
+     * Without `wow.node.address` the node advertises this host with its port, so a host the other nodes cannot reach (a
+     * name with an underscore, an IPv6 literal whose zone names an interface with a `-`) fails the start, naming this key.
      */
     var host: String? = null
 

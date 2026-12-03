@@ -139,7 +139,9 @@ internal class RequestHeaders(
      * sends the wait's signals, with a credential, to the origin's address, so a caller must not point them at another
      * service's nodes, this one's among them, or at an address of its choosing in their name. A wait of another
      * origin is dropped, logged, and the rest of the call kept ([CallContext.withoutWait]): the command runs, and the
-     * waiter, if any, times out instead of seeing its signals.
+     * waiter, if any, times out instead of seeing its signals. A wait whose origin names anything but a host and a port
+     * as its address, a path, query or user info among it, is a header that does not parse (#7788): the calling service
+     * built it and is told at once, rather than the target posting the signals there in its own name.
      */
     fun call(request: ServerRequest, caller: Caller, internal: Boolean): CallContext? {
         val value = request.header(WowHeaders.CALL)

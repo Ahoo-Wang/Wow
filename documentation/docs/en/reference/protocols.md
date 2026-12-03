@@ -274,7 +274,7 @@ The topic's partition is the one the target context's log assigns to `ref`, so t
 }
 ```
 
-The wait context names the node the command came from (`origin`, with its internal address), the hops still to reach and the absolute deadline.
+The wait context names the node the command came from (`origin`, with its internal address), the hops still to reach and the absolute deadline. The address is a host and a port and nothing else: a DNS name, an IPv4 literal or an IPv6 literal in brackets, and a port from 1 to 65535, with no path, query, fragment, user info or scheme. A node that reads a command record, a receipt, a state event or a forward whose wait's origin names anything else handles it without its wait and logs one WARN naming the origin's node and service, never the address; nothing is signalled there, and the waiter ends at its deadline. Unlike a wait that names no node, which makes its record one the reader cannot read, such a wait leaves its record readable: a wait is transport data, not a fact. A `Wow-Call` whose wait names such an origin is refused with 400 `wow.command.malformed`.
 
 ## Receipts
 
