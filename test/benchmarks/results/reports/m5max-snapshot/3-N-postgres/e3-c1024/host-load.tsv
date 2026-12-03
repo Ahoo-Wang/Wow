@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1794915539	46.75	33.84	22.95	22	sysmond 11, Shadowrocket 2, WeChat 2		32	0	0.0		wow-e2e-bench-postgres=866246723,wow-e2e-bench-kafka=321349636
-1794915551	48.49	34.75	23.46	12	Stats 4, configd 3, WindowServer 1		1130	9	0.0		wow-e2e-bench-postgres=888757985,wow-e2e-bench-kafka=328038732
-1794915565	50.84	35.73	23.94	77	WindowServer 43, Claude 6, Shadowrocket 5		996	10	0.1		wow-e2e-bench-postgres=910159407,wow-e2e-bench-kafka=334356406
-1794915578	51.25	36.60	24.45	6	launchd 2, AppleCentauriAlpha 1, claude 1		1442	16	0.1		wow-e2e-bench-postgres=929585612,wow-e2e-bench-kafka=340409155
-1794915590	50.39	36.85	24.68	11	Stats 4, configd 2, WindowServer 2		1041	11	0.1		wow-e2e-bench-postgres=950589076,wow-e2e-bench-kafka=346456230
-1794915603	46.33	36.65	24.83	52	java 44, sysmond 4, WindowServer 1		1536	14	0.1		wow-e2e-bench-postgres=970893420,wow-e2e-bench-kafka=353330895
-1794915616	48.33	37.34	25.20	6	Stats 2, configd 1, AppleCentauriAlpha 1		1397	14	0.1		wow-e2e-bench-postgres=988600408,wow-e2e-bench-kafka=359240819
+1796304243	40.74	31.79	22.06	52	WindowServer 20, Antigravity Helper 9, sysmond 8		76	0			wow-e2e-bench-postgres=995300116,wow-e2e-bench-kafka=380634464
+1796304256	37.08	31.41	22.09	71	WindowServer 42, Antigravity Helper 19, Antigravity Helper (Renderer) 8		1486	17			wow-e2e-bench-postgres=1018497253,wow-e2e-bench-kafka=387120411
+1796304268	40.55	32.38	22.54	36	WindowServer 20, Antigravity Helper 8, Antigravity Helper (Renderer) 5		740	5			wow-e2e-bench-postgres=1045624838,wow-e2e-bench-kafka=395226908
+1796304280	43.69	33.43	23.09	72	WindowServer 42, Antigravity Helper 18, Antigravity Helper (Renderer) 7		993	6			wow-e2e-bench-postgres=1072706920,wow-e2e-bench-kafka=402739456
+1796304293	44.85	34.03	23.43	57	WindowServer 32, Antigravity Helper 12, Antigravity Helper (Renderer) 6		1426	12			wow-e2e-bench-postgres=1098112981,wow-e2e-bench-kafka=409518294
+1796304305	39.00	33.25	23.33	227	WindowServer 42, deleted 30, triald 24		1495	20			wow-e2e-bench-postgres=1123427764,wow-e2e-bench-kafka=415728196
+1796304318	42.10	34.10	23.75	63	WindowServer 39, Antigravity Helper 15, Antigravity Helper (Renderer) 8		1055	9			wow-e2e-bench-postgres=1147090543,wow-e2e-bench-kafka=422680052

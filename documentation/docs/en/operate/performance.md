@@ -106,27 +106,27 @@ These rows ran on 2 CPU models, which each row names: two rows on different mode
 | PostgreSQL | one | E1 | uniform | 4,474.9/s, closed loop | 1,957.8/s, open loop, p99 139.3 ms | EPYC 7763, JDK 25.0.5+8, `e3a4e937aa` |
 | PostgreSQL | one | E3 | uniform | 1,493.1/s, closed loop | 839.9/s, open loop, p99 190.5 ms | EPYC 7763, JDK 25.0.5+8, `e3a4e937aa` |
 
-**Apple M5 Max, 18 cores, 64 GB, one host**: [m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md), build `103f9b6746`.
+**Apple M5 Max, 18 cores, 64 GB, one host**: [m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md), build `103c8abfca`.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | one | E1 | one hot account | 9,948.1/s, at 256 clients | 9,948.1/s, at 256 clients, p99 78.8 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| MongoDB | one | E1 | uniform | ≥ 28,609.4/s, at 4,096 clients | 28,196.1/s, at 1,024 clients, p99 66.6 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| MongoDB | one | E1 | Zipf | 15,957.5/s, at 1,024 clients | 14,914.4/s, at 256 clients, p99 42.2 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| MongoDB | one | E3 | uniform | 7,738.2/s, at 1,024 clients | 5,898.6/s, at 256 clients, p99 72.2 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | one | E1 | one hot account | 11,853.7/s, at 256 clients | 11,853.7/s, at 256 clients, p99 76.8 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | one | E1 | uniform | ≥ 41,706.1/s, at 4,096 clients | 41,706.1/s, at 4,096 clients, p99 167.9 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | one | E1 | Zipf | 19,746.8/s, at 256 clients | 19,746.8/s, at 256 clients, p99 29.6 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | one | E3 | uniform | 8,042.7/s, at 1,024 clients | 3,637.9/s, at 64 clients, p99 185.3 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
+| MongoDB | one | E1 | one hot account | 9,311.3/s, at 256 clients | 9,311.3/s, at 256 clients, p99 82.4 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| MongoDB | one | E1 | uniform | ≥ 23,903/s, at 4,096 clients | 22,187.6/s, at 1,024 clients, p99 86.5 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| MongoDB | one | E1 | Zipf | 14,312.2/s, at 1,024 clients | 13,636.3/s, at 256 clients, p99 44.3 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| MongoDB | one | E3 | uniform | 8,537.3/s, at 1,024 clients | 6,104.9/s, at 256 clients, p99 76.3 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | one | E1 | one hot account | 12,528.2/s, at 256 clients | 12,528.2/s, at 256 clients, p99 50.9 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | one | E1 | uniform | 35,786.9/s, at 1,024 clients | 34,316.4/s, at 4,096 clients, p99 199.7 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | one | E1 | Zipf | 17,406.2/s, at 256 clients | 17,406.2/s, at 256 clients, p99 32.1 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | one | E3 | uniform | 9,253.6/s, at 1,024 clients | 8,699.7/s, at 256 clients, p99 49.7 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
 
 Three nodes on this one host: the nodes, the stores and the load generator divide the same cores, so these rows show what a cluster costs (forwarding between the nodes), not what it gains. Scaling across separate machines has not been measured.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | uniform | 19,052.3/s, at 1,024 clients | 19,052.3/s, at 1,024 clients, p99 131.1 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| MongoDB | 3 | E3 | uniform | 6,060.2/s, at 1,024 clients | 5,462.9/s, at 256 clients, p99 78.8 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | 3 | E1 | uniform | 25,104.3/s, at 1,024 clients | 25,104.3/s, at 1,024 clients, p99 90.6 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
-| PostgreSQL | 3 | E3 | uniform | 8,623/s, at 1,024 clients | 7,279/s, at 256 clients, p99 59.6 ms | Apple M5 Max, JDK 25.0.5+8, `103f9b6746` |
+| MongoDB | 3 | E1 | uniform | 16,356.4/s, at 1,024 clients | 16,356.4/s, at 1,024 clients, p99 151.6 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| MongoDB | 3 | E3 | uniform | 5,338.3/s, at 1,024 clients | 4,686.3/s, at 256 clients, p99 93.2 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | 3 | E1 | uniform | 20,588.8/s, at 1,024 clients | 20,588.8/s, at 1,024 clients, p99 111.6 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
+| PostgreSQL | 3 | E3 | uniform | 6,941.6/s, at 1,024 clients | 6,017.3/s, at 256 clients, p99 73.7 ms | Apple M5 Max, JDK 25.0.5+8, `103c8abfca` |
 <!-- performance:end -->
 
 ### A cold cache {#cold-cache}
@@ -141,7 +141,7 @@ Limits that more nodes do not raise.
 
 | Ceiling | What was measured | What to do at it |
 | --- | --- | --- |
-| One aggregate | One hot account on the workstation peaked at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,853.7/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,948.1/s<!-- /perf --> on MongoDB (build <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`103f9b6746`<!-- /perf -->, <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->) | Spread the load over aggregates |
+| One aggregate | One hot account on the workstation peaked at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->12,528.2/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,311.3/s<!-- /perf --> on MongoDB (build <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`103c8abfca`<!-- /perf -->, <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->) | Spread the load over aggregates |
 | One partition with many aggregates | Not measured | Choose the partition count before the first deployment ([Nodes and partitions](./scaling#nodes-and-partitions)) |
 | The database | Its CPU per command, in T1 | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
 | Connections | Not a measurement: each node's pools, plus one pool, within `max_connections` | [Size the pools](./postgresql#size-the-pools) |
