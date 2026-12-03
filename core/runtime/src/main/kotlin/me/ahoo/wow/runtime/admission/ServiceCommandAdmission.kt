@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
@@ -44,8 +45,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * ([me.ahoo.wow.runtime.command.CommandIntake]). Each is sent for an acting tenant, the tenant of what made it (the
  * execution's that derived it, the scheduling aggregate's), or none known (one the topic delivered). A caller's request
  * another service relayed through the topic is admitted as that caller's first ([callerRefusalOf], [asItsCallers],
- * #7676), and one a relaying node marked as one is authorized by the node's [authorizer] as a caller a calling service
- * vouches for (#7739), all before its body is read. Before the command runs, in this order:
+ * #7676), and one a relaying node marked as one is held to the node's [platformRoles] (#7786) and authorized by its
+ * [authorizer] as a caller a calling service vouches for (#7739), all before its body is read. Before the command runs,
+ * in this order:
  *
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
@@ -77,6 +79,12 @@ internal class ServiceCommandAdmission(
      * one ([callerRefusalOf], #7739).
      */
     private val authorizer: CommandAuthorizer,
+    /**
+     * The service's platform roles, the ones its edge holds every caller to
+     * ([me.ahoo.wow.runtime.node.AdmissionPlugins.platformRoles]): a caller's request a relaying node marked as one is
+     * refused when its caller holds one outside the platform tenant ([callerRefusalOf], #7786).
+     */
+    private val platformRoles: PlatformRoles,
 ) {
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
@@ -111,9 +119,16 @@ internal class ServiceCommandAdmission(
 
     /**
      * Why the command [wire] holds, of [type] of [model], is refused by this node's caller admission (#7676) or, for a
-     * caller's request a relaying node marked as one ([CommandWire.relayed]), by its [authorizer] (#7739); null when
-     * neither refuses it. Both are decided from what the record says beside its body, before its body is read.
+     * caller's request a relaying node marked as one ([CommandWire.relayed]), by its [platformRoles] (#7786) or its
+     * [authorizer] (#7739); null when none refuses it. All are decided from what the record says beside its body, before
+     * its body is read.
      *
+     * 0. A marked one whose caller is of another tenant than the platform's and holds one of this node's [platformRoles]
+     *    is refused with [FrameworkCodes.AUTH_FORBIDDEN], naming the rule ([PlatformRoles.refusalOf]), as this node's
+     *    port refuses that caller before admission, a subject the framework reserves refused first as there: the
+     *    serving service's platform roles decide, whatever the relaying node's are, since a role it declares grants
+     *    power by this node's authorizer and access policies alone. A record no relaying node marked is not held to
+     *    them here, as it is not authorized here (below).
      * 1. A command that carries a caller is admitted by [CallerAdmission.admit] with [tenants], as this node's port
      *    admits that caller, the caller acting in the target its request named ([CommandWire.target]), and its ref
      *    naming its tenant unless that is the one it was sent for ([CommandWire.actingTenant]). So a target the caller
@@ -159,6 +174,12 @@ internal class ServiceCommandAdmission(
      */
     suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
         val caller = wire.caller?.caller() ?: return null
+        if (wire.relayed) {
+            // The port's refusals of the caller before admission, in its order (Authenticator, #7786).
+            (Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller))?.let {
+                return CallerRefusal(ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, it))
+            }
+        }
         val origin = when (val answer = callerAnswerOf(wire.ref, caller, wire.target, wire.actingTenant)) {
             is CallerAdmission.Refused -> return CallerRefusal(ErrorInfo(answer.code, answer.message))
             is CallerAdmission -> answer

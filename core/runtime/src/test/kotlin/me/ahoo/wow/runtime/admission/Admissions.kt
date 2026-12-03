@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.admission
 
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -26,4 +27,5 @@ internal fun admissionOf(
     validators: List<CommandValidator> = emptyList(),
     tenants: TenantPolicy = TenantPolicy.CALLERS,
     authorizer: CommandAuthorizer = CommandAuthorizer.ALLOW_ALL,
-): ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants, authorizer)
+    platformRoles: PlatformRoles = PlatformRoles.NONE,
+): ServiceCommandAdmission = ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles)

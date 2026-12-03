@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ContextQueries
@@ -127,6 +128,11 @@ class ContextNode internal constructor(
      * as one (#7739).
      */
     authorizer: CommandAuthorizer,
+    /**
+     * The service's platform roles: its intake refuses a caller's request a relaying node marked as one when the caller
+     * holds one outside the platform tenant, as its edge refuses that caller (#7786).
+     */
+    platformRoles: PlatformRoles,
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one
@@ -140,7 +146,7 @@ class ContextNode internal constructor(
      * its id by [creations].
      */
     internal val admission: ServiceCommandAdmission =
-        ServiceCommandAdmission(validators, creations, tenants, authorizer)
+        ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles)
 
     /**
      * Reads the state after a commit as the state consumer [reader] of [views] ([SharedStateReader]), from the

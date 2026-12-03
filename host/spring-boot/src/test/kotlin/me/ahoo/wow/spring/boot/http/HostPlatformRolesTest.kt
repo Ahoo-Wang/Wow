@@ -13,19 +13,38 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.command.CommandMessages
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostTestApp
+import me.ahoo.wow.spring.boot.OpenAccount
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import kotlin.time.Duration.Companion.seconds
 
-/** The services' platform roles, united by the host into the edge's options, and refused outside the platform tenant. */
+/**
+ * The services' platform roles, united by the host into the edge's options and the node's command intake, and refused
+ * outside the platform tenant at both (#7346, #7786).
+ */
 class HostPlatformRolesTest {
     /** Two services' declarations, as two beans. */
     @Configuration(proxyBeanMethods = false)
@@ -65,6 +84,44 @@ class HostPlatformRolesTest {
             host.get("/wow/openapi", caller(Caller.PLATFORM_TENANT, "catalog.admin")).status.assert().isEqualTo(200)
             // A role no service declared is a tenant's own.
             host.get("/wow/openapi", caller("acme", "store.shared-writer")).status.assert().isEqualTo(200)
+        }
+    }
+
+    /**
+     * The same beans reach the node's command intake: a caller's request another service relayed (a record its relaying
+     * node marked) from a caller of another tenant holding one is refused there with the edge's code and words, its
+     * receipt sent to the relaying saga's context; the platform tenant's caller holding it opens the account.
+     */
+    @Test
+    fun `every PlatformRoles bean should reach the node's intake, which refuses a relayed caller of another tenant holding one`():
+        Unit = runBlocking {
+        startHost(sources = listOf(HostTestApp::class.java, Declared::class.java)).use { host ->
+            val topics = host.context.getBean(InMemoryTopics::class.java)
+            val names = host.context.getBean(SourceTopics::class.java)
+            topics.create(names.receiptsOf("desk"), 1)
+            suspend fun relay(id: String, caller: Caller) {
+                val ref = AggregateType(BANK, "account").ref(caller.tenantId, id)
+                val command = Command(id, id, ref, OpenAccount("kim"), scope = Scope(id), caller = caller)
+                val reply = ReplyTo("desk", "DeskSaga.onOpened", AggregateType("desk", "desk").ref("acme", "d-1"), 1)
+                val wire = ClusterCodec.wire("bank.account.OpenAccount", command, reply, relayed = true)
+                val partition = Partitioner.partitionOf(ref, topics.partitions(names.commandsOf(BANK)).size)
+                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition))
+            }
+            relay("a-1", Caller.of("acme", Scope("a-1"), "mallory", roles = listOf("store.system-writer")))
+            relay("a-2", Caller.of(Caller.PLATFORM_TENANT, Scope("a-2"), "ops", roles = listOf("catalog.admin")))
+            withTimeout(10.seconds) {
+                while (topics.messages(names.receiptsOf("desk")).isEmpty() || "a-2" !in host.decided.ids) {
+                    delay(5)
+                }
+            }
+            val refused = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(names.receiptsOf("desk")).single().value))
+            refused.ref.id.assert().isEqualTo("a-1")
+            refused.error.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            refused.error.message.assert().isEqualTo(
+                "The caller of tenant acme holds store.system-writer, a platform role, which counts only for a " +
+                    "caller of tenant (platform).",
+            )
+            host.decided.ids.assert().containsExactly("a-2")
         }
     }
 

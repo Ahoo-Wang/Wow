@@ -31,6 +31,35 @@ class PlatformRolesTest {
     }
 
     @Test
+    fun `a caller of another tenant holding a platform role should be refused, naming the first it holds`() {
+        val roles = PlatformRoles.of("finance.admin", "catalog.admin")
+        val caller = Caller.of(
+            tenantId = "acme",
+            subject = "mallory",
+            roles = listOf("clerk", "catalog.admin", "finance.admin"),
+        )
+        roles.refusalOf(caller).assert().isEqualTo(
+            "The caller of tenant acme holds catalog.admin, a platform role, which counts only for a caller of " +
+                "tenant (platform).",
+        )
+        // The default tenant is another tenant than the platform's.
+        roles.refusalOf(Caller.of(roles = listOf("finance.admin"))).assert()
+            .isEqualTo(
+                "The caller of tenant (0) holds finance.admin, a platform role, which counts only for a caller of " +
+                    "tenant (platform).",
+            )
+    }
+
+    @Test
+    fun `a caller of the platform tenant, or one holding none of the roles, should not be refused`() {
+        val roles = PlatformRoles.of("finance.admin")
+        roles.refusalOf(Caller.of(tenantId = Caller.PLATFORM_TENANT, roles = listOf("finance.admin"))).assert().isNull()
+        roles.refusalOf(Caller.of(tenantId = "acme", roles = listOf("finance.clerk"))).assert().isNull()
+        roles.refusalOf(Caller.ANONYMOUS).assert().isNull()
+        PlatformRoles.NONE.refusalOf(Caller.of(tenantId = "acme", roles = listOf("finance.admin"))).assert().isNull()
+    }
+
+    @Test
     fun `a platform role is named`() {
         assertThrows<IllegalArgumentException> { PlatformRoles.of("catalog.admin", " ") }
     }

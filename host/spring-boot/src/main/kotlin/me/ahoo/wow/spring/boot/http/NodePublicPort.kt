@@ -46,6 +46,7 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.node.RoutesScope
 import me.ahoo.wow.spring.boot.node.WowModels
+import me.ahoo.wow.spring.boot.node.platformRolesOf
 import me.ahoo.wow.spring.boot.openapi.WowOpenApiSecurity
 import me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
@@ -302,8 +303,8 @@ internal class NodePublicPort {
     internal companion object {
         /**
          * Unites every [PlatformRoles] bean, each service's declaration and an integration's, into the edge's options
-         * ([WowHttpOptions.platformRoles]), whoever defines them: a caller of another tenant than the platform's that
-         * holds one is refused on every route (#7346).
+         * ([WowHttpOptions.platformRoles]), whoever defines them, as the node's intake takes them ([platformRolesOf]):
+         * a caller of another tenant than the platform's that holds one is refused on every route (#7346).
          */
         @Bean
         @JvmStatic
@@ -313,8 +314,7 @@ internal class NodePublicPort {
                 if (bean !is WowHttpOptions) {
                     return bean
                 }
-                val declared = roles.orderedStream().toList().fold(bean.platformRoles, PlatformRoles::plus)
-                return bean.copyWith(platformRoles = declared)
+                return bean.copyWith(platformRoles = bean.platformRoles + platformRolesOf(roles))
             }
         }
 
