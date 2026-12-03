@@ -97,9 +97,9 @@ internal data class AccessBinding(
  * getter's and those of the property Jackson joins it to), or that overrides one so marked, is refused with the same
  * way out. No type makes
  * a value write-only: Jackson writes a value class by its value, a mark on the property it wraps unread, and a
- * write-only mark stands on no class. What no mark on the member shows, a member whose property Wow's JSON reads and
- * writes none of (an ignored getter beside a named setter, a secondary `@JsonCreator`'s `WRITE_ONLY` parameter),
- * generating the Manifest refuses, as Jackson reads the compiled class (`WriteOnlyAttributes`, #7849).
+ * write-only mark stands on no class. What no mark on the member shows, a member whose value Wow's JSON reads and
+ * writes under none of its names (an ignored getter beside a named setter, a secondary `@JsonCreator`'s `WRITE_ONLY`
+ * parameter), generating the Manifest refuses, as Jackson reads the compiled class (`WriteOnlyAttributes`, #7849).
  */
 internal object AccessResolver {
     private val BLOCKING = Blocking::class.java.name
