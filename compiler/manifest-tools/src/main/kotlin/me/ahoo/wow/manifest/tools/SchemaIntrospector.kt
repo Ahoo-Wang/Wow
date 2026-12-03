@@ -164,11 +164,8 @@ internal class SchemaIntrospector(
         val generated = generated(generator, types)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
         anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
-        // A write-only mark Wow's JSON does not take stops the build, once every class is described, an any-getter's
-        // values among them: it would answer what its author hid (#7835).
-        marks.requireTaken()
-        // Nor is an access attribute a write-only value, which every read would answer as access.<name> (#7849).
-        WriteOnlyAttributes.require(aggregates, ::load)
+        // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
+        requireHiddenUnanswered(marks, aggregates)
         val defs = fragment.defs + described(generated, aggregates)
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
         val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
@@ -289,6 +286,16 @@ internal class SchemaIntrospector(
         mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
 
     private fun load(binaryName: String): Class<*> = Class.forName(binaryName, false, classLoader)
+
+    /**
+     * Fails on what would answer a value its author hid from every read, once every class is described: a write-only
+     * mark Wow's JSON does not take ([WriteOnlyMarks.requireTaken], #7835), and an access attribute of [aggregates]
+     * that is a write-only value, which every read would answer as `access.<name>` ([WriteOnlyAttributes], #7849).
+     */
+    private fun requireHiddenUnanswered(marks: WriteOnlyMarks, aggregates: List<AggregateManifest>) {
+        marks.requireTaken()
+        WriteOnlyAttributes.require(aggregates, ::load)
+    }
 
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)

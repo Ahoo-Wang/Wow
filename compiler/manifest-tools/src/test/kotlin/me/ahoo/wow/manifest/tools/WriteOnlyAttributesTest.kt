@@ -32,7 +32,8 @@ import tools.jackson.databind.JsonNode
 import kotlin.reflect.full.memberProperties
 
 class IgnoredGetterRegion {
-    @Access @get:JsonIgnore @set:JsonProperty var region: String = ""
+    @Access @get:JsonIgnore @set:JsonProperty
+    var region: String = ""
 }
 
 @JsonAutoDetect(getterVisibility = JsonAutoDetect.Visibility.NONE)
@@ -73,15 +74,21 @@ class PrimaryMarkedBesideFactoryRegion private constructor(
 }
 
 class WriteOnlySetterIsOpen {
-    @Access @set:JsonProperty(access = WRITE_ONLY) var isOpen: Boolean = false
+    @Access
+    @set:JsonProperty(access = WRITE_ONLY)
+    var isOpen: Boolean = false
 }
 
 class PlainRegion(@Access val region: String = "")
 
 class TwoWriteOnly {
-    @Access @field:JsonProperty(access = WRITE_ONLY) var region: String = ""
+    @Access
+    @field:JsonProperty(access = WRITE_ONLY)
+    var region: String = ""
 
-    @Access("zone") @set:JsonProperty(access = WRITE_ONLY) var area: String = ""
+    @Access("zone")
+    @set:JsonProperty(access = WRITE_ONLY)
+    var area: String = ""
 }
 
 class AttributeLess(val region: String = "")
@@ -146,13 +153,19 @@ class WriteOnlyAttributesTest {
     @Test
     fun `an attribute no @Access member is, or a member the fragment does not list, stops the generation`() {
         accessRefusal(AttributeLess::class.java, "region").assert()
-            .contains(UNMATCHED, "${AttributeLess::class.java.name} lists the attribute region, which no @Access member")
+            .contains(
+                UNMATCHED,
+                "${AttributeLess::class.java.name} lists the attribute region, which no @Access member"
+            )
         accessRefusal(PlainRegion::class.java).assert().contains(
             UNMATCHED,
             "${PlainRegion::class.java.name}'s @Access property region is the attribute region, which the fragment " +
                 "does not list",
         )
-        accessRefusal(PlainRegion::class.java, "area").assert().contains("lists the attribute area", "is the attribute region")
+        accessRefusal(
+            PlainRegion::class.java,
+            "area"
+        ).assert().contains("lists the attribute area", "is the attribute region")
     }
 
     companion object {

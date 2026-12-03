@@ -37,12 +37,12 @@ import kotlin.reflect.jvm.javaMethod
  * stamped on the stored records, while no read answers a write-only value.
  *
  * Whether a member is one is Jackson's answer for the state's class, as Wow's JSON reads and writes it
- * ([JacksonReads]), and its annotation introspector's; no annotation is read by any other path. The member's property is
- * Jackson's of the member's Kotlin name for a property, stored or computed (the name its field, its creator's parameter
- * and its getter imply), and for a function the property Jackson's collector names it the getter of ([getterName]): a
- * `get` or an `is` name (`getVault`, `vault`; a Java `isOpen()`, `open`), or a `@JsonProperty` of its own or of a
- * function it overrides. A function Jackson names no getter (`fun orgPath()`) has none. A member is a write-only value
- * when Wow's JSON writes none of its property and
+ * ([JacksonReads]), and its annotation introspector's; no annotation is read by any other path. The member's property
+ * is Jackson's of the member's Kotlin name for a property, stored or computed (the name its field, its creator's
+ * parameter and its getter imply), and for a function the property Jackson's collector names it the getter of
+ * ([getterName]): a `get` or an `is` name (`getVault`, `vault`; a Java `isOpen()`, `open`), or a `@JsonProperty` of
+ * its own or of a function it overrides. A function Jackson names no getter (`fun orgPath()`) has none. A member is a
+ * write-only value when Wow's JSON writes none of its property and
  *
  * - reads it: the property the state's schema marks `writeOnly` (an ignored getter beside a named setter, a getter
  *   Jackson does not detect, a secondary or factory `@JsonCreator`'s `WRITE_ONLY` parameter, a `WRITE_ONLY` field);
@@ -54,9 +54,9 @@ import kotlin.reflect.jvm.javaMethod
  * from a write-only value no description says: deriving an attribute from one is the author's to avoid.
  *
  * The members are the state class's, found by Kotlin reflection as the compiler took them: a property or a function
- * with no parameters, its own `@Access` or that of the declaration it overrides, nearest first, named as `@Access` says,
- * else by its Kotlin name ([membersOf]). They match the fragment's attributes one to one, or the generation fails,
- * naming what does not match: a class Kotlin reflection cannot read is refused, not passed.
+ * with no parameters, its own `@Access` or that of the declaration it overrides, nearest first, named as `@Access`
+ * says, else by its Kotlin name ([membersOf]). They match the fragment's attributes one to one, or the generation
+ * fails, naming what does not match: a class Kotlin reflection cannot read is refused, not passed.
  */
 internal object WriteOnlyAttributes {
     private val PLATFORM = listOf("java.", "javax.", "kotlin.")
@@ -80,7 +80,9 @@ internal object WriteOnlyAttributes {
                 if (members.isNotEmpty()) {
                     val described = Described(state)
                     writeOnly += members.mapNotNull { member ->
-                        described.writeOnly(member)?.let { "${state.name}'s attribute ${member.attribute}, $member, $it" }
+                        described.writeOnly(member)?.let { why ->
+                            "${state.name}'s attribute ${member.attribute}, $member, $why"
+                        }
                     }
                 }
             }
@@ -137,10 +139,10 @@ internal object WriteOnlyAttributes {
         ?: supertypes.firstNotNullOfOrNull { declared(it)?.findAnnotation<Access>() }
 
     /**
-     * The member Jackson holds for [method] among [methods]: the method of its name with no parameter that is no bridge,
-     * as Jackson holds one member for a name and its parameters, its annotations merged with those of the methods it
-     * overrides. Kotlin reflection may give a supertype's declaration where Jackson holds the class's, and the JVM lists
-     * a bridge, which Kotlin gives no annotation, in no set order beside the method it bridges.
+     * The member Jackson holds for [method] among [methods]: the method of its name with no parameter that is no
+     * bridge, as Jackson holds one member for a name and its parameters, its annotations merged with those of the
+     * methods it overrides. Kotlin reflection may give a supertype's declaration where Jackson holds the class's, and
+     * the JVM lists a bridge, which Kotlin gives no annotation, in no set order beside the method it bridges.
      */
     internal fun annotatedAmong(methods: Iterable<AnnotatedMethod>, method: Method): AnnotatedMethod? =
         methods.firstOrNull { it.name == method.name && it.parameterCount == 0 && !it.annotated.isBridge }

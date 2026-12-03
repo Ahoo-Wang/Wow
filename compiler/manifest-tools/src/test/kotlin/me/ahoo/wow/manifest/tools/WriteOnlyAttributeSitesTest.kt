@@ -41,59 +41,80 @@ annotation class AttrSecret
 annotation class AttrVaulted
 
 class AttrField {
-    @Access @field:JsonProperty(access = WRITE_ONLY) var region: String = ""
+    @Access
+    @field:JsonProperty(access = WRITE_ONLY)
+    var region: String = ""
 }
 
 class AttrComputedGetter {
-    @Access @get:JsonProperty(access = WRITE_ONLY) val phone: String get() = "p"
+    @Access
+    @get:JsonProperty(access = WRITE_ONLY)
+    val phone: String get() = "p"
 }
 
 class AttrSetter {
-    @Access @set:JsonProperty(access = WRITE_ONLY) var token: String = ""
+    @Access
+    @set:JsonProperty(access = WRITE_ONLY)
+    var token: String = ""
 }
 
 class AttrUntargeted {
-    @Access @JsonProperty(access = WRITE_ONLY) var plain: String = ""
+    @Access
+    @JsonProperty(access = WRITE_ONLY)
+    var plain: String = ""
 }
 
 class AttrBundled {
-    @Access @field:AttrSecret var hidden: String = ""
+    @Access @field:AttrSecret
+    var hidden: String = ""
 }
 
 class AttrBundledTwice {
-    @Access @field:AttrVaulted var deep: String = ""
+    @Access @field:AttrVaulted
+    var deep: String = ""
 }
 
 class AttrRenamedThenBundled {
-    @Access @field:JsonProperty("coded") @field:AttrSecret var code: String = ""
+    @Access
+    @field:JsonProperty("coded")
+    @field:AttrSecret
+    var code: String = ""
 }
 
 class AttrGetterOfField {
-    @field:JsonProperty(access = WRITE_ONLY) private var vault: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var vault: String = ""
 
     @Access fun getVault(): String = vault
 }
 
 class AttrGetterOfShortField {
-    @field:JsonProperty(access = WRITE_ONLY) private var x: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var x: String = ""
 
     @Access fun getX(): String = x
 }
 
 class AttrLowerGetterOfField {
-    @field:JsonProperty(access = WRITE_ONLY) private var table: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var table: String = ""
 
     @Access fun gettable(): String = table
 }
 
 class AttrRenamedGetterMarkedSetter {
-    @Access @get:JsonProperty("cipherText") @set:JsonProperty(access = WRITE_ONLY) var cipher: String = ""
+    @Access
+    @get:JsonProperty("cipherText")
+    @set:JsonProperty(access = WRITE_ONLY)
+    var cipher: String = ""
 }
 
 interface AttrVault {
-    @get:JsonProperty(access = WRITE_ONLY) val key: String
+    @get:JsonProperty(access = WRITE_ONLY)
+    val key: String
 
-    @JsonProperty(access = WRITE_ONLY) fun code(): String
+    @JsonProperty(access = WRITE_ONLY)
+    fun code(): String
 }
 
 class AttrOverridesInterfaceGetter : AttrVault {
@@ -109,15 +130,18 @@ class AttrOverridesInterfaceFunction : AttrVault {
 }
 
 abstract class AttrSafe {
-    @get:JsonProperty(access = WRITE_ONLY) abstract val pin: String
+    @get:JsonProperty(access = WRITE_ONLY)
+    abstract val pin: String
 }
 
 class AttrOverridesAbstractGetter : AttrSafe() {
     @Access override val pin: String get() = "p"
 }
 
-class AttrMarkedFunction {
-    @Access @JsonProperty(access = WRITE_ONLY) fun secret(): String = "s"
+class AttrMarkedFunction(val department: String = "") {
+    @Access
+    @JsonProperty(access = WRITE_ONLY)
+    fun secret(): String = department
 }
 
 class AttrParameter(@param:JsonProperty(access = WRITE_ONLY) @Access val given: String = "")
@@ -129,13 +153,16 @@ abstract class AttrLocated(@Access val located: String)
 class AttrOwnParameterOfInherited(@param:JsonProperty(access = WRITE_ONLY) located: String = "") : AttrLocated(located)
 
 abstract class AttrKept {
-    @Access @field:JsonProperty(access = WRITE_ONLY) var kept: String = ""
+    @Access
+    @field:JsonProperty(access = WRITE_ONLY)
+    var kept: String = ""
 }
 
 class AttrInheritsField : AttrKept()
 
 abstract class AttrSealed {
-    @field:JsonProperty(access = WRITE_ONLY) private var sealed: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var sealed: String = ""
 
     @Access fun getSealed(): String = sealed
 }
@@ -143,15 +170,22 @@ abstract class AttrSealed {
 class AttrInheritsGetterOfField : AttrSealed()
 
 class AttrReadWriteGetterMarkedSetter {
-    @Access @get:JsonProperty(access = READ_WRITE) @set:JsonProperty(access = WRITE_ONLY) var shown: String = ""
+    @Access
+    @get:JsonProperty(access = READ_WRITE)
+    @set:JsonProperty(access = WRITE_ONLY)
+    var shown: String = ""
 }
 
 class AttrReadWriteGetterMarkedField {
-    @Access @get:JsonProperty(access = READ_WRITE) @field:JsonProperty(access = WRITE_ONLY) var mixed: String = ""
+    @Access
+    @get:JsonProperty(access = READ_WRITE)
+    @field:JsonProperty(access = WRITE_ONLY)
+    var mixed: String = ""
 }
 
 open class AttrShelf {
-    @field:JsonProperty(access = WRITE_ONLY) open var moved: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    open var moved: String = ""
 }
 
 class AttrRedeclaresField : AttrShelf() {
@@ -164,28 +198,35 @@ class AttrValueClassOfMarkedMember {
     @Access val badge: AttrPin get() = AttrPin("b")
 }
 
-class AttrReadWriteFunction {
-    @Access @JsonProperty(access = READ_WRITE) fun shared(): String = "s"
+class AttrReadWriteFunction(val department: String = "") {
+    @Access
+    @JsonProperty(access = READ_WRITE)
+    fun shared(): String = department
 }
 
 class AttrBundledThenRenamed {
-    @Access @field:AttrSecret @field:JsonProperty("shownCode") var shownCode: String = ""
+    @Access @field:AttrSecret
+    @field:JsonProperty("shownCode")
+    var shownCode: String = ""
 }
 
 class AttrNoGetterOfField {
-    @field:JsonProperty(access = WRITE_ONLY) private var kept: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var kept: String = ""
 
     @Access fun keptOf(): String = kept
 }
 
 class AttrKotlinIsOfField {
-    @field:JsonProperty(access = WRITE_ONLY) private var flagged: Boolean = false
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var flagged: Boolean = false
 
     @Access fun isFlagged(): Boolean = flagged
 }
 
 class AttrUpperGetterOfField {
-    @field:JsonProperty(access = WRITE_ONLY) private var url: String = ""
+    @field:JsonProperty(access = WRITE_ONLY)
+    private var url: String = ""
 
     @Access fun getURL(): String = url
 }
@@ -199,15 +240,17 @@ class AttrMarkedParameterReadWriteField(
 )
 
 class AttrIgnored {
-    @Access @JsonIgnore val region: String = ""
+    @Access @JsonIgnore
+    val region: String = ""
 }
 
 class AttrIgnoredComputed {
-    @Access @get:JsonIgnore val orgPath: String get() = "/acme"
+    @Access @get:JsonIgnore
+    val orgPath: String get() = "/acme"
 }
 
-class AttrPlainFunction {
-    @Access fun orgPath(): String = "/acme"
+class AttrPlainFunction(val department: String = "") {
+    @Access fun orgPath(): String = "/acme/$department"
 }
 
 class AttrJavaField : JavaAccessSites.MarkedField()

@@ -39,9 +39,13 @@ import java.util.jar.JarOutputStream
 import java.util.zip.ZipEntry
 
 interface AttrCoded {
-    @Access @get:JsonProperty(access = WRITE_ONLY) val code: CharSequence
+    @Access
+    @get:JsonProperty(access = WRITE_ONLY)
+    val code: CharSequence
 
-    @Access @JsonProperty(access = WRITE_ONLY) fun title(): CharSequence
+    @Access
+    @JsonProperty(access = WRITE_ONLY)
+    fun title(): CharSequence
 }
 
 /** Overrides with a narrower type: the JVM holds a bridge of the erased signature beside each, with no annotation. */

@@ -135,7 +135,7 @@ internal object AccessResolver {
         // A property is an attribute by the @Access of the declaration that carries it, an override's own or its
         // supertype's ([declarations]); its type is the property's, a supertype's `T` substituted.
         val properties = state.getAllProperties().mapNotNull { property ->
-            property.declarations().firstOrNull { it.isAccess() }?.let { property(state, property, it, problems) }
+            property.declarations().firstOrNull { it.isAccess() }?.let { property(property, it, problems) }
         }
         // A function too, by the function that carries it, its own or one it overrides ([annotatedIn]).
         val functions = state.getAllFunctions().mapNotNull { function ->
@@ -150,7 +150,6 @@ internal object AccessResolver {
     }
 
     private fun property(
-        state: KSClassDeclaration,
         property: KSPropertyDeclaration,
         annotated: KSPropertyDeclaration,
         problems: MutableList<String>,
