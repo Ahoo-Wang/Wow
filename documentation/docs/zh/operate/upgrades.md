@@ -803,6 +803,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 **读取会略去 JSON 种类不是 schema 所允许的值。** 状态读取、快照查询、事件查询和定时的命令，以前按存储的样子应答 schema 描述为另一种类的值，比如声明对象处的字符串、声明字符串处的对象；现在像发布的记录一样略去它：属性被移除，数组的元素为 `null`，载荷的根为 `null`（[脱敏止步之处](../guide/queries#where-masking-stops)）。这样的值处或值之下有掩码时，读取像以往一样失败。节点对每个 schema 和路径记一行 WARN 日志，只记一次。出现这样的日志时，schema 没有描述 Wow 的 JSON 在那里写出的内容：声明这个属性的 schema（`wow { schemaOverrides }`）或改变它的类型，值就会重新被应答。
 
+**分析目录拒绝绑定 Wow 表 JSON 列中未声明的子路径。** `wow_catalog` 在格式 1 内新增了 `declared_paths Array(String)` 列：ClickHouse Sink 会写出聚合状态和事件 schema 声明的所有子路径（`ddl: auto` 下自动补列；`ddl: none` 下需在升级 Sink 前执行 `ALTER TABLE <db>.wow_catalog ADD COLUMN IF NOT EXISTS declared_paths Array(String)`）。分析目录读取尚无此列的旧 `wow_catalog` 时按空集合处理，并拒绝 Wow 表文档列中未列于此的任何子路径——包括运行时子类、开放对象或新节点尚未进入已采纳 schema 的字段（[数据集与分析目录](../data/datasets#define-a-dataset)）。对于绑定了 Wow 文档列子路径的数据集，请先升级各服务的 ClickHouse Sink（待其写出新的 `wow_catalog` 行）再触发重新编译。
+
 ### 测试工具 {#the-test-kit}
 
 用测试 DSL 编写的规格会按节点的处理方式检查命令。请针对这个版本重新构建测试：`aggregateSpec` 和 `aggregateSpecTests` 新增了 `policy` 参数。

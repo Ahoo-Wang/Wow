@@ -97,6 +97,13 @@ class SourceState {
     var refusals: List<String> = emptyList()
         private set
 
+    /**
+     * The sub-paths a Wow source's schema declares inside its JSON document columns (`state.customer.phone`,
+     * `state.wallets.{key}.label`, `body.sku`), adopted from `wow_catalog.declared_paths` (#7829).
+     */
+    var declaredPaths: List<String> = emptyList()
+        private set
+
     /** Whether the source exists: it was drafted or adopted. */
     val exists: Boolean get() = table.isNotEmpty()
 
@@ -175,6 +182,7 @@ class SourceState {
         pending = event.pending
         enrichmentLost = false
         refusals = emptyList()
+        declaredPaths = event.declaredPaths
     }
 
     fun onSourcing(event: WowEnrichmentRefused) {
@@ -185,6 +193,7 @@ class SourceState {
         enrichmentLost = true
         claimed = emptyList()
         pending = event.pending
+        declaredPaths = emptyList()
     }
 
     fun onSourcing(event: SensitivityChangeApproved) {

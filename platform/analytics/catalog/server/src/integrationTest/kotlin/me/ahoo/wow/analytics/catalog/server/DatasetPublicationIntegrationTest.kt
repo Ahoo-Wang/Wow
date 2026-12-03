@@ -64,7 +64,7 @@ class DatasetPublicationIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
-                "`access` LowCardinality(String), " +
+                "`access` LowCardinality(String), `declared_paths` Array(String), " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
         )
@@ -100,11 +100,11 @@ class DatasetPublicationIntegrationTest {
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                 "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
-                "event_revisions, fingerprint, columns_hash, access) VALUES (1, '$DATABASE', 'shop_order_state', " +
-                "'$uuid', 'state', 'shop-service', 'shop', 'order', 'owner', 'tenant_id', 'owner_id', '', " +
-                "[('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0)], [], {}, 'f-1', " +
+                "event_revisions, fingerprint, columns_hash, access, declared_paths) VALUES (1, '$DATABASE', " +
+                "'shop_order_state', '$uuid', 'state', 'shop-service', 'shop', 'order', 'owner', 'tenant_id', " +
+                "'owner_id', '', [('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0)], [], {}, " +
                 // No access policy of the orders: the default rule reads their rows, which the catalog's datasets may.
-                "'${CatalogTrust.columnsHash(columns)}', 'default')",
+                "'f-1', '${CatalogTrust.columnsHash(columns)}', 'default', ['state.customerId', 'state.phone'])",
         )
     }
 
@@ -156,6 +156,14 @@ class DatasetPublicationIntegrationTest {
                 """{"left":"o.state.customerId","right":"c.id"}""",
                 """{"left":"o.owner_id","right":"c.id"}""",
             )
+            // An undeclared sub-path of the Wow source's JSON column is refused (#7829).
+            val undeclared = keyed.replace("o.state.phone", "o.state.secret")
+            node.datasetCommand(
+                id,
+                "draft-dataset",
+                """{"context":"shop","name":"order_customers","definition":$undeclared}""",
+                Who.EDITOR,
+            ).assertProblem(BAD_REQUEST, "analytics.catalog.definition-invalid")
             node.datasetCommand(
                 id,
                 "draft-dataset",

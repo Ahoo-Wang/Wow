@@ -175,6 +175,11 @@ class DatasetViewIntegrationTest {
                         FieldSensitivity("state.customer.phone", SensitivityLevel.DISPLAY, keepPrefix = 3),
                         FieldSensitivity("state", SensitivityLevel.DISPLAY),
                     ),
+                    declaredPaths = listOf(
+                        "state.customer",
+                        "state.customer.name",
+                        "state.customer.phone",
+                    ),
                 ),
             )
         }

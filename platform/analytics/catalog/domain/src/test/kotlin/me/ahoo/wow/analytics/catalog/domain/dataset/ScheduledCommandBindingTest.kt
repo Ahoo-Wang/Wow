@@ -72,6 +72,7 @@ class ScheduledCommandBindingTest {
                         revision = 1,
                     ),
                 ),
+                declaredPaths = listOf("body.command", "body.sku"),
             ),
         )
     }
@@ -84,7 +85,7 @@ class ScheduledCommandBindingTest {
             columns = listOf(
                 DatasetColumn("event_id", from = "e.id"),
                 DatasetColumn("body", from = "e.body"),
-                DatasetColumn("card", from = "e.body.command.card"),
+                DatasetColumn("command", from = "e.body.command"),
                 DatasetColumn("sku", from = "e.body.sku"),
             ),
             identity = "event_id",
@@ -92,8 +93,15 @@ class ScheduledCommandBindingTest {
         val bound = DatasetBinder.bind(definition, mapOf(eventsId to events)) as DatasetBinder.Result.Bound
         val columns = bound.dataset.columns.associateBy { it.name }
         columns.getValue("body").sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
-        columns.getValue("card").sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
+        columns.getValue("command").sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.CONFIDENTIAL))
         columns.getValue("sku").sensitivity.assert().isNull()
+
+        // An undeclared path inside the opaque scheduled command is refused (#7829).
+        val undeclared = definition.copy(
+            columns = definition.columns + DatasetColumn("card", from = "e.body.command.card"),
+        )
+        val invalid = DatasetBinder.bind(undeclared, mapOf(eventsId to events)) as DatasetBinder.Result.Invalid
+        invalid.problems.single().assert().contains("body.command.card is not declared by the schema of shop.order")
     }
 
     private companion object {

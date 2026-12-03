@@ -73,39 +73,53 @@ internal object CatalogEntries {
         access: String = "",
     ): List<CatalogEntry> {
         val marks = SchemaMarks(manifest.defs, schema.type.context)
-        val state = marks.of(aggregate.state.schema, STATE, event = "", revision = 0)
-        val events = aggregate.events.map { marks.of(it.schema, "", it.name, it.revision) } + listOf(SCHEDULED_COMMAND)
+        val stateWalk = marks.walkOf(aggregate.state.schema, STATE, event = "", revision = 0)
+        val state = stateWalk.marks
+        val eventWalks = aggregate.events.map { marks.walkOf(it.schema, "", it.name, it.revision) }
+        val events = eventWalks.map { it.marks } + listOf(SCHEDULED_COMMAND)
+        val eventDeclared = (eventWalks.flatMap { it.declaredPaths } + SCHEDULED_COMMAND.map { it.path }).distinct()
         fun withPrefix(prefix: String): List<Mark> = events.flatten().map {
             it.copy(path = if (it.path.isEmpty()) prefix else "$prefix.${it.path}")
         }
+        fun declaredWithPrefix(prefix: String): List<String> =
+            eventDeclared.map { "$prefix.$it" }
         val columns = schema.expected.associate { it.name to it.all }
-        fun entry(table: String, role: String, marked: List<Mark>): CatalogEntry = CatalogEntry(
-            table = table,
-            role = role,
-            service = manifest.service?.name.orEmpty(),
-            context = schema.type.context,
-            aggregate = schema.type.name,
-            ownership = WireNames.of(aggregate.ownership),
-            tenantColumn = TENANT_COLUMN,
-            ownerColumn = if (aggregate.ownership == Ownership.OWNER) OWNER_COLUMN else "",
-            spaceColumn = SPACE_COLUMN,
-            sensitive = marked.mapNotNull { it.sensitive },
-            references = marked.mapNotNull { it.reference }.distinct(),
-            eventRevisions = aggregate.events.associate { it.name to it.revision },
-            columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
-            access = access,
-        )
+        fun entry(table: String, role: String, marked: List<Mark>, declaredPaths: List<String>): CatalogEntry =
+            CatalogEntry(
+                table = table,
+                role = role,
+                service = manifest.service?.name.orEmpty(),
+                context = schema.type.context,
+                aggregate = schema.type.name,
+                ownership = WireNames.of(aggregate.ownership),
+                tenantColumn = TENANT_COLUMN,
+                ownerColumn = if (aggregate.ownership == Ownership.OWNER) OWNER_COLUMN else "",
+                spaceColumn = SPACE_COLUMN,
+                sensitive = marked.mapNotNull { it.sensitive },
+                references = marked.mapNotNull { it.reference }.distinct(),
+                eventRevisions = aggregate.events.associate { it.name to it.revision },
+                columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
+                access = access,
+                declaredPaths = declaredPaths.distinct().sorted(),
+            )
         val flat = flat(state, schema.flatColumns)
         val numbers = stateNumbers(state)
         return buildList {
             if (schema.aggregate.history) {
-                add(entry(schema.stateEvents, STATE_EVENTS, state + numbers + withPrefix("events.body")))
+                add(
+                    entry(
+                        schema.stateEvents,
+                        STATE_EVENTS,
+                        state + numbers + withPrefix("events.body"),
+                        stateWalk.declaredPaths + declaredWithPrefix("events.body"),
+                    ),
+                )
             }
-            add(entry(schema.state, STATE, state + flat + numbers))
+            add(entry(schema.state, STATE, state + flat + numbers, stateWalk.declaredPaths))
             if (schema.aggregate.history) {
-                add(entry(schema.events, EVENTS, withPrefix("body")))
+                add(entry(schema.events, EVENTS, withPrefix("body"), declaredWithPrefix("body")))
             }
-            add(entry(schema.stateFlat, STATE_FLAT, flat))
+            add(entry(schema.stateFlat, STATE_FLAT, flat, emptyList()))
         }
     }
 
@@ -149,35 +163,64 @@ internal data class Mark(
         get() = referenceAggregate?.let { CatalogReference(path, referenceContext.orEmpty(), it) }
 }
 
-/** Reads the marks of a Manifest schema of [defs] ([CatalogEntries]); [context] is the one a reference omits. */
+/** The marks and declared sub-paths collected by walking one schema ([SchemaMarks.walkOf]). */
+internal data class SchemaWalk(val marks: List<Mark>, val declaredPaths: List<String>)
+
+/** Reads the marks and declared sub-paths of a Manifest schema of [defs] ([CatalogEntries]); [context] is the one a reference omits. */
 internal class SchemaMarks(private val defs: Map<String, Any?>, private val context: String) {
     /** The marks of the schema [ref] points at, its paths below [prefix], each of [event] at [revision]. */
-    fun of(ref: String, prefix: String, event: String, revision: Int): List<Mark> {
+    fun of(ref: String, prefix: String, event: String, revision: Int): List<Mark> =
+        walkOf(ref, prefix, event, revision).marks
+
+    /**
+     * The marks and declared sub-paths of the schema [ref] points at, its paths below [prefix], each of [event] at
+     * [revision]. Only paths constrained by the schema (`properties`, typed `additionalProperties`, `items`,
+     * `prefixItems`, compositions) are declared; open objects (`additionalProperties: true` or empty `{}`) declare no
+     * sub-paths below themselves (#7829).
+     */
+    fun walkOf(ref: String, prefix: String, event: String, revision: Int): SchemaWalk {
         val found = mutableListOf<Mark>()
-        walk(mapOf(REF to ref), prefix, emptySet()) { path, node ->
+        val declared = linkedSetOf<String>()
+        walk(mapOf(REF to ref), prefix, emptySet(), declare = true) { path, node, emitDeclared ->
+            if (emitDeclared && path.isNotEmpty() && path != prefix) {
+                declared += path
+            }
             mark(path, node, event, revision)?.let(found::add)
         }
-        return merge(found)
+        return SchemaWalk(merge(found), declared.sorted())
     }
 
-    private fun walk(node: Map<*, *>, path: String, resolving: Set<String>, visit: (String, Map<*, *>) -> Unit) {
-        visit(path, node)
+    private fun walk(
+        node: Map<*, *>,
+        path: String,
+        resolving: Set<String>,
+        declare: Boolean,
+        visit: (String, Map<*, *>, Boolean) -> Unit,
+    ) {
+        visit(path, node, declare)
         (node[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let { ref ->
             val key = Manifest.schemaKey(ref)
             val target = defs[key] as? Map<*, *>
             if (target != null && key !in resolving) {
-                walk(target, path, resolving + key, visit)
+                walk(target, path, resolving + key, declare, visit)
             }
         }
         COMPOSITIONS.forEach { composition ->
-            (node[composition] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { walk(it, path, resolving, visit) }
+            (node[composition] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach {
+                walk(it, path, resolving, declare, visit)
+            }
         }
         (node["properties"] as? Map<*, *>)?.forEach { (name, child) ->
-            (child as? Map<*, *>)?.let { walk(it, join(path, name.toString()), resolving, visit) }
+            (child as? Map<*, *>)?.let { walk(it, join(path, name.toString()), resolving, declare, visit) }
         }
-        (node["items"] as? Map<*, *>)?.let { walk(it, path, resolving, visit) }
-        (node["prefixItems"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { walk(it, path, resolving, visit) }
-        (node["additionalProperties"] as? Map<*, *>)?.let { walk(it, join(path, KEY), resolving, visit) }
+        (node["items"] as? Map<*, *>)?.let { walk(it, path, resolving, declare, visit) }
+        (node["prefixItems"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach {
+            walk(it, path, resolving, declare, visit)
+        }
+        (node["additionalProperties"] as? Map<*, *>)?.let { child ->
+            val constrained = declare && child.keys.any { it in SCHEMA_SHAPE_KEYS }
+            walk(child, join(path, KEY), resolving, constrained, visit)
+        }
     }
 
     private fun mark(path: String, node: Map<*, *>, event: String, revision: Int): Mark? {
@@ -238,6 +281,18 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         const val WRITE_ONLY = "writeOnly"
         const val REFERENCE = "x-wow-reference"
         val COMPOSITIONS = listOf("allOf", "anyOf", "oneOf")
+
+        /** Keywords that constrain an `additionalProperties` value schema rather than leaving it open (`{}`). */
+        val SCHEMA_SHAPE_KEYS: Set<String> = setOf(
+            "type",
+            REF,
+            "properties",
+            "items",
+            "prefixItems",
+            "additionalProperties",
+            "enum",
+            "const",
+        ) + COMPOSITIONS
 
         /** The sensitivity levels as the catalog stores them, by their wire names, lowest first. */
         val LEVELS = SensitivityLevel.entries.map(WireNames::of)
