@@ -54,7 +54,9 @@ import java.lang.reflect.Type
  *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. Whether a property is required and whether
  *   it takes null is Jackson's answer for the class being described, as Wow's JSON reads it ([Requiredness]): a
  *   property its creator takes is required when Wow's JSON refuses a body without it, and a non-null Kotlin property
- *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too.
+ *   of a class body (a state's `var name: String = ""`), which Wow's JSON always writes, is required too. A property
+ *   is `writeOnly` when Wow's JSON reads it from a body and writes none of it, as Jackson's descriptions of that class
+ *   for reading and for writing say ([JacksonNames.getWriteOnlyCheck]).
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its

@@ -65,13 +65,14 @@ internal fun wireNameAt(
 
 /**
  * The naming strategy Jackson writes this class's properties with: the `@JsonNaming` of the class, else of the nearest
- * supertype that has one, as Jackson finds it; null when none has, or when the nearest names none (`@JsonNaming`'s
- * default, `PropertyNamingStrategy` itself, which lifts a supertype's). The processor runs the strategy class itself,
- * so a path is the name Jackson writes, not a copy of its rule: one of Jackson's `PropertyNamingStrategies`. Another
- * (an application's own, which the processor cannot load) is one of [problems].
+ * supertype that has one, as Jackson finds it, a supertype written through a type alias being the alias's class
+ * ([selfAndSupertypes]); null when none has, or when the nearest names none (`@JsonNaming`'s default,
+ * `PropertyNamingStrategy` itself, which lifts a supertype's). The processor runs the strategy class itself, so a path
+ * is the name Jackson writes, not a copy of its rule: one of Jackson's `PropertyNamingStrategies`. Another (an
+ * application's own, which the processor cannot load) is one of [problems].
  */
 internal fun KSClassDeclaration.jsonNaming(problems: MutableList<String>): PropertyNamingStrategies.NamingBase? {
-    val owner = (sequenceOf(this) + getAllSuperTypes().map { it.declaration })
+    val owner = selfAndSupertypes()
         .firstOrNull { it.annotations.any { annotation -> annotation.isOf(JsonNaming::class.java.name) } }
         ?: return null
     // An argument KSP has not read is one of the problems already.
@@ -126,15 +127,11 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
  * The declaration whose mark makes this property of the state [owner] write-only (#7828), itself or one it overrides;
  * null when none does. A mark is the `access` of a `@JsonProperty` ([accessMark]), and each accessor's is the nearest
  * along the declarations, as [jsonIgnored] weighs them: the getter's and the setter's along every declaration, the
- * field's along those whose field it is. The property is write-only when either of two readers takes it so:
- *
- * - Wow's JSON: Jackson writes none of it when the first accessor that says anything but `AUTO`, in its order (getter,
- *   field, constructor parameter, setter), says `WRITE_ONLY`. An interface's or a superclass's getter it overrides
- *   counts, as Jackson reads a method with those it overrides, and the constructor is the state's own, Jackson's
- *   creator of the state, whichever class declares the property;
- * - the state schema the build writes, which reads the class that declares the field, by that class's primary
- *   constructor, and marks the property `writeOnly` by its field's mark too, whatever its getter says, so that no read
- *   answers it.
+ * field's along those whose field it is. Wow's JSON writes none of the property when the first accessor that says
+ * anything but `AUTO`, in Jackson's order (getter, field, constructor parameter, setter), says `WRITE_ONLY`. An
+ * interface's or a superclass's getter it overrides counts, as Jackson reads a method with those it overrides, and the
+ * constructor is the state's own, Jackson's creator of the state, whichever class declares the property. The state
+ * schema asks Jackson the same and marks such a property `writeOnly` (#7835).
  *
  * A field declared anew hides a supertype's, and its mark with it: Jackson writes such a property. A Java class has no
  * primary constructor: its constructors' parameters are not read.
@@ -183,11 +180,7 @@ internal fun KSFunctionDeclaration.jsonBeanProperty(owner: KSClassDeclaration): 
     val name = beanName(GET) ?: beanName(IS)?.takeIf {
         java && returnType?.resolve()?.declaration?.qualifiedName?.asString() in BOOLEANS
     } ?: return null
-    // A supertype written through a type alias is the alias's class.
-    val supertypes = owner.getAllSuperTypes().mapNotNull { type ->
-        (type.declaration as? KSTypeAlias)?.findActualType() ?: type.declaration as? KSClassDeclaration
-    }
-    return (sequenceOf(owner) + supertypes)
+    return owner.selfAndSupertypes()
         .flatMap { it.getDeclaredProperties() }
         .firstOrNull { it.simpleName.asString() == name }
 }
@@ -204,14 +197,11 @@ private fun List<KSPropertyDeclaration>.writeOnlyIn(
 ): KSDeclaration? {
     val fields = indexOfFirst { it.declaresField() }.let { if (it < 0) this else take(it + 1) }
     val field = fields.accessMark(problems) { it }
-    val name = first().simpleName.asString()
-    // Jackson writes the state by the state's constructor; the schema reads the class that declares the field.
-    val decided = listOf(owner, fields.last().parentDeclaration).distinct().map { creator ->
-        val parameter = (creator as? KSClassDeclaration)?.constructorParameter(name)?.accessMark(problems)
-        listOfNotNull(getter, field, parameter?.let { first() to it }, setter)
-            .firstOrNull { (_, access) -> access != JsonProperty.Access.AUTO.name }
-    }
-    return (listOf(field) + decided).firstOrNull { it?.second == WRITE_ONLY }?.first
+    // Jackson writes the state by the state's own constructor, whichever class declares the property.
+    val parameter = owner.constructorParameter(first().simpleName.asString())?.accessMark(problems)
+    return listOfNotNull(getter, field, parameter?.let { first() to it }, setter)
+        .firstOrNull { (_, access) -> access != JsonProperty.Access.AUTO.name }
+        ?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
 }
 
 /**
@@ -261,16 +251,26 @@ internal fun KSClassDeclaration.jsonAnyGetterNames(problems: MutableList<String>
 
 /**
  * The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of: the class's own, else the
- * nearest supertype's, as Jackson finds a class annotation (#7704). Its `allowGetters` is not read: the state schema
- * leaves the names out whatever it says, and the constants follow the schema.
+ * nearest supertype's, as Jackson finds a class annotation (#7704), a supertype written through a type alias being the
+ * alias's class ([selfAndSupertypes]). Its `allowGetters` is not read: the state schema leaves the names out whatever
+ * it says, and the constants follow the schema.
  */
 internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<String>): Set<String> {
-    val owner = (sequenceOf(this) + getAllSuperTypes().map { it.declaration })
+    val owner = selfAndSupertypes()
         .firstOrNull { it.annotations.any { annotation -> annotation.isOf(JsonIgnoreProperties::class.java.name) } }
         ?: return emptySet()
     val arguments = owner.argumentsOf(JsonIgnoreProperties::class, problems) ?: return emptySet()
     return arguments.strings(AnnotationArguments.VALUE).toSet()
 }
+
+/**
+ * This class and its supertypes, nearest first, as Jackson reads a class with them: a supertype written through a type
+ * alias is the alias's class, which KSP gives as the alias.
+ */
+private fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration> =
+    sequenceOf(this) + getAllSuperTypes().mapNotNull { type ->
+        (type.declaration as? KSTypeAlias)?.findActualType() ?: type.declaration as? KSClassDeclaration
+    }
 
 private const val GETTER = "getter"
 private const val SETTER = "setter"
