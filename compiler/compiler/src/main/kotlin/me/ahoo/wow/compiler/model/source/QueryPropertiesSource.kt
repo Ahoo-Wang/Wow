@@ -68,8 +68,12 @@ import tools.jackson.databind.PropertyNamingStrategies
  * element's fields are named inside its `ELEMENT_MATCH`, which the DSL reads relative to the element). A `Sequence` of
  * a class is a problem naming the property: Jackson reads its elements back as maps. A map, an enum, a sealed
  * interface, an abstract or sealed class, a value class and the `kotlin.` and `java.` types are leaves, and so is a
- * class already on the path. So is a class or an interface that lists two or more subtypes (`@JsonSubTypes` on it),
- * a plain interface or an open class among them (#7869): Jackson writes a value held as it as one of the classes
+ * class already on the path. So is a Jackson tree, a class whose supertypes reach Jackson's `JsonNode` (an
+ * `ObjectNode`, an `ArrayNode`, a value node, an application's class extending one), decided by the type and not by a
+ * package (#7940): Jackson 3 writes it as the JSON it holds, which the state schema describes with no path below the
+ * property, and a Jackson 2 tree, which it writes as a bean of its getters, stops the Manifest's generation. So is a
+ * class or an interface that lists two or more subtypes (`@JsonSubTypes` on it), a plain interface or an open class
+ * among them (#7869): Jackson writes a value held as it as one of the classes
  * listed, the Manifest's generator describes it as their alternatives (`anyOf`), below which the state schema holds no
  * path, and it holds every constant to a path of that schema (`StateQueryFields`). The property holding one keeps its
  * own constant, and a listed class held as itself is a class of its own properties. A type that lists one subtype is
@@ -102,6 +106,13 @@ internal object QueryPropertiesSource {
         "java.lang.Iterable",
         SEQUENCE,
     )
+
+    /**
+     * The base classes of Jackson's trees: Jackson 3's, which Wow's JSON writes as the JSON a tree holds, and Jackson
+     * 2's, which it writes as a bean of its getters and on which the Manifest's generator stops. A class whose
+     * supertypes reach one is a leaf (#7940).
+     */
+    private val TREES = setOf("tools.jackson.databind.JsonNode", "com.fasterxml.jackson.databind.JsonNode")
 
     /** One generated constant: its [name], the logical [path] it holds and the Kotlin [type] of its values. */
     data class Property(val name: String, val path: String, val type: String = ANY)
@@ -342,21 +353,29 @@ internal object QueryPropertiesSource {
     }
 
     /**
-     * This class, [qualified], when a path continues into its properties: an application's class not a leaf. One that
-     * lists alternatives ([jsonListsAlternatives]) is a leaf whatever kind of class or interface it is, as the
+     * This class, [qualified], when a path continues into its properties: an application's class not a leaf. A Jackson
+     * tree ([isTree]) is a leaf: Jackson 3 writes it as the JSON it holds, which the state's schema describes with no
+     * path below it, and the generation stops on a Jackson 2 tree (#7940). One that lists alternatives ([jsonListsAlternatives]) is a leaf whatever kind of class or interface it is, as the
      * Manifest's generator describes it (#7869), and its file one of the [origins]: the path ends there by what that
      * file lists, and continues when it lists one class fewer.
      */
     private fun KSClassDeclaration.nestedClassOf(qualified: String, origins: MutableSet<KSFile>): KSClassDeclaration? {
         val platform = qualified.startsWith("kotlin.") || qualified.startsWith("java.") ||
             qualified.startsWith("javax.")
-        if (platform) return null
+        if (platform || isTree(qualified)) return null
         if (jsonListsAlternatives()) {
             containingFile?.let(origins::add)
             return null
         }
         return if (isLeaf()) null else this
     }
+
+    /**
+     * Whether this class, [qualified], is a Jackson tree: one of [TREES] or a class whose supertypes reach one, an
+     * `ObjectNode`, an `ArrayNode`, a value node or an application's class extending one, whatever its package.
+     */
+    private fun KSClassDeclaration.isTree(qualified: String): Boolean =
+        qualified in TREES || getAllSuperTypes().any { it.declaration.qualifiedName?.asString() in TREES }
 
     /** Whether no path continues into this class: it is no class or plain interface whose properties are its own. */
     private fun KSClassDeclaration.isLeaf(): Boolean = when (classKind) {
