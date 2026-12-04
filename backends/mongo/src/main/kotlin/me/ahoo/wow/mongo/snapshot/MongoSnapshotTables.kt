@@ -58,22 +58,32 @@ internal class MongoSnapshotTables(
 
     /**
      * The record of [structure]'s collection; one whose collection or owner index is missing, while this store manages
-     * its structures, is recorded removed first ([markRemoved]). One index listing a call, which the maintenance makes
-     * once a round.
+     * its structures, is recorded removed first, on the record that was read: while it is still at that generation and
+     * not removed, so the mark lands only on that record. When it does not land, the record changed since (a renewal,
+     * which makes the structure before it raises the record's generation, or another node's mark), and the record read
+     * again is checked again. A mark that missed a record still at the generation it was read at, and not removed,
+     * cannot land on it at all: that fails, naming the record, rather than marking it again. The generation only rises,
+     * so the checks end. One index listing a check, which the maintenance makes once a round.
      */
     fun checked(structure: String): SnapshotTable? {
-        val table = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
-        if (table.removed || !ddl.checks || indexed(database, structure)) {
-            return table
+        var table = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
+        while (!table.removed && ddl.checks && !indexed(database, structure)) {
+            markRemoved(structure, table)?.let { return it }
+            val read = tables.find(Filters.eq(ID, structure)).first() ?: return null
+            val again = tableOf(read)
+            check(again.removed || again.generation > table.generation) {
+                "The record $structure in $TABLES of the store $store does not take the mark of its missing " +
+                    "collection or index $OWNER_INDEX, though it is still at generation ${table.generation} and not " +
+                    "removed: it holds $read, which this version of Wow did not write."
+            }
+            table = again
         }
-        return markRemoved(structure, table)
+        return table
     }
 
     /**
-     * Records [structure]'s table removed, on the record [checked] read before it found the collection or its index
-     * missing: while it is still at that generation and not removed, so the mark lands only on that record. When it
-     * does not, the record changed since (a renewal, which makes the structure before it resets the record, or another
-     * node's mark), and it is checked again. The record after.
+     * Records [structure]'s table removed while its record is still at [checked]'s generation and not removed; the
+     * record after, or null when the mark did not land.
      */
     private fun markRemoved(structure: String, checked: SnapshotTable): SnapshotTable? {
         val marked = tables.findOneAndUpdate(
@@ -84,7 +94,7 @@ internal class MongoSnapshotTables(
             ),
             Updates.set(REMOVED, true),
             FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-        ) ?: return checked(structure)
+        ) ?: return null
         logger.warn {
             "The collection $structure of the store $store, or its index $OWNER_INDEX, is missing under its record in " +
                 "$TABLES: the snapshots it held are taken as removed, and the store serves it no more."
