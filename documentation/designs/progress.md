@@ -1,6 +1,6 @@
 # Wow 10 进度
 
-日期：2026-12-03。状态：持续维护。上位文档：[路线图](roadmap.md)。
+日期：2026-12-04。状态：持续维护。上位文档：[路线图](roadmap.md)。
 
 本文只写现状：Wow 10 现在在哪、正在做什么、到 GA 还剩什么，以及审查的标准与用户的长期要求。一项做完即从本文删去，不在这里追加合并流水；已合并的明细以 `git log origin/main` 为准，决定在[决策台账](decisions.md)（D1～D503 已定），未处理的审查发现在[审查台账](reviews.md)，已登记、未排期的事项在[路线图](roadmap.md) §6。2026-11-10 压缩前的最后一版为 `2c08f318ea`。
 
@@ -11,11 +11,11 @@
 | M0～M8 | 完成：运行时、存储、订阅、读写路径、平台服务、迁移工具、文档站与 Skill。`main` 是 Wow 10，9.x 的维护线为 `v9` |
 | 公开 API | 各面已按七个质量维度逐面审查并落地；GA 前不为兼容性妥协，GA 后才考虑兼容 |
 | 审查 | 三轮全面审查（A、R2、R3）、R5、安全性、UI 走查、项目 A 的试迁移与缺陷审计（105 个 issue）的发现均已处理；余下未处理的见[审查台账](reviews.md)。冻结 API 之前的深度审查第一轮已收尾（§2，[D477](decisions.md) ③，[D479](decisions.md)～[D481](decisions.md)），第二轮已收口（2026-12-03，§2，[D482](decisions.md)～[D503](decisions.md)） |
-| M9 发布 | 最近的预发布为 `10.0.0-beta.23`（2026-12-03，`103c8abfca`），**冻结 API 的 beta**（[D477](decisions.md) ②，[D503](decisions.md) ⑲、⑳）：发布提交上手工触发的完整 `ci.yml` 通过（47089405416）：62 个作业通过，`ci-gate` 在内，`Check` 与 `Integration Test` 的每个分片在 JDK 25 与 JDK 21 上都通过，跳过的一个（`Architecture rules and query examples`）同上一次完整运行。发布运行 `package-deploy.yml` 47094420457 第一次尝试即成功，17 个作业（准入、预检、`maven-check`、`central-deploy`、`github-deploy`、`npm-deploy`、两个 npm 冒烟、四个镜像连同计划与检查、chart 连同检查、发布说明），没有重跑。发布已齐全：Maven Central（`central-deploy` 结束约 9 分钟后 BOM 即可读，`maven-check` 在运行之内通过）、npm（`beta`，`latest` 仍是 9.9.0）、chart 两处与四个镜像各三处。发布页的「What is in it」已写：beta.22 以来 299 个提交，关闭带 `bug` 标签的 issue 230 个，标 `breaking-change` 的 PR 148 个；与 beta.22 的性能对照还没有量，量完补进发布说明。此前各个 beta 的经过在决定记录里（beta.22：[D494](decisions.md) ②；beta.21：[D478](decisions.md) ①）。rc 与 GA 的时机由用户决定 |
+| M9 发布 | 最近的预发布为 `10.0.0-beta.24`（2026-12-04，`4def67481a`），冻结 API 之后的修复 beta，只带一个修复：#7870（#7869），`@JsonSubTypes` 列出两个及以上子类型的类或接口在生成的 `<State>Properties` 里结束它所在属性的查询路径，此前持有这类多态接口的状态在 beta.23 上生成不了 Manifest 片段；beta.23 以来另两个提交是设计与基准的记录（#7866、#7868）。发布提交上手工触发的完整 `ci.yml` 通过（47286379995）：62 个作业通过，`ci-gate` 在内，`Check` 与 `Integration Test` 的每个分片在 JDK 25 与 JDK 21 上都通过，跳过的一个（`Architecture rules and query examples`）同上一次完整运行。发布运行 `package-deploy.yml` 47286489683 的第一次尝试里，`wow-analytics-catalog-server` 往阿里云的复制三次都没成（`context canceled`），镜像检查与发布说明因此跳过，其余作业都通过；单独重跑那一个作业（第二次尝试）后成功，镜像检查与发布说明随后通过，17 个作业全部成功。发布已齐全：Maven Central（`central-deploy` 结束后约 9 分钟内 `maven-check` 即通过）、npm（`beta`，`latest` 仍是 9.9.0）、chart 两处与四个镜像各三处，GitHub 的发布页是预发布。发布页的「What is in it」还没写。冻结 API 的 beta 是 `10.0.0-beta.23`（2026-12-03，`103c8abfca`，[D477](decisions.md) ②，[D503](decisions.md) ⑲、⑳），它的发布经过在 `9c579e82df` 那一版的本行。此前各个 beta 的经过在决定记录里（beta.22：[D494](decisions.md) ②；beta.21：[D478](decisions.md) ①）。rc 与 GA 的时机由用户决定 |
 
 ## 2. 进行中与下一步
 
-冻结 API 的 beta `10.0.0-beta.23` 已发布（§1）。到 RC1 的路线由用户定（[D477](decisions.md)，下面的「到 RC1 的路线」）：两轮深度审查及其修复、冻结 API 的 beta、在它之上的 eShop 演练与完整基准，然后 RC1；真实项目的迁移演练在 rc 与 GA 之间。beta 的门槛是发布提交上的完整 CI；基准对照并行跑，结果补进预发布说明，动热路径的改动仍在各自的 PR 上带对照（[D433](decisions.md) ①）。rc 与 GA 的完整 CI、标签与发布每次另问（D202）；任何一步失败即停下报告，不自行重跑。
+冻结 API 的 beta `10.0.0-beta.23` 已发布，其后的修复 beta `10.0.0-beta.24` 也已发布（§1）。到 RC1 的路线由用户定（[D477](decisions.md)，下面的「到 RC1 的路线」）：两轮深度审查及其修复、冻结 API 的 beta、在它之上的 eShop 演练与完整基准，然后 RC1；真实项目的迁移演练在 rc 与 GA 之间。beta 的门槛是发布提交上的完整 CI；基准对照并行跑，结果补进预发布说明，动热路径的改动仍在各自的 PR 上带对照（[D433](decisions.md) ①）。rc 与 GA 的完整 CI、标签与发布每次另问（D202）；任何一步失败即停下报告，不自行重跑。
 
 **rc 之前：性能相关的收尾**
 
