@@ -63,10 +63,11 @@ internal data class CompareOptions(
 
 /**
  * The comparison of one 9.x aggregate so far: of its [instances] in the 9.x store, [snapshots] have a 9.x snapshot,
- * [compared] of those were compared (the sample) and [differing] differ, by the [kinds] of difference
- * ([FieldDifference.kind]) with the number of instances that have each. A comparison again gives [changed], the
- * instances changed on either side since the last comparison or found differing then, of which [recompared] had a
- * snapshot in the sample and were compared; [differing] and [kinds] are then those of every instance.
+ * [compared] of those were compared (the sample less the [failed], whose V10 state does not rebuild) and [differing]
+ * differ, by the [kinds] of difference ([FieldDifference.kind]) with the number of instances that have each. A
+ * comparison again gives [changed], the instances changed on either side since the last comparison or found differing
+ * or failed then, of which [recompared] had a snapshot in the sample and were compared; [differing], [kinds] and
+ * [failed] are then those of every instance.
  */
 internal data class ComparisonReport(
     val aggregate: NineXAggregate,
@@ -78,6 +79,7 @@ internal data class ComparisonReport(
     val done: Boolean,
     val changed: Long? = null,
     val recompared: Long = 0,
+    val failed: Long = 0,
 ) {
     /** Whether every instance compared equals its 9.x snapshot. */
     val passed: Boolean get() = differing == 0L
@@ -85,11 +87,14 @@ internal data class ComparisonReport(
     fun render(): String = buildString {
         if (changed != null) {
             append("$aggregate compared again: $changed instances changed since the last comparison or differing ")
-            append("then, $recompared compared; $differing differ in all")
+            append("or failed then, $recompared compared; $differing differ in all")
         } else {
             append("$aggregate${if (done) " compared" else ""}: $snapshots of $instances instances have a 9.x snapshot")
             append(" (${"%.1f".format(snapshots * PERCENT / instances.coerceAtLeast(1))}%), ")
             append("$compared compared, $differing differ")
+        }
+        if (failed > 0) {
+            append(", $failed failed")
         }
         if (kinds.isNotEmpty()) {
             append("; differing fields: ")
@@ -197,21 +202,25 @@ internal class StateComparison(
         val sampled = page.filter {
             !plan.excludes(target.plan.source, it.aggregateId.id) && options.sampled(it.aggregateId)
         }
-        val differences = coroutineScope {
+        val outcomes = coroutineScope {
             sampled.map { snapshot ->
                 async { permits.withPermit { snapshot.aggregateId.id to compare(target, snapshot) } }
             }.awaitAll()
-        }.filter { it.second.isNotEmpty() }
+        }
+        val failed = outcomes.filter { it.second == null }.map { it.first }
+        val differences = outcomes.mapNotNull { (id, found) -> found?.takeIf { it.isNotEmpty() }?.let { id to it } }
         val kinds = differences.flatMap { (_, found) -> kindsOf(found) }
             .fold(checkpoint.kinds) { counts, kind -> counts + (kind to (counts[kind] ?: 0) + 1) }
         return checkpoint.copy(
             after = page.last().aggregateId,
             snapshots = checkpoint.snapshots + page.size,
-            compared = checkpoint.compared + sampled.size,
+            compared = checkpoint.compared + sampled.size - failed.size,
             differing = checkpoint.differing + differences.size,
             kinds = kinds,
             differs = checkpoint.differs?.plus(differences.associate { (id, found) -> id to kindsOf(found) })
                 ?.takeIf { it.size <= MAX_RECORDED },
+            failed = checkpoint.failed + failed.size,
+            failedInstances = checkpoint.failedInstances?.plus(failed)?.takeIf { it.size <= MAX_RECORDED },
         )
     }
 
@@ -232,6 +241,9 @@ internal class StateComparison(
             since.fingerprint != options.fingerprint -> "$INPUTS_CHANGED since the last comparison"
 
             recorded == null -> "more than $MAX_RECORDED instances differed, too many to record"
+            saved.failedInstances == null ->
+                "more than $MAX_RECORDED instances did not rebuild their V10 state, too many to record"
+
             unindexed(aggregate) ->
                 "the 9.x store has no commit-time index to read what 9.x committed since (the tail creates it)"
 
@@ -267,8 +279,9 @@ internal class StateComparison(
         log.heads().let { heads -> ComparisonStart(heads, clock(), options.fingerprint) }
 
     /**
-     * Compares again the instances of [saved]'s aggregate changed on either side since it started ([since]), and those
-     * it found differing ([recorded]), then records where this comparison started and what differs now.
+     * Compares again the instances of [saved]'s aggregate changed on either side since it started ([since]), those it
+     * found differing ([recorded]) and those whose V10 state did not rebuild, then records where this comparison
+     * started, what differs now and what does not rebuild.
      */
     private suspend fun again(
         target: Target,
@@ -285,6 +298,7 @@ internal class StateComparison(
         ids += committedSince(aggregate, from)
         target.log.changedSince(target.plan.target, since.heads, start.heads).forEach { ids += it.id }
         ids += recorded.keys
+        ids += saved.failedInstances.orEmpty()
         val changed = ids.filterNot { plan.excludes(aggregate, it) }
         val permits = Semaphore(options.concurrency)
         val compared = coroutineScope {
@@ -298,8 +312,11 @@ internal class StateComparison(
                 }
             }.awaitAll()
         }.filterNotNull()
-        val differs = recorded - changed.toSet() +
-            compared.filter { it.second.isNotEmpty() }.associate { (id, found) -> id to kindsOf(found) }
+        val differs = recorded - changed.toSet() + compared.mapNotNull { (id, found) ->
+            found?.takeIf { it.isNotEmpty() }?.let { id to kindsOf(it) }
+        }
+        val failed = saved.failedInstances.orEmpty() - changed.toSet() +
+            compared.filter { it.second == null }.map { it.first }
         val kinds = differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
         checkpoints.update {
             it.with(
@@ -309,6 +326,8 @@ internal class StateComparison(
                     kinds = kinds,
                     since = start,
                     differs = differs.takeIf { found -> found.size <= MAX_RECORDED },
+                    failed = failed.size.toLong(),
+                    failedInstances = failed.takeIf { it.size <= MAX_RECORDED },
                 ),
             )
         }
@@ -322,6 +341,7 @@ internal class StateComparison(
             done = true,
             changed = changed.size.toLong(),
             recompared = compared.size.toLong(),
+            failed = failed.size.toLong(),
         )
     }
 
@@ -355,12 +375,25 @@ internal class StateComparison(
 
     private fun kindsOf(differences: List<FieldDifference>): List<String> = differences.map { it.kind }.distinct()
 
-    /** The differences of [snapshot] from the V10 state at its version; empty when equal. */
-    private suspend fun compare(target: Target, snapshot: NineXSnapshot): List<FieldDifference> {
+    /**
+     * The differences of [snapshot] from the V10 state at its version, empty when equal; null when that state does not
+     * rebuild, which is [report]ed and leaves the instance not compared.
+     */
+    private suspend fun compare(target: Target, snapshot: NineXSnapshot): List<FieldDifference>? {
         val ref = target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id)
         val streams = target.log.read(ref, 1, snapshot.version).toList()
-        val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
-            ?.let { target.kernel.replayed(target.model, ref, it) }
+        val rebuilt = try {
+            streams.takeIf { it.lastOrNull()?.version == snapshot.version }
+                ?.let { target.kernel.replayed(target.model, ref, it) }
+        } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
+            // An event the model does not read, or a sourcing or an upgrade function that fails, as the kernel reports
+            // it: as the snapshot writing answers it.
+            report(
+                "FAILED $ref, the 9.x instance ${snapshot.aggregate}/${snapshot.aggregateId} v${snapshot.version}: " +
+                    reasonOf(unreadable),
+            )
+            return null
+        }
         val differences = if (rebuilt == null) {
             listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
         } else {
@@ -431,6 +464,7 @@ internal class StateComparison(
         differing = checkpoint.differing,
         kinds = checkpoint.kinds,
         done = checkpoint.completed,
+        failed = checkpoint.failed,
     )
 
     private fun node(value: Any?): JsonNode =

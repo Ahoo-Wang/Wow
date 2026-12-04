@@ -233,7 +233,7 @@ class StateComparisonTest {
             comparison().compare(order).passed.assert().isTrue()
             comparison().compare(order).render().assert().isEqualTo(
                 "example-service.order compared again: 0 instances changed since the last comparison or differing " +
-                    "then, 0 compared; 0 differ in all",
+                    "or failed then, 0 compared; 0 differ in all",
             )
             // 9.x takes a snapshot that differs: compared again, it is found.
             val original = NineXExample.snapshot("order-snapshot.json")

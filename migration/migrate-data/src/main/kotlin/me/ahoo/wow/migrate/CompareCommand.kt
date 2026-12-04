@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.wow.migrate.MigrateData.Companion.DIFFERS
+import me.ahoo.wow.migrate.MigrateData.Companion.FAILED
 import me.ahoo.wow.migrate.MigrateData.Companion.OK
 import me.ahoo.wow.migrate.MigrateData.Companion.RESTART
 import java.io.PrintStream
@@ -38,26 +39,13 @@ internal class CompareCommand(
         sample: Int,
         restart: Boolean,
     ): Int {
-        // A state that turns a date into an instant with the system's zone rebuilds in this one.
-        out.println(
-            "Comparing in the time zone ${ZoneId.systemDefault()}: run compare in the one 9.x ran in (TZ, or " +
-                "-Duser.timezone), as a state that turns a date into an instant with the system's zone rebuilds in it.",
-        )
-        val comparison = StateComparison(
-            snapshots = connections.snapshots,
-            events = connections.source,
-            plan = plan,
-            models = models(config),
-            logOf = connections::logOf,
-            checkpoints = checkpoints,
-            options = compareOptions(config, sample, restart),
-            report = out::println,
-        )
-        val differing = plan.aggregates.keys.map { comparison.compare(it) }.filterNot { it.passed }
+        val reports = compareStates(plan, config, connections, checkpoints, sample, restart)
+        val differing = reports.filterNot { it.passed }
+        val failed = reports.filter { it.failed > 0 }
         val missing = checkImports(plan, config, connections, checkpoints, restart)
         val differingKeys = compareReservations(plan, config, connections, keys)
         val executions = compareCompensation(plan, config, connections)
-        val statesAndStreams = differing.isEmpty() && missing.isEmpty()
+        val statesAndStreams = differing.isEmpty() && failed.isEmpty() && missing.isEmpty()
         if (statesAndStreams && differingKeys.isEmpty() && executions?.passed != false) {
             out.println(
                 "Comparison done: every state compared equals its 9.x snapshot, the log holds every stream 9.x " +
@@ -90,7 +78,43 @@ internal class CompareCommand(
                     "$RESTART before the cut-over.",
             )
         }
+        if (failed.isNotEmpty()) {
+            // As the snapshot writing fails on an instance whose state does not rebuild: once every aggregate is done.
+            out.println(
+                "FAILED ${failed.sumOf { it.failed }} instances of ${failed.map { it.aggregate }} were not compared, " +
+                    "their V10 state not rebuilding, each printed above: fix them, then run compare again, which " +
+                    "compares them again.",
+            )
+            return FAILED
+        }
         return DIFFERS
+    }
+
+    /** Compares each aggregate's 9.x snapshots with the states V10 rebuilds ([StateComparison]); the report of each. */
+    private suspend fun compareStates(
+        plan: MigrationPlan,
+        config: MigrationConfig,
+        connections: MigrationConnections,
+        checkpoints: CheckpointRepository,
+        sample: Int,
+        restart: Boolean,
+    ): List<ComparisonReport> {
+        // A state that turns a date into an instant with the system's zone rebuilds in this one.
+        out.println(
+            "Comparing in the time zone ${ZoneId.systemDefault()}: run compare in the one 9.x ran in (TZ, or " +
+                "-Duser.timezone), as a state that turns a date into an instant with the system's zone rebuilds in it.",
+        )
+        val comparison = StateComparison(
+            snapshots = connections.snapshots,
+            events = connections.source,
+            plan = plan,
+            models = models(config),
+            logOf = connections::logOf,
+            checkpoints = checkpoints,
+            options = compareOptions(config, sample, restart),
+            report = out::println,
+        )
+        return plan.aggregates.keys.map { comparison.compare(it) }
     }
 
     /**

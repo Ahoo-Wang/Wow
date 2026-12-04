@@ -179,6 +179,14 @@ DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v4: paidAmount: 9.x 25.00, V10
 
 The summary of each aggregate gives the share of instances that have a 9.x snapshot, how many were compared, and the differing fields by kind. The command exits with `4` when anything differs.
 
+An instance whose V10 state does not rebuild is not compared: an event the V10 model does not read, or a sourcing or an upgrade function that throws on what 9.x stored (`check --decode` finds the first beforehand, not the second). It is printed with the reason, as `snapshot` prints it:
+
+```text
+FAILED example.cart/(0)/0VY3GwKq4OmV001, the 9.x instance example-service.cart/(0)/0VY3GwKq4OmV001 v4: example.cart/(0)/0VY3GwKq4OmV001 v4: the event example.cart.CartItemRemoved@1 does not read: …
+```
+
+The comparison goes on past it, and the summary counts it as failed (`…, 1 compared, 0 differ, 1 failed`), not as compared. Once every aggregate and the other checks are done, the command exits with `1`. Fix the model or its upgrade function, then run `compare` again, which compares those instances again; or leave an instance V10 cannot take out of the map (`excluded`).
+
 The values are printed as both stores hold them, a [`@Sensitive`](../guide/queries#where-masking-stops) value unmasked, so the report is as sensitive as the stores it reads: keep it where only those who may read the stores read it.
 
 **The imported streams themselves.** A state is compared at its 9.x snapshot's version, so a stream after an instance's latest snapshot is not seen: with 9.x's `version_offset` snapshot strategy, before 9.x writes the snapshot, or for an instance without one. So `compare` also reads the streams 9.x committed since each full import started (less the tail's `lookbackMillis`), on the tail's commit-time index, and checks that the log holds the latest of each instance, by version and command, one log read per instance. It reads up to `final.lookbackMillis` before the tail's checkpoint: during the dual run the tail may still be reading what came after, and after `import --final` that last window is what the final pass read once 9.x had stopped. Each stream missing is printed, and the command exits with `4`:
@@ -206,9 +214,9 @@ Import them before the cut-over: one `tail --once` whose `lookbackMillis` reache
 - the 9.x snapshots taken since then, by their `snapshotTime`, going back the final pass's look-back window (`final.lookbackMillis`), which covers the 9.x nodes' clocks running behind the tool's;
 - the instances 9.x committed streams of since then, read on the tail's commit-time index;
 - the instances the V10 log holds entries of after where it ended when the last comparison started;
-- the instances the last comparison found differing.
+- the instances the last comparison found differing, or whose V10 state did not rebuild.
 
-Its summary gives how many it compared, and how many instances differ in all; each difference is printed again. It records where it started, so the next `compare` goes on from there. It checks the reservations and the parked entries in full, on every run.
+Its summary gives how many it compared, how many instances differ in all and how many do not rebuild; each difference is printed again. It records where it started, so the next `compare` goes on from there. It checks the reservations and the parked entries in full, on every run.
 
 The result is the full comparison's. One instance's comparison reads its 9.x snapshot, its V10 log up to the snapshot's version, and the map, the Manifests, the V10 classes, the sample, the time zone and the tool, and nothing else. The V10 log only grows. So an instance unchanged on both sides compares as it did. That holds when:
 
