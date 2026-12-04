@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.NumericNode
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -132,9 +133,16 @@ internal object StateDiff {
     /** This node, or null for a JSON `null` or a missing node: a `null` field is the same as a missing one. */
     private fun JsonNode?.present(): JsonNode? = this?.takeUnless { it.isNull || it.isMissingNode }
 
-    private fun same(left: JsonNode?, right: JsonNode?): Boolean = if (left?.isNumber == true && right?.isNumber == true) {
-        left.decimalValue().compareTo(right.decimalValue()) == 0
-    } else {
-        left == right
+    /**
+     * Whether [left] and [right] are the same value: numbers by value, and a non-finite double (`NaN` or an infinity,
+     * which MongoDB stores and so a 9.x state can hold) as the double it is, since it has no decimal value.
+     */
+    private fun same(left: JsonNode?, right: JsonNode?): Boolean = when {
+        left?.isNumber != true || right?.isNumber != true -> left == right
+        left.nonFinite() || right.nonFinite() -> left.doubleValue().equals(right.doubleValue())
+        else -> left.decimalValue().compareTo(right.decimalValue()) == 0
     }
+
+    /** Whether this is a `NaN` or an infinite double or float ([NumericNode.isNaN]), which has no decimal value. */
+    private fun JsonNode.nonFinite(): Boolean = this is NumericNode && isNaN()
 }
