@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.bson.Document
+import kotlin.reflect.KClass
 
 /**
  * The registry of a [MongoSnapshotStore]'s collections, [TABLES] in [database]: one record a collection, keyed by its
@@ -40,6 +41,11 @@ import org.bson.Document
  * A collection, or its owner index ([OWNER_INDEX], which the store creates with it before the first claim records it),
  * missing under its record was removed ([checked]); its record says so from then on. Read before anything creates the
  * collection, the index tells it even after an insert recreated the collection, which MongoDB does for any write.
+ *
+ * A record is read as it is stored, and its filters compare what is stored: every field a claim writes is read as
+ * written, of its type, and a record without one, or holding another type, is refused wherever it is read, naming the
+ * record and the field ([tableOf]). `removed`, which only a mark writes, is false until then, as the filters that
+ * compare it (`removed != true`) read it.
  */
 internal class MongoSnapshotTables(
     private val database: MongoDatabase,
@@ -66,11 +72,11 @@ internal class MongoSnapshotTables(
      * so the checks end. One index listing a check, which the maintenance makes once a round.
      */
     fun checked(structure: String): SnapshotTable? {
-        var table = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
+        var table = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
         while (!table.removed && ddl.checks && !indexed(database, structure)) {
             markRemoved(structure, table)?.let { return it }
             val read = tables.find(Filters.eq(ID, structure)).first() ?: return null
-            val again = tableOf(read)
+            val again = tableOf(read, store)
             check(again.removed || again.generation > table.generation) {
                 "The record $structure in $TABLES of the store $store does not take the mark of its missing " +
                     "collection or index $OWNER_INDEX, though it is still at generation ${table.generation} and not " +
@@ -99,7 +105,7 @@ internal class MongoSnapshotTables(
             "The collection $structure of the store $store, or its index $OWNER_INDEX, is missing under its record in " +
                 "$TABLES: the snapshots it held are taken as removed, and the store serves it no more."
         }
-        return tableOf(marked)
+        return tableOf(marked, store)
     }
 
     /** Claims [structure]'s table as [MongoSnapshotStore.claim] says; its record after. */
@@ -120,7 +126,7 @@ internal class MongoSnapshotTables(
                 Updates.combine(Updates.set(REVISION, revision), Updates.set(REBUILDING, true)),
             )
         }
-        return tableOf(checkNotNull(tables.find(Filters.eq(ID, structure)).first()))
+        return tableOf(checkNotNull(tables.find(Filters.eq(ID, structure)).first()), store)
     }
 
     /**
@@ -129,7 +135,7 @@ internal class MongoSnapshotTables(
      * record after, or null when it has none.
      */
     fun renew(structure: String, generation: Int, make: () -> Unit): SnapshotTable? {
-        val recorded = tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf) ?: return null
+        val recorded = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
         if (recorded.generation >= generation) {
             return recorded
         }
@@ -145,7 +151,7 @@ internal class MongoSnapshotTables(
                 Updates.set(NULLS_MARKED, true),
             ),
         )
-        return tables.find(Filters.eq(ID, structure)).first()?.let(::tableOf)
+        return tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) }
     }
 
     /** Marks [structure]'s table backfilled while it is at [revision] and [generation]; its record after, or null. */
@@ -153,7 +159,7 @@ internal class MongoSnapshotTables(
         Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision), Filters.eq(GENERATION, generation)),
         Updates.set(BACKFILLED, true),
         FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-    )?.let(::tableOf)
+    )?.let { tableOf(it, store) }
 
     /** Marks [structure]'s table as [MongoSnapshotStore.mark] says; its record after, or null. */
     fun mark(structure: String, revision: Int, rebuilding: Boolean?, backfilled: Boolean?): SnapshotTable? {
@@ -171,21 +177,8 @@ internal class MongoSnapshotTables(
                 FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
             )
         }
-        return marked?.let(::tableOf)
+        return marked?.let { tableOf(it, store) }
     }
-
-    private fun tableOf(document: Document) = SnapshotTable(
-        revision = document.getInteger(REVISION),
-        rebuilding = document.getBoolean(REBUILDING),
-        backfilled = document.getBoolean(BACKFILLED),
-        fill = checkNotNull(WireNames.entryOf<SnapshotFill>(document.getString(FILL))) {
-            // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
-            // refused, naming it.
-            "A snapshot table's fill ${document.getString(FILL)} is not one this version of Wow reads."
-        },
-        removed = document.getBoolean(REMOVED, false),
-        generation = document.getInteger(GENERATION, 1),
-    )
 
     companion object {
         /** The store's own: these lines moved from it, and an operator's filter names it. */
@@ -198,7 +191,7 @@ internal class MongoSnapshotTables(
          */
         fun removedUnder(database: MongoDatabase, structure: String, ddl: Ddl): Boolean {
             val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
-            return record.getBoolean(REMOVED, false) || ddl.checks && !indexed(database, structure)
+            return tableOf(record, store = null).removed || ddl.checks && !indexed(database, structure)
         }
 
         /**
@@ -208,7 +201,7 @@ internal class MongoSnapshotTables(
          */
         fun nullsMarked(database: MongoDatabase, structure: String): Boolean? {
             val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return null
-            return record.getBoolean(NULLS_MARKED, false)
+            return record.read<Boolean>(NULLS_MARKED, store = null) ?: false
         }
 
         /** Records [NULLS_MARKED] `true` on [structure]'s existing record in `wow_snapshot_table`; returns whether one matched. */
@@ -217,6 +210,51 @@ internal class MongoSnapshotTables(
                 Filters.eq(ID, structure),
                 Updates.set(NULLS_MARKED, true),
             ).matchedCount > 0
+
+        /**
+         * The table [record] of [TABLES] records, each field read as it is stored ([read]), of the store named [store]
+         * (null where the caller does not know it). The fill by its wire name: no case is added within 10.x
+         * ([SnapshotFill]), so one this version does not know is refused, naming it.
+         */
+        private fun tableOf(record: Document, store: String?): SnapshotTable {
+            val fill = record.required<String>(FILL, store)
+            return SnapshotTable(
+                revision = record.required(REVISION, store),
+                rebuilding = record.required(REBUILDING, store),
+                backfilled = record.required(BACKFILLED, store),
+                fill = checkNotNull(WireNames.entryOf<SnapshotFill>(fill)) {
+                    "${subject(record, store)} holds the fill $fill, which is not one this version of Wow reads."
+                },
+                removed = record.read(REMOVED, store) ?: false,
+                generation = record.required(GENERATION, store),
+            )
+        }
+
+        /** [field] of this record, of [T] as a claim, a mark or a renewal writes it; refused when it is missing. */
+        private inline fun <reified T : Any> Document.required(field: String, store: String?): T =
+            read<T>(field, store) ?: throw IllegalStateException(unreadable(this, field, T::class, store, "has no"))
+
+        /**
+         * [field] of this record, of [T] as it is written, or null when the record does not hold it; refused, naming
+         * the record and the field, when it holds another type.
+         */
+        private inline fun <reified T : Any> Document.read(field: String, store: String?): T? {
+            val value = this[field] ?: return null
+            return value as? T ?: throw IllegalStateException(unreadable(this, field, T::class, store, "holds another"))
+        }
+
+        /**
+         * Why [record] is refused: what it [has] of [field], what it holds, and the way out. A record this version did
+         * not write: a 10.0 pre-release's registry, which is not carried over, or one edited by hand.
+         */
+        private fun unreadable(record: Document, field: String, type: KClass<*>, store: String?, has: String): String =
+            "${subject(record, store)} $has $field of the type this version of Wow writes (${type.simpleName}): it " +
+                "holds ${record.toJson()}, not a record this version wrote. A 10.0 pre-release's registry is not " +
+                "carried over; to keep this database, stop every node and run the statements of Operate > Upgrades, " +
+                "\"A snapshot table's record holds its generation\"."
+
+        private fun subject(record: Document, store: String?): String =
+            "The record ${record[ID]} in $TABLES" + (store?.let { " of the store $it" } ?: "")
 
         /** Whether [structure]'s collection has its owner index, which the store creates with it. */
         private fun indexed(database: MongoDatabase, structure: String): Boolean =

@@ -144,6 +144,34 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                 .table(other)!!.removed.assert().isFalse()
         }
 
+    @Test
+    fun `a pre-release's record without its generation should be refused, naming the record and the field`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val type = AggregateType(context, "aggregate")
+            store(context).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            // The record as 10.0.0-beta.22 wrote it, over a collection removed under it (#7867).
+            registry().updateOne(
+                recordOf(type),
+                Updates.combine(
+                    Updates.unset("generation"),
+                    Updates.unset("removed"),
+                    Updates.unset(MongoSnapshotTables.NULLS_MARKED),
+                ),
+            )
+            removeTable(type)
+            var marks = 0
+            // A check that marks such a record does so without end: the second mark deletes the record, ending it.
+            val checking = createGatedStore(context) {
+                if (++marks == 2) {
+                    registry().deleteOne(recordOf(type))
+                }
+            }
+            assertThrownBy<IllegalStateException> { runBlocking { checking.rebuilds!!.table(type) } }
+                .hasMessageContainingAll(collection(context), MongoSnapshotStore.TABLES, " generation ", "Upgrades")
+            marks.assert().isEqualTo(0)
+        }
+
     private fun store(context: String = MongoLogFixture.newContext()) =
         MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
             .also { it.createCollection("aggregate") }

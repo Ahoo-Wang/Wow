@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.mongo.snapshot
 
+import com.mongodb.MongoWriteException
+import com.mongodb.ServerAddress
+import com.mongodb.WriteError
 import com.mongodb.client.FindIterable
 import com.mongodb.client.ListIndexesIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -30,14 +34,21 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.OWNER_INDEX
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.TABLES
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import org.bson.BsonDocument
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * The check of a snapshot table whose collection or owner index is missing under its record (#7867): its mark of
- * removal lands only on the record that was read, and one that cannot land on it fails instead of marking again.
+ * The registry of the snapshot collections (#7867): a record is read as it is stored, by every call that reads it,
+ * and a record without a field this version writes, or holding another type, is refused, naming the record and the
+ * field; the check of a collection or index missing under its record marks only the record it read, and one that a
+ * mark cannot land on fails instead of marking again.
  */
 class MongoSnapshotTablesTest {
     private val tables = mockk<MongoCollection<Document>>()
@@ -59,7 +70,7 @@ class MongoSnapshotTablesTest {
     private fun snapshotTables(vararg records: Document?, indexes: List<List<String>> = listOf(emptyList())) =
         MongoSnapshotTables(database(records.toList(), indexes), Ddl.VALIDATE, STORE)
 
-    private fun database(records: List<Document?>, indexes: List<List<String>>): MongoDatabase {
+    private fun database(records: List<Document?>, indexes: List<List<String>> = listOf(emptyList())): MongoDatabase {
         val formats = mockk<MongoCollection<Document>> {
             every { find(any<Bson>()) } returns found(listOf(Document("_id", TABLES).append("version", FORMAT)))
         }
@@ -90,10 +101,76 @@ class MongoSnapshotTablesTest {
         }
     }
 
-    private fun record(generation: Int, removed: Boolean = false) = Document("_id", STRUCTURE)
+    /** A record as this version's claim writes it, at [generation], and [removed] as a mark writes it. */
+    private fun record(generation: Int = 1, removed: Boolean = false) = Document("_id", STRUCTURE)
         .append("revision", 1).append("rebuilding", false).append("backfilled", true)
         .append("fill", WireNames.of(SnapshotFill.SUBSCRIPTION)).append("generation", generation)
-        .append("removed", removed)
+        .append("removed", removed).append(MongoSnapshotTables.NULLS_MARKED, true)
+
+    /**
+     * What [reader] reads of a registry whose one record is [record]: every read of a call finds it, a claim finds it
+     * there already, and a write lands on it.
+     */
+    private fun read(reader: String, record: Document): Any? {
+        val database = database(listOf(record))
+        every { tables.findOneAndUpdate(any<Bson>(), any<Bson>(), any<FindOneAndUpdateOptions>()) } returns record
+        every { tables.insertOne(any()) } throws
+            MongoWriteException(WriteError(DUPLICATE_KEY, "duplicate key", BsonDocument()), ServerAddress(), emptySet())
+        every { tables.updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(1, 0, null)
+        val registry = MongoSnapshotTables(database, Ddl.VALIDATE, STORE)
+        return when (reader) {
+            CHECKED -> registry.checked(STRUCTURE)
+            CLAIM -> registry.claim(STRUCTURE, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            RENEW -> registry.renew(STRUCTURE, 2) {}
+            MARK_BACKFILLED -> registry.markBackfilled(STRUCTURE, 1, 1)
+            MARK -> registry.mark(STRUCTURE, 1, rebuilding = null, backfilled = null)
+            REMOVED_UNDER -> MongoSnapshotTables.removedUnder(database, STRUCTURE, Ddl.NONE)
+            else -> error("No reader $reader.")
+        }
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("unreadable")
+    fun `a record without a field this version writes, or of another type, is refused by every reader`(
+        reader: String,
+        defect: String,
+    ) {
+        val (field, change) = checkNotNull(DEFECTS[defect])
+        val failure = assertThrows<IllegalStateException> { read(reader, record().also(change)) }
+        failure.message.assert().contains(STRUCTURE, TABLES, " $field ", "Operate > Upgrades")
+        if (reader != REMOVED_UNDER) {
+            failure.message.assert().contains("the store $STORE")
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("readers")
+    fun `a record of a fill another version wrote is refused by every reader, naming the record and the fill`(
+        reader: String,
+    ) {
+        val failure = assertThrows<IllegalStateException> { read(reader, record().append("fill", "later")) }
+        failure.message.assert().contains(STRUCTURE, TABLES, "the fill later")
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("readers")
+    fun `a record no mark wrote removed on is read as not removed by every reader`(reader: String) {
+        val removed = when (val table = read(reader, record().also { it.remove("removed") })) {
+            is SnapshotTable -> table.removed
+            else -> table
+        }
+        removed.assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `a record's access-null mark is read as it is stored, false when none was written`() {
+        val database = database(listOf(record(), record().also { it.remove(MongoSnapshotTables.NULLS_MARKED) }))
+        MongoSnapshotTables.nullsMarked(database, STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.nullsMarked(database, STRUCTURE).assert().isFalse()
+        every { tables.find(any<Bson>()) } returns found(listOf(record().append(MongoSnapshotTables.NULLS_MARKED, 1)))
+        assertThrows<IllegalStateException> { MongoSnapshotTables.nullsMarked(database, STRUCTURE) }
+            .message.assert().contains(STRUCTURE, TABLES, " ${MongoSnapshotTables.NULLS_MARKED} ")
+    }
 
     @Test
     fun `a mark that cannot land on a record still at its generation should fail naming the record`() {
@@ -129,9 +206,46 @@ class MongoSnapshotTablesTest {
         verify(exactly = 1) { tables.findOneAndUpdate(any<Bson>(), any<Bson>(), any<FindOneAndUpdateOptions>()) }
     }
 
-    private companion object {
-        const val STRUCTURE = "wow_snapshot__demo__order"
-        const val STORE = "default"
-        const val MAX_UPDATES = 3
+    companion object {
+        private const val STRUCTURE = "wow_snapshot__demo__order"
+        private const val STORE = "default"
+        private const val MAX_UPDATES = 3
+        private const val DUPLICATE_KEY = 11000
+
+        private const val CHECKED = "checked"
+        private const val CLAIM = "claim"
+        private const val RENEW = "renew"
+        private const val MARK_BACKFILLED = "markBackfilled"
+        private const val MARK = "mark"
+        private const val REMOVED_UNDER = "removedUnder"
+        private val READERS = listOf(CHECKED, CLAIM, RENEW, MARK_BACKFILLED, MARK, REMOVED_UNDER)
+
+        /** Each defect of a record: the field it names, and the change of a record this version wrote. */
+        private val DEFECTS: Map<String, Pair<String, (Document) -> Unit>> = mapOf(
+            // The record 10.0.0-beta.22 wrote: no generation, removed or nulls_marked.
+            "no generation, as 10.0.0-beta.22 wrote it" to
+                ("generation" to without("generation", "removed", MongoSnapshotTables.NULLS_MARKED)),
+            "no revision" to ("revision" to without("revision")),
+            "no rebuilding" to ("rebuilding" to without("rebuilding")),
+            "no backfilled" to ("backfilled" to without("backfilled")),
+            "no fill" to ("fill" to without("fill")),
+            "generation null" to ("generation" to holding("generation", null)),
+            "generation a string" to ("generation" to holding("generation", "1")),
+            "revision a long" to ("revision" to holding("revision", 1L)),
+            "rebuilding a string" to ("rebuilding" to holding("rebuilding", "false")),
+            "removed a string" to ("removed" to holding("removed", "false")),
+        )
+
+        private fun without(vararg fields: String): (Document) -> Unit = { record -> fields.forEach(record::remove) }
+
+        private fun holding(field: String, value: Any?): (Document) -> Unit = { record -> record[field] = value }
+
+        @JvmStatic
+        fun readers(): List<Arguments> = READERS.map { Arguments.of(it) }
+
+        @JvmStatic
+        fun unreadable(): List<Arguments> = READERS.flatMap { reader ->
+            DEFECTS.keys.map { defect -> Arguments.of(reader, defect) }
+        }
     }
 }
