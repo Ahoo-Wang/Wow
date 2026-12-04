@@ -195,6 +195,18 @@ class WowContractSourcesFunctionalTest {
             .doesNotContainKey("STATE__ATTRIBUTES__KEY")
             // A computed property is a query field, as the compiler names it too.
             .containsEntry("STATE__COMPUTED", "state.computed")
+            // A plain interface that lists two subtypes ends its property's path, for the compiler as for the
+            // generation, which holds the one to the other, so the fragment completes (#7869): held directly, as an
+            // element and nested, the property is a field and its `type` none.
+            .containsEntry("STATE__DELIVERY", "state.delivery")
+            .containsEntry("STATE__DELIVERIES", "state.deliveries")
+            .containsEntry("STATE__ADDRESS__DROP", "state.address.drop")
+            .doesNotContainKey("STATE__DELIVERY__TYPE")
+            .doesNotContainKey("STATE__DELIVERIES__TYPE")
+            .doesNotContainKey("STATE__ADDRESS__DROP__TYPE")
+            // One that lists one subtype is that class alone, whose properties are fields, as before #7869.
+            .containsEntry("STATE__PACKAGING", "state.packaging")
+            .containsEntry("STATE__PACKAGING__TYPE", "state.packaging.type")
     }
 
     /** The `QueryField` constants of a generated source, name to path, whatever each is typed as. */

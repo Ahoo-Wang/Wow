@@ -109,7 +109,11 @@ internal class ContractSourcesFixture(val projectDir: File) {
         )
     }
 
-    /** The shapes of state a query field walk meets: nested, nullable, listed, renamed, ignored, mapped, recursive. */
+    /**
+     * The shapes of state a query field walk meets: nested, nullable, listed, renamed, ignored, mapped, recursive, and
+     * of the types of the api that list their subtypes ([delivery]): one that lists two, held directly, as an element
+     * and nested, and one that lists one.
+     */
     val cartState = """
                 var status: CartStatus = CartStatus.OPEN
                 var lines: List<CartLine> = emptyList()
@@ -120,6 +124,9 @@ internal class ContractSourcesFixture(val projectDir: File) {
                 @com.fasterxml.jackson.annotation.JsonIgnore
                 var secret: String = ""
                 val computed: Int get() = 1
+                var delivery: shopapi.Delivery? = null
+                var deliveries: List<shopapi.Delivery> = emptyList()
+                var packaging: shopapi.Packaging? = null
     """
     val cartTypes = """
             enum class CartStatus { OPEN, CLOSED }
@@ -132,8 +139,47 @@ internal class ContractSourcesFixture(val projectDir: File) {
             data class CartAddress(
                 val city: String,
                 @com.fasterxml.jackson.annotation.JsonProperty("zip") val postalCode: String,
+                val drop: shopapi.Delivery? = null,
             )
     """
+
+    /**
+     * `Delivery` of `shop-api`: a plain interface with a type id, an existing property, that lists its subtypes, as a
+     * state holds one of its api's or of another service's (#7869); and `Packaging`, one that lists one subtype.
+     */
+    fun delivery() = write(
+        "shop-api/src/main/kotlin/shopapi/Delivery.kt",
+        """
+        package shopapi
+
+        import com.fasterxml.jackson.annotation.JsonSubTypes
+        import com.fasterxml.jackson.annotation.JsonTypeInfo
+
+        interface Typed {
+            val type: String
+        }
+
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+        @JsonSubTypes(JsonSubTypes.Type(Courier::class, name = "courier"), JsonSubTypes.Type(Pickup::class, name = "pickup"))
+        interface Delivery : Typed
+
+        data class Courier(val carrier: String) : Delivery {
+            override val type: String = "courier"
+        }
+
+        data class Pickup(val counter: String) : Delivery {
+            override val type: String = "pickup"
+        }
+
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+        @JsonSubTypes(JsonSubTypes.Type(Carton::class, name = "carton"))
+        interface Packaging : Typed
+
+        class Carton : Packaging {
+            override val type: String = "carton"
+        }
+        """,
+    )
 
     /** Code of [module] in source set [sourceSet] that uses the generated `ShopContract`. */
     fun usage(
@@ -312,6 +358,7 @@ internal class ContractSourcesFixture(val projectDir: File) {
             object ShopContext
             """,
         )
+        delivery()
         aggregate("Cart", cartState, cartTypes)
         usage("shop-domain", sourceSet = "test")
         module(

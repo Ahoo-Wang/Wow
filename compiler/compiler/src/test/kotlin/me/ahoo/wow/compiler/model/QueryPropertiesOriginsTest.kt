@@ -33,8 +33,8 @@ import java.io.OutputStream
 
 /**
  * The origins a state's `<State>Properties` declares to KSP: every file its paths are read from, the root's, the
- * state's, and each class a path walks into with its supertypes, so an incremental build writes it again when any of
- * them changes.
+ * state's, each class a path walks into with its supertypes, and a type a path ends at by the alternatives it lists,
+ * so an incremental build writes it again when any of them changes.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class QueryPropertiesOriginsTest {
@@ -65,10 +65,31 @@ class QueryPropertiesOriginsTest {
             class CargoState(val id: String) {
                 var item: Item? = null
                     private set
+                var seal: Seal? = null
+                    private set
 
                 fun onSourcing(event: Loaded) { item = Item(event.sku, 1) }
             }
             """,
+        ),
+        source(
+            "Seal.kt",
+            """
+            package sample
+
+            import com.fasterxml.jackson.annotation.JsonSubTypes
+            import com.fasterxml.jackson.annotation.JsonTypeInfo
+
+            @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+            @JsonSubTypes(JsonSubTypes.Type(Wax::class, name = "wax"), JsonSubTypes.Type(Lead::class, name = "lead"))
+            interface Seal {
+                val code: String
+            }
+            """,
+        ),
+        source(
+            "Seals.kt",
+            "package sample\n\nclass Wax(override val code: String) : Seal\n\nclass Lead(override val code: String) : Seal\n",
         ),
         source("Item.kt", "package sample\n\nclass Item(val sku: String, override val count: Int) : Counted\n"),
         source("Counted.kt", "package sample\n\ninterface Counted {\n    val count: Int\n}\n"),
@@ -119,9 +140,10 @@ class QueryPropertiesOriginsTest {
         }
         val result = compilation.compile()
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        // The root's file, the state's, the class a path walks into and that class's supertype; not a file of the
-        // module no path reads.
+        // The root's file, the state's, the class a path walks into and that class's supertype, and the type a path
+        // ends at by the alternatives it lists, which continues when it lists one fewer (#7869); not the files of the
+        // classes it lists, nor a file of the module no path reads.
         recorded.getValue("CargoStateProperties").assert()
-            .containsExactlyInAnyOrder("Cargo.kt", "CargoState.kt", "Item.kt", "Counted.kt")
+            .containsExactlyInAnyOrder("Cargo.kt", "CargoState.kt", "Item.kt", "Counted.kt", "Seal.kt")
     }
 }

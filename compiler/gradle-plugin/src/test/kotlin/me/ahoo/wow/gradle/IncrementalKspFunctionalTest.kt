@@ -154,7 +154,16 @@ include("d1", "d2")"""
         file(root, "d1/src/main/kotlin/c1/Order.kt", aggregate("c1", "Order"))
         file(root, "d1/src/main/kotlin/c1/Ship.kt", aggregate("c1", "Ship"))
         file(root, "d1/src/main/kotlin/c1/OrderSaga.kt", saga)
-        // An aggregate whose state is a file of its own, holding a class of a third file.
+        cargo(root)
+        file(root, "d2/src/main/kotlin/c2/Context.kt", context("c2", "c2"))
+        file(root, "d2/src/main/kotlin/c2/Invoice.kt", aggregate("c2", "Invoice"))
+    }
+
+    /**
+     * `d1`'s aggregate whose state is a file of its own, holding a class of a third file and a type, of a fourth, that
+     * lists one subtype.
+     */
+    private fun cargo(root: File) {
         file(
             root,
             "d1/src/main/kotlin/c1/Cargo.kt",
@@ -183,14 +192,41 @@ include("d1", "d2")"""
             class CargoState(val id: String) {
                 var items: List<Item> = emptyList()
                     private set
+                var parcel: Parcel? = null
+                    private set
 
                 fun onSourcing(event: CargoLoaded) { items = items + Item(event.sku) }
             }
         """
         )
         file(root, "d1/src/main/kotlin/c1/Item.kt", "package c1\n\ndata class Item(val sku: String)\n")
-        file(root, "d2/src/main/kotlin/c2/Context.kt", context("c2", "c2"))
-        file(root, "d2/src/main/kotlin/c2/Invoice.kt", aggregate("c2", "Invoice"))
+        parcel(root)
+    }
+
+    /** `Parcel`, a type of a file of its own that lists one subtype: the state's query fields continue into it. */
+    private fun parcel(root: File) {
+        file(
+            root,
+            "d1/src/main/kotlin/c1/Parcel.kt",
+            """
+            package c1
+
+            import com.fasterxml.jackson.annotation.JsonSubTypes
+            import com.fasterxml.jackson.annotation.JsonTypeInfo
+
+            @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+            @JsonSubTypes(JsonSubTypes.Type(Crate::class, name = "crate"))
+            interface Parcel {
+                val weight: Int
+            }
+        """
+        )
+        file(
+            root,
+            "d1/src/main/kotlin/c1/Parcels.kt",
+            "package c1\n\ndata class Crate(override val weight: Int) : Parcel\n\n" +
+                "data class Sack(override val weight: Int) : Parcel\n"
+        )
     }
 
     /** A change between the first build and the incremental one. */
@@ -220,6 +256,18 @@ include("d1", "d2")"""
                 root,
                 "d1/src/main/kotlin/c1/Item.kt",
                 "package c1\n\ndata class Item(val sku: String, val count: Int = 1)\n"
+            )
+        }),
+
+        // A type a state holds lists a second subtype: the state's query fields end at its property (#7869).
+        LIST_SECOND_SUBTYPE({ root ->
+            val parcel = File(root, "d1/src/main/kotlin/c1/Parcel.kt")
+            parcel.writeText(
+                parcel.readText().replace(
+                    "@JsonSubTypes(JsonSubTypes.Type(Crate::class, name = \"crate\"))",
+                    "@JsonSubTypes(\n    JsonSubTypes.Type(Crate::class, name = \"crate\"),\n" +
+                        "    JsonSubTypes.Type(Sack::class, name = \"sack\"),\n)"
+                )
             )
         }),
 
