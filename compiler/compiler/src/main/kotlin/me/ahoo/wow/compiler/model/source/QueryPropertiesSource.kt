@@ -40,7 +40,7 @@ import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
-import me.ahoo.wow.compiler.model.symbol.jsonListsSubtypes
+import me.ahoo.wow.compiler.model.symbol.jsonListsAlternatives
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.overriddenChain
 import me.ahoo.wow.compiler.model.symbol.render
@@ -68,11 +68,12 @@ import tools.jackson.databind.PropertyNamingStrategies
  * element's fields are named inside its `ELEMENT_MATCH`, which the DSL reads relative to the element). A `Sequence` of
  * a class is a problem naming the property: Jackson reads its elements back as maps. A map, an enum, a sealed
  * interface, an abstract or sealed class, a value class and the `kotlin.` and `java.` types are leaves, and so is a
- * class already on the path. So is a class or an interface that lists its subtypes (`@JsonSubTypes` on it), a plain
- * interface or an open class among them (#7869): Jackson writes a value held as it as one of the classes listed, the
- * state schema describes it as their alternatives, and the Manifest's generator takes those as a leaf by the same
- * rule (`PolymorphicTypes.listsSubtypes`), holding every constant to a path of that schema (`StateQueryFields`). The
- * property holding one keeps its own constant, and a listed class held as itself is a class of its own properties.
+ * class already on the path. So is a class or an interface that lists two or more subtypes (`@JsonSubTypes` on it),
+ * a plain interface or an open class among them (#7869): Jackson writes a value held as it as one of the classes
+ * listed, the Manifest's generator describes it as their alternatives (`anyOf`), below which the state schema holds no
+ * path, and it holds every constant to a path of that schema (`StateQueryFields`). The property holding one keeps its
+ * own constant, and a listed class held as itself is a class of its own properties. A type that lists one subtype is
+ * described as that class alone, whose paths the schema holds, so a path continues into the type as into any other.
  * Each constant is named after its path, as
  * `wow-manifest`'s [QueryFieldNames] names it, the same function the api module's generated `<Context>Contract` names
  * the state schema's paths with: the JSON property names in upper snake case, a nested one after
@@ -113,9 +114,9 @@ internal object QueryPropertiesSource {
      * Writes [state]'s `<State>Properties`, unless [generated], the states already written, holds it. The problems of
      * its paths' Jackson annotations, an argument without a value, are what it returns instead, writing nothing.
      *
-     * An isolating output, whose origins are every file its paths are read from: the [root]'s, the state's, and those
-     * of each class a path walks into, their supertypes included. So KSP writes it again whenever one of them changes,
-     * not only when the state's own file does.
+     * An isolating output, whose origins are every file its paths are read from: the [root]'s, the state's, those of
+     * each class a path walks into, their supertypes included, and that of a class a path ends at by the alternatives
+     * it lists. So KSP writes it again whenever one of them changes, not only when the state's own file does.
      */
     fun generate(
         codeGenerator: CodeGenerator,
@@ -204,7 +205,7 @@ internal object QueryPropertiesSource {
             if (properties.putIfAbsent(childName, Property(childName, childPath, type.kotlinType())) != null) {
                 return@forEach
             }
-            val nested = type.nestedClass(owner, wireName, problems) ?: return@forEach
+            val nested = type.nestedClass(owner, wireName, problems, origins) ?: return@forEach
             val qualified = nested.qualifiedName!!.asString()
             if (qualified !in visited) {
                 collect(nested, childPath, visited + qualified, properties, problems, origins)
@@ -303,13 +304,14 @@ internal object QueryPropertiesSource {
         owner: KSClassDeclaration,
         wireName: String,
         problems: MutableList<String>,
+        origins: MutableSet<KSFile>,
     ): KSClassDeclaration? {
-        (declaration as? KSTypeAlias)?.let { return aliased(it).nestedClass(owner, wireName, problems) }
+        (declaration as? KSTypeAlias)?.let { return aliased(it).nestedClass(owner, wireName, problems, origins) }
         val type = declaration as? KSClassDeclaration ?: return null
         // A public property's type is never local: Kotlin approximates a local type to a supertype that has a name.
         val qualified = type.qualifiedName!!.asString()
-        val element = elementOf(type, qualified) ?: return type.nestedClassOf(qualified)
-        val nested = element.nestedClass(owner, wireName, problems)
+        val element = elementOf(type, qualified) ?: return type.nestedClassOf(qualified, origins)
+        val nested = element.nestedClass(owner, wireName, problems, origins)
         if (nested != null && qualified == SEQUENCE) {
             problems += "${owner.qualifiedName!!.asString()}.$wireName is a Sequence of " +
                 "${nested.qualifiedName!!.asString()}: Jackson writes a Sequence as an array but reads its elements " +
@@ -339,19 +341,25 @@ internal object QueryPropertiesSource {
         return iterator.asMemberOf(makeNotNullable()).returnType!!.arguments.single().type?.resolve()
     }
 
-    /** This class, [qualified], when a path continues into its properties: an application's class not a leaf. */
-    private fun KSClassDeclaration.nestedClassOf(qualified: String): KSClassDeclaration? {
+    /**
+     * This class, [qualified], when a path continues into its properties: an application's class not a leaf. One that
+     * lists alternatives ([jsonListsAlternatives]) is a leaf whatever kind of class or interface it is, as the
+     * Manifest's generator describes it (#7869), and its file one of the [origins]: the path ends there by what that
+     * file lists, and continues when it lists one class fewer.
+     */
+    private fun KSClassDeclaration.nestedClassOf(qualified: String, origins: MutableSet<KSFile>): KSClassDeclaration? {
         val platform = qualified.startsWith("kotlin.") || qualified.startsWith("java.") ||
             qualified.startsWith("javax.")
-        return if (platform || isLeaf()) null else this
+        if (platform) return null
+        if (jsonListsAlternatives()) {
+            containingFile?.let(origins::add)
+            return null
+        }
+        return if (isLeaf()) null else this
     }
 
-    /**
-     * Whether no path continues into this class: it lists its subtypes ([jsonListsSubtypes]), whatever kind of class or
-     * interface it is, so the schema describes it as the alternatives of those, as the Manifest's generator decides it
-     * (#7869); or it is no class or plain interface whose properties are its own.
-     */
-    private fun KSClassDeclaration.isLeaf(): Boolean = jsonListsSubtypes() || when (classKind) {
+    /** Whether no path continues into this class: it is no class or plain interface whose properties are its own. */
+    private fun KSClassDeclaration.isLeaf(): Boolean = when (classKind) {
         ClassKind.CLASS -> modifiers.any {
             it == Modifier.ABSTRACT || it == Modifier.SEALED || it == Modifier.VALUE || it == Modifier.INLINE
         }

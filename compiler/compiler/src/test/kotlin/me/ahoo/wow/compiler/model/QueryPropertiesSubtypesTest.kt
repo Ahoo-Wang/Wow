@@ -21,12 +21,13 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
 /**
- * `<State>Properties` ends a path at a property of a type that lists its subtypes (`@JsonSubTypes` on it), a plain
- * interface or an open class as a sealed type or an abstract class (#7869): Jackson writes a value held as it as one
- * of the classes listed, so the state's schema describes the property as their alternatives, where the manifest tools
- * take no path further. The property keeps its own constant, and no constant names a path below it; a listed class
- * held as itself is a class of its own properties still. The manifest tools' `ListedSubtypesFieldsTest` runs the same
- * shapes through the processor and the generation.
+ * `<State>Properties` ends a path at a property of a type that lists two or more subtypes (`@JsonSubTypes` on it), a
+ * plain interface or an open class as a sealed type or an abstract class (#7869): Jackson writes a value held as it as
+ * one of the classes listed, so the state's schema describes the property as their alternatives, where the manifest
+ * tools take no path further. The property keeps its own constant, and no constant names a path below it; a listed
+ * class held as itself is a class of its own properties still. A type that lists one subtype, or none, is described
+ * as one class, and its path continues as it did. The manifest tools' `ListedSubtypesFieldsTest` runs the same shapes
+ * through the processor and the generation.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class QueryPropertiesSubtypesTest {
@@ -65,6 +66,23 @@ class QueryPropertiesSubtypesTest {
             @JsonSubTypes.Type(value = Dashed.class, name = "dashed")
         })
         public interface Stroke {
+            String getType();
+        }
+        """.trimIndent(),
+    )
+
+    /** A Java interface that lists one subtype, its one entry written without braces. */
+    private val seal = SourceFile.java(
+        "Seal.java",
+        """
+        package sample;
+
+        import com.fasterxml.jackson.annotation.JsonSubTypes;
+        import com.fasterxml.jackson.annotation.JsonTypeInfo;
+
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+        @JsonSubTypes(@JsonSubTypes.Type(value = Wax.class, name = "wax"))
+        public interface Seal {
             String getType();
         }
         """.trimIndent(),
@@ -121,6 +139,32 @@ class QueryPropertiesSubtypesTest {
         data class Solid(val width: Int) : Stroke { override fun getType(): String = "solid" }
         data class Dashed(val gap: Int) : Stroke { override fun getType(): String = "dashed" }
 
+        // One class under two names is two entries, which the generator writes as two alternatives.
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+        @JsonSubTypes(JsonSubTypes.Type(Pin::class, name = "pin"), JsonSubTypes.Type(Pin::class, name = "tack"))
+        interface Fastener { val length: Int }
+
+        data class Pin(override val length: Int) : Fastener
+
+        // One subtype listed: the schema describes the type as that class alone, below which it holds paths.
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+        @JsonSubTypes(JsonSubTypes.Type(Dot::class, name = "dot"))
+        interface Mark : Typed
+
+        data class Dot(val size: Int) : Mark { override val type: String = "dot" }
+
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+        @JsonSubTypes(JsonSubTypes.Type(Tip::class, name = "tip"))
+        open class Fee(val amount: Int)
+
+        class Tip(amount: Int, val percent: Int) : Fee(amount)
+
+        data class Wax(val color: String) : Seal { override fun getType(): String = "wax" }
+
+        // None listed: the type as it is declared.
+        @JsonSubTypes
+        class Blank { var note: String = "" }
+
         class CanvasState(val id: String) {
             var shape: Shape? = null
             var required: Shape = Circle(1)
@@ -146,7 +190,17 @@ class QueryPropertiesSubtypesTest {
             var outlines: List<Outline> = emptyList()
             var weight: Weight? = null
             var stroke: Stroke? = null
+            var fastener: Fastener? = null
             fun onSourcing(event: SheetDone) = Unit
+        }
+
+        class BoardState(val id: String) {
+            var mark: Mark? = null
+            var marks: List<Mark> = emptyList()
+            var fee: Fee? = null
+            var seal: Seal? = null
+            var blank: Blank = Blank()
+            fun onSourcing(event: BoardDone) = Unit
         }
 
         data class CanvasDo(val n: Int)
@@ -155,6 +209,8 @@ class QueryPropertiesSubtypesTest {
         data class TillDone(val n: Int)
         data class SheetDo(val n: Int)
         data class SheetDone(val n: Int)
+        data class BoardDo(val n: Int)
+        data class BoardDone(val n: Int)
 
         @AggregateRoot
         class Canvas(private val state: CanvasState) { fun onCommand(command: CanvasDo): CanvasDone = CanvasDone(1) }
@@ -164,6 +220,9 @@ class QueryPropertiesSubtypesTest {
 
         @AggregateRoot
         class Sheet(private val state: SheetState) { fun onCommand(command: SheetDo): SheetDone = SheetDone(1) }
+
+        @AggregateRoot
+        class Board(private val state: BoardState) { fun onCommand(command: BoardDo): BoardDone = BoardDone(1) }
         """.trimIndent(),
     )
 
@@ -174,6 +233,7 @@ class QueryPropertiesSubtypesTest {
             ManifestFragmentFixtures.context,
             states,
             stroke,
+            seal,
         )
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result
@@ -218,9 +278,29 @@ class QueryPropertiesSubtypesTest {
     }
 
     @Test
-    fun `a library's or a Java interface, and one listing through a type alias of the annotation, end the path too`() {
+    fun `a library's or a Java interface, one listing through an aliased annotation or one class twice, end the path`() {
         paths("SheetState").assert().isEqualTo(
-            listOf("state.id", "state.outline", "state.outlines", "state.weight", "state.stroke"),
+            listOf("state.id", "state.outline", "state.outlines", "state.weight", "state.stroke", "state.fastener"),
+        )
+    }
+
+    @Test
+    fun `a type that lists one subtype, or none, has its own properties' paths below its property`() {
+        // As before #7869: the schema describes a type listing one class as that class, which has these properties.
+        paths("BoardState").assert().isEqualTo(
+            listOf(
+                "state.id",
+                "state.mark",
+                "state.mark.type",
+                "state.marks",
+                "state.marks.type",
+                "state.fee",
+                "state.fee.amount",
+                "state.seal",
+                "state.seal.type",
+                "state.blank",
+                "state.blank.note",
+            ),
         )
     }
 

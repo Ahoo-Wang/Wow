@@ -267,14 +267,19 @@ internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<Stri
 }
 
 /**
- * Whether this class or interface lists its subtypes: a `@JsonSubTypes` on the declaration itself, written by its name
- * or through a type alias, which is what the Manifest's generator reads of the compiled class
- * (`PolymorphicTypes.listsSubtypes`). Jackson writes a value held as such a type as one of the classes listed, so the
- * schema describes it as their alternatives, and no query path continues into it (#7869). A supertype's is not read,
- * nor one an annotation bundles (`@JacksonAnnotationsInside`): the generator's rule reads neither.
+ * Whether this class or interface lists alternatives: a `@JsonSubTypes` on the declaration itself, written by its name
+ * or through a type alias, with two or more entries. That is what the Manifest's generator reads of the compiled class
+ * (`PolymorphicTypes.listsSubtypes`) and writes as `anyOf` of the classes listed, one per entry, a class listed twice
+ * counted twice, which holds no query path below the property (#7869). A type listing one entry is written as that
+ * class alone (`allOf` of it), whose paths the state schema holds, and one listing none as itself: neither is this. A
+ * supertype's `@JsonSubTypes` is not read, nor one an annotation bundles (`@JacksonAnnotationsInside`): the generator's
+ * rule reads neither. Only the entries are counted, as KSP lists them, so no argument's value is taken from here.
  */
-internal fun KSClassDeclaration.jsonListsSubtypes(): Boolean =
-    annotations.any { it.isOf(JsonSubTypes::class.java.name) }
+internal fun KSClassDeclaration.jsonListsAlternatives(): Boolean {
+    val listed = annotations.firstOrNull { it.isOf(JsonSubTypes::class.java.name) } ?: return false
+    val entries = listed.arguments.firstOrNull { it.name?.asString() == AnnotationArguments.VALUE }?.value
+    return entries is List<*> && entries.size >= 2
+}
 
 /**
  * This class and its supertypes, nearest first, as Jackson reads a class with them: a supertype written through a type

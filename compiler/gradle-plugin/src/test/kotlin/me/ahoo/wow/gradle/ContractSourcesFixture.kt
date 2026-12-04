@@ -111,7 +111,8 @@ internal class ContractSourcesFixture(val projectDir: File) {
 
     /**
      * The shapes of state a query field walk meets: nested, nullable, listed, renamed, ignored, mapped, recursive, and
-     * of a type of the api that lists its subtypes ([delivery]), held directly, as an element and nested.
+     * of the types of the api that list their subtypes ([delivery]): one that lists two, held directly, as an element
+     * and nested, and one that lists one.
      */
     val cartState = """
                 var status: CartStatus = CartStatus.OPEN
@@ -125,6 +126,7 @@ internal class ContractSourcesFixture(val projectDir: File) {
                 val computed: Int get() = 1
                 var delivery: shopapi.Delivery? = null
                 var deliveries: List<shopapi.Delivery> = emptyList()
+                var packaging: shopapi.Packaging? = null
     """
     val cartTypes = """
             enum class CartStatus { OPEN, CLOSED }
@@ -143,7 +145,7 @@ internal class ContractSourcesFixture(val projectDir: File) {
 
     /**
      * `Delivery` of `shop-api`: a plain interface with a type id, an existing property, that lists its subtypes, as a
-     * state holds one of its api's or of another service's (#7869).
+     * state holds one of its api's or of another service's (#7869); and `Packaging`, one that lists one subtype.
      */
     fun delivery() = write(
         "shop-api/src/main/kotlin/shopapi/Delivery.kt",
@@ -167,6 +169,14 @@ internal class ContractSourcesFixture(val projectDir: File) {
 
         data class Pickup(val counter: String) : Delivery {
             override val type: String = "pickup"
+        }
+
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+        @JsonSubTypes(JsonSubTypes.Type(Carton::class, name = "carton"))
+        interface Packaging : Typed
+
+        class Carton : Packaging {
+            override val type: String = "carton"
         }
         """,
     )
