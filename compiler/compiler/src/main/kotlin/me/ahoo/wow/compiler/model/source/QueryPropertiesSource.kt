@@ -40,6 +40,7 @@ import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
+import me.ahoo.wow.compiler.model.symbol.jsonListsSubtypes
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.overriddenChain
 import me.ahoo.wow.compiler.model.symbol.render
@@ -67,7 +68,12 @@ import tools.jackson.databind.PropertyNamingStrategies
  * element's fields are named inside its `ELEMENT_MATCH`, which the DSL reads relative to the element). A `Sequence` of
  * a class is a problem naming the property: Jackson reads its elements back as maps. A map, an enum, a sealed
  * interface, an abstract or sealed class, a value class and the `kotlin.` and `java.` types are leaves, and so is a
- * class already on the path. Each constant is named after its path, as
+ * class already on the path. So is a class or an interface that lists its subtypes (`@JsonSubTypes` on it), a plain
+ * interface or an open class among them (#7869): Jackson writes a value held as it as one of the classes listed, the
+ * state schema describes it as their alternatives, and the Manifest's generator takes those as a leaf by the same
+ * rule (`PolymorphicTypes.listsSubtypes`), holding every constant to a path of that schema (`StateQueryFields`). The
+ * property holding one keeps its own constant, and a listed class held as itself is a class of its own properties.
+ * Each constant is named after its path, as
  * `wow-manifest`'s [QueryFieldNames] names it, the same function the api module's generated `<Context>Contract` names
  * the state schema's paths with: the JSON property names in upper snake case, a nested one after
  * `__`: `STATE__ITEMS__PRODUCT_ID`. The object is `internal` when its state is (or a class it is nested in): its
@@ -340,8 +346,12 @@ internal object QueryPropertiesSource {
         return if (platform || isLeaf()) null else this
     }
 
-    /** Whether no path continues into this class: it is no class or plain interface whose properties are its own. */
-    private fun KSClassDeclaration.isLeaf(): Boolean = when (classKind) {
+    /**
+     * Whether no path continues into this class: it lists its subtypes ([jsonListsSubtypes]), whatever kind of class or
+     * interface it is, so the schema describes it as the alternatives of those, as the Manifest's generator decides it
+     * (#7869); or it is no class or plain interface whose properties are its own.
+     */
+    private fun KSClassDeclaration.isLeaf(): Boolean = jsonListsSubtypes() || when (classKind) {
         ClassKind.CLASS -> modifiers.any {
             it == Modifier.ABSTRACT || it == Modifier.SEALED || it == Modifier.VALUE || it == Modifier.INLINE
         }

@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.google.devtools.ksp.findActualType
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getDeclaredProperties
@@ -264,6 +265,16 @@ internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<Stri
     val arguments = owner.argumentsOf(JsonIgnoreProperties::class, problems) ?: return emptySet()
     return arguments.strings(AnnotationArguments.VALUE).toSet()
 }
+
+/**
+ * Whether this class or interface lists its subtypes: a `@JsonSubTypes` on the declaration itself, written by its name
+ * or through a type alias, which is what the Manifest's generator reads of the compiled class
+ * (`PolymorphicTypes.listsSubtypes`). Jackson writes a value held as such a type as one of the classes listed, so the
+ * schema describes it as their alternatives, and no query path continues into it (#7869). A supertype's is not read,
+ * nor one an annotation bundles (`@JacksonAnnotationsInside`): the generator's rule reads neither.
+ */
+internal fun KSClassDeclaration.jsonListsSubtypes(): Boolean =
+    annotations.any { it.isOf(JsonSubTypes::class.java.name) }
 
 /**
  * This class and its supertypes, nearest first, as Jackson reads a class with them: a supertype written through a type
